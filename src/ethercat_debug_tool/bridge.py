@@ -1377,14 +1377,12 @@ class BridgeRuntime:
                 if definition is None:
                     raise ValueError("Known register must include a definition_id from the selected slave profile")
                 self._require_definition_range(params, definition)
-                self._require_master_read(definition)
+                if definition["address_space"] not in {"esc_core", "user_ram", "process_ram"} or not definition["master_access_allowed"]:
+                    raise PermissionError("This register is local to the PDI/HBI/PHY or otherwise unavailable through EtherCAT")
                 expected_width = int(definition["width"])
                 if len(data) != expected_width:
                     raise ValueError(f"Known register write must be exactly {expected_width} bytes")
-                try:
-                    expected_semantics = AccessSemantics(str(definition["access"]))
-                except ValueError as exc:
-                    raise PermissionError("Mixed-permission register requires a dedicated safe operation") from exc
+                expected_semantics = AccessSemantics(str(definition["access"]))
                 definition_id = str(definition["definition_id"])
                 address_space = str(definition["address_space"])
                 master_access_allowed = bool(definition["master_access_allowed"])

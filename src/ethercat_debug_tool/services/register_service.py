@@ -106,10 +106,10 @@ class RegisterService:
         direct_write_allowed: bool = True,
         timeout_us: int = 2000,
     ) -> RegisterWritePlan:
-        if known_register and (address_space != "esc_core" or not master_access_allowed):
+        if known_register and (address_space not in {"esc_core", "user_ram", "process_ram"} or not master_access_allowed):
             raise PermissionError("This register is not reachable through the EtherCAT master register path")
         if known_register and not direct_write_allowed:
-            raise PermissionError("Known register requires a dedicated safe operation and cannot be written directly")
+            raise PermissionError("Read-only or unavailable register cannot be written")
         if semantics is AccessSemantics.RO:
             raise PermissionError("Read-only register cannot be written")
         if not 1 <= len(target) <= 256 or address < 0 or address + len(target) > 0x10000:
@@ -118,11 +118,10 @@ class RegisterService:
             raise ValueError(f"Known register write must be exactly {expected_width} bytes")
         if known_register and expected_semantics is not None and semantics is not expected_semantics:
             raise ValueError("Known register access semantics do not match the catalog definition")
-        # A write-only register cannot be read safely (and some ESCs reject the
-        # FPRD outright).  Other semantics still get a fresh value for the
-        # confirmation dialog and concurrent-change guard.
+        # Direct writes must reach the ESC even when a pre-read would fail or change state.
+        no_baseline = semantics in {AccessSemantics.WO, AccessSemantics.DIRECT}
         current = (
-            b"" if semantics is AccessSemantics.WO else self.read(position, address, len(target), timeout_us).data
+            b"" if no_baseline else self.read(position, address, len(target), timeout_us).data
         )
         return RegisterWritePlan(
             position,
@@ -130,7 +129,7 @@ class RegisterService:
             semantics,
             current,
             bytes(target),
-            b"" if semantics is AccessSemantics.WO else changed_mask(current, target),
+            b"" if no_baseline else changed_mask(current, target),
             known_register,
             definition_id,
         )
@@ -159,6 +158,18 @@ class RegisterService:
         return RawRegisterWriteResult(write_wkc, readback, write_error, read_error)
 
     def execute_write(self, plan: RegisterWritePlan, timeout_us: int = 2000) -> RegisterWriteResult:
+        if plan.semantics is AccessSemantics.DIRECT:
+            result = self.write_raw(plan.position, plan.address, plan.target, timeout_us)
+            if result.write_error is not None:
+                raise RuntimeError(f"写入失败：{result.write_error}")
+            if result.write_wkc != 1:
+                return RegisterWriteResult(result.write_wkc or 0, None, False, f"写入失败：WKC={result.write_wkc}")
+            if result.read_error:
+                return RegisterWriteResult(1, None, None, f"写入 WKC=1；回读失败：{result.read_error}")
+            if result.readback is None or result.readback.wkc != 1:
+                wkc = result.readback.wkc if result.readback is not None else None
+                return RegisterWriteResult(1, None, None, f"写入 WKC=1；回读 WKC={wkc}，未取得有效值")
+            return RegisterWriteResult(1, result.readback.data, None, "写入 WKC=1；已回读当前值，请按寄存器语义判断结果")
         if plan.semantics is not AccessSemantics.WO:
             current = self.read(plan.position, plan.address, len(plan.target), timeout_us).data
             if current != plan.current:

@@ -612,7 +612,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, run, onError, 
   const writeBytes = writeContext ? encodeRegisterInput(writeInput, writeContext.width, writeFormat) : undefined;
   const writeFields = writeContext?.definition ? decodeRegisterFields(writeContext.definition, writeContext.current ?? Array(writeContext.width).fill("00").join(" ")) : [];
   const controlsBlocked = deviceOperationsBlocked || reading || writing;
-  const writable = Boolean(selected?.direct_write_allowed && selected.access !== "RO" && !selected.dangerous);
+  const writable = Boolean(selected?.direct_write_allowed && selected.access !== "RO");
 
   /** Replace catalogs only when capabilities change, invalidating stale detail requests. */
   const acceptCatalog = (definitions: RegisterDefinition[] | null | undefined, version?: string) => {
@@ -925,7 +925,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, run, onError, 
             if (target.definition) setReadbackKeys((current) => new Set(current).add(definitionKey(target.definition!)));
             setWriteContext({ ...target, current: value.data });
             setWriteInput(["WAC", "W1C", "W1S"].includes(target.access) ? writeFormat === "bytes" ? "00".repeat(target.width) : "0" : formatRegisterValue(value.data, writeFormat));
-          } else if (target.definition && canRead(target.definition)) {
+          } else if (target.access !== "DIRECT" && target.definition && canRead(target.definition)) {
             enqueueReads([target.definition]);
           }
           setWriteTone(result.verified === true ? "success" : result.verified === false ? "error" : "warning");

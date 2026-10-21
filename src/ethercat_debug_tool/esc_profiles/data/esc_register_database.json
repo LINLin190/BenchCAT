@@ -21259,46 +21259,48 @@
         "access_granularity": "byte-addressable ESC register space",
         "reset_value": "0",
         "power_on_default": "0",
-        "access": "ECAT:R; PDI:-",
-        "master_access": "R",
-        "pdi_access": "-",
+        "access": "ECAT:mixed: RO/RW_SPECIAL; PDI:mixed: RO/RW_SPECIAL",
+        "master_access": "mixed: RO/RW_SPECIAL",
+        "pdi_access": "mixed: RO/RW_SPECIAL",
         "ethercat_master_access_allowed": true,
         "pdi_hbi_access_allowed": true,
         "state_restriction": "not documented",
         "hardware_condition": "DC Sync and/or Latch unit enabled",
         "read_side_effects": [],
-        "write_side_effects": [],
+        "write_side_effects": [
+          "ECAT 写入低 32 位触发时间控制环路；首字节 0x0910 被写入后，在帧末与 SOF 锁存时间比较。"
+        ],
         "write_sequence": "not documented",
         "byte_order": "LSB at lower ESC address for multi-byte ESC registers; coherent/latch behavior is register-specific; for registers with snapshot-latch semantics, read the low byte/low part first.",
         "reserved_bits_rule": "write 0 unless the register-specific description explicitly requires another behavior; ignore reserved read values",
         "fields": [
           {
-            "chip": "ET1100",
-            "register_address": "0x0910-0x0917",
-            "register_name": "System time",
-            "bits": "63:0",
-            "name": "ECAT read access",
-            "access": "ECAT:R; PDI:-",
-            "ecat_access": "R",
-            "pdi_access": "-",
-            "reset_value": "0",
-            "description": "ECAT read access: local copy of the system time when the frame passed the reference clock (i.e., including system time delay). Time latched at beginning of the frame (Ethernet。完整条件与对应模式定义见离线手册。",
-            "enum_values": [
-              {
-                "value": "63",
-                "meaning": "0 PDI read access: local copy of the system - r"
-              },
-              {
-                "value": "31",
-                "meaning": "0 ECAT write access: Written value will be (w) -"
-              }
-            ],
-            "write_semantics": "normal or register-specific",
-            "read_semantics": "normal or register-specific",
+            "bits": "63:32",
+            "name": "系统时间高 32 位",
+            "description": "ECAT 读取帧起始时锁存的系统时间；PDI 读取首字节时锁存时间。",
+            "ecat_access": "RO",
+            "pdi_access": "RO",
+            "access": "ECAT:RO; PDI:RO",
+            "reset_value": "00000000h",
             "reserved": false,
-            "reserved_rule": null,
-            "source": "beckhoff_sec2_v3.3",
-            "confidence": "official_explicit"
+            "enum_values": [],
+            "write_semantics": "not writable",
+            "read_semantics": "normal or register-specific",
+            "source": "beckhoff_sec2_v3.3"
+          },
+          {
+            "bits": "31:0",
+            "name": "系统时间低 32 位",
+            "description": "ECAT 写入低 32 位触发时间控制环路；PDI 写入使用 LATCH0 正边沿时间参与比较，访问取决于 ESC 配置。",
+            "ecat_access": "RW_SPECIAL",
+            "pdi_access": "RW_SPECIAL",
+            "access": "ECAT:RW_SPECIAL; PDI:RW_SPECIAL",
+            "reset_value": "00000000h",
+            "reserved": false,
+            "enum_values": [],
+            "write_semantics": "register-specific",
+            "read_semantics": "normal or register-specific",
+            "source": "beckhoff_sec2_v3.3"
           }
         ],
         "source": [
@@ -21310,7 +21312,9 @@
           }
         ],
         "confidence": "official_explicit",
-        "notes": [],
+        "notes": [
+          "低 32 位具有独立的写入语义；写入触发时间控制环路，不是静态设定系统时间。"
+        ],
         "alternate_addresses": [],
         "description_zh": "分布式时钟系统时间，单位 ns；完整宽度读取遵守锁存机制，写入会影响时间控制环路。"
       },
@@ -33014,16 +33018,16 @@
         "access_granularity": "not documented",
         "reset_value": "field-defined",
         "power_on_default": "field-defined",
-        "access": "mixed: RO/RW/W1C",
-        "master_access": "mixed: RO/W1C",
-        "pdi_access": "mixed: RO/RW/W1C",
+        "access": "ECAT:mixed: RO/WAC; PDI:mixed: RO/WAC",
+        "master_access": "mixed: RO/WAC",
+        "pdi_access": "mixed: RO/WAC",
         "ethercat_master_access_allowed": true,
         "pdi_hbi_access_allowed": true,
         "state_restriction": "not documented",
         "hardware_condition": "not documented",
         "read_side_effects": [],
         "write_side_effects": [
-          "W1C/update flags have cross-register clear semantics documented for the PHY port-status family."
+          "写任意值到任一 PHY 端口状态寄存器会清除该系列的配置更新和读错误标志；写入权限取决于 MII 管理权。"
         ],
         "write_sequence": "not documented",
         "byte_order": "LSB at lower EtherCAT Core address",
@@ -33054,9 +33058,9 @@
             "register_name": "PHY port status 0",
             "bits": "5",
             "name": "Port x Lost Link Counter",
-            "access": "ECAT:W1C; PDI:W1C",
-            "ecat_access": "W1C",
-            "pdi_access": "W1C",
+            "access": "ECAT:WAC; PDI:WAC",
+            "ecat_access": "WAC",
+            "pdi_access": "WAC",
             "reset_value": "0b",
             "description": "Port x Lost Link Counter 0: No Update 1: PHY Configuration was Updated Note: Cleared by writing any value to at least one of the PHY Port Status Registers.",
             "enum_values": [
@@ -33069,7 +33073,7 @@
                 "meaning": "PHY Configuration was Updated"
               }
             ],
-            "write_semantics": "write 1 clears the targeted bit(s)",
+            "write_semantics": "write any value to any PHY port status register clears these flags",
             "read_semantics": "normal or register-specific",
             "reserved": false,
             "reserved_rule": null,
@@ -33110,9 +33114,9 @@
             "register_name": "PHY port status 0",
             "bits": "3",
             "name": "Port x Read Error",
-            "access": "ECAT:W1C; PDI:W1C",
-            "ecat_access": "W1C",
-            "pdi_access": "W1C",
+            "access": "ECAT:WAC; PDI:WAC",
+            "ecat_access": "WAC",
+            "pdi_access": "WAC",
             "reset_value": "0b",
             "description": "Port x Read Error 0: No Read Error Detected 1: Read Error has Occurred Note: Cleared by writing any value to at least one of the PHY Port Status Registers.",
             "enum_values": [
@@ -33125,7 +33129,7 @@
                 "meaning": "Read Error has Occurred"
               }
             ],
-            "write_semantics": "write 1 clears the targeted bit(s)",
+            "write_semantics": "write any value to any PHY port status register clears these flags",
             "read_semantics": "normal or register-specific",
             "reserved": false,
             "reserved_rule": null,
@@ -33243,16 +33247,16 @@
         "access_granularity": "not documented",
         "reset_value": "field-defined",
         "power_on_default": "field-defined",
-        "access": "mixed: RO/RW/W1C",
-        "master_access": "mixed: RO/W1C",
-        "pdi_access": "mixed: RO/RW/W1C",
+        "access": "ECAT:mixed: RO/WAC; PDI:mixed: RO/WAC",
+        "master_access": "mixed: RO/WAC",
+        "pdi_access": "mixed: RO/WAC",
         "ethercat_master_access_allowed": true,
         "pdi_hbi_access_allowed": true,
         "state_restriction": "not documented",
         "hardware_condition": "not documented",
         "read_side_effects": [],
         "write_side_effects": [
-          "W1C/update flags have cross-register clear semantics documented for the PHY port-status family."
+          "写任意值到任一 PHY 端口状态寄存器会清除该系列的配置更新和读错误标志；写入权限取决于 MII 管理权。"
         ],
         "write_sequence": "not documented",
         "byte_order": "LSB at lower EtherCAT Core address",
@@ -33283,9 +33287,9 @@
             "register_name": "PHY port status 1",
             "bits": "5",
             "name": "Port x Lost Link Counter",
-            "access": "ECAT:W1C; PDI:W1C",
-            "ecat_access": "W1C",
-            "pdi_access": "W1C",
+            "access": "ECAT:WAC; PDI:WAC",
+            "ecat_access": "WAC",
+            "pdi_access": "WAC",
             "reset_value": "0b",
             "description": "Port x Lost Link Counter 0: No Update 1: PHY Configuration was Updated Note: Cleared by writing any value to at least one of the PHY Port Status Registers.",
             "enum_values": [
@@ -33298,7 +33302,7 @@
                 "meaning": "PHY Configuration was Updated"
               }
             ],
-            "write_semantics": "write 1 clears the targeted bit(s)",
+            "write_semantics": "write any value to any PHY port status register clears these flags",
             "read_semantics": "normal or register-specific",
             "reserved": false,
             "reserved_rule": null,
@@ -33339,9 +33343,9 @@
             "register_name": "PHY port status 1",
             "bits": "3",
             "name": "Port x Read Error",
-            "access": "ECAT:W1C; PDI:W1C",
-            "ecat_access": "W1C",
-            "pdi_access": "W1C",
+            "access": "ECAT:WAC; PDI:WAC",
+            "ecat_access": "WAC",
+            "pdi_access": "WAC",
             "reset_value": "0b",
             "description": "Port x Read Error 0: No Read Error Detected 1: Read Error has Occurred Note: Cleared by writing any value to at least one of the PHY Port Status Registers.",
             "enum_values": [
@@ -33354,7 +33358,7 @@
                 "meaning": "Read Error has Occurred"
               }
             ],
-            "write_semantics": "write 1 clears the targeted bit(s)",
+            "write_semantics": "write any value to any PHY port status register clears these flags",
             "read_semantics": "normal or register-specific",
             "reserved": false,
             "reserved_rule": null,
@@ -33472,16 +33476,16 @@
         "access_granularity": "not documented",
         "reset_value": "field-defined",
         "power_on_default": "field-defined",
-        "access": "mixed: RO/RW/W1C",
-        "master_access": "mixed: RO/W1C",
-        "pdi_access": "mixed: RO/RW/W1C",
+        "access": "ECAT:mixed: RO/WAC; PDI:mixed: RO/WAC",
+        "master_access": "mixed: RO/WAC",
+        "pdi_access": "mixed: RO/WAC",
         "ethercat_master_access_allowed": true,
         "pdi_hbi_access_allowed": true,
         "state_restriction": "not documented",
         "hardware_condition": "not documented",
         "read_side_effects": [],
         "write_side_effects": [
-          "W1C/update flags have cross-register clear semantics documented for the PHY port-status family."
+          "写任意值到任一 PHY 端口状态寄存器会清除该系列的配置更新和读错误标志；写入权限取决于 MII 管理权。"
         ],
         "write_sequence": "not documented",
         "byte_order": "LSB at lower EtherCAT Core address",
@@ -33512,9 +33516,9 @@
             "register_name": "PHY port status 2",
             "bits": "5",
             "name": "Port x Lost Link Counter",
-            "access": "ECAT:W1C; PDI:W1C",
-            "ecat_access": "W1C",
-            "pdi_access": "W1C",
+            "access": "ECAT:WAC; PDI:WAC",
+            "ecat_access": "WAC",
+            "pdi_access": "WAC",
             "reset_value": "0b",
             "description": "Port x Lost Link Counter 0: No Update 1: PHY Configuration was Updated Note: Cleared by writing any value to at least one of the PHY Port Status Registers.",
             "enum_values": [
@@ -33527,7 +33531,7 @@
                 "meaning": "PHY Configuration was Updated"
               }
             ],
-            "write_semantics": "write 1 clears the targeted bit(s)",
+            "write_semantics": "write any value to any PHY port status register clears these flags",
             "read_semantics": "normal or register-specific",
             "reserved": false,
             "reserved_rule": null,
@@ -33568,9 +33572,9 @@
             "register_name": "PHY port status 2",
             "bits": "3",
             "name": "Port x Read Error",
-            "access": "ECAT:W1C; PDI:W1C",
-            "ecat_access": "W1C",
-            "pdi_access": "W1C",
+            "access": "ECAT:WAC; PDI:WAC",
+            "ecat_access": "WAC",
+            "pdi_access": "WAC",
             "reset_value": "0b",
             "description": "Port x Read Error 0: No Read Error Detected 1: Read Error has Occurred Note: Cleared by writing any value to at least one of the PHY Port Status Registers.",
             "enum_values": [
@@ -33583,7 +33587,7 @@
                 "meaning": "Read Error has Occurred"
               }
             ],
-            "write_semantics": "write 1 clears the targeted bit(s)",
+            "write_semantics": "write any value to any PHY port status register clears these flags",
             "read_semantics": "normal or register-specific",
             "reserved": false,
             "reserved_rule": null,
@@ -33701,16 +33705,16 @@
         "access_granularity": "not documented",
         "reset_value": "field-defined",
         "power_on_default": "field-defined",
-        "access": "mixed: RO/RW/W1C",
-        "master_access": "mixed: RO/W1C",
-        "pdi_access": "mixed: RO/RW/W1C",
+        "access": "ECAT:mixed: RO/WAC; PDI:mixed: RO/WAC",
+        "master_access": "mixed: RO/WAC",
+        "pdi_access": "mixed: RO/WAC",
         "ethercat_master_access_allowed": false,
         "pdi_hbi_access_allowed": true,
         "state_restriction": "not documented",
         "hardware_condition": "手册列出此地址，但 LAN925x 不使用端口 3。",
         "read_side_effects": [],
         "write_side_effects": [
-          "W1C/update flags have cross-register clear semantics documented for the PHY port-status family."
+          "写任意值到任一 PHY 端口状态寄存器会清除该系列的配置更新和读错误标志；写入权限取决于 MII 管理权。"
         ],
         "write_sequence": "not documented",
         "byte_order": "LSB at lower EtherCAT Core address",
@@ -33741,9 +33745,9 @@
             "register_name": "PHY port status 3",
             "bits": "5",
             "name": "Port x Lost Link Counter",
-            "access": "ECAT:W1C; PDI:W1C",
-            "ecat_access": "W1C",
-            "pdi_access": "W1C",
+            "access": "ECAT:WAC; PDI:WAC",
+            "ecat_access": "WAC",
+            "pdi_access": "WAC",
             "reset_value": "0b",
             "description": "Port x Lost Link Counter 0: No Update 1: PHY Configuration was Updated Note: Cleared by writing any value to at least one of the PHY Port Status Registers.",
             "enum_values": [
@@ -33756,7 +33760,7 @@
                 "meaning": "PHY Configuration was Updated"
               }
             ],
-            "write_semantics": "write 1 clears the targeted bit(s)",
+            "write_semantics": "write any value to any PHY port status register clears these flags",
             "read_semantics": "normal or register-specific",
             "reserved": false,
             "reserved_rule": null,
@@ -33797,9 +33801,9 @@
             "register_name": "PHY port status 3",
             "bits": "3",
             "name": "Port x Read Error",
-            "access": "ECAT:W1C; PDI:W1C",
-            "ecat_access": "W1C",
-            "pdi_access": "W1C",
+            "access": "ECAT:WAC; PDI:WAC",
+            "ecat_access": "WAC",
+            "pdi_access": "WAC",
             "reset_value": "0b",
             "description": "Port x Read Error 0: No Read Error Detected 1: Read Error has Occurred Note: Cleared by writing any value to at least one of the PHY Port Status Registers.",
             "enum_values": [
@@ -33812,7 +33816,7 @@
                 "meaning": "Read Error has Occurred"
               }
             ],
-            "write_semantics": "write 1 clears the targeted bit(s)",
+            "write_semantics": "write any value to any PHY port status register clears these flags",
             "read_semantics": "normal or register-specific",
             "reserved": false,
             "reserved_rule": null,
@@ -55680,16 +55684,16 @@
         "access_granularity": "not documented",
         "reset_value": "field-defined",
         "power_on_default": "field-defined",
-        "access": "mixed: RO/RW/W1C",
-        "master_access": "mixed: RO/W1C",
-        "pdi_access": "mixed: RO/RW/W1C",
+        "access": "ECAT:mixed: RO/WAC; PDI:mixed: RO/WAC",
+        "master_access": "mixed: RO/WAC",
+        "pdi_access": "mixed: RO/WAC",
         "ethercat_master_access_allowed": true,
         "pdi_hbi_access_allowed": true,
         "state_restriction": "not documented",
         "hardware_condition": "not documented",
         "read_side_effects": [],
         "write_side_effects": [
-          "W1C/update flags have cross-register clear semantics documented for the PHY port-status family."
+          "写任意值到任一 PHY 端口状态寄存器会清除该系列的配置更新和读错误标志；写入权限取决于 MII 管理权。"
         ],
         "write_sequence": "not documented",
         "byte_order": "LSB at lower EtherCAT Core address",
@@ -55720,9 +55724,9 @@
             "register_name": "PHY port status 0",
             "bits": "5",
             "name": "Port x Lost Link Counter",
-            "access": "ECAT:W1C; PDI:W1C",
-            "ecat_access": "W1C",
-            "pdi_access": "W1C",
+            "access": "ECAT:WAC; PDI:WAC",
+            "ecat_access": "WAC",
+            "pdi_access": "WAC",
             "reset_value": "0b",
             "description": "Port x Lost Link Counter 0: No Update 1: PHY Configuration was Updated Note: Cleared by writing any value to at least one of the PHY Port Status Registers.",
             "enum_values": [
@@ -55735,7 +55739,7 @@
                 "meaning": "PHY Configuration was Updated"
               }
             ],
-            "write_semantics": "write 1 clears the targeted bit(s)",
+            "write_semantics": "write any value to any PHY port status register clears these flags",
             "read_semantics": "normal or register-specific",
             "reserved": false,
             "reserved_rule": null,
@@ -55776,9 +55780,9 @@
             "register_name": "PHY port status 0",
             "bits": "3",
             "name": "Port x Read Error",
-            "access": "ECAT:W1C; PDI:W1C",
-            "ecat_access": "W1C",
-            "pdi_access": "W1C",
+            "access": "ECAT:WAC; PDI:WAC",
+            "ecat_access": "WAC",
+            "pdi_access": "WAC",
             "reset_value": "0b",
             "description": "Port x Read Error 0: No Read Error Detected 1: Read Error has Occurred Note: Cleared by writing any value to at least one of the PHY Port Status Registers.",
             "enum_values": [
@@ -55791,7 +55795,7 @@
                 "meaning": "Read Error has Occurred"
               }
             ],
-            "write_semantics": "write 1 clears the targeted bit(s)",
+            "write_semantics": "write any value to any PHY port status register clears these flags",
             "read_semantics": "normal or register-specific",
             "reserved": false,
             "reserved_rule": null,
@@ -55909,16 +55913,16 @@
         "access_granularity": "not documented",
         "reset_value": "field-defined",
         "power_on_default": "field-defined",
-        "access": "mixed: RO/RW/W1C",
-        "master_access": "mixed: RO/W1C",
-        "pdi_access": "mixed: RO/RW/W1C",
+        "access": "ECAT:mixed: RO/WAC; PDI:mixed: RO/WAC",
+        "master_access": "mixed: RO/WAC",
+        "pdi_access": "mixed: RO/WAC",
         "ethercat_master_access_allowed": true,
         "pdi_hbi_access_allowed": true,
         "state_restriction": "not documented",
         "hardware_condition": "not documented",
         "read_side_effects": [],
         "write_side_effects": [
-          "W1C/update flags have cross-register clear semantics documented for the PHY port-status family."
+          "写任意值到任一 PHY 端口状态寄存器会清除该系列的配置更新和读错误标志；写入权限取决于 MII 管理权。"
         ],
         "write_sequence": "not documented",
         "byte_order": "LSB at lower EtherCAT Core address",
@@ -55949,9 +55953,9 @@
             "register_name": "PHY port status 1",
             "bits": "5",
             "name": "Port x Lost Link Counter",
-            "access": "ECAT:W1C; PDI:W1C",
-            "ecat_access": "W1C",
-            "pdi_access": "W1C",
+            "access": "ECAT:WAC; PDI:WAC",
+            "ecat_access": "WAC",
+            "pdi_access": "WAC",
             "reset_value": "0b",
             "description": "Port x Lost Link Counter 0: No Update 1: PHY Configuration was Updated Note: Cleared by writing any value to at least one of the PHY Port Status Registers.",
             "enum_values": [
@@ -55964,7 +55968,7 @@
                 "meaning": "PHY Configuration was Updated"
               }
             ],
-            "write_semantics": "write 1 clears the targeted bit(s)",
+            "write_semantics": "write any value to any PHY port status register clears these flags",
             "read_semantics": "normal or register-specific",
             "reserved": false,
             "reserved_rule": null,
@@ -56005,9 +56009,9 @@
             "register_name": "PHY port status 1",
             "bits": "3",
             "name": "Port x Read Error",
-            "access": "ECAT:W1C; PDI:W1C",
-            "ecat_access": "W1C",
-            "pdi_access": "W1C",
+            "access": "ECAT:WAC; PDI:WAC",
+            "ecat_access": "WAC",
+            "pdi_access": "WAC",
             "reset_value": "0b",
             "description": "Port x Read Error 0: No Read Error Detected 1: Read Error has Occurred Note: Cleared by writing any value to at least one of the PHY Port Status Registers.",
             "enum_values": [
@@ -56020,7 +56024,7 @@
                 "meaning": "Read Error has Occurred"
               }
             ],
-            "write_semantics": "write 1 clears the targeted bit(s)",
+            "write_semantics": "write any value to any PHY port status register clears these flags",
             "read_semantics": "normal or register-specific",
             "reserved": false,
             "reserved_rule": null,
@@ -56138,16 +56142,16 @@
         "access_granularity": "not documented",
         "reset_value": "field-defined",
         "power_on_default": "field-defined",
-        "access": "mixed: RO/RW/W1C",
-        "master_access": "mixed: RO/W1C",
-        "pdi_access": "mixed: RO/RW/W1C",
+        "access": "ECAT:mixed: RO/WAC; PDI:mixed: RO/WAC",
+        "master_access": "mixed: RO/WAC",
+        "pdi_access": "mixed: RO/WAC",
         "ethercat_master_access_allowed": true,
         "pdi_hbi_access_allowed": true,
         "state_restriction": "not documented",
         "hardware_condition": "not documented",
         "read_side_effects": [],
         "write_side_effects": [
-          "W1C/update flags have cross-register clear semantics documented for the PHY port-status family."
+          "写任意值到任一 PHY 端口状态寄存器会清除该系列的配置更新和读错误标志；写入权限取决于 MII 管理权。"
         ],
         "write_sequence": "not documented",
         "byte_order": "LSB at lower EtherCAT Core address",
@@ -56178,9 +56182,9 @@
             "register_name": "PHY port status 2",
             "bits": "5",
             "name": "Port x Lost Link Counter",
-            "access": "ECAT:W1C; PDI:W1C",
-            "ecat_access": "W1C",
-            "pdi_access": "W1C",
+            "access": "ECAT:WAC; PDI:WAC",
+            "ecat_access": "WAC",
+            "pdi_access": "WAC",
             "reset_value": "0b",
             "description": "Port x Lost Link Counter 0: No Update 1: PHY Configuration was Updated Note: Cleared by writing any value to at least one of the PHY Port Status Registers.",
             "enum_values": [
@@ -56193,7 +56197,7 @@
                 "meaning": "PHY Configuration was Updated"
               }
             ],
-            "write_semantics": "write 1 clears the targeted bit(s)",
+            "write_semantics": "write any value to any PHY port status register clears these flags",
             "read_semantics": "normal or register-specific",
             "reserved": false,
             "reserved_rule": null,
@@ -56234,9 +56238,9 @@
             "register_name": "PHY port status 2",
             "bits": "3",
             "name": "Port x Read Error",
-            "access": "ECAT:W1C; PDI:W1C",
-            "ecat_access": "W1C",
-            "pdi_access": "W1C",
+            "access": "ECAT:WAC; PDI:WAC",
+            "ecat_access": "WAC",
+            "pdi_access": "WAC",
             "reset_value": "0b",
             "description": "Port x Read Error 0: No Read Error Detected 1: Read Error has Occurred Note: Cleared by writing any value to at least one of the PHY Port Status Registers.",
             "enum_values": [
@@ -56249,7 +56253,7 @@
                 "meaning": "Read Error has Occurred"
               }
             ],
-            "write_semantics": "write 1 clears the targeted bit(s)",
+            "write_semantics": "write any value to any PHY port status register clears these flags",
             "read_semantics": "normal or register-specific",
             "reserved": false,
             "reserved_rule": null,
@@ -56367,16 +56371,16 @@
         "access_granularity": "not documented",
         "reset_value": "field-defined",
         "power_on_default": "field-defined",
-        "access": "mixed: RO/RW/W1C",
-        "master_access": "mixed: RO/W1C",
-        "pdi_access": "mixed: RO/RW/W1C",
+        "access": "ECAT:mixed: RO/WAC; PDI:mixed: RO/WAC",
+        "master_access": "mixed: RO/WAC",
+        "pdi_access": "mixed: RO/WAC",
         "ethercat_master_access_allowed": false,
         "pdi_hbi_access_allowed": true,
         "state_restriction": "not documented",
         "hardware_condition": "手册列出此地址，但 LAN925x 不使用端口 3。",
         "read_side_effects": [],
         "write_side_effects": [
-          "W1C/update flags have cross-register clear semantics documented for the PHY port-status family."
+          "写任意值到任一 PHY 端口状态寄存器会清除该系列的配置更新和读错误标志；写入权限取决于 MII 管理权。"
         ],
         "write_sequence": "not documented",
         "byte_order": "LSB at lower EtherCAT Core address",
@@ -56407,9 +56411,9 @@
             "register_name": "PHY port status 3",
             "bits": "5",
             "name": "Port x Lost Link Counter",
-            "access": "ECAT:W1C; PDI:W1C",
-            "ecat_access": "W1C",
-            "pdi_access": "W1C",
+            "access": "ECAT:WAC; PDI:WAC",
+            "ecat_access": "WAC",
+            "pdi_access": "WAC",
             "reset_value": "0b",
             "description": "Port x Lost Link Counter 0: No Update 1: PHY Configuration was Updated Note: Cleared by writing any value to at least one of the PHY Port Status Registers.",
             "enum_values": [
@@ -56422,7 +56426,7 @@
                 "meaning": "PHY Configuration was Updated"
               }
             ],
-            "write_semantics": "write 1 clears the targeted bit(s)",
+            "write_semantics": "write any value to any PHY port status register clears these flags",
             "read_semantics": "normal or register-specific",
             "reserved": false,
             "reserved_rule": null,
@@ -56463,9 +56467,9 @@
             "register_name": "PHY port status 3",
             "bits": "3",
             "name": "Port x Read Error",
-            "access": "ECAT:W1C; PDI:W1C",
-            "ecat_access": "W1C",
-            "pdi_access": "W1C",
+            "access": "ECAT:WAC; PDI:WAC",
+            "ecat_access": "WAC",
+            "pdi_access": "WAC",
             "reset_value": "0b",
             "description": "Port x Read Error 0: No Read Error Detected 1: Read Error has Occurred Note: Cleared by writing any value to at least one of the PHY Port Status Registers.",
             "enum_values": [
@@ -56478,7 +56482,7 @@
                 "meaning": "Read Error has Occurred"
               }
             ],
-            "write_semantics": "write 1 clears the targeted bit(s)",
+            "write_semantics": "write any value to any PHY port status register clears these flags",
             "read_semantics": "normal or register-specific",
             "reserved": false,
             "reserved_rule": null,
@@ -56793,9 +56797,9 @@
         "access_granularity": "EtherCAT Core CSR is byte-addressable; local PDI access depends on SPI/HBI mode",
         "reset_value": "00000000h",
         "power_on_default": "00000000h",
-        "access": "RO",
-        "master_access": "RO",
-        "pdi_access": "RO",
+        "access": "ECAT:mixed: RO/RW_SPECIAL; PDI:mixed: RO/RW_SPECIAL",
+        "master_access": "mixed: RO/RW_SPECIAL",
+        "pdi_access": "mixed: RO/RW_SPECIAL",
         "ethercat_master_access_allowed": true,
         "pdi_hbi_access_allowed": true,
         "state_restriction": "not documented",
@@ -56803,29 +56807,40 @@
         "read_side_effects": [
           "Multi-byte DC time reads use documented latching semantics; read the low byte/low part first when required by the register description."
         ],
-        "write_side_effects": [],
+        "write_side_effects": [
+          "ECAT 写入低 32 位触发时间控制环路；首字节 0x0910 被写入后，在帧末与 SOF 锁存时间比较。"
+        ],
         "write_sequence": "not documented",
         "byte_order": "LSB is stored at the lowest EtherCAT Core CSR address; MSB at the highest address; for registers with snapshot-latch semantics, read the low byte/low part first.",
         "reserved_bits_rule": "reserved fields must be written 0; reserved read values are not guaranteed",
         "fields": [
           {
-            "chip": "LAN9253",
-            "register_address": "0x0910-0x0917",
-            "register_name": "System Time Register",
-            "bits": "63:0",
-            "name": "ECAT Read Access",
-            "access": "ECAT:RO; PDI:RO",
+            "bits": "63:32",
+            "name": "系统时间高 32 位",
+            "description": "ECAT 读取帧起始时锁存的系统时间；PDI 读取首字节时锁存时间。",
             "ecat_access": "RO",
             "pdi_access": "RO",
-            "reset_value": "00000000h 00000000h",
-            "description": "ECAT Read Access: Local copy of the System Time when the frame passed the reference clock (i.e., including System Time Delay). Time latched at beginning of the frame (Ethernet SOF delimiter). PDI Read Access: Local copy of the System Time. Time latched when reading first byte (0910h).",
+            "access": "ECAT:RO; PDI:RO",
+            "reset_value": "00000000h",
+            "reserved": false,
             "enum_values": [],
             "write_semantics": "not writable",
             "read_semantics": "normal or register-specific",
+            "source": "microchip_lan9253_ds00003421b"
+          },
+          {
+            "bits": "31:0",
+            "name": "系统时间低 32 位",
+            "description": "ECAT 写入低 32 位触发时间控制环路；PDI 写入使用 LATCH0 正边沿时间参与比较，访问取决于 ESC 配置。",
+            "ecat_access": "RW_SPECIAL",
+            "pdi_access": "RW_SPECIAL",
+            "access": "ECAT:RW_SPECIAL; PDI:RW_SPECIAL",
+            "reset_value": "00000000h",
             "reserved": false,
-            "reserved_rule": null,
-            "source": "microchip_lan9253_ds00003421b",
-            "confidence": "official_explicit"
+            "enum_values": [],
+            "write_semantics": "register-specific",
+            "read_semantics": "normal or register-specific",
+            "source": "microchip_lan9253_ds00003421b"
           }
         ],
         "source": [
@@ -56836,7 +56851,9 @@
           }
         ],
         "confidence": "official_explicit",
-        "notes": [],
+        "notes": [
+          "低 32 位具有独立的写入语义；写入触发时间控制环路，不是静态设定系统时间。"
+        ],
         "alternate_addresses": [],
         "description_zh": "分布式时钟系统时间，单位 ns；完整宽度读取遵守锁存机制，写入会影响时间控制环路。"
       },
@@ -72236,16 +72253,16 @@
         "name": "PHY port status 0",
         "width_bits": 8,
         "reset_value": "field-defined",
-        "master_access": "mixed: RO/RW/W1C",
-        "pdi_access": "mixed: RO/RW/W1C",
+        "master_access": "mixed: RO/WAC",
+        "pdi_access": "mixed: RO/WAC",
         "category": "PHY Management / Port Status"
       },
       "LAN9253": {
         "name": "PHY port status 0",
         "width_bits": 8,
         "reset_value": "field-defined",
-        "master_access": "mixed: RO/RW/W1C",
-        "pdi_access": "mixed: RO/RW/W1C",
+        "master_access": "mixed: RO/WAC",
+        "pdi_access": "mixed: RO/WAC",
         "category": "PHY Management / Port Status"
       }
     },
@@ -72257,16 +72274,16 @@
         "name": "PHY port status 1",
         "width_bits": 8,
         "reset_value": "field-defined",
-        "master_access": "mixed: RO/RW/W1C",
-        "pdi_access": "mixed: RO/RW/W1C",
+        "master_access": "mixed: RO/WAC",
+        "pdi_access": "mixed: RO/WAC",
         "category": "PHY Management / Port Status"
       },
       "LAN9253": {
         "name": "PHY port status 1",
         "width_bits": 8,
         "reset_value": "field-defined",
-        "master_access": "mixed: RO/RW/W1C",
-        "pdi_access": "mixed: RO/RW/W1C",
+        "master_access": "mixed: RO/WAC",
+        "pdi_access": "mixed: RO/WAC",
         "category": "PHY Management / Port Status"
       }
     },
@@ -72278,16 +72295,16 @@
         "name": "PHY port status 2",
         "width_bits": 8,
         "reset_value": "field-defined",
-        "master_access": "mixed: RO/RW/W1C",
-        "pdi_access": "mixed: RO/RW/W1C",
+        "master_access": "mixed: RO/WAC",
+        "pdi_access": "mixed: RO/WAC",
         "category": "PHY Management / Port Status"
       },
       "LAN9253": {
         "name": "PHY port status 2",
         "width_bits": 8,
         "reset_value": "field-defined",
-        "master_access": "mixed: RO/RW/W1C",
-        "pdi_access": "mixed: RO/RW/W1C",
+        "master_access": "mixed: RO/WAC",
+        "pdi_access": "mixed: RO/WAC",
         "category": "PHY Management / Port Status"
       }
     },
@@ -72299,16 +72316,16 @@
         "name": "PHY port status 3",
         "width_bits": 8,
         "reset_value": "field-defined",
-        "master_access": "mixed: RO/RW/W1C",
-        "pdi_access": "mixed: RO/RW/W1C",
+        "master_access": "mixed: RO/WAC",
+        "pdi_access": "mixed: RO/WAC",
         "category": "PHY Management / Port Status"
       },
       "LAN9253": {
         "name": "PHY port status 3",
         "width_bits": 8,
         "reset_value": "field-defined",
-        "master_access": "mixed: RO/RW/W1C",
-        "pdi_access": "mixed: RO/RW/W1C",
+        "master_access": "mixed: RO/WAC",
+        "pdi_access": "mixed: RO/WAC",
         "category": "PHY Management / Port Status"
       }
     },
@@ -74097,15 +74114,15 @@
         "name": "System time",
         "width_bits": 64,
         "reset_value": "0",
-        "master_access": "R",
-        "pdi_access": "-",
+        "master_access": "mixed: RO/RW_SPECIAL",
+        "pdi_access": "mixed: RO/RW_SPECIAL",
         "category": "Distributed Clocks"
       },
       "LAN9252": {
         "name": "System Time Register",
         "width_bits": 64,
         "reset_value": "00000000h",
-        "master_access": "mixed: RO/NOT DOCUMENTED",
+        "master_access": "mixed: RO/RW",
         "pdi_access": "mixed: RO/NOT APPLICABLE",
         "category": "Distributed Clocks"
       },
@@ -74113,8 +74130,8 @@
         "name": "System Time Register",
         "width_bits": 64,
         "reset_value": "00000000h",
-        "master_access": "RO",
-        "pdi_access": "RO",
+        "master_access": "mixed: RO/RW_SPECIAL",
+        "pdi_access": "mixed: RO/RW_SPECIAL",
         "category": "Distributed Clocks"
       }
     },

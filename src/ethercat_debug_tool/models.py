@@ -180,3 +180,4 @@ class AccessSemantics(StrEnum):
     WAC = "WAC"
     SELF_CLEARING = "SELF_CLEARING"
     VOLATILE = "VOLATILE"
+    DIRECT = "DIRECT"

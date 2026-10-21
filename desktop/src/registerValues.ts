@@ -188,6 +188,7 @@ export function registerAccessDescription(access?: string): string {
     "RO (ACK)": "可以读取，不能写入；读取会确认对应事件", NO_ACCESS: "该访问侧不可直接访问",
     "RW/W1C": "读写与写 1 清除语义并存，需要查看各字段定义", "N/A": "不适用",
     SELF_CLEARING: "写入触发命令，命令位由硬件自动清除", VOLATILE: "数值可能由硬件实时更新",
+    DIRECT: "按输入值直接写入，访问条件和写入效果由寄存器决定",
     "not documented": "文档未注明",
   };
   if (access?.startsWith("indirect via")) return access.includes("ECAT owns")

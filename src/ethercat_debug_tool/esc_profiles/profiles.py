@@ -121,14 +121,17 @@ class ProfileRegistry:
             return "WAC" if has_write_effect else "RO"
         if master_access in {"RW", "WO"}:
             return master_access
-        field_accesses = {str(field.get("ecat_access", "")) for field in fields}
+        field_accesses = {str(field.get("ecat_access", "")) for field in fields if not field.get("reserved")}
         if field_accesses == {"W1C"}:
             return "W1C"
         if field_accesses == {"W1S"}:
             return "W1S"
         if field_accesses == {"WAC"}:
             return "WAC"
-        return "MIXED"
+        # Conditional and mixed writes are sent as entered; the ESC enforces access conditions.
+        if "W" in master_access or any("W" in access for access in field_accesses):
+            return "DIRECT"
+        return "RO"
 
     @staticmethod
     def _dangerous(record: dict[str, Any], address_space: str, semantic: str) -> bool:
@@ -187,6 +190,10 @@ class ProfileRegistry:
         memory = address_space in {"user_ram", "process_ram"}
         manual_read = manual_read or memory
         readable = address_space in {"esc_core", "user_ram", "process_ram"} and master_access_allowed and semantic != "WO"
+        writable = (address_space in {"esc_core", "user_ram", "process_ram"}
+                    and master_access_allowed and not reserved and semantic != "RO")
+        if writable and dangerous and semantic == "RW":
+            semantic = "DIRECT"
         return {
             "definition_id": f"{profile}|{address_space}|{address_text}", "profile": profile,
             "source_chip": record["chip"], "register_family": self.get(profile).register_family.value,
@@ -197,7 +204,7 @@ class ProfileRegistry:
             "aliases": record.get("alias", []), "group": record.get("category", "Other"),
             "access": semantic, "master_access": master_access, "master_access_allowed": master_access_allowed,
             "direct_read_allowed": readable,
-            "direct_write_allowed": address_space == "esc_core" and master_access_allowed and not dangerous,
+            "direct_write_allowed": writable,
             "dangerous": dangerous,
             "requires_manual_read": manual_read, "is_reserved": reserved,
             "automatic_read_allowed": readable and not manual_read and not reserved and master_access != "not documented",
@@ -238,8 +245,7 @@ class ProfileRegistry:
                     record["official_name"] = record["name"]
                     record["notes"] = [*template.get("notes", []), f"{prefix} 通道 {channel}；通道数量来自 ESC 能力寄存器。"]
                     definition = self._definition(profile, record)
-                    # Expanded channels are diagnostic references, not new write paths.
-                    definition.update(channel_kind=prefix, channel_index=channel, direct_write_allowed=False, dangerous=True)
+                    definition.update(channel_kind=prefix, channel_index=channel)
                     result.append(definition)
         return result
 

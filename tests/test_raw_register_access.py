@@ -3,7 +3,7 @@ from unittest.mock import Mock
 import pytest
 
 from ethercat_debug_tool.backends.pysoem_backend import PysoemBackend
-from ethercat_debug_tool.models import RegisterRead
+from ethercat_debug_tool.models import AccessSemantics, RegisterRead
 from ethercat_debug_tool.services.register_service import RegisterService
 
 
@@ -67,3 +67,33 @@ def test_raw_backend_exposes_non_unit_counter(write_wkc):
     backend._passive.write.return_value = write_wkc
     assert backend.register_write_raw(1, 0x0002, b"\x34\x12", 2000) == write_wkc
     backend._passive.write.assert_called_once_with(0x02, 0, 0x0002, b"\x34\x12")
+
+
+@pytest.mark.parametrize("write_wkc,read_wkc", [(1, 1), (1, 0), (0, 1), (2, 1)])
+def test_direct_catalog_write_sends_once_and_does_not_compare_readback(write_wkc, read_wkc):
+    backend = Mock()
+    backend.register_write_raw.return_value = write_wkc
+    backend.register_read_many.return_value = [RegisterRead(1, 0x0120, b"\x01\x00", read_wkc, 0, 0)]
+    service = RegisterService(backend)
+    plan = service.prepare_write(1, 0x0120, b"\x08\x00", AccessSemantics.DIRECT, True)
+    assert plan.current == b"" and backend.mock_calls == []
+    result = service.execute_write(plan)
+    backend.register_write_raw.assert_called_once_with(1, 0x0120, b"\x08\x00", 2000)
+    backend.register_read_many.assert_called_once_with(1, [(0x0120, 2)], 2000)
+    backend.register_read.assert_not_called()
+    assert result.fpwr_wkc == write_wkc
+    assert result.verified is (None if write_wkc == 1 else False)
+    assert result.readback == (b"\x01\x00" if write_wkc == read_wkc == 1 else None)
+
+
+def test_direct_write_read_failure_is_reported_without_retry():
+    backend = Mock()
+    backend.register_write_raw.return_value = 1
+    backend.register_read_many.side_effect = RuntimeError("read timeout")
+    service = RegisterService(backend)
+    plan = service.prepare_write(1, 0x0040, b"S", AccessSemantics.DIRECT, True)
+    result = service.execute_write(plan)
+    assert result.verified is None and result.readback is None
+    assert "read timeout" in result.conclusion
+    backend.register_write_raw.assert_called_once()
+    backend.register_read_many.assert_called_once()

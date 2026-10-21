@@ -4,7 +4,7 @@ import time
 import pytest
 
 from ethercat_debug_tool.esc_profiles.profiles import ProfileRegistry
-from ethercat_debug_tool.models import BackendMode
+from ethercat_debug_tool.models import BackendMode, RegisterRead
 
 
 def test_each_profile_has_its_investigated_register_set_and_domestic_isomorphic() -> None:
@@ -195,5 +195,65 @@ def test_known_local_register_write_is_rejected_before_backend_access() -> None:
                     "definition_id": definition["definition_id"],
                 },
             )
+    finally:
+        runtime.shutdown()
+
+
+@pytest.mark.parametrize("chip", ["ET1100", "E101", "LAN9252", "E252", "LAN9253", "E253"])
+def test_documented_master_writes_are_available_in_all_channels_and_ram(chip: str) -> None:
+    registry = ProfileRegistry()
+    for definition in registry.catalog(chip):
+        if (definition["address_space"] in {"esc_core", "user_ram", "process_ram"}
+                and definition["master_access_allowed"] and not definition["is_reserved"]
+                and "W" in definition["master_access"]):
+            assert definition["direct_write_allowed"], definition["definition_id"]
+    control = registry.find(chip, "esc_core", 0x0120)
+    assert control["access"] == "DIRECT"
+    time = registry.find(chip, "esc_core", 0x0910)
+    assert time["direct_write_allowed"] and time["access"] == "DIRECT"
+    assert [(field["bits"], field["ecat_access"]) for field in time["fields"]][0] == ("63:32", "RO")
+    assert "W" in time["fields"][1]["ecat_access"]
+
+
+@pytest.mark.parametrize("chip", ["LAN9252", "LAN9253"])
+def test_phy_status_clear_flags_keep_write_any_semantics(chip: str) -> None:
+    registry = ProfileRegistry()
+    for address in range(0x0518, 0x051B):
+        definition = registry.find(chip, "esc_core", address)
+        assert definition["direct_write_allowed"] and definition["access"] == "DIRECT"
+        flags = [field for field in definition["fields"] if field["bits"] in {"5", "3"}]
+        assert all(field["ecat_access"] == "WAC" for field in flags)
+    assert not registry.find(chip, "esc_core", 0x051B)["direct_write_allowed"]
+
+
+def test_bridge_writes_conditional_registers_and_ram_without_pre_read(monkeypatch) -> None:
+    from ethercat_debug_tool.bridge import BridgeRuntime
+
+    class Writer:
+        def event(self, *_args: object) -> None:
+            pass
+
+    runtime = BridgeRuntime(Writer(), BackendMode.DEMO)
+    try:
+        runtime.dispatch("auto_scan", {"preferred_adapter": "demo0"})
+        backend = runtime.worker._backend
+        monkeypatch.setattr(backend, "register_read", lambda *_: pytest.fail("Direct writes must not pre-read"))
+        monkeypatch.setattr(backend, "register_read_many", lambda position, requests, timeout: [
+            RegisterRead(position, address, bytes(size), 1, 0, 0) for address, size in requests
+        ])
+        for space, address in (("esc_core", 0x0120), ("esc_core", 0x0910), ("esc_core", 0x0814),
+                               ("user_ram", 0x0F80), ("process_ram", 0x1004)):
+            definition = runtime.profiles.find("LAN9253", space, address)
+            calls = []
+            monkeypatch.setattr(backend, "register_write_raw", lambda *args, calls=calls: calls.append(args) or 1)
+            prepared = runtime.dispatch("register_prepare_write", {
+                "position": 2, "profile": "LAN9253", "definition_id": definition["definition_id"],
+                "known_register": True, "address": address, "size": definition["width"],
+                "data": "12" * definition["width"], "semantics": definition["access"],
+            })
+            assert calls == []
+            result = runtime.dispatch("register_execute_write", {"plan_id": prepared["plan_id"]})
+            assert calls == [(2, address, bytes.fromhex("12" * definition["width"]), 2000)]
+            assert result.verified is None and result.fpwr_wkc == 1
     finally:
         runtime.shutdown()
