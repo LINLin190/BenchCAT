@@ -9,12 +9,15 @@ from typing import Any
 
 import pytest
 
+from ethercat_debug_tool import bridge
+from ethercat_debug_tool.backends.mock import MockBackend
 from ethercat_debug_tool.backends.pysoem_backend import (
     AlControlWriteError,
     StateReadFailure,
     StateRegisterReadError,
     StateRequestFailure,
     StateTransitionTimeoutError,
+    TopologyChangedError,
     _StateRequest,
 )
 from ethercat_debug_tool.bridge import (
@@ -760,7 +763,17 @@ def test_sii_generate_keeps_xml_capacity_when_connected_eeprom_size_differs(tmp_
         runtime.shutdown()
 
 
-def test_blank_eeprom_raw_read_and_bound_flash_do_not_require_init(tmp_path, workspace) -> None:
+def test_blank_eeprom_raw_read_and_bound_flash_do_not_require_init(tmp_path, workspace, monkeypatch) -> None:
+    guarded_positions = []
+    reject_target = False
+
+    def check_write_topology(backend, position):
+        guarded_positions.append(position)
+        if reject_target:
+            raise TopologyChangedError("总线拓扑已变化，请重新扫描")
+
+    monkeypatch.setattr(bridge, "PysoemBackend", MockBackend)
+    monkeypatch.setattr(MockBackend, "check_write_topology", check_write_topology, raising=False)
     runtime = BridgeRuntime(
         RecordingWriter(), BackendMode.DEMO, audit_path=tmp_path / "audit.jsonl",
     )
@@ -781,18 +794,44 @@ def test_blank_eeprom_raw_read_and_bound_flash_do_not_require_init(tmp_path, wor
         target = runtime.dispatch("sii_generate", {"document_id": loaded["document_id"], "ordinal": 0, "position": 1})
         with pytest.raises(RuntimeError, match="已变化"):
             runtime.dispatch("eeprom_flash", {"position": 2, "target_id": target["target_id"]})
-        original_hardware = runtime._submit("register_read", 1, 0x0E00, 8, 2000)
-        runtime._submit("register_write", 1, 0x0E00, b"\x00" * 8, 2000)
-        with pytest.raises(RuntimeError, match="目标从站已变化"):
+        reject_target = True
+        with pytest.raises(TopologyChangedError, match="总线拓扑已变化"):
             runtime.dispatch("eeprom_flash", {"position": 1, "target_id": target["target_id"]})
-        runtime._submit("register_write", 1, 0x0E00, original_hardware, 2000)
+        assert guarded_positions == [1]
+        reject_target = False
         runtime.dispatch("request_state", {"position": 1, "state": 2})
         result = runtime.dispatch("eeprom_flash", {"position": 1, "target_id": target["target_id"], "auto_reset": False})
         assert result["success"] and runtime.slaves[0].state is EtherCatState.PRE_OP
+        assert guarded_positions == [1, 1, 1]
         runtime.dispatch("scan", {})
         assert runtime.slaves[0].state is EtherCatState.PRE_OP
         with pytest.raises(RuntimeError, match="已变化"):
             runtime.dispatch("eeprom_flash", {"position": 1, "target_id": target["target_id"]})
+    finally:
+        runtime.shutdown()
+
+
+@pytest.mark.parametrize(("raw", "success"), [(2, False), (0x14, False), (0x64, True)])
+def test_reconfig_bridge_requires_safe_op_without_error_indication(monkeypatch, raw, success):
+    runtime = BridgeRuntime(RecordingWriter(), BackendMode.DEMO)
+    try:
+        runtime.dispatch("auto_scan", {"preferred_adapter": "demo0"})
+        submit = runtime._submit
+
+        def submit_with_state(operation, *args, **kwargs):
+            result = submit(operation, *args, **kwargs)
+            if operation == "read_states":
+                return [replace(slave, raw_state=raw, state=EtherCatState(raw & 0x0F), al_status=0x1234)
+                        for slave in result]
+            return result
+
+        monkeypatch.setattr(runtime, "_submit", submit_with_state)
+        if success:
+            runtime.dispatch("reconfig", {"position": 1})
+            assert runtime.slaves[0].al_status == 0x1234
+        else:
+            with pytest.raises(RuntimeError, match="状态复核未通过"):
+                runtime.dispatch("reconfig", {"position": 1})
     finally:
         runtime.shutdown()
 

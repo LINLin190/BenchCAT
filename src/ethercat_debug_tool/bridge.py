@@ -25,10 +25,13 @@ from .backends.base import DEFAULT_STATE_TRANSITION_TIMEOUT_US, CommunicationErr
 from .backends.mock import MockBackend
 from .backends.pysoem_backend import (
     AlControlWriteError,
+    BusInitializationRequired,
     PysoemBackend,
     StateReadFailure,
     StateRequestFailure,
     StateTransitionTimeoutError,
+    TopologyChangedError,
+    al_state_reached,
 )
 from .command_registry import CommandSpec, load_command_registry
 from .esc_profiles.profiles import ProfileRegistry
@@ -586,8 +589,20 @@ class BridgeRuntime:
         priority: Priority = Priority.NORMAL,
         timeout: float = 15.0,
         fault_on_timeout: bool = True,
+        write_position: int | None = None,
         **kwargs: Any,
     ) -> Any:
+        if write_position is not None:
+            action = operation
+
+            def checked_write(backend: Any, *args: Any, **kwargs: Any) -> Any:
+                if isinstance(backend, PysoemBackend):
+                    backend.check_write_topology(write_position or None)
+                if callable(action):
+                    return action(backend, *args, **kwargs)
+                return getattr(backend, action)(*args, **kwargs)
+
+            operation = checked_write
         with self._worker_lock:
             if self._worker_stalled:
                 raise RuntimeError(
@@ -769,29 +784,6 @@ class BridgeRuntime:
             int(identity.serial_number),
             slave.configured_address,
         )
-
-    def _assert_eeprom_target(self, position: int, expected: SlaveInfo) -> None:
-        """Reject a changed physical target before starting any EEPROM write."""
-
-        def check(backend: Any) -> None:
-            def register(address: int, size: int) -> bytes:
-                return backend.register_read(position, address, size, 2000)
-
-            register(0x0000, 2)
-            if expected.configured_address is not None and int.from_bytes(register(0x0010, 2), "little") != expected.configured_address:
-                raise RuntimeError("烧录失败：目标从站已变化，请重新扫描。")
-            if expected.pdi_type is not None and register(0x0140, 1)[0] != expected.pdi_type:
-                raise RuntimeError("烧录失败：目标从站已变化，请重新扫描。")
-            if expected.esc_hardware:
-                hardware = bytes.fromhex(expected.esc_hardware)
-                if register(0x0E00, len(hardware)) != hardware:
-                    raise RuntimeError("烧录失败：目标从站已变化，请重新扫描。")
-            # Old EEPROM contents are deliberately excluded so repair remains possible.
-
-        try:
-            self._submit(check)
-        except CommunicationError as exc:
-            raise CommunicationError(f"烧录失败：无法确认目标从站：{exc}") from exc
 
     def _register_definition(
         self, params: dict[str, Any], *, default_position: Any | None = None
@@ -1114,7 +1106,11 @@ class BridgeRuntime:
                 raise RuntimeError("周期通信运行时不能清除从站状态错误，请先请求 SAFE-OP")
             position = int(params["position"])
             try:
-                slaves = list(self._submit("clear_error", position, DEFAULT_STATE_TRANSITION_TIMEOUT_US, timeout=60))
+                slaves = list(self._submit(
+                    "clear_error", position, DEFAULT_STATE_TRANSITION_TIMEOUT_US, timeout=60, write_position=position,
+                ))
+            except TopologyChangedError:
+                raise
             except BaseException:
                 if not self._worker_stalled:
                     try:
@@ -1131,17 +1127,21 @@ class BridgeRuntime:
             raw_position = params.get("position")
             position = None if raw_position in {None, 0} else int(raw_position)
             state = EtherCatState(int(params["state"]))
+            write_position: int | None = position or 0
             if self.cycle_running:
                 if state is EtherCatState.OP:
                     slaves = list(self._dispatch_serial("read_states", {}))
                     targets = [slave for slave in slaves if position is None or slave.position == position]
                     if targets and all(
-                        slave.state is EtherCatState.OP
-                        and not (slave.raw_state or 0) & 0x10
-                        and not slave.al_status
+                        not slave.state_error
+                        and al_state_reached(
+                            int(slave.state) if slave.raw_state is None else slave.raw_state, EtherCatState.OP,
+                        )
                         for slave in targets
                     ):
                         return slaves
+                self._submit(lambda backend: None, write_position=write_position)
+                write_position = None
                 self._dispatch_serial("stop_cycle", {})
             starting_states = {slave.position: slave.state for slave in self.slaves
                                if not slave.state_error and slave.state is not EtherCatState.NONE}
@@ -1149,8 +1149,10 @@ class BridgeRuntime:
             try:
                 slaves = list(self._submit(
                     "request_state", position, state, MANUAL_STATE_REQUEST_TIMEOUT_US,
-                    timeout=60, process_data=False,
+                    timeout=60, process_data=False, write_position=write_position,
                 ))
+            except (BusInitializationRequired, TopologyChangedError):
+                raise
             except BaseException as exc:
                 if self._worker_stalled:
                     # Keep the communication-service failure and its restart guidance.
@@ -1190,7 +1192,7 @@ class BridgeRuntime:
                     state_separator = "" if slave.state_error else " "
                     if slave.state_error and slave.raw_state is not None:
                         current_label += f"(0x{slave.raw_state & 0x0F:02X})"
-                    if al_code:
+                    if al_code and not (slave.raw_state or 0) & 0x40:
                         name = al_status_info(al_code).name
                         if name == "未知AL状态码":
                             name = "未知状态码"
@@ -1217,20 +1219,24 @@ class BridgeRuntime:
                 raise RuntimeError("周期通信运行时不能重配置或恢复从站，请先停止周期通信")
             position = int(params["position"])
             try:
-                succeeded = bool(self._submit(method, position, 2_000_000))
+                succeeded = bool(self._submit(method, position, 2_000_000, write_position=position))
                 if not succeeded:
                     raise RuntimeError(f"从站 {position} {method} 未成功")
                 slaves = list(self._submit("read_states"))
                 recovered = next((item for item in slaves if item.position == position), None)
                 if recovered is None:
                     raise RuntimeError(f"从站 {position} {method} 返回成功，但状态复核时未发现该从站")
-                if method == "recover" and (
-                    recovered.state is EtherCatState.NONE or int(recovered.al_status) != 0
-                ):
+                raw = int(recovered.state) if recovered.raw_state is None else recovered.raw_state
+                expected = EtherCatState.SAFE_OP if method == "reconfig" else recovered.state
+                unexplained_code = method == "recover" and recovered.al_status and not raw & 0x40
+                if (expected is EtherCatState.NONE or recovered.state_error
+                        or not al_state_reached(raw, expected) or unexplained_code):
                     raise RuntimeError(
-                        f"从站 {position} recover 返回成功，但状态复核未通过："
+                        f"从站 {position} {method} 返回成功，但状态复核未通过："
                         f"{recovered.state.name}，AL 状态码 0x{int(recovered.al_status):04X}"
                     )
+            except TopologyChangedError:
+                raise
             except BaseException as exc:
                 if not self._worker_stalled:
                     self.master_state.topology_changed((), str(exc))
@@ -1348,7 +1354,9 @@ class BridgeRuntime:
                 raise ValueError(f"Raw register write must be exactly {size} bytes")
             details = {"position": position, "address": f"0x{address:04X}", "target": data.hex(" ").upper(), "raw": True}
             try:
-                result = self._submit(lambda backend: RegisterService(backend).write_raw(position, address, data))
+                result = self._submit(
+                    lambda backend: RegisterService(backend).write_raw(position, address, data), write_position=position,
+                )
             except BaseException as exc:
                 self.audit.record("register_write", details, outcome="failed", error=str(exc))
                 raise
@@ -1438,7 +1446,9 @@ class BridgeRuntime:
                 "definition_id": plan.definition_id,
             }
             try:
-                result = self._submit(lambda backend: RegisterService(backend).execute_write(plan))
+                result = self._submit(
+                    lambda backend: RegisterService(backend).execute_write(plan), write_position=plan.position,
+                )
             except BaseException as exc:
                 self.audit.record("register_write", details, outcome="failed", error=str(exc))
                 raise
@@ -1457,7 +1467,9 @@ class BridgeRuntime:
             result = self._audited(
                 "register_reset_ecat",
                 {"position": position, "address": "0x0040", "sequence": "52 45 53"},
-                lambda: self._submit(lambda backend: ResetService(backend).reset_ecat(position)),
+                lambda: self._submit(
+                    lambda backend: ResetService(backend).reset_ecat(position), write_position=position,
+                ),
             )
             self.master_state.topology_changed((), "ESC 已复位，需要重新扫描总线")
             self._session_changed()
@@ -1704,7 +1716,7 @@ class BridgeRuntime:
             slave = self._slave(position)
             if self.cycle_running:
                 raise RuntimeError("必须先安全停止周期通信")
-            target, device, target_session, target_position, target_slave = self._get_asset(self.targets, str(params["target_id"]))
+            target, device, target_session, target_position, _ = self._get_asset(self.targets, str(params["target_id"]))
             if target_session != self.session_id or target_position not in (None, position):
                 raise RuntimeError("烧录失败：目标从站或连接已变化，请重新操作。")
             self.cancel.clear()
@@ -1717,7 +1729,6 @@ class BridgeRuntime:
                     "revision": device.revision} if device is not None else {}),
             }
             try:
-                self._assert_eeprom_target(position, target_slave or slave)
                 details["auto_init"] = False
                 result = self._submit(
                     lambda backend: EepromService(
@@ -1732,7 +1743,7 @@ class BridgeRuntime:
                         progress=self._progress,
                         cancel=self.cancel.is_set,
                     ),
-                    timeout=900,
+                    timeout=900, write_position=position,
                 )
             except BaseException as exc:
                 self.audit.record("eeprom_flash", details, outcome="failed", error=str(exc))
@@ -1772,7 +1783,6 @@ class BridgeRuntime:
             path = Path(params["path"])
             details = {"position": position, "path": str(path), "initial_state": slave.state.name}
             try:
-                self._assert_eeprom_target(position, slave)
                 details["auto_init"] = False
                 result = self._submit(
                     lambda backend: EepromService(
@@ -1786,7 +1796,7 @@ class BridgeRuntime:
                         progress=self._progress,
                         cancel=self.cancel.is_set,
                     ),
-                    timeout=900,
+                    timeout=900, write_position=position,
                 )
             except BaseException as exc:
                 self.audit.record("eeprom_restore", details, outcome="failed", error=str(exc))

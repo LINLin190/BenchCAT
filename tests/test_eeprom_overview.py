@@ -130,7 +130,7 @@ def test_scan_keeps_pre_read_status_and_refresh_does_not_read_eeprom(monkeypatch
     backend._adapter_name = "mock"
 
     class Passive:
-        def aprd(self, _position, address, _size):
+        def aprd(self, _position, address, _size, timeout_us=None):
             if address == 0x0005:
                 return b"\x00", 1
             return {0x0130: b"\x02\x00", 0x0134: b"\x00\x00", 0x0502: b"\xC0\x00"}[address], 1

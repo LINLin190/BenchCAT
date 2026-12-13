@@ -250,8 +250,11 @@ class NpcapEthercatTransport:
         wkc = struct.unpack_from("<H", packet, data_end)[0]
         return packet[data_start:data_end], wkc
 
-    # Send once and keep matching responses within the existing transaction budget.
-    def exchange(self, command: int, index: int, adp: int, ado: int, data: bytes) -> tuple[bytes, int]:
+    # Send once and keep matching responses within the caller's budget, or the
+    # transport default when the caller has none.
+    def exchange(
+        self, command: int, index: int, adp: int, ado: int, data: bytes, timeout_us: int | None = None,
+    ) -> tuple[bytes, int]:
         self.open()
         index = self._next_index()
         request = self._frame(command, index, adp, ado, data, self._source)
@@ -262,7 +265,8 @@ class NpcapEthercatTransport:
                 raise PassiveMediaDisconnected("网卡链路未连接")
             detail = decode_native_text(error) if error else "未知错误"
             raise PassiveDiscoveryError(f"发送 EtherCAT 读帧失败：{detail}")
-        deadline = time.monotonic() + max(0.05, self.timeout_ms / 1000 * 3)
+        budget = max(0.05, self.timeout_ms / 1000 * 3) if timeout_us is None else max(0.002, timeout_us / 1_000_000)
+        deadline = time.monotonic() + budget
         while time.monotonic() < deadline:
             header_ptr = ctypes.POINTER(_PcapPacketHeader)()
             packet_ptr = ctypes.POINTER(ctypes.c_ubyte)()
@@ -281,8 +285,10 @@ class NpcapEthercatTransport:
                 return response
         raise PassiveNoResponse(f"EtherCAT 0x{command:02X} 0x{ado:04X} 响应超时（无匹配帧）")
 
-    def read(self, command: int, adp: int, ado: int, length: int) -> tuple[bytes, int]:
-        return self.exchange(command, 0, adp, ado, bytes(length))
+    def read(
+        self, command: int, adp: int, ado: int, length: int, timeout_us: int | None = None,
+    ) -> tuple[bytes, int]:
+        return self.exchange(command, 0, adp, ado, bytes(length), timeout_us)
 
     @staticmethod
     def _read_frame(command: int, index: int, adp: int, requests: list[tuple[int, int]], source: bytes) -> bytes:
@@ -355,18 +361,18 @@ class NpcapEthercatTransport:
                 return response
         raise PassiveNoResponse("寄存器读取帧响应超时（无匹配帧）")
 
-    def write(self, command: int, adp: int, ado: int, data: bytes) -> int:
-        _, wkc = self.exchange(command, 0, adp, ado, bytes(data))
+    def write(self, command: int, adp: int, ado: int, data: bytes, timeout_us: int | None = None) -> int:
+        _, wkc = self.exchange(command, 0, adp, ado, bytes(data), timeout_us)
         return wkc
 
     def brd(self, address: int, length: int) -> tuple[bytes, int]:
         return self.read(0x07, 0, address, length)
 
-    def aprd(self, position: int, address: int, length: int) -> tuple[bytes, int]:
-        return self.read(0x01, 1 - position, address, length)
+    def aprd(self, position: int, address: int, length: int, timeout_us: int | None = None) -> tuple[bytes, int]:
+        return self.read(0x01, 1 - position, address, length, timeout_us)
 
-    def apwr(self, position: int, address: int, data: bytes) -> None:
-        _, wkc = self.exchange(0x02, 0, 1 - position, address, bytes(data))
+    def apwr(self, position: int, address: int, data: bytes, timeout_us: int | None = None) -> None:
+        _, wkc = self.exchange(0x02, 0, 1 - position, address, bytes(data), timeout_us)
         if wkc != 1:
             raise PassiveDiscoveryError(f"APWR 0x{address:04X} 写入失败，WKC={wkc}")
 
@@ -400,7 +406,11 @@ class NpcapEthercatTransport:
     @contextmanager
     def _eeprom_access(self, position: int) -> Iterator[None]:
         original = self._aprd_checked(position, 0x0500, 2)
-        restore = 1 if original[0] & 1 or original[1] & 1 else 0
+        # Restore both 0x0500 bits. If the PDI held the EEPROM, offer it back
+        # (bit 0) without Force ECAT (bit 1), which would block the PDI claim.
+        restore = original[0] & 3
+        if original[1] & 1:
+            restore = (restore | 1) & ~2
         self._eeprom_idle(position)
         operation_error: Exception | None = None
         try:
@@ -421,7 +431,7 @@ class NpcapEthercatTransport:
         finally:
             try:
                 self.apwr(position, 0x0500, bytes([restore]))
-                if self._aprd_checked(position, 0x0500, 1)[0] & 1 != restore:
+                if self._aprd_checked(position, 0x0500, 1)[0] & 3 != restore:
                     raise PassiveDiscoveryError("EEPROM 控制权归还后读数不符")
             except Exception as exc:
                 detail = f"{operation_error}；" if operation_error is not None else ""

@@ -1,11 +1,18 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
 
+from ethercat_debug_tool.backends.base import CommunicationError
 from ethercat_debug_tool.backends.passive_discovery import PassiveDiscoveryError
-from ethercat_debug_tool.backends.pysoem_backend import PysoemBackend, StateRequestFailure
+from ethercat_debug_tool.backends.pysoem_backend import (
+    BusInitializationRequired,
+    PysoemBackend,
+    StateRequestFailure,
+    TopologyChangedError,
+)
 from ethercat_debug_tool.models import EtherCatState, SlaveIdentity, SlaveInfo
 from ethercat_debug_tool.services.register_service import ResetService
 
@@ -24,7 +31,7 @@ class AlTransport:
         self.eeprom_writes: list[tuple[int, bytes]] = []
         self.reset_bytes: list[bytes] = []
 
-    def aprd(self, position: int, address: int, size: int) -> tuple[bytes, int]:
+    def aprd(self, position: int, address: int, size: int, timeout_us: int | None = None) -> tuple[bytes, int]:
         assert position == 1
         if address == 0x0800:
             return (bytes.fromhex("00108000260001008010800022000100") if self.mailbox_ready else bytes(16)), 1
@@ -35,7 +42,7 @@ class AlTransport:
         value = {0x0141: self.configuration, 0x0130: self.state, 0x0134: self.code, 0x0502: 0x00C0}[address]
         return value.to_bytes(size, "little"), 1
 
-    def apwr(self, position: int, address: int, data: bytes) -> None:
+    def apwr(self, position: int, address: int, data: bytes, timeout_us: int | None = None) -> None:
         if (position, address) == (1, 0x0040):
             self.reset_bytes.append(data)
             return
@@ -45,6 +52,7 @@ class AlTransport:
         value = int.from_bytes(data, "little")
         self.writes.append(value)
         if value == int(EtherCatState.OP) and self.reject_op:
+            self.state |= 0x10
             self.code = 0x0011
             return
         self.state = value if self.configuration & 1 else value & 0x0F
@@ -143,7 +151,10 @@ def test_standard_clear_error_uses_ack_without_soem_initialization() -> None:
 
 def test_standard_preop_initializes_mailbox_without_automatic_preop_ack() -> None:
     device, transport, master = backend(0, 1, mailbox_ready=False)
-    assert device.request_state(1, EtherCatState.PRE_OP, 1000, process_data=False)[0].raw_state == 2
+    with pytest.raises(BusInitializationRequired, match="请对全部从站执行"):
+        device.request_state(1, EtherCatState.PRE_OP, 2_000_000, process_data=False)
+    assert transport.writes == master.config_init_calls == []
+    assert device.request_state(None, EtherCatState.PRE_OP, 2_000_000, process_data=False)[0].raw_state == 2
     assert master.config_init_calls == [True]
     assert master.manual_state_change is False
     assert transport.writes == [1, 2]
@@ -162,7 +173,7 @@ def test_first_preop_request_opens_soem_only_when_mailbox_configuration_is_neede
         return initialize(*args, **kwargs)
 
     master.config_init = init_after_open
-    assert device.request_state(1, EtherCatState.PRE_OP, 2_000_000, process_data=False)[0].raw_state == 2
+    assert device.request_state(None, EtherCatState.PRE_OP, 2_000_000, process_data=False)[0].raw_state == 2
     assert opened == ["mock"] and transport.writes == [1, 2]
 
 
@@ -193,10 +204,10 @@ def test_pending_al_event_does_not_trigger_soem_initialization() -> None:
     assert master.config_init_calls == []
 
 
-def test_emulated_state_request_reports_nonzero_al_code() -> None:
+def test_emulated_error_confirmation_preserves_al_code_after_error_bit_clears() -> None:
     device, transport, master = backend(0x0F, 0x12, 0x16)
-    with pytest.raises(Exception, match="AL status code 0x0016.*device emulation 1"):
-        device.clear_error(1, 1000)
+    info = device.clear_error(1, 1000)[0]
+    assert (info.raw_state, info.al_status) == (2, 0x16)
     assert transport.writes == [2]
     assert master.config_init_calls == []
 
@@ -264,7 +275,7 @@ def test_pending_wait_and_transition_share_deadline(state_clock):
     device, transport, master = backend(0, 1)
     transport.pending_al = True
     state_clock.on_sleep = lambda: setattr(transport, "pending_al", state_clock.now < 1.2)
-    transport.apwr = lambda position, address, data: transport.writes.append(int.from_bytes(data, "little"))
+    transport.apwr = lambda position, address, data, timeout_us=None: transport.writes.append(int.from_bytes(data, "little"))
     with pytest.raises(StateRequestFailure) as caught:
         device.request_state(1, EtherCatState.PRE_OP, 2_000_000, process_data=False)
     assert state_clock.now == pytest.approx(2, abs=0.001)
@@ -276,13 +287,13 @@ def test_initialization_pending_init_is_consumed_before_preop(state_clock):
     device, transport, master = backend(0, 1, mailbox_ready=False)
     write = transport.apwr
 
-    def no_firmware(position, address, data):
-        write(position, address, data)
+    def no_firmware(position, address, data, timeout_us=None):
+        write(position, address, data, timeout_us)
         transport.pending_al = True
 
     transport.apwr = no_firmware
     with pytest.raises(StateRequestFailure) as caught:
-        device.request_state(1, EtherCatState.PRE_OP, 2_000_000, process_data=False)
+        device.request_state(None, EtherCatState.PRE_OP, 2_000_000, process_data=False)
     assert caught.value.timed_out and caught.value.target is EtherCatState.PRE_OP
     assert state_clock.now == pytest.approx(2, abs=0.001)
     assert transport.writes == [1] and master.config_init_calls == [True]
@@ -298,7 +309,7 @@ def test_manual_safeop_requires_preop_and_mapping(state_clock):
         return 0
 
     master.config_map = config_map
-    assert device.request_state(1, EtherCatState.SAFE_OP, 2_000_000, process_data=False)[0].state is EtherCatState.SAFE_OP
+    assert device.request_state(None, EtherCatState.SAFE_OP, 2_000_000, process_data=False)[0].state is EtherCatState.SAFE_OP
     assert transport.writes == [1, 2, 4] and calls == ["map"]
     assert device._mapped and master.manual_state_change is False
 
@@ -315,7 +326,7 @@ def test_native_discovery_failure_waits_for_pending_state_request(state_clock, t
 
     master.config_init = incomplete_init
     with pytest.raises(StateRequestFailure) as caught:
-        device.request_state(1, target, 2_000_000, process_data=False)
+        device.request_state(None, target, 2_000_000, process_data=False)
     assert caught.value.timed_out
     assert caught.value.initial_states == {1: EtherCatState.INIT}
     assert caught.value.observed == {1: (1, 0)}
@@ -327,7 +338,7 @@ def test_native_discovery_failure_without_pending_request_is_not_timeout(state_c
     device, transport, master = backend(0, 1, mailbox_ready=False)
     master.config_init = lambda *args, **kwargs: 0
     with pytest.raises(StateRequestFailure) as caught:
-        device.request_state(1, EtherCatState.PRE_OP, 2_000_000, process_data=False)
+        device.request_state(None, EtherCatState.PRE_OP, 2_000_000, process_data=False)
     assert not caught.value.timed_out
     assert state_clock.now == 0 and transport.writes == []
 
@@ -342,7 +353,7 @@ def test_native_discovery_failure_preserves_al_rejection(state_clock):
 
     master.config_init = rejected_init
     with pytest.raises(StateRequestFailure) as caught:
-        device.request_state(1, EtherCatState.PRE_OP, 2_000_000, process_data=False)
+        device.request_state(None, EtherCatState.PRE_OP, 2_000_000, process_data=False)
     assert not caught.value.timed_out
     assert caught.value.observed == {1: (0x11, 0x0016)}
     assert state_clock.now == 0 and transport.writes == []
@@ -367,17 +378,17 @@ def test_manual_safeop_preop_failure_stops_before_mapping(state_clock):
     device, transport, master = backend(0, 1, mailbox_ready=False)
     write = transport.apwr
 
-    def leave_preop_pending(position, address, data):
+    def leave_preop_pending(position, address, data, timeout_us=None):
         if int.from_bytes(data, "little") == 2:
             transport.writes.append(2)
             transport.pending_al = True
         else:
-            write(position, address, data)
+            write(position, address, data, timeout_us)
 
     transport.apwr = leave_preop_pending
     master.config_map = lambda: pytest.fail("mapping before PRE-OP")
     with pytest.raises(StateRequestFailure) as caught:
-        device.request_state(1, EtherCatState.SAFE_OP, 2_000_000, process_data=False)
+        device.request_state(None, EtherCatState.SAFE_OP, 2_000_000, process_data=False)
     assert caught.value.target is EtherCatState.PRE_OP and caught.value.timed_out
     assert transport.writes == [1, 2]
 
@@ -392,7 +403,7 @@ def test_initialization_consumes_request_budget(state_clock):
 
     master.config_init = slow_init
     with pytest.raises(StateRequestFailure) as caught:
-        device.request_state(1, EtherCatState.PRE_OP, 2_000_000, process_data=False)
+        device.request_state(None, EtherCatState.PRE_OP, 2_000_000, process_data=False)
     assert caught.value.phase == "initialization" and caught.value.timed_out
     assert transport.writes == [1] and master.manual_state_change is False
 
@@ -401,10 +412,10 @@ def test_state_read_failure_stops_before_any_write(state_clock):
     device, transport, master = backend(0, 1)
     read = transport.aprd
 
-    def fail_read(position, address, size):
+    def fail_read(position, address, size, timeout_us=None):
         if address == 0x0130:
             raise PassiveDiscoveryError("no response")
-        return read(position, address, size)
+        return read(position, address, size, timeout_us)
 
     transport.aprd = fail_read
     with pytest.raises(StateRequestFailure) as caught:
@@ -435,7 +446,7 @@ def test_native_configuration_waits_use_remaining_budget_and_restore_settings(st
 
     master.config_init, master.config_map = slow_init, config_map
     with pytest.raises(StateRequestFailure) as caught:
-        device.request_state(1, EtherCatState.SAFE_OP, 2_000_000, process_data=False)
+        device.request_state(None, EtherCatState.SAFE_OP, 2_000_000, process_data=False)
     assert caught.value.phase == "pdo_mapping" and caught.value.timed_out is not mapping_fails
     assert vars(timeouts) == original and master.manual_state_change is False
     assert transport.writes == [1, 2] and device._mapped is not mapping_fails
@@ -478,7 +489,7 @@ def test_state_read_recovers_without_writes_or_exposing_transient_failure(monkey
     read = transport.aprd
     attempts = 0
 
-    def transient_read(position, address, size):
+    def transient_read(position, address, size, timeout_us=None):
         nonlocal attempts
         if address == 0x0130:
             attempts += 1
@@ -486,9 +497,113 @@ def test_state_read_recovers_without_writes_or_exposing_transient_failure(monkey
                 if failure == "timeout":
                     raise PassiveDiscoveryError("timeout")
                 return bytes(2), 0 if failure == "wkc" else 1
-        return read(position, address, size)
+        return read(position, address, size, timeout_us)
 
     monkeypatch.setattr(transport, "aprd", transient_read)
     info = device.read_states()[0]
     assert attempts == 3 and info.state is EtherCatState.PRE_OP
     assert info.state_error is None and not transport.writes
+
+
+def test_single_slave_safeop_rejects_pending_bus_mapping():
+    device, transport, master = backend(0, 2)
+    master.slaves = [AlSlave(master)]
+    with pytest.raises(BusInitializationRequired, match="全总线 PDO 映射"):
+        device.request_state(1, EtherCatState.SAFE_OP, 2_000_000, process_data=False)
+    assert transport.writes == master.config_init_calls == []
+
+
+def test_config_init_always_checks_emulation_before_opening():
+    device, transport, master = backend(1, 2)
+    device._master_open = False
+    with pytest.raises(CommunicationError, match="设备仿真从站"):
+        device._config_init()
+    assert transport.writes == master.config_init_calls == []
+    assert not device._master_open
+
+
+@pytest.mark.parametrize("bad_init", ["count", "order"])
+def test_failed_initialization_does_not_reuse_native_slaves(bad_init):
+    device, transport, master = backend(0, 1)
+    first = replace(device._slaves[0], identity_valid=True)
+    second = replace(first, position=2, identity=SlaveIdentity(3, 3, 3), identity_valid=False)
+    device._slaves = [first, second]
+    transport.aprd = lambda position, address, size, timeout_us=None: (bytes(size), 1)
+    expected = SimpleNamespace(man=1, id=1, rev=1)
+    different = SimpleNamespace(man=9, id=9, rev=9)
+    returned = [[expected] if bad_init == "count" else [different, expected], [expected, different]]
+
+    def initialize(*args, **kwargs):
+        master.slaves = returned.pop(0)
+        return len(master.slaves)
+
+    master.config_init = initialize
+    with pytest.raises(TopologyChangedError, match="请重新扫描"):
+        device._ensure_operational()
+    assert master.slaves == []
+    assert device._ensure_operational() is master
+    assert master.slaves == [expected, different] and returned == []
+
+
+def test_manual_request_accepts_al_flags_and_retains_warning_code(state_clock):
+    device, transport, master = backend(0, 0x62, 0x1234)
+    info = device.request_state(1, EtherCatState.PRE_OP, 2_000_000, process_data=False)[0]
+    assert (info.raw_state, info.al_status) == (0x62, 0x1234)
+    assert transport.writes == master.config_init_calls == []
+
+
+def test_state_request_recomputes_single_frame_budget(state_clock):
+    device, transport, _ = backend(0, 1)
+    read, write = transport.aprd, transport.apwr
+    budgets = []
+
+    def timed_read(position, address, size, timeout_us):
+        budgets.append(timeout_us)
+        state_clock.now += 0.05
+        return read(position, address, size, timeout_us)
+
+    def timed_write(position, address, data, timeout_us):
+        budgets.append(timeout_us)
+        state_clock.now += 0.05
+        return write(position, address, data, timeout_us)
+
+    transport.aprd, transport.apwr = timed_read, timed_write
+    assert device.request_state(1, EtherCatState.PRE_OP, 2_000_000, process_data=False)[0].state is EtherCatState.PRE_OP
+    assert transport.writes == [2]
+    assert budgets[0] == 2_000_000
+    assert all(0 < later < earlier for earlier, later in zip(budgets, budgets[1:]))
+
+
+@pytest.mark.parametrize(("raw", "passed"), [(1, False), (2, False), (4, True), (0x64, True)])
+def test_reconfig_checks_native_returned_state(raw, passed):
+    device, _transport, master = backend(0, 2)
+    master.slaves = [AlSlave(master)]
+    master.slaves[0].reconfig = lambda timeout_us: raw
+    assert device.reconfig(1, 2_000_000) is passed
+
+
+@pytest.mark.parametrize("mismatch", ["count", "fingerprint", "wkc", None])
+def test_write_topology_reads_count_then_one_frame_for_the_target(mismatch):
+    device, _transport, _master = backend(0, 2)
+    device._slaves.append(replace(device._slaves[0], position=2))
+    device._write_fingerprints = {1: {0: b"\x11\x01", 0x10: b"\x01\x10"},
+                                  2: {0: b"\x11\x01", 0x10: b"\x02\x10"}}
+    calls = []
+
+    def brd(address, length):
+        calls.append((address, length))
+        return bytes(length), 1 if mismatch == "count" else 2
+
+    def read_many(command, adp, requests):
+        calls.append((command, adp, requests))
+        station = b"\x01\x10" if mismatch == "fingerprint" else b"\x02\x10"
+        return [(b"\x11\x01", 1), (station, 0 if mismatch == "wkc" else 1)]
+
+    device._passive = SimpleNamespace(brd=brd, read_many=read_many)
+    if mismatch:
+        with pytest.raises(TopologyChangedError, match="总线拓扑已变化，请重新扫描"):
+            device.check_write_topology(2)
+    else:
+        device.check_write_topology(2)
+    expected = [(0, 2), (1, -1, [(0, 2), (0x10, 2)])]
+    assert calls == (expected[:1] if mismatch == "count" else expected)

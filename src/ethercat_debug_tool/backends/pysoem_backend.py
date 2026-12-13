@@ -45,6 +45,14 @@ class AlControlWriteError(CommunicationError):
     """The master could not confirm the AL Control write."""
 
 
+class BusInitializationRequired(CommunicationError):
+    """The requested single-slave operation requires whole-bus configuration."""
+
+
+class TopologyChangedError(CommunicationError):
+    """The physical target could not be matched to the scan."""
+
+
 class StateTransitionTimeoutError(CommunicationError):
     """The requested AL state was not reached before the transition deadline."""
 
@@ -64,6 +72,19 @@ class StateReadFailure(CommunicationError):
         super().__init__("；".join(f"从站 {slave.position}：{slave.state_error}"
                                for slave in slaves if slave.state_error))
         self.slaves = slaves
+
+
+def al_state_reached(raw: int, target: EtherCatState | int) -> bool:
+    return (raw & 0x0F) == int(target) and not (raw & 0x10)
+
+
+def _remaining_timeout_us(deadline: float | None) -> int | None:
+    if deadline is None:
+        return None
+    remaining = int((deadline - time.monotonic()) * 1_000_000)
+    if remaining <= 0:
+        raise StateTransitionTimeoutError("状态请求超时")
+    return remaining
 
 
 def _state_observation(
@@ -214,6 +235,7 @@ class PysoemBackend:
         self._mapped = False
         self._mapping_attempted = False
         self._slaves: list[SlaveInfo] = []
+        self._write_fingerprints: dict[int, dict[int, bytes]] = {}
         self._cycle_count = 0
         self._wkc_errors = 0
         self._timeouts = 0
@@ -283,6 +305,7 @@ class PysoemBackend:
             self._mapped = False
             self._mapping_attempted = False
             self._slaves = []
+            self._write_fingerprints.clear()
 
     def _require_master(self) -> Any:
         if not self._connected or self._master is None:
@@ -312,6 +335,28 @@ class PysoemBackend:
             raise CommunicationError(f"Slave {position} is not available")
         return master.slaves[position - 1]
 
+    def check_write_topology(self, position: int | None) -> None:
+        error = "总线拓扑已变化，请重新扫描"
+        if self._passive is None or not self._write_fingerprints:
+            raise TopologyChangedError(error)
+        positions = tuple(self._write_fingerprints) if position is None else (position,)
+        try:
+            _, count = self._passive.brd(0x0000, 2)
+            if count != len(self._slaves):
+                raise TopologyChangedError(error)
+            for target in positions:
+                expected = self._write_fingerprints.get(target)
+                if not expected:
+                    raise TopologyChangedError(error)
+                requests = [(address, len(data)) for address, data in expected.items()]
+                replies = self._passive.read_many(0x01, 1 - target, requests)
+                # Best effort: identical devices without station addresses share a
+                # fingerprint, so a swap between them cannot be detected here.
+                if replies != [(data, 1) for data in expected.values()]:
+                    raise TopologyChangedError(error)
+        except (PassiveDiscoveryError, OSError) as exc:
+            raise TopologyChangedError(error) from exc
+
     def _config_init(
         self, *, manual_state_change: bool = False, _request: _StateRequest | None = None
     ) -> int:
@@ -322,17 +367,23 @@ class PysoemBackend:
         logger.info("SOEM initialization started: adapter=%s, expected_count=%d, manual=%s",
                     self._adapter_name, len(self._slaves), manual_state_change)
         try:
+            positions = tuple(info.position for info in self._slaves)
+            if not positions:
+                raise TopologyChangedError("未发现可用于全总线初始化的从站，请先扫描总线")
+            deadline = _request.deadline if _request is not None else None
             if _request is not None:
-                positions = tuple(info.position for info in self._slaves)
                 _request.begin("initialization", EtherCatState.PRE_OP, positions)
-                for position in positions:
+            for position in positions:
+                if _request is not None:
                     _request.position = position
-                    config = self._read_passive_register(position, 0x0141, 1)
-                    if config & 1:
-                        # config_init broadcasts INIT and cannot preserve emulated states.
-                        raise CommunicationError("总线含设备仿真从站，不能执行广播初始化")
+                config = self._read_passive_register(position, 0x0141, 1, deadline=deadline)
+                if config & 1:
+                    # config_init broadcasts INIT and cannot preserve emulated states.
+                    raise CommunicationError("总线含设备仿真从站，不能执行广播初始化")
+                if _request is not None:
                     _request.begin("transition", EtherCatState.PRE_OP, (position,))
                     self._wait_al_control_ready(position, config, _request.deadline, _request)
+            if _request is not None:
                 _request.begin("initialization", EtherCatState.PRE_OP, positions)
                 _request.remaining_us()
             stage = "open_channel"
@@ -352,30 +403,44 @@ class PysoemBackend:
             logger.info("SOEM config_init returned: adapter=%s, count=%d, expected_count=%d, elapsed_ms=%.1f",
                         self._adapter_name, count, len(self._slaves),
                         (time.monotonic() - native_started) * 1000)
-            if count != len(self._slaves) or count <= 0:
+            count_mismatch = count <= 0 or count != len(self._slaves) or len(master.slaves) != count
+            if count_mismatch:
+                master.slaves = []
                 logger.warning("SOEM initialization count mismatch: adapter=%s, count=%d, expected_count=%d",
                                self._adapter_name, count, len(self._slaves))
             if _request is not None:
                 _request.remaining_us()
-                if count != len(self._slaves) or count <= 0:
+                if count_mismatch:
                     stage = "pending_al_control"
                     # Native discovery can return early after issuing INIT. A
                     # pending PDI request still needs its original deadline.
                     for position in positions:
                         raw, code = self._read_al(position, _request)
-                        pending = self._read_passive_register(position, 0x0220, 2) & 1
+                        pending = self._read_passive_register(position, 0x0220, 2, deadline=_request.deadline) & 1
                         logger.warning("SOEM initialization incomplete: slave=%d, raw_state=0x%04X, "
                                        "al_code=0x%04X, al_control_pending=%d",
                                        position, raw, code, pending)
-                        if not (raw & 0x10 or code):
+                        if not raw & 0x10:
                             self._wait_al_control_ready(
-                                position, self._read_passive_register(position, 0x0141, 1),
+                                position, self._read_passive_register(position, 0x0141, 1, deadline=_request.deadline),
                                 _request.deadline, _request,
                             )
+            if count_mismatch or any(
+                info.identity_valid and (int(slave.man), int(slave.id), int(slave.rev)) != (
+                    info.identity.vendor_id, info.identity.product_code, info.identity.revision,
+                )
+                for info, slave in zip(self._slaves, master.slaves)
+            ):
+                raise TopologyChangedError("总线拓扑已变化，请重新扫描（SOEM 从站数量或顺序身份不符）")
+            # PySOEM's bundled SOEM assigns station addresses at EC_NODEOFFSET + position.
+            for position, fingerprint in self._write_fingerprints.items():
+                fingerprint[0x0010] = (0x1000 + position).to_bytes(2, "little")
             logger.info("SOEM initialization finished: adapter=%s, count=%d, expected_count=%d, elapsed_ms=%.1f",
                         self._adapter_name, count, len(self._slaves), (time.monotonic() - started) * 1000)
             return count
         except Exception:
+            master.slaves = []
+            self._mapped = False
             logger.exception("SOEM initialization failed: adapter=%s, stage=%s, count=%s, "
                              "expected_count=%d, elapsed_ms=%.1f",
                              self._adapter_name, stage, count, len(self._slaves),
@@ -389,13 +454,11 @@ class PysoemBackend:
         if master.slaves:
             return master
         try:
-            count = self._config_init(manual_state_change=manual_state_change, _request=_request)
-        except (StateTransitionTimeoutError, StateRegisterReadError):
+            self._config_init(manual_state_change=manual_state_change, _request=_request)
+        except (StateTransitionTimeoutError, StateRegisterReadError, TopologyChangedError):
             raise
         except Exception as exc:
             raise CommunicationError(f"初始化从站运行通道失败：{exc}") from exc
-        if count != len(self._slaves) or count <= 0:
-            raise CommunicationError("无法执行该操作：从站初始化失败")
         self._mapping_attempted = False
         self._mapped = False
         return master
@@ -678,6 +741,7 @@ class PysoemBackend:
             self._mapped = False
             self._mapping_attempted = False
             self._slaves = []
+            self._write_fingerprints.clear()
             if self._master_open:
                 master.close()
                 self._master_open = False
@@ -693,6 +757,15 @@ class PysoemBackend:
                 raise CommunicationError(f"扫描从站失败：{exc}") from exc
             stage = "slave_info"
             self._slaves = [self._passive_info(item) for item in discovered]
+            for item, info in zip(discovered, self._slaves, strict=True):
+                fingerprint = {0x0000: item.esc_type}
+                if item.configured_address is not None:
+                    fingerprint[0x0010] = item.configured_address.to_bytes(2, "little")
+                if item.pdi_type is not None:
+                    fingerprint[0x0140] = bytes([item.pdi_type])
+                if item.esc_hardware and info.register_family in {"LAN9252_COMPATIBLE", "LAN9253_COMPATIBLE"}:
+                    fingerprint[0x0E00] = item.esc_hardware
+                self._write_fingerprints[item.position] = fingerprint
             for item in discovered:
                 logger.info("Passive scan slave: position=%d, raw_state=0x%04X, al_code=0x%04X, "
                             "configured_address=%s, sii_status=%s, scan_errors=%s, sii_error=%s",
@@ -749,22 +822,23 @@ class PysoemBackend:
             info = replace(info, state_error="尚未取得有效状态读数")
         return _state_observation(info, raw, code, CommunicationError("；".join(read_errors)) if read_errors else None)
 
-    def read_states(self, refresh_eeprom: bool = False) -> list[SlaveInfo]:
+    def read_states(self, refresh_eeprom: bool = False, *, _request: _StateRequest | None = None) -> list[SlaveInfo]:
         master = self._require_master()
+        deadline = _request.deadline if _request is not None else None
         if not self._slaves:
             return []
         if self._passive is not None and self._slaves:
             try:
                 states: list[SlaveInfo] = []
-                for index, info in enumerate(self._slaves):
+                for info in self._slaves:
                     raw_state = al_code = None
                     read_error = None
                     for attempt in range(3):
                         raw_state = al_code = None
                         try:
-                            raw, raw_wkc = self._passive.aprd(index + 1, 0x0130, 2)
+                            raw, raw_wkc = self._passive.aprd(info.position, 0x0130, 2, _remaining_timeout_us(deadline))
                             raw_state = int.from_bytes(raw, "little") if raw_wkc == 1 and len(raw) == 2 else None
-                            code, code_wkc = self._passive.aprd(index + 1, 0x0134, 2)
+                            code, code_wkc = self._passive.aprd(info.position, 0x0134, 2, _remaining_timeout_us(deadline))
                             al_code = int.from_bytes(code, "little") if code_wkc == 1 and len(code) == 2 else None
                             if raw_wkc != 1 or code_wkc != 1 or len(raw) != 2 or len(code) != 2:
                                 error_type = PassiveNoResponse if raw_wkc == 0 or code_wkc == 0 else StateRegisterReadError
@@ -773,13 +847,16 @@ class PysoemBackend:
                             if (raw_state & 0x0F) not in {1, 2, 3, 4, 8}:
                                 raise StateValueError(f"AL 状态值无效：0x{raw_state:04X}")
                             break
+                        except StateTransitionTimeoutError:
+                            raise
                         except (CommunicationError, PassiveDiscoveryError, OSError) as exc:
                             if attempt == 2:
                                 read_error = exc
                                 break
-                            time.sleep(0.02)
+                            remaining = _remaining_timeout_us(deadline)
+                            time.sleep(0.02 if remaining is None else min(0.02, remaining / 1_000_000))
                     states.append(_state_observation(info, raw_state, al_code, read_error))
-                self._slaves = [self._sm_info(info) for info in states]
+                self._slaves = [self._sm_info(info, deadline=deadline) for info in states]
                 if refresh_eeprom:
                     refreshed = []
                     for info in self._slaves:
@@ -793,7 +870,7 @@ class PysoemBackend:
                 if any(info.state_error for info in self._slaves):
                     raise StateReadFailure(list(self._slaves))
                 return list(self._slaves)
-            except StateReadFailure:
+            except (StateReadFailure, StateTransitionTimeoutError):
                 raise
             except Exception as exc:
                 raise CommunicationError(f"读取从站状态失败：{exc}") from exc
@@ -839,40 +916,48 @@ class PysoemBackend:
         self._slaves = states
         return list(states)
 
-    def _read_passive_register(self, position: int, address: int, size: int) -> int:
+    def _read_passive_register(
+        self, position: int, address: int, size: int, *, deadline: float | None = None,
+    ) -> int:
         if self._passive is None:
             raise CommunicationError("被动状态控制通道不可用")
         try:
-            data, wkc = self._passive.aprd(position, address, size)
+            data, wkc = self._passive.aprd(position, address, size, _remaining_timeout_us(deadline))
         except PassiveDiscoveryError as exc:
+            _remaining_timeout_us(deadline)
             raise StateRegisterReadError(f"从站 {position} 寄存器 0x{address:04X} 读取失败：{exc}") from exc
         if wkc != 1 or len(data) != size:
             raise StateRegisterReadError(f"从站 {position} 寄存器 0x{address:04X} 读取 WKC 无效")
         return int.from_bytes(data, "little")
 
-    def _sm_info(self, info: SlaveInfo) -> SlaveInfo:
+    def _sm_info(self, info: SlaveInfo, *, deadline: float | None = None) -> SlaveInfo:
         try:
-            count = min(self._read_passive_register(info.position, 0x0005, 1), 16)
-            data = self._read_passive_register(info.position, 0x0800, count * 8).to_bytes(count * 8, "little") if count else b""
+            count = min(self._read_passive_register(info.position, 0x0005, 1, deadline=deadline), 16)
+            data = (self._read_passive_register(info.position, 0x0800, count * 8, deadline=deadline)
+                    .to_bytes(count * 8, "little")) if count else b""
             inputs, outputs = _sm_sizes(data) if count else (0, 0)
+        except StateTransitionTimeoutError:
+            raise
         except CommunicationError:
             return info
         return replace(info, input_size=inputs, output_size=outputs,
                        pdo_size_source="sm")
 
-    def _mailbox_ready(self, position: int) -> bool:
-        data = self._read_passive_register(position, 0x0800, 16).to_bytes(16, "little")
+    def _mailbox_ready(self, position: int, deadline: float | None) -> bool:
+        data = self._read_passive_register(position, 0x0800, 16, deadline=deadline).to_bytes(16, "little")
         return all(
             int.from_bytes(data[offset + 2:offset + 4], "little") > 0 and data[offset + 6] & 1
             for offset in (0, 8)
         )
 
-    def _read_al(self, position: int, request: _StateRequest | None = None) -> tuple[int, int]:
+    def _read_al(
+        self, position: int, request: _StateRequest | None = None, *, deadline: float | None = None,
+    ) -> tuple[int, int]:
         if request is not None:
             request.position = position
-            request.remaining_us()
-        raw = self._read_passive_register(position, 0x0130, 2)
-        code = self._read_passive_register(position, 0x0134, 2)
+            deadline = request.deadline
+        raw = self._read_passive_register(position, 0x0130, 2, deadline=deadline)
+        code = self._read_passive_register(position, 0x0134, 2, deadline=deadline)
         if request is not None:
             request.observed[position] = (raw, code)
         if (raw & 0x0F) not in {1, 2, 3, 4, 8}:
@@ -890,9 +975,9 @@ class PysoemBackend:
         if esc_config & 1:
             return True
         # AL Control is a PDI mailbox. Only the PDI can release its pending event.
-        while self._read_passive_register(position, 0x0220, 2) & 1:
-            raw, code = self._read_al(position, request)
-            if expected is not None and raw == int(expected) and code == 0:
+        while self._read_passive_register(position, 0x0220, 2, deadline=deadline) & 1:
+            raw, code = self._read_al(position, request, deadline=deadline)
+            if expected is not None and al_state_reached(raw, expected):
                 return False  # An earlier request already reached the desired state.
             if time.monotonic() >= deadline:
                 raise StateTransitionTimeoutError(
@@ -903,33 +988,31 @@ class PysoemBackend:
         return True
 
     def _write_al_control(
-        self, position: int, control: int, expected: EtherCatState, timeout_us: int, esc_config: int,
+        self, position: int, control: int, expected: EtherCatState, deadline: float, esc_config: int,
         *, _request: _StateRequest | None = None,
     ) -> None:
         assert self._passive is not None
-        deadline = _request.deadline if _request is not None else time.monotonic() + timeout_us / 1_000_000
         if _request is not None:
             _request.begin("acknowledgement" if control & 0x10 else "transition", expected, (position,))
         if not self._wait_al_control_ready(
             position, esc_config, deadline, _request, expected=None if control & 0x10 else expected,
         ):
             return
-        if _request is not None:
-            _request.remaining_us()
         try:
-            self._passive.apwr(position, 0x0120, control.to_bytes(2, "little"))
+            self._passive.apwr(position, 0x0120, control.to_bytes(2, "little"), _remaining_timeout_us(deadline))
         except PassiveDiscoveryError as exc:
+            _remaining_timeout_us(deadline)
             raise AlControlWriteError(f"从站 {position} AL Control 写入失败：{exc}") from exc
         while True:
-            raw, code = self._read_al(position, _request)
-            if raw == int(expected) and code == 0:
+            raw, code = self._read_al(position, _request, deadline=deadline)
+            if al_state_reached(raw, expected):
                 return
             detail = (
                 f"从站 {position} 请求 {expected.label} 失败："
                 f"AL status 0x{raw:04X}, AL status code 0x{code:04X}, "
                 f"ESC configuration 0x{esc_config:02X} (device emulation {esc_config & 1})"
             )
-            if not control & 0x10 and (raw & 0x10 or code):
+            if not control & 0x10 and raw & 0x10:
                 raise CommunicationError(detail)
             if time.monotonic() >= deadline:
                 raise StateTransitionTimeoutError(detail)
@@ -948,9 +1031,12 @@ class PysoemBackend:
             request = _StateRequest(timeout_us, time.monotonic() + timeout_us / 1_000_000, state)
             try:
                 return self.request_state(position, state, timeout_us, process_data=False, _request=request)
+            except BusInitializationRequired:
+                raise
             except Exception as exc:
                 raise StateRequestFailure(request, exc) from exc
         master = self._require_master()
+        deadline = _request.deadline if _request is not None else time.monotonic() + timeout_us / 1_000_000
         if _request is not None and (self._passive is None or not self._slaves):
             raise CommunicationError("未发现可用于状态请求的从站")
         configurations: dict[int, int] = {}
@@ -964,9 +1050,9 @@ class PysoemBackend:
                     raise CommunicationError(f"从站 {target_position} 不可用")
                 if _request is not None:
                     self._read_al(target_position, _request)
-                configurations[target_position] = self._read_passive_register(target_position, 0x0141, 1)
+                configurations[target_position] = self._read_passive_register(target_position, 0x0141, 1, deadline=deadline)
             if _request is not None:
-                if all(_request.observed[index] == (int(state), 0) for index in positions):
+                if all(al_state_reached(_request.observed[index][0], state) for index in positions):
                     return self._state_request_result(state, _request)
                 for index in positions:
                     step = EtherCatState.PRE_OP if state is EtherCatState.SAFE_OP and (
@@ -977,13 +1063,13 @@ class PysoemBackend:
                         index, configurations[index], _request.deadline, _request, expected=state,
                     )
                     _request.remaining_us()
-                if all(_request.observed[index] == (int(state), 0) for index in positions):
+                if all(al_state_reached(_request.observed[index][0], state) for index in positions):
                     return self._state_request_result(state, _request)
             emulated = all(config & 1 for config in configurations.values())
             direct_preop = (
                 not process_data and state is EtherCatState.PRE_OP
                 and all(
-                    config & 1 or self._mailbox_ready(index)
+                    config & 1 or self._mailbox_ready(index, deadline)
                     for index, config in configurations.items()
                 )
             )
@@ -1000,19 +1086,24 @@ class PysoemBackend:
                     self._invalidate_mapping()
                 for target_position in positions:
                     config = configurations[target_position]
-                    if _request is not None and _request.observed[target_position] == (int(state), 0):
+                    if _request is not None and al_state_reached(_request.observed[target_position][0], state):
                         continue
                     if (config & 1) == 0 and state in (EtherCatState.INIT, EtherCatState.PRE_OP):
-                        raw = self._read_passive_register(target_position, 0x0130, 2)
+                        raw = self._read_passive_register(target_position, 0x0130, 2, deadline=deadline)
                         if raw & 0x10:
                             self._write_al_control(
                                 target_position, (raw & 0x0F) | 0x10,
-                                EtherCatState(raw & 0x0F), timeout_us, config, _request=_request,
+                                EtherCatState(raw & 0x0F), deadline, config, _request=_request,
                             )
                     self._write_al_control(
-                        target_position, int(state), state, timeout_us, config, _request=_request,
+                        target_position, int(state), state, deadline, config, _request=_request,
                     )
                 return self._state_request_result(state, _request)
+        initialization_required = (
+            "该状态需要全总线初始化（全部从站回 INIT、清除 SM/FMMU）或全总线 PDO 映射，请对全部从站执行该请求"
+        )
+        if position is not None and not master.slaves:
+            raise BusInitializationRequired(initialization_required)
         self._ensure_operational(manual_state_change=True, _request=_request)
         target = master if position is None else self._slave(position)
         if _request is None:
@@ -1023,6 +1114,11 @@ class PysoemBackend:
         )
         if in_init:
             self._invalidate_mapping()
+        needs_mapping = not self._mapped and (
+            state is EtherCatState.SAFE_OP or process_data and state is EtherCatState.OP
+        )
+        if position is not None and needs_mapping:
+            raise BusInitializationRequired(initialization_required)
         # Direct OP is an AL-control operation; do not turn its ErrorInd bit into
         # a PREOP acknowledgement cycle before writing the requested state.
         if process_data or state is not EtherCatState.OP:
@@ -1033,23 +1129,23 @@ class PysoemBackend:
                         if raw & 0x10:
                             self._write_al_control(
                                 index, (raw & 0x0F) | 0x10, EtherCatState(raw & 0x0F),
-                                timeout_us, configurations[index], _request=_request,
+                                deadline, configurations[index], _request=_request,
                             )
                     else:
                         self._acknowledge_error(slave, state, timeout_us)
 
         if state in (EtherCatState.INIT, EtherCatState.PRE_OP):
             self._invalidate_mapping()
-        if not self._mapped and (state is EtherCatState.SAFE_OP or process_data and state is EtherCatState.OP):
+        if needs_mapping:
             self.map_process_data(_request=_request)
             target = master if position is None else self._slave(position)
         if _request is not None and self._passive is not None:
             for index in positions:
-                raw, code = self._read_al(index, _request)
-                if raw == int(state) and code == 0:
+                raw, _code = self._read_al(index, _request)
+                if al_state_reached(raw, state):
                     continue
                 self._write_al_control(
-                    index, int(state), state, timeout_us, configurations[index], _request=_request,
+                    index, int(state), state, deadline, configurations[index], _request=_request,
                 )
             return self._state_request_result(state, _request)
         if state is EtherCatState.OP and process_data:
@@ -1060,6 +1156,7 @@ class PysoemBackend:
     def _state_request_result(self, state: EtherCatState, request: _StateRequest | None) -> list[SlaveInfo]:
         if request is not None:
             request.begin("refresh", state, tuple(request.observed))
+            return self.read_states(_request=request)
         return self.read_states()
 
     def clear_error(self, position: int, timeout_us: int) -> list[SlaveInfo]:
@@ -1067,16 +1164,16 @@ class PysoemBackend:
         if self._passive is not None and self._slaves:
             if not 1 <= position <= len(self._slaves):
                 raise CommunicationError(f"从站 {position} 不可用")
-            esc_config = self._read_passive_register(position, 0x0141, 1)
-            raw = self._read_passive_register(position, 0x0130, 2)
-            code = self._read_passive_register(position, 0x0134, 2)
-            if raw & 0x10 or (esc_config & 1 and code):
+            deadline = time.monotonic() + timeout_us / 1_000_000
+            esc_config = self._read_passive_register(position, 0x0141, 1, deadline=deadline)
+            raw = self._read_passive_register(position, 0x0130, 2, deadline=deadline)
+            if raw & 0x10:
                 try:
                     state = EtherCatState(raw & 0x0F)
                 except ValueError as exc:
                     raise CommunicationError(f"从站 {position} AL status 0x{raw:04X} 无法确认") from exc
                 control = int(state) if esc_config & 1 else int(state) | 0x10
-                self._write_al_control(position, control, state, timeout_us, esc_config)
+                self._write_al_control(position, control, state, deadline, esc_config)
             return self.read_states()
         master = self._require_master()
         slave = self._slave(position)
@@ -1100,12 +1197,12 @@ class PysoemBackend:
             deadline = time.monotonic() + timeout_us / 1_000_000
             while True:
                 actual = self._check_state(slave, raw & 0x0F, min(1000, timeout_us))
-                if actual == (raw & 0x0F) or (actual & 0x0F) != (raw & 0x0F):
+                if al_state_reached(actual, raw & 0x0F) or (actual & 0x0F) != (raw & 0x0F):
                     break
                 if time.monotonic() >= deadline:
                     break
                 time.sleep(0.001)
-            if actual != (raw & 0x0F):
+            if not al_state_reached(actual, raw & 0x0F):
                 raise CommunicationError(f"Error acknowledgement failed: {original_error}")
 
     def _transition(
@@ -1122,10 +1219,10 @@ class PysoemBackend:
                 actual = self._check_state(target, int(state), min(1000, timeout_us))
                 if actual & 0x10:
                     break
-                if actual == int(state) and snapshot.actual_wkc == snapshot.expected_wkc:
+                if al_state_reached(actual, state) and snapshot.actual_wkc == snapshot.expected_wkc:
                     return
                 if time.monotonic() >= deadline:
-                    if actual == int(state):
+                    if al_state_reached(actual, state):
                         raise CommunicationError(
                             f"OP process data WKC {snapshot.actual_wkc}, expected {snapshot.expected_wkc}"
                         )
@@ -1133,7 +1230,7 @@ class PysoemBackend:
         else:
             deadline = time.monotonic() + timeout_us / 1_000_000
             actual = self._check_state(target, int(state), timeout_us)
-        if actual != int(state):
+        if not al_state_reached(actual, state):
             timed_out = time.monotonic() >= deadline
             error = self._state_transition_error(target, state, actual, timeout_us)
             # Keep the original transition failure if a follow-up state read
@@ -1154,7 +1251,7 @@ class PysoemBackend:
             target.read_state()
             if not target.slaves:
                 return 0
-            return next((int(s.state) for s in target.slaves if int(s.state) != expected), expected)
+            return next((int(s.state) for s in target.slaves if not al_state_reached(int(s.state), expected)), expected)
         return int(target.state)
 
     def _state_transition_error(
@@ -1195,7 +1292,7 @@ class PysoemBackend:
 
     def reconfig(self, position: int, timeout_us: int) -> bool:
         self._invalidate_mapping()
-        return bool(self._slave(position).reconfig(timeout_us))
+        return (int(self._slave(position).reconfig(timeout_us)) & 0x0F) == int(EtherCatState.SAFE_OP)
 
     def recover(self, position: int, timeout_us: int) -> bool:
         self._invalidate_mapping()
@@ -1265,11 +1362,7 @@ class PysoemBackend:
             return sum(len(slave.input) + len(slave.output) for slave in master.slaves)
         if self._mapping_attempted:
             # config_map appends FMMUs; config_init resets SOEM's allocation context.
-            expected = [(s.identity.vendor_id, s.identity.product_code, s.identity.revision) for s in self._slaves]
-            count = self._config_init(manual_state_change=True, _request=_request)
-            actual = [(int(s.man), int(s.id), int(s.rev)) for s in master.slaves]
-            if count != len(expected) or actual != expected:
-                raise CommunicationError("PDO 重建时从站拓扑发生变化，请重新扫描总线")
+            self._config_init(manual_state_change=True, _request=_request)
         if _request is None:
             self.request_state(None, EtherCatState.PRE_OP, DEFAULT_STATE_TRANSITION_TIMEOUT_US)
         else:
@@ -1295,7 +1388,8 @@ class PysoemBackend:
         if _request is not None:
             _request.remaining_us()
         if self._passive is not None:
-            self._slaves = [self._sm_info(info) for info in self._slaves]
+            deadline = _request.deadline if _request is not None else None
+            self._slaves = [self._sm_info(info, deadline=deadline) for info in self._slaves]
             return size
         resolved: list[SlaveInfo] = []
         for info, slave in zip(self._slaves, master.slaves, strict=True):
@@ -1490,7 +1584,7 @@ class PysoemBackend:
             if not 1 <= position <= len(self._slaves):
                 raise CommunicationError(f"从站 {position} 不可用")
             try:
-                data, wkc = self._passive.aprd(position, address, size)
+                data, wkc = self._passive.aprd(position, address, size, timeout_us)
             except PassiveDiscoveryError as exc:
                 raise self._normalize_error(exc, f"APRD 0x{address:04X}") from exc
             if wkc != 1 or len(data) != size:
@@ -1526,7 +1620,7 @@ class PysoemBackend:
         if address < 0x0900 and address + len(data) > 0x0600:
             self._invalidate_mapping()
         try:
-            return self._passive.write(0x02, 1 - position, address, bytes(data))
+            return self._passive.write(0x02, 1 - position, address, bytes(data), timeout_us)
         except PassiveDiscoveryError as exc:
             raise self._normalize_error(exc, f"APWR 0x{address:04X}") from exc
 
@@ -1540,7 +1634,7 @@ class PysoemBackend:
             if not 1 <= position <= len(self._slaves):
                 raise CommunicationError(f"从站 {position} 不可用")
             try:
-                self._passive.apwr(position, address, bytes(data))
+                self._passive.apwr(position, address, bytes(data), timeout_us)
             except PassiveDiscoveryError as exc:
                 raise self._normalize_error(exc, f"APWR 0x{address:04X}") from exc
             return

@@ -65,8 +65,20 @@ def test_raw_backend_exposes_non_unit_counter(write_wkc):
     backend._slaves = [Mock()]
     backend._passive = Mock()
     backend._passive.write.return_value = write_wkc
-    assert backend.register_write_raw(1, 0x0002, b"\x34\x12", 2000) == write_wkc
-    backend._passive.write.assert_called_once_with(0x02, 0, 0x0002, b"\x34\x12")
+    assert backend.register_write_raw(1, 0x0002, b"\x34\x12", 1234) == write_wkc
+    backend._passive.write.assert_called_once_with(0x02, 0, 0x0002, b"\x34\x12", 1234)
+
+
+def test_backend_forwards_single_register_read_and_write_timeouts():
+    backend = PysoemBackend()
+    backend._master, backend._connected = object(), True
+    backend._slaves = [Mock()]
+    backend._passive = Mock()
+    backend._passive.aprd.return_value = (b"\x34\x12", 1)
+    assert backend.register_read(1, 0x0002, 2, 1234) == b"\x34\x12"
+    backend.register_write(1, 0x0002, b"\x12\x34", 4321)
+    backend._passive.aprd.assert_called_once_with(1, 0x0002, 2, 1234)
+    backend._passive.apwr.assert_called_once_with(1, 0x0002, b"\x12\x34", 4321)
 
 
 @pytest.mark.parametrize("write_wkc,read_wkc", [(1, 1), (1, 0), (0, 1), (2, 1)])
