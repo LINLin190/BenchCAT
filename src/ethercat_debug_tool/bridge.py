@@ -40,6 +40,7 @@ from .esi import EsiParser
 from .esi.config_editor import EsiConfigSaveError, save_config_data
 from .framing import FrameError, IncrementalFrameReader, write_frame
 from .infrastructure import AuditLogger, default_audit_path
+from .infrastructure.frame_capture import trace_directory
 from .infrastructure.library_index import LibraryIndex, default_library_index_path
 from .master_state import MasterStateMachine, StaleMasterSession
 from .models import AccessSemantics, BackendMode, EtherCatState, OperationProgress, PdoDirection, SlaveInfo
@@ -385,6 +386,10 @@ class BridgeRuntime:
         self.writer = writer
         self.registry = load_command_registry()
         self.master_state = MasterStateMachine(mode)
+        self._trace_directory = trace_directory()
+        self._trace_operations = itertools.count(1) if self._trace_directory is not None else None
+        # Per thread, so watch and idle tasks submitted meanwhile keep their own identity.
+        self._frame_operation = threading.local()
         self.worker = self._new_worker(self.mode)
         self.cancel = threading.Event()
         self.documents: dict[str, Any] = {}
@@ -413,11 +418,11 @@ class BridgeRuntime:
         self._idle_monitor = threading.Thread(target=self._idle_monitor_loop, name="Idle bus monitor", daemon=True)
         self._idle_monitor.start()
 
-    @staticmethod
-    def _new_worker(mode: BackendMode) -> EtherCatWorker:
+    def _new_worker(self, mode: BackendMode) -> EtherCatWorker:
         worker = EtherCatWorker(
             MockBackend if mode is BackendMode.DEMO else PysoemBackend,
             queue_limit=load_command_registry().hardware_queue,
+            trace_dir=self._trace_directory if mode is BackendMode.REAL else None,
         )
         worker.start()
         return worker
@@ -622,6 +627,7 @@ class BridgeRuntime:
                 *args,
                 priority=priority,
                 event_session_id=self.session_id,
+                trace_operation=getattr(self._frame_operation, "value", None),
                 **kwargs,
             )
         try:
@@ -990,6 +996,8 @@ class BridgeRuntime:
                 if deadline_at_ms is not None and time.time_ns() // 1_000_000 >= deadline_at_ms:
                     raise TimeoutError("request expired while waiting in the hardware queue")
                 self._active_hardware_session = admitted_session if spec.mutating else self.session_id
+                if self._trace_operations is not None and self.mode is BackendMode.REAL:
+                    self._frame_operation.value = (f"user:{next(self._trace_operations)}", method)
                 try:
                     if method == "start_cycle":
                         # Starting the cycle sends frames to the admitted topology. Stop and
@@ -998,6 +1006,7 @@ class BridgeRuntime:
                     return self._dispatch_serial(method, params)
                 finally:
                     self._active_hardware_session = None
+                    self._frame_operation.value = None
         finally:
             if method in {"register_snapshot", "register_watch"}:
                 with self._admission_lock:

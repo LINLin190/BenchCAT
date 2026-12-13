@@ -8,9 +8,12 @@ from collections.abc import Callable
 from concurrent.futures import Future
 from dataclasses import dataclass, field
 from enum import IntEnum, StrEnum
+from pathlib import Path
 from typing import Any
 
 from ..backends.base import DEFAULT_STATE_TRANSITION_TIMEOUT_US, EtherCatBackend
+from ..backends.pysoem_backend import PysoemBackend
+from ..infrastructure.frame_capture import FrameCapture
 from ..models import EtherCatState, ProcessDataSnapshot, SlaveInfo
 
 
@@ -45,12 +48,16 @@ class _Task:
     operation: str | Callable[[EtherCatBackend], Any] = field(compare=False)
     args: tuple[Any, ...] = field(compare=False, default=())
     kwargs: dict[str, Any] = field(compare=False, default_factory=dict)
+    trace_operation: tuple[str, str] | None = field(compare=False, default=None)
 
 
 class EtherCatWorker:
     """The sole owner and scheduler of all calls made against one backend/master."""
 
-    def __init__(self, backend_factory: Callable[[], EtherCatBackend], *, queue_limit: int = 32) -> None:
+    def __init__(
+        self, backend_factory: Callable[[], EtherCatBackend], *, queue_limit: int = 32,
+        trace_dir: Path | None = None,
+    ) -> None:
         self._backend_factory = backend_factory
         self._tasks: queue.PriorityQueue[_Task] = queue.PriorityQueue(maxsize=queue_limit)
         self._events: queue.SimpleQueue[WorkerEvent] = queue.SimpleQueue()
@@ -71,6 +78,11 @@ class EtherCatWorker:
         self._next_state_check = 0.0
         self._state = WorkerState.STARTING
         self._startup: Future[None] = Future()
+        self._trace_dir = trace_dir
+        self._capture: FrameCapture | None = None
+        self._trace_task: dict | None = None
+        self._trace_cycle_id: int | None = None
+        self._trace_cycle_seq = 0
 
     @property
     def state(self) -> WorkerState:
@@ -100,6 +112,7 @@ class EtherCatWorker:
         *args: Any,
         priority: Priority = Priority.NORMAL,
         event_session_id: int | None = None,
+        trace_operation: tuple[str, str] | None = None,
         **kwargs: Any,
     ) -> Future[Any]:
         future: Future[Any] = Future()
@@ -111,7 +124,7 @@ class EtherCatWorker:
             return future
         try:
             self._tasks.put_nowait(
-                _Task(int(priority), next(self._seq), event_session_id, future, operation, args, kwargs)
+                _Task(int(priority), next(self._seq), event_session_id, future, operation, args, kwargs, trace_operation)
             )
         except queue.Full:
             future.set_exception(RuntimeError("EtherCAT hardware queue is full"))
@@ -190,9 +203,45 @@ class EtherCatWorker:
             backend.request_state(slave.position, EtherCatState.SAFE_OP, DEFAULT_STATE_TRANSITION_TIMEOUT_US)
         return backend.read_states()
 
+    def _trace_begin(self, sequence: int, session_id: int | None, operation_id: str, method: str) -> None:
+        self._trace_task = {
+            "type": "operation_start", "task_seq": sequence, "session_id": session_id,
+            "operation_id": operation_id, "method": method, "mono_ns": time.perf_counter_ns(),
+        }
+        if self._capture is not None:
+            self._capture.record(self._trace_task)
+
+    def _trace_end(self, *, disconnected: bool) -> None:
+        if self._capture is not None and self._trace_task is not None:
+            self._capture.record({"type": "operation_end", "task_seq": self._trace_task["task_seq"],
+                                  "mono_ns": time.perf_counter_ns()})
+        if disconnected and self._capture is not None:
+            self._capture.stop()
+            self._capture = None
+
+    def _trace_connect(self, adapter: str) -> None:
+        assert self._trace_dir is not None
+        self._trace_end(disconnected=True)
+        capture = FrameCapture(self._trace_dir, adapter)
+        if capture.start():
+            self._capture = capture
+            if self._trace_task is not None:
+                capture.record(self._trace_task)
+
+    def _trace_cycle_stop(self) -> None:
+        if self._capture is not None and self._trace_cycle_id is not None:
+            self._capture.record({"type": "cycle_stop", "cycle_id": self._trace_cycle_id,
+                                  "mono_ns": time.perf_counter_ns()})
+        self._trace_cycle_id = None
+
     def _execute(self, task: _Task) -> None:
         if self._backend is None or not task.future.set_running_or_notify_cancel():
             return
+        if self._trace_dir is not None:
+            operation_id, method = task.trace_operation or (
+                f"internal:{task.sequence}", task.operation if isinstance(task.operation, str) else "worker_task",
+            )
+            self._trace_begin(task.sequence, task.event_session_id, operation_id, method)
         try:
             self._state = WorkerState.BUSY
             if task.operation == "__start_cycle__":
@@ -211,6 +260,12 @@ class EtherCatWorker:
                 self._cycle_positions = {s.position for s in slaves if s.state is EtherCatState.OP}
                 self._publish_process_data(first_snapshot, task.event_session_id)
                 self._events.put(WorkerEvent("cycle_started", slaves, task.event_session_id))
+                if self._capture is not None:
+                    self._trace_cycle_id = task.sequence
+                    self._trace_cycle_seq = 0
+                    self._capture.record({"type": "cycle_start", "cycle_id": task.sequence,
+                                          "period_ns": round(self._cycle_period * 1e9),
+                                          "session_id": task.event_session_id, "mono_ns": time.perf_counter_ns()})
             elif task.operation == "__stop_cycle__":
                 result = self._disable_cycle(self._backend)
                 self._cycle_period = 0.0
@@ -240,11 +295,21 @@ class EtherCatWorker:
             task.future.set_exception(exc)
             # The command response reports this failure to its caller.
         finally:
+            if self._trace_dir is not None:
+                if not self._cycle_period and self._trace_cycle_id is not None:
+                    self._trace_cycle_stop()
+                self._trace_end(disconnected=not self._backend.connected)
+                self._trace_task = None
             if self._state is WorkerState.BUSY:
                 self._state = WorkerState.READY
 
     def _run_cycle(self) -> None:
         assert self._backend is not None
+        capture = self._capture
+        if capture is not None:
+            started_ns = time.perf_counter_ns()
+            period_ns = round(self._cycle_period * 1e9)
+            snapshot = None
         try:
             snapshot = self._backend.exchange_process_data(self._cycle_timeout_us)
             self._publish_process_data(snapshot, self._cycle_session_id)
@@ -282,10 +347,24 @@ class EtherCatWorker:
                 pass
             self._events.put(WorkerEvent("cycle_fault", exc, self._cycle_session_id))
             self._cycle_session_id = None
+        finally:
+            if capture is not None:
+                self._trace_cycle_seq += 1
+                capture.record({
+                    "type": "cycle", "cycle_id": self._trace_cycle_id, "cycle_seq": self._trace_cycle_seq,
+                    "period_ns": period_ns, "scheduled_ns": round(self._next_cycle * 1e9),
+                    "start_ns": started_ns, "end_ns": time.perf_counter_ns(),
+                    "actual_wkc": snapshot.actual_wkc if snapshot is not None else None,
+                    "expected_wkc": snapshot.expected_wkc if snapshot is not None else None,
+                })
+                if not self._cycle_period:
+                    self._trace_cycle_stop()
 
     def _run(self) -> None:
         try:
             self._backend = self._backend_factory()
+            if self._trace_dir is not None and isinstance(self._backend, PysoemBackend):
+                self._backend.on_trace_connect = self._trace_connect
         except BaseException as exc:
             self._state = WorkerState.EXITED
             self._startup.set_exception(exc)
@@ -329,6 +408,10 @@ class EtherCatWorker:
                 self._execute(task)
         finally:
             self._cycle_period = 0.0
+            if self._capture is not None:
+                self._trace_cycle_stop()
+                sequence = next(self._seq)
+                self._trace_begin(sequence, None, f"internal:{sequence}", "worker_shutdown")
             if self._backend.connected:
                 try:
                     if self._needs_safe_state:
@@ -339,5 +422,7 @@ class EtherCatWorker:
                     self._backend.disconnect()
                 except Exception as exc:
                     self._events.put(WorkerEvent("error", exc))
+            if self._capture is not None:
+                self._trace_end(disconnected=True)
             self._events.put(WorkerEvent("stopped", None))
             self._state = WorkerState.EXITED

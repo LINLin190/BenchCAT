@@ -232,6 +232,7 @@ class PysoemBackend:
     """Thin pySOEM adapter. Every method must be invoked only by EtherCatWorker."""
 
     def __init__(self) -> None:
+        self.on_trace_connect: Callable[[str], None] | None = None
         self._pysoem: Any = None
         self._master: Any = None
         self._master_open = False
@@ -295,6 +296,8 @@ class PysoemBackend:
         self._connected = True
         self._mapped = False
         self._mapping_attempted = False
+        if self.on_trace_connect is not None:
+            self.on_trace_connect(adapter_name)
 
     def disconnect(self) -> None:
         try:
