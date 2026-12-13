@@ -267,7 +267,7 @@ def _user_error_message(exc: BaseException, code: str, method: str, mutating: bo
         return str(exc)
     if isinstance(exc, EsiConfigSaveError):
         return str(exc)
-    if isinstance(exc, (BusInitializationRequired, StateRequestDisplayError)):
+    if isinstance(exc, (BusInitializationRequired, StateRequestDisplayError, TopologyChangedError)):
         return str(exc)
     if isinstance(exc, StateReadFailure):
         return "刷新从站状态未完成；请查看从站状态详情。"
@@ -347,7 +347,9 @@ def _structured_error(
         ),
         "recoverable": code not in {"WORKER_STALLED"},
         "session_invalidated": code == "WORKER_STALLED",
-        "operation_result": "unknown" if mutating and code in {"WORKER_STALLED", "COMMUNICATION"} else "failed",
+        # A topology mismatch stops the operation before the requested change is made.
+        "operation_result": "unknown" if mutating and code in {"WORKER_STALLED", "COMMUNICATION"}
+        and not isinstance(exc, TopologyChangedError) else "failed",
         "request_id": request_id,
         "method": method,
         "session_id": session_id,
@@ -1197,7 +1199,6 @@ class BridgeRuntime:
                 }
                 timed_out = isinstance(exc, StateTransitionTimeoutError) or failure is not None and failure.timed_out
                 write_unconfirmed = isinstance(exc, AlControlWriteError) or failure is not None and failure.write_failed
-                timeout_ms = (failure.timeout_us if failure is not None else MANUAL_STATE_REQUEST_TIMEOUT_US) / 1000
 
                 def describe(slave: SlaveInfo) -> str:
                     prefix = f"从站 {slave.position}：{state.label} 请求未完成"
@@ -1213,7 +1214,9 @@ class BridgeRuntime:
                             name = "未知状态码"
                         return f"{prefix}；当前为{state_separator}{current_label}；AL 错误码 0x{al_code:04X}（{name}）"
                     if timed_out:
-                        return f"{prefix}；{timeout_ms:g}ms后状态切换超时"
+                        transition = f"从站 {slave.position}：{current_label} → {state.label} 超时"
+                        # Only a transition timeout means the slave did not answer the AL request.
+                        return f"{transition}，从站未响应" if phase == "transition" else transition
                     if write_unconfirmed:
                         return f"{prefix}；无法确认请求结果"
                     if slave.state_error and slave.raw_state is None:
@@ -1260,6 +1263,8 @@ class BridgeRuntime:
                 if not self._worker_stalled:
                     self.master_state.topology_changed((), str(exc))
                     self._session_changed()
+                if method == "reconfig" and isinstance(exc, StateTransitionTimeoutError):
+                    raise StateRequestDisplayError(f"从站 {position}：重新配置超时，从站未响应") from exc
                 raise
             self.master_state.topology_changed(slaves)
             self._session_changed()

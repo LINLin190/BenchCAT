@@ -163,7 +163,6 @@ class StateRequestFailure(CommunicationError):
         self.initial_states = dict(request.initial_states)
         self.sources = dict(request.sources)
         self.observed = dict(request.observed)
-        self.timeout_us = request.timeout_us
         self.timed_out = isinstance(cause, StateTransitionTimeoutError)
         self.read_failed = isinstance(cause, StateRegisterReadError)
         self.write_failed = isinstance(cause, AlControlWriteError)
@@ -439,7 +438,7 @@ class PysoemBackend:
                 )
                 for info, slave in zip(self._slaves, master.slaves)
             ):
-                raise TopologyChangedError("总线拓扑已变化，请重新扫描（SOEM 从站数量或顺序身份不符）")
+                raise TopologyChangedError("总线拓扑已变化，请重新扫描")
             # PySOEM's bundled SOEM assigns station addresses at EC_NODEOFFSET + position.
             for position, fingerprint in self._write_fingerprints.items():
                 fingerprint[0x0010] = (0x1000 + position).to_bytes(2, "little")

@@ -991,22 +991,22 @@ def test_state_request_timeout_uses_actual_wait_and_transition(monkeypatch):
         monkeypatch.setattr(runtime, "_submit", time_out)
         with pytest.raises(StateRequestDisplayError) as caught:
             runtime.dispatch("request_state", {"position": 1, "state": int(EtherCatState.PRE_OP)})
-        assert str(caught.value) == "从站 1：PRE-OP 请求未完成；2000ms后状态切换超时"
+        assert str(caught.value) == "从站 1：INIT → PRE-OP 超时，从站未响应"
     finally:
         runtime.shutdown()
 
 
 @pytest.mark.parametrize("phase,cause,requested,step,current,expected", [
     ("transition", StateTransitionTimeoutError("pending PDI"), 4, 2, 1,
-     "从站 1：SAFE-OP 请求未完成；2000ms后状态切换超时"),
+     "从站 1：INIT → SAFE-OP 超时，从站未响应"),
     ("transition", StateTransitionTimeoutError("target state not reached"), 4, 4, 2,
-     "从站 1：SAFE-OP 请求未完成；2000ms后状态切换超时"),
+     "从站 1：PRE-OP → SAFE-OP 超时，从站未响应"),
     ("pdo_mapping", StateTransitionTimeoutError("mapping deadline reached"), 4, 4, 2,
-     "从站 1：SAFE-OP 请求未完成；2000ms后状态切换超时"),
+     "从站 1：PRE-OP → SAFE-OP 超时"),
     ("initialization", StateTransitionTimeoutError("initialization deadline reached"), 4, 2, 1,
-     "从站 1：SAFE-OP 请求未完成；2000ms后状态切换超时"),
+     "从站 1：INIT → SAFE-OP 超时"),
     ("transition", StateTransitionTimeoutError("pending PDI"), 2, 2, 1,
-     "从站 1：PRE-OP 请求未完成；2000ms后状态切换超时"),
+     "从站 1：INIT → PRE-OP 超时，从站未响应"),
     ("initialization", RuntimeError("native initialization failed"), 4, 2, 1,
      "从站 1：SAFE-OP 请求未完成；当前为 INIT"),
     ("pdo_mapping", RuntimeError("config_map failed"), 4, 4, 2,
