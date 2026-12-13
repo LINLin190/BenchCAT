@@ -1,5 +1,10 @@
 # AGENTS.md
 
+## Project Goal
+
+- Final goal (set by the user): make BenchCAT the best EtherCAT tool — faster, more stable, and far more capable than TwinCAT and the EtherCAT Conformance Test Tool (the user's target is "100 times better").
+- Weigh design decisions against this goal: correct frames and addressing, predictable timing, no side effects on devices the user did not select, and diagnostics a user can trust.
+
 ## Git Checks Before Changes
 
 - Before modifying any code, configuration, or other project files, run `git status` to inspect the working tree.
