@@ -340,7 +340,7 @@ class PysoemBackend:
     def _slave(self, position: int) -> Any:
         master = self._require_master()
         if not master.slaves:
-            raise BusInitializationRequired("此操作需要先显式执行全总线初始化")
+            raise BusInitializationRequired("请先将全部从站切换到 SAFE-OP，再重试此操作。")
         if not 1 <= position <= len(master.slaves):
             raise CommunicationError(f"Slave {position} is not available")
         return master.slaves[position - 1]
@@ -1036,6 +1036,7 @@ class PysoemBackend:
         timeout_us: int,
         *,
         process_data: bool = True,
+        mapped_only: bool = False,
         _request: _StateRequest | None = None,
     ) -> list[SlaveInfo]:
         if not process_data and _request is None:
@@ -1047,9 +1048,12 @@ class PysoemBackend:
             except Exception as exc:
                 raise StateRequestFailure(request, exc) from exc
         master = self._require_master()
+        if mapped_only and not self.pdo_mapped:
+            raise BusInitializationRequired("请先将全部从站切换到 SAFE-OP")
         deadline = _request.deadline if _request is not None else time.monotonic() + timeout_us / 1_000_000
         if _request is not None and (self._passive is None or not self._slaves):
             raise CommunicationError("未发现可用于状态请求的从站")
+        rebuild_safe_op = position is None and state is EtherCatState.SAFE_OP and not self.pdo_mapped
         configurations: dict[int, int] = {}
         if self._passive is not None and self._slaves:
             positions = range(1, len(self._slaves) + 1) if position is None else (position,)
@@ -1063,7 +1067,7 @@ class PysoemBackend:
                     self._read_al(target_position, _request)
                 configurations[target_position] = self._read_passive_register(target_position, 0x0141, 1, deadline=deadline)
             if _request is not None:
-                if all(al_state_reached(_request.observed[index][0], state) for index in positions):
+                if not rebuild_safe_op and all(al_state_reached(_request.observed[index][0], state) for index in positions):
                     return self._state_request_result(state, _request)
                 for index in positions:
                     step = EtherCatState.PRE_OP if state is EtherCatState.SAFE_OP and (
@@ -1074,7 +1078,7 @@ class PysoemBackend:
                         index, configurations[index], _request.deadline, _request, expected=state,
                     )
                     _request.remaining_us()
-                if all(al_state_reached(_request.observed[index][0], state) for index in positions):
+                if not rebuild_safe_op and all(al_state_reached(_request.observed[index][0], state) for index in positions):
                     return self._state_request_result(state, _request)
             emulated = all(config & 1 for config in configurations.values())
             direct_preop = (
@@ -1092,7 +1096,7 @@ class PysoemBackend:
                     (_request.observed[index][0] & 0x0F) in (4, 8) for index in positions
                 )
             ))
-            if direct:
+            if direct and not rebuild_safe_op:
                 if state in (EtherCatState.INIT, EtherCatState.PRE_OP):
                     self._invalidate_mapping()
                 for target_position in positions:
@@ -1110,12 +1114,14 @@ class PysoemBackend:
                         target_position, int(state), state, deadline, config, _request=_request,
                     )
                 return self._state_request_result(state, _request)
-        initialization_required = (
-            "该状态需要全总线初始化（全部从站回 INIT、清除 SM/FMMU）或全总线 PDO 映射，请对全部从站执行该请求"
-        )
+        # Single-slave states need the bus configured by a full SAFE-OP request first.
+        initialization_required = "请先将全部从站切换到 SAFE-OP"
         if position is not None and not master.slaves:
             raise BusInitializationRequired(initialization_required)
         if position is None:
+            if rebuild_safe_op and master.slaves:
+                self._config_init(manual_state_change=True, _request=_request)
+                self._mapping_attempted = False
             target = self._ensure_operational(manual_state_change=True, _request=_request)
         else:
             target = self._slave(position)
@@ -1130,7 +1136,7 @@ class PysoemBackend:
         needs_mapping = not self._mapped and (
             state is EtherCatState.SAFE_OP or process_data and state is EtherCatState.OP
         )
-        if position is not None and needs_mapping:
+        if (mapped_only or position is not None) and needs_mapping:
             raise BusInitializationRequired(initialization_required)
         # Direct OP is an AL-control operation; do not turn its ErrorInd bit into
         # a PREOP acknowledgement cycle before writing the requested state.
@@ -1161,7 +1167,21 @@ class PysoemBackend:
                 )
             return self._state_request_result(state, _request)
         if state is EtherCatState.OP and process_data:
-            self._transition(target, EtherCatState.SAFE_OP, timeout_us)
+            selected = list(enumerate(master.slaves, 1)) if position is None else [(position, target)]
+            if all(al_state_reached(int(slave.state), state) for _, slave in selected):
+                return self.read_states()
+            if any(not any(al_state_reached(int(slave.state), ready) for ready in (EtherCatState.SAFE_OP, state))
+                   for _, slave in selected):
+                self._transition(target, EtherCatState.SAFE_OP, timeout_us)
+            try:
+                self._transition(target, state, timeout_us)
+            except (StateTransitionTimeoutError, AlControlWriteError) as exc:
+                request = _StateRequest(timeout_us, deadline, state)
+                request.observed = {index: (int(slave.state), int(slave.al_status)) for index, slave in selected}
+                unmet = tuple(index for index, (raw, _) in request.observed.items() if not al_state_reached(raw, state))
+                request.begin("transition", state, unmet)
+                raise StateRequestFailure(request, exc) from exc
+            return self.read_states()
         self._transition(target, state, timeout_us, process_data=process_data)
         return self.read_states()
 
@@ -1407,6 +1427,10 @@ class PysoemBackend:
                 result.append(PdoEntry(direction, pdo_index, index, subindex, bits, bit_offset))
                 bit_offset += bits
         return result
+
+    @property
+    def pdo_mapped(self) -> bool:
+        return self._mapped and bool(self._require_master().slaves)
 
     def map_process_data(self, *, _request: _StateRequest | None = None) -> int:
         master = self._require_master()

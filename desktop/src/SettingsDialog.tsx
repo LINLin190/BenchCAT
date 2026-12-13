@@ -12,6 +12,8 @@ interface Props {
   onOpenGuide: () => void;
   alLanguage: AlStatusLanguage;
   onLanguageChange: (value: AlStatusLanguage) => void;
+  opCyclePeriodMs: number;
+  onOpCyclePeriodChange: (value: number) => void;
   autoCheckUpdates: boolean;
   onAutoCheckChange: (value: boolean) => void;
   updateState: string;
@@ -26,7 +28,7 @@ interface Props {
   onShowUpdate: () => void;
   onShowAvailableUpdate: () => void;
 }
-export function SettingsDialog({ onClose, onOpenGuide, alLanguage, onLanguageChange, autoCheckUpdates, onAutoCheckChange, updateState, updateError, updateStageLabel, updating, availableVersion, ignoredUpdateVersion, pendingUpdateReminder, visit, checkUpdate, onShowUpdate, onShowAvailableUpdate }: Props) {
+export function SettingsDialog({ onClose, onOpenGuide, alLanguage, onLanguageChange, opCyclePeriodMs, onOpCyclePeriodChange, autoCheckUpdates, onAutoCheckChange, updateState, updateError, updateStageLabel, updating, availableVersion, ignoredUpdateVersion, pendingUpdateReminder, visit, checkUpdate, onShowUpdate, onShowAvailableUpdate }: Props) {
   const [settingsTab, setSettingsTab] = useState(0);
   return <Dialog open onClose={onClose} fullWidth maxWidth="sm">
       <DialogTitle sx={{ pb: 1 }}>设置</DialogTitle>
@@ -39,6 +41,7 @@ export function SettingsDialog({ onClose, onOpenGuide, alLanguage, onLanguageCha
         {settingsTab === 0 ? <Stack spacing={2} sx={{ pt: 0.5 }}>
           <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 2, p: 2, border: 1, borderColor: "divider", borderRadius: 1.25 }}><Box><Typography fontWeight={700}>功能导览</Typography><Typography variant="body2" color="text.secondary">了解快捷烧录、XML/BIN 拖入与寄存器参考手册。</Typography></Box><Button variant="outlined" startIcon={<AutoStoriesRounded />} onClick={onOpenGuide} sx={{ flexShrink: 0 }}>查看演示</Button></Box>
           <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", p: 2, border: 1, borderColor: "divider", borderRadius: 1.25 }}><Box><Typography fontWeight={700}>AL 状态码语言</Typography><Typography variant="body2" color="text.secondary">切换概览页 AL 状态名称、说明与排查建议。</Typography></Box><FormControl size="small" sx={{ width: 150 }}><InputLabel>Language</InputLabel><Select label="Language" value={alLanguage} onChange={(event) => onLanguageChange(event.target.value as AlStatusLanguage)}><MenuItem value="zh">中文</MenuItem><MenuItem value="en">English</MenuItem></Select></FormControl></Box>
+          <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", p: 2, border: 1, borderColor: "divider", borderRadius: 1.25 }}><Typography fontWeight={700}>进入 OP 时的通信周期</Typography><FormControl size="small" sx={{ width: 150 }}><Select value={opCyclePeriodMs} onChange={(event) => onOpCyclePeriodChange(Number(event.target.value))}><MenuItem value={4}>4 ms</MenuItem><MenuItem value={10}>10 ms</MenuItem><MenuItem value={20}>20 ms</MenuItem><MenuItem value={50}>50 ms</MenuItem></Select></FormControl></Box>
           <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 2, p: 2, border: 1, borderColor: "divider", borderRadius: 1.25 }}><Box><Typography fontWeight={700}>自动检查更新</Typography><Typography variant="body2" color="text.secondary">开启后发现新版本会显示更新弹窗；关闭后启动时仅在右下角短暂提示，仍可在“关于”页面手动检查。</Typography></Box><Switch checked={autoCheckUpdates} onChange={(event) => onAutoCheckChange(event.target.checked)} /></Box>
         </Stack> : <Stack spacing={2} sx={{ pt: 0.5 }}>
           <Box sx={{ display: "flex", alignItems: "center", gap: 2, p: 2, border: 1, borderColor: "divider", borderRadius: 1.25, bgcolor: "#F8FAFF" }}>

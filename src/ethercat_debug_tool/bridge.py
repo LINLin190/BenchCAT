@@ -999,10 +999,6 @@ class BridgeRuntime:
                 if self._trace_operations is not None and self.mode is BackendMode.REAL:
                     self._frame_operation.value = (f"user:{next(self._trace_operations)}", method)
                 try:
-                    if method == "start_cycle":
-                        # Starting the cycle sends frames to the admitted topology. Stop and
-                        # disconnect are safety commands and must never be rejected as stale.
-                        self._submit(lambda _backend: None, bind_write=True, priority=Priority.CONTROL)
                     return self._dispatch_serial(method, params)
                 finally:
                     self._active_hardware_session = None
@@ -1014,6 +1010,16 @@ class BridgeRuntime:
             if exclusive_owner:
                 with self._admission_lock:
                     self._eeprom_exclusive = False
+
+    def _start_pdo_cycle(
+        self, period_ms: float, position: int | None, *, write_position: int | None = None,
+    ) -> list[SlaveInfo]:
+        self._submit(lambda _backend: None, bind_write=True, write_position=write_position, priority=Priority.CONTROL)
+        _, _, _, slaves, _ = self._submit(
+            "__start_cycle__", period_ms, 2000, 5, position=position, priority=Priority.CONTROL, timeout=60,
+        )
+        self.master_state.cycle_started(slaves)
+        return slaves
 
     def _dispatch_serial(self, method: str, params: dict[str, Any]) -> Any:
         if method == "switch_mode":
@@ -1154,18 +1160,7 @@ class BridgeRuntime:
             position = None if raw_position in {None, 0} else int(raw_position)
             state = EtherCatState(int(params["state"]))
             write_position: int | None = position or 0
-            if self.cycle_running:
-                if state is EtherCatState.OP:
-                    slaves = list(self._dispatch_serial("read_states", {}))
-                    targets = [slave for slave in slaves if position is None or slave.position == position]
-                    if targets and all(
-                        not slave.state_error
-                        and al_state_reached(
-                            int(slave.state) if slave.raw_state is None else slave.raw_state, EtherCatState.OP,
-                        )
-                        for slave in targets
-                    ):
-                        return slaves
+            if self.cycle_running and state is not EtherCatState.OP:
                 self._submit(lambda backend: None, write_position=write_position)
                 write_position = None
                 self._dispatch_serial("stop_cycle", {})
@@ -1173,10 +1168,17 @@ class BridgeRuntime:
                                if not slave.state_error and slave.state is not EtherCatState.NONE}
             current: list[SlaveInfo] | None = None
             try:
-                slaves = list(self._submit(
-                    "request_state", position, state, MANUAL_STATE_REQUEST_TIMEOUT_US,
-                    timeout=60, process_data=False, write_position=write_position,
-                ))
+                if state is EtherCatState.OP and self.cycle_running:
+                    self._submit(lambda _backend: None, write_position=write_position, priority=Priority.CONTROL)
+                    slaves = self._submit("__request_op__", position, priority=Priority.CONTROL, timeout=60)
+                elif state is EtherCatState.OP:
+                    slaves = self._start_pdo_cycle(float(params.get("cycle_period_ms", 10)), position,
+                                                   write_position=write_position)
+                else:
+                    slaves = list(self._submit(
+                        "request_state", position, state, MANUAL_STATE_REQUEST_TIMEOUT_US,
+                        timeout=60, process_data=False, write_position=write_position,
+                    ))
             except (BusInitializationRequired, StaleMasterSession, TopologyChangedError):
                 raise
             except BaseException as exc:
@@ -1196,6 +1198,10 @@ class BridgeRuntime:
                 targets = [slave for slave in (current if current is not None else self.slaves)
                            if (slave.position == failure.position if failure is not None and failure.position is not None
                                else position is None or slave.position == position)]
+                op_observations = failure.observed if failure is not None and failure.target is EtherCatState.OP else {}
+                if op_observations:
+                    targets = [slave for slave in targets if slave.position not in op_observations
+                               or not al_state_reached(op_observations[slave.position][0], state)] or targets
                 phase = failure.phase if failure is not None else "transition"
                 details = {
                     "phase": phase, "target": int(state),
@@ -1212,12 +1218,18 @@ class BridgeRuntime:
                 def describe(slave: SlaveInfo) -> str:
                     prefix = f"从站 {slave.position}：{state.label} 请求未完成"
                     # Failed reads retain cached AL values; only report the latest observation.
+                    raw_state = slave.raw_state
                     al_code = slave.observed_al_status if slave.state_error else slave.al_status
                     current_label = "未知状态" if slave.state_error else slave.state.label
                     state_separator = "" if slave.state_error else " "
                     if slave.state_error and slave.raw_state is not None:
                         current_label += f"(0x{slave.raw_state & 0x0F:02X})"
-                    if al_code and not (slave.raw_state or 0) & 0x40:
+                    if slave.position in op_observations:
+                        raw_state, al_code = op_observations[slave.position]
+                        if (raw_state & 0x0F) in (1, 2, 3, 4, 8):
+                            current_label = EtherCatState(raw_state & 0x0F).label
+                            state_separator = " "
+                    if al_code and not (raw_state or 0) & 0x40:
                         name = al_status_info(al_code).name
                         if name == "未知AL状态码":
                             name = "未知状态码"
@@ -1312,15 +1324,9 @@ class BridgeRuntime:
             if self.cycle_running:
                 raise RuntimeError("周期通信已经运行")
             try:
-                result = self._submit(
-                    "__start_cycle__",
-                    float(params["period_ms"]),
-                    2000,
-                    5,
-                    priority=Priority.CONTROL,
-                    timeout=60,
-                    position=params.get("position") or None,
-                )
+                self._start_pdo_cycle(float(params["period_ms"]), params.get("position") or None)
+            except (BusInitializationRequired, StaleMasterSession, TopologyChangedError):
+                raise
             except BaseException as exc:
                 if self._worker_stalled:
                     raise
@@ -1332,7 +1338,6 @@ class BridgeRuntime:
                     self.master_state.cycle_faulted(str(exc), slaves)
                 self._publish_snapshot()
                 raise
-            self.master_state.cycle_started(result[3])
             self._publish_snapshot()
             return {"running": True}
         if method == "stop_cycle":

@@ -1,20 +1,70 @@
 from __future__ import annotations
 
+import ctypes
 import itertools
+import logging
+import math
 import queue
+import sys
 import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import Future
+from ctypes import wintypes
 from dataclasses import dataclass, field
 from enum import IntEnum, StrEnum
 from pathlib import Path
 from typing import Any
 
-from ..backends.base import DEFAULT_STATE_TRANSITION_TIMEOUT_US, EtherCatBackend
-from ..backends.pysoem_backend import PysoemBackend
+from ..backends.base import DEFAULT_STATE_TRANSITION_TIMEOUT_US, CommunicationError, EtherCatBackend
+from ..backends.pysoem_backend import BusInitializationRequired, PysoemBackend
 from ..infrastructure.frame_capture import FrameCapture
 from ..models import EtherCatState, ProcessDataSnapshot, SlaveInfo
+
+
+logger = logging.getLogger(__name__)
+
+
+class _WindowsCycleWait:
+    def __init__(self) -> None:
+        kernel = self._kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        handle, dword, boolean = wintypes.HANDLE, wintypes.DWORD, wintypes.BOOL
+        ptr = ctypes.c_void_p
+        signatures = (
+            ("CreateWaitableTimerExW", handle, [ptr, wintypes.LPCWSTR, dword, dword]),
+            ("CreateEventW", handle, [ptr, boolean, boolean, wintypes.LPCWSTR]),
+            ("SetWaitableTimer", boolean, [handle, ctypes.POINTER(ctypes.c_int64), wintypes.LONG, ptr, ptr, boolean]),
+            ("WaitForMultipleObjects", dword, [dword, ctypes.POINTER(handle), boolean, dword]),
+            ("SetEvent", boolean, [handle]),
+            ("CloseHandle", boolean, [handle]),
+        )
+        for name, result, args in signatures:
+            function = getattr(kernel, name)
+            function.restype, function.argtypes = result, args
+        self._event = kernel.CreateEventW(None, False, False, None)
+        if not self._event:
+            raise ctypes.WinError(ctypes.get_last_error())
+        # CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, SYNCHRONIZE | TIMER_MODIFY_STATE
+        self._timer = kernel.CreateWaitableTimerExW(None, None, 2, 0x00100002)
+        if not self._timer:
+            error = ctypes.get_last_error()
+            kernel.CloseHandle(self._event)
+            raise ctypes.WinError(error)
+        self._handles = (handle * 2)(self._event, self._timer)
+
+    def wait(self, remaining: float) -> None:
+        due = ctypes.c_int64(-max(1, math.ceil(remaining * 10_000_000)))
+        if not self._kernel.SetWaitableTimer(self._timer, ctypes.byref(due), 0, None, None, False):
+            raise ctypes.WinError(ctypes.get_last_error())
+        if self._kernel.WaitForMultipleObjects(2, self._handles, False, 0xFFFFFFFF) not in (0, 1):
+            raise ctypes.WinError(ctypes.get_last_error())
+
+    def wake(self) -> None:
+        self._kernel.SetEvent(self._event)
+
+    def close(self) -> None:
+        self._kernel.CloseHandle(self._timer)
+        self._kernel.CloseHandle(self._event)
 
 
 class Priority(IntEnum):
@@ -69,10 +119,14 @@ class EtherCatWorker:
         self._thread = threading.Thread(target=self._run, name="EtherCAT Worker", daemon=True)
         self._backend: EtherCatBackend | None = None
         self._cycle_period = 0.0
+        self._cycle_timer = None
+        self._cycle_wait: _WindowsCycleWait | None = None
+        self._cycle_wait_lock = threading.Lock()
         self._cycle_timeout_us = 2000
         self._next_cycle = 0.0
         self._max_consecutive_errors = 5
         self._needs_safe_state = False
+        self._cleanup_position: int | None = None
         self._cycle_session_id: int | None = None
         self._cycle_positions: set[int] = set()
         self._next_state_check = 0.0
@@ -128,6 +182,8 @@ class EtherCatWorker:
             )
         except queue.Full:
             future.set_exception(RuntimeError("EtherCAT hardware queue is full"))
+        else:
+            self._wake_cycle_wait()
         return future
 
     def start_cycle(
@@ -177,6 +233,7 @@ class EtherCatWorker:
             self._tasks.put_nowait(_Task(-1, next(self._seq), None, Future(), "__wake__"))
         except queue.Full:
             pass
+        self._wake_cycle_wait()
         self._thread.join(timeout)
         return not self._thread.is_alive()
 
@@ -187,21 +244,62 @@ class EtherCatWorker:
     ) -> tuple[float, int, int, list[SlaveInfo], ProcessDataSnapshot]:
         if period_ms <= 0:
             raise ValueError("Cycle period must be positive")
-        backend.map_process_data()
-        backend.request_state(None, EtherCatState.SAFE_OP, DEFAULT_STATE_TRANSITION_TIMEOUT_US)
+        if position is None:
+            backend.request_state(None, EtherCatState.SAFE_OP, DEFAULT_STATE_TRANSITION_TIMEOUT_US, process_data=False)
+        else:
+            message = "请先将全部从站切换到 SAFE-OP"
+            if not backend.pdo_mapped:
+                raise BusInitializationRequired(message)
+            try:
+                slaves = backend.read_states()
+            except CommunicationError as exc:
+                raise BusInitializationRequired(message) from exc
+            if any(slave.position != position and (
+                slave.state not in (EtherCatState.SAFE_OP, EtherCatState.OP) or slave.state_error
+                or (slave.raw_state or 0) & 0x10 or slave.al_status
+            ) for slave in slaves):
+                raise BusInitializationRequired(message)
         first_snapshot = backend.exchange_process_data(timeout_us)
-        slaves = backend.request_state(position, EtherCatState.OP, DEFAULT_STATE_TRANSITION_TIMEOUT_US)
+        slaves = backend.request_state(position, EtherCatState.OP, DEFAULT_STATE_TRANSITION_TIMEOUT_US, process_data=True)
         return period_ms / 1000.0, timeout_us, max_consecutive_errors, slaves, first_snapshot
 
     @staticmethod
-    def _disable_cycle(backend: EtherCatBackend) -> object:
+    def _disable_cycle(backend: EtherCatBackend, position: int | None = None) -> object:
         for slave in backend.read_states():
+            if position is not None and position != slave.position:
+                continue
             # SAFE-OP + ERROR is already safe. Do not acknowledge its fault
             # during cleanup; keep the AL code available until a user request.
             if slave.state is EtherCatState.SAFE_OP and (slave.raw_state or 0) & 0x10:
                 continue
             backend.request_state(slave.position, EtherCatState.SAFE_OP, DEFAULT_STATE_TRANSITION_TIMEOUT_US)
         return backend.read_states()
+
+    def _start_cycle_timer(self) -> None:
+        if sys.platform == "win32":
+            winmm = ctypes.WinDLL("winmm")
+            if winmm.timeBeginPeriod(1) == 0:
+                self._cycle_timer = winmm
+            else:
+                logger.warning("Could not request 1 ms Windows timer resolution")
+            if sys.getwindowsversion().build >= 17134:
+                with self._cycle_wait_lock:
+                    self._cycle_wait = _WindowsCycleWait()
+
+    def _wake_cycle_wait(self) -> None:
+        with self._cycle_wait_lock:
+            if self._cycle_wait is not None:
+                self._cycle_wait.wake()
+
+    def _stop_cycle_timer(self) -> None:
+        self._cycle_period = 0.0
+        with self._cycle_wait_lock:
+            if self._cycle_wait is not None:
+                self._cycle_wait.close()
+                self._cycle_wait = None
+        if self._cycle_timer is not None:
+            self._cycle_timer.timeEndPeriod(1)
+            self._cycle_timer = None
 
     def _trace_begin(self, sequence: int, session_id: int | None, operation_id: str, method: str) -> None:
         self._trace_task = {
@@ -253,7 +351,9 @@ class EtherCatWorker:
                     slaves,
                     first_snapshot,
                 ) = result
+                self._start_cycle_timer()
                 self._needs_safe_state = True
+                self._cleanup_position = None
                 self._cycle_session_id = task.event_session_id
                 self._next_cycle = time.perf_counter()
                 self._next_state_check = self._next_cycle + 0.1
@@ -266,9 +366,17 @@ class EtherCatWorker:
                     self._capture.record({"type": "cycle_start", "cycle_id": task.sequence,
                                           "period_ns": round(self._cycle_period * 1e9),
                                           "session_id": task.event_session_id, "mono_ns": time.perf_counter_ns()})
+            elif task.operation == "__request_op__":
+                if not self._cycle_period:
+                    raise BusInitializationRequired("请先将全部从站切换到 SAFE-OP")
+                result = self._backend.request_state(
+                    task.args[0], EtherCatState.OP, DEFAULT_STATE_TRANSITION_TIMEOUT_US,
+                    process_data=True, mapped_only=True,
+                )
+                self._cycle_positions.update(slave.position for slave in result if slave.state is EtherCatState.OP)
             elif task.operation == "__stop_cycle__":
-                result = self._disable_cycle(self._backend)
-                self._cycle_period = 0.0
+                self._stop_cycle_timer()
+                result = self._disable_cycle(self._backend, self._cleanup_position)
                 self._needs_safe_state = False
                 self._events.put(WorkerEvent("cycle_stopped", result, self._cycle_session_id))
                 self._cycle_session_id = None
@@ -280,17 +388,18 @@ class EtherCatWorker:
                 result = getattr(self._backend, task.operation)(*task.args, **task.kwargs)
             task.future.set_result(result)
         except BaseException as exc:
-            if task.operation == "__start_cycle__" and self._backend.connected:
-                self._cycle_period = 0.0
+            if task.operation == "__start_cycle__" and self._backend.connected and not isinstance(exc, BusInitializationRequired):
+                self._stop_cycle_timer()
+                self._cleanup_position = task.kwargs.get("position")
                 try:
-                    self._disable_cycle(self._backend)
+                    self._disable_cycle(self._backend, self._cleanup_position)
                     self._needs_safe_state = False
                     # The command lane publishes the failed start and its states.
                     # A later slaves_changed event would clear that failure.
                 except Exception:
                     self._needs_safe_state = True
             elif task.operation == "__stop_cycle__":
-                self._cycle_period = 0.0
+                self._stop_cycle_timer()
                 self._needs_safe_state = self._backend.connected
             task.future.set_exception(exc)
             # The command response reports this failure to its caller.
@@ -328,7 +437,7 @@ class EtherCatWorker:
                             f"AL code 0x{slave.al_status:04X}"
                         )
             if snapshot.consecutive_errors >= self._max_consecutive_errors:
-                self._cycle_period = 0.0
+                self._stop_cycle_timer()
                 try:
                     slaves = self._disable_cycle(self._backend)
                     self._needs_safe_state = False
@@ -338,7 +447,7 @@ class EtherCatWorker:
                 self._events.put(WorkerEvent("cycle_fault", snapshot, self._cycle_session_id))
                 self._cycle_session_id = None
         except BaseException as exc:
-            self._cycle_period = 0.0
+            self._stop_cycle_timer()
             try:
                 slaves = self._disable_cycle(self._backend)
                 self._needs_safe_state = False
@@ -396,18 +505,24 @@ class EtherCatWorker:
                 now = time.perf_counter()
                 if self._cycle_period and now >= self._next_cycle:
                     self._run_cycle()
-                    self._next_cycle = max(self._next_cycle + self._cycle_period, time.perf_counter())
+                    next_cycle = self._next_cycle + self._cycle_period
+                    now = time.perf_counter()
+                    self._next_cycle = next_cycle if next_cycle > now else now + self._cycle_period
                     continue
                 timeout = 0.05
                 if self._cycle_period:
                     timeout = max(0.0, min(timeout, self._next_cycle - now))
                 try:
-                    task = self._tasks.get(timeout=timeout)
+                    task = self._tasks.get_nowait() if self._cycle_wait else self._tasks.get(timeout=timeout)
                 except queue.Empty:
+                    if self._cycle_wait is not None:
+                        self._cycle_wait.wait(self._next_cycle - time.perf_counter())
                     continue
                 self._execute(task)
+        except OSError as exc:
+            self._events.put(WorkerEvent("worker_fatal", exc))
         finally:
-            self._cycle_period = 0.0
+            self._stop_cycle_timer()
             if self._capture is not None:
                 self._trace_cycle_stop()
                 sequence = next(self._seq)
@@ -416,7 +531,7 @@ class EtherCatWorker:
                 try:
                     if self._needs_safe_state:
                         try:
-                            self._disable_cycle(self._backend)
+                            self._disable_cycle(self._backend, self._cleanup_position)
                         except Exception as exc:
                             self._events.put(WorkerEvent("error", exc))
                     self._backend.disconnect()

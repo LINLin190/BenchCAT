@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import io
 import json
+import sys
 import threading
 import time
 from dataclasses import replace
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -13,6 +15,8 @@ from ethercat_debug_tool import bridge
 from ethercat_debug_tool.backends.mock import MockBackend
 from ethercat_debug_tool.backends.pysoem_backend import (
     AlControlWriteError,
+    BusInitializationRequired,
+    PysoemBackend,
     ReconfigResult,
     StateReadFailure,
     StateRegisterReadError,
@@ -35,7 +39,7 @@ from ethercat_debug_tool.command_registry import load_command_registry
 from ethercat_debug_tool.framing import FrameError, read_frame, write_frame
 from ethercat_debug_tool.infrastructure.audit import AuditLogger
 from ethercat_debug_tool.models import AdapterInfo, BackendMode, EtherCatState
-from ethercat_debug_tool.worker.ethercat_worker import WorkerEvent
+from ethercat_debug_tool.worker.ethercat_worker import Priority, WorkerEvent, _WindowsCycleWait
 
 
 class RecordingWriter:
@@ -916,29 +920,200 @@ def test_esi_library_list_returns_all_devices(workspace) -> None:
         runtime.shutdown()
 
 
-def test_overview_state_requests_do_not_start_cycle(monkeypatch):
+@pytest.mark.parametrize(("params", "period"), [({}, 10), ({"cycle_period_ms": 20}, 20)])
+def test_overview_all_op_starts_pdo_before_requesting_op(monkeypatch, params, period):
+    operations = []
+    request_state = MockBackend.request_state
+    exchange = MockBackend.exchange_process_data
+
+    def record_state(backend, position, state, timeout_us, **kwargs):
+        operations.append((position, state, kwargs.get("process_data", True)))
+        return request_state(backend, position, state, timeout_us, **kwargs)
+
+    def record_exchange(backend, timeout_us):
+        operations.append("pdo")
+        return exchange(backend, timeout_us)
+
+    monkeypatch.setattr(MockBackend, "request_state", record_state)
+    monkeypatch.setattr(MockBackend, "exchange_process_data", record_exchange)
     runtime = BridgeRuntime(RecordingWriter(), BackendMode.DEMO)
     try:
         runtime.dispatch("auto_scan", {"preferred_adapter": "demo0"})
-        states = runtime.dispatch("request_state", {"position": 1, "state": 8})
-        assert states[0].state is EtherCatState.OP
+        states = runtime.dispatch("request_state", {"position": 0, "state": 8, **params})
+        assert [slave.state for slave in states] == [EtherCatState.OP] * 3
+        assert operations[:3] == [(None, EtherCatState.SAFE_OP, False), "pdo", (None, EtherCatState.OP, True)]
+        assert runtime.cycle_running and runtime.worker._cycle_period == period / 1000
+        states = runtime.dispatch("request_state", {"position": 0, "state": 4})
+        assert [slave.state for slave in states] == [EtherCatState.SAFE_OP] * 3
         assert not runtime.cycle_running
+    finally:
+        runtime.shutdown()
+
+
+@pytest.mark.parametrize("peer_state", [EtherCatState.INIT, EtherCatState.PRE_OP, EtherCatState.SAFE_OP])
+def test_single_op_requires_ready_peers_and_a_current_mapping(monkeypatch, peer_state):
+    runtime = BridgeRuntime(RecordingWriter(), BackendMode.DEMO)
+    try:
+        runtime.dispatch("auto_scan", {"preferred_adapter": "demo0"})
+        runtime.dispatch("request_state", {"position": 0, "state": int(peer_state)})
+        if peer_state is EtherCatState.SAFE_OP:
+            runtime.dispatch("scan", {})
+        else:
+            runtime._submit("map_process_data")
+        writes = []
+        monkeypatch.setattr(MockBackend, "request_state", lambda *args, **kwargs: writes.append(args))
+        with pytest.raises(BusInitializationRequired, match="请先将全部从站切换到 SAFE-OP"):
+            runtime.dispatch("request_state", {"position": 2, "state": 8})
+        assert not writes
+        assert not runtime.cycle_running
+    finally:
+        runtime.shutdown()
+
+
+def test_single_op_does_not_write_if_peer_state_cannot_be_verified(monkeypatch):
+    runtime = BridgeRuntime(RecordingWriter(), BackendMode.DEMO)
+    try:
+        runtime.dispatch("auto_scan", {"preferred_adapter": "demo0"})
+        runtime.dispatch("request_state", {"position": 0, "state": 4})
+        writes = []
+
+        def fail_read(backend):
+            raise StateReadFailure([replace(backend._slaves[0], state_error="timeout")])
+
+        monkeypatch.setattr(MockBackend, "read_states", fail_read)
+        monkeypatch.setattr(MockBackend, "request_state", lambda *args, **kwargs: writes.append(args))
+        with pytest.raises(BusInitializationRequired, match="请先将全部从站切换到 SAFE-OP"):
+            runtime.dispatch("request_state", {"position": 2, "state": 8})
+        assert not writes
+        assert not runtime.cycle_running
+    finally:
+        runtime.shutdown()
+
+
+def test_single_op_after_all_safe_op_and_add_target_to_running_cycle(monkeypatch):
+    runtime = BridgeRuntime(RecordingWriter(), BackendMode.DEMO)
+    try:
+        runtime.dispatch("auto_scan", {"preferred_adapter": "demo0"})
+        runtime.dispatch("request_state", {"position": 0, "state": 4})
+        runtime.dispatch("scan", {})
+        runtime.dispatch("request_state", {"position": 0, "state": 4})
+        operations = []
         submit = runtime._submit
-        calls = []
 
         def record(operation, *args, **kwargs):
-            calls.append(operation)
+            operations.append(operation)
             return submit(operation, *args, **kwargs)
 
         monkeypatch.setattr(runtime, "_submit", record)
-        for _ in range(3):
-            assert runtime.dispatch("request_state", {"position": 1, "state": 8})[0].state is EtherCatState.OP
-        assert "__stop_cycle__" not in calls
-        assert "__start_cycle__" not in calls
-        runtime.dispatch("request_state", {"position": 1, "state": 2})
+        states = runtime.dispatch("request_state", {"position": 2, "state": 8, "cycle_period_ms": 4})
+        assert [int(slave.state) for slave in states] == [4, 8, 4]
+        assert runtime.cycle_running and operations.count("__start_cycle__") == 1
+        states = runtime.dispatch("request_state", {"position": 3, "state": 8, "cycle_period_ms": 20})
+        assert [int(slave.state) for slave in states] == [4, 8, 8]
+        assert runtime.cycle_running and runtime.worker._cycle_period == 0.004
+        assert runtime.worker._cycle_positions == {2, 3}
+        assert operations.count("__start_cycle__") == 1 and "__stop_cycle__" not in operations
+    finally:
+        runtime.shutdown()
+
+
+def test_overview_op_timeout_reports_the_slave_that_failed_before_cleanup(monkeypatch):
+    request_state = MockBackend.request_state
+
+    def fail_op(backend, position, state, timeout_us, **kwargs):
+        if state is EtherCatState.OP:
+            request = _StateRequest(timeout_us, time.monotonic(), state, observed={1: (8, 0), 2: (4, 0), 3: (8, 0)})
+            request.begin("transition", state, (2,))
+            raise StateRequestFailure(request, StateTransitionTimeoutError("native OP timeout"))
+        return request_state(backend, position, state, timeout_us, **kwargs)
+
+    monkeypatch.setattr(MockBackend, "request_state", fail_op)
+    runtime = BridgeRuntime(RecordingWriter(), BackendMode.DEMO)
+    try:
+        runtime.dispatch("auto_scan", {"preferred_adapter": "demo0"})
+        with pytest.raises(StateRequestDisplayError) as caught:
+            runtime.dispatch("request_state", {"position": 0, "state": 8})
+        assert str(caught.value) == "从站 2：SAFE-OP → OP 超时，从站未响应"
         assert not runtime.cycle_running
-        assert runtime.slaves[0].state is EtherCatState.PRE_OP
-        assert not runtime.cycle_running
+    finally:
+        runtime.shutdown()
+
+
+@pytest.mark.skipif(sys.platform != "win32" or sys.getwindowsversion().build < 17134,
+                    reason="Requires Windows high-resolution waitable timers")
+def test_cycle_timer_wait_wakes_for_a_control_task(monkeypatch):
+    waiting = threading.Event()
+    wait = _WindowsCycleWait.wait
+
+    def record_wait(timer, remaining):
+        waiting.set()
+        wait(timer, remaining)
+
+    monkeypatch.setattr(_WindowsCycleWait, "wait", record_wait)
+    runtime = BridgeRuntime(RecordingWriter(), BackendMode.DEMO)
+    try:
+        runtime.dispatch("auto_scan", {"preferred_adapter": "demo0"})
+        runtime.dispatch("start_cycle", {"period_ms": 5000})
+        assert waiting.wait(1)
+        runtime._submit("__stop_cycle__", priority=Priority.CONTROL, timeout=1)
+        assert runtime.worker._cycle_wait is None
+        assert runtime.worker._cycle_timer is None
+    finally:
+        runtime.shutdown()
+
+
+def test_real_all_safe_op_remaps_after_scan_or_mapping_invalidation(monkeypatch):
+    runtime = BridgeRuntime(RecordingWriter(), BackendMode.DEMO)
+    try:
+        runtime.dispatch("auto_scan", {"preferred_adapter": "demo0"})
+        backend = PysoemBackend()
+        backend._connected = True
+        backend._passive = object()
+        backend._master = SimpleNamespace(slaves=[])
+        backend._slaves = [replace(slave, state=EtherCatState.SAFE_OP, raw_state=4) for slave in runtime.slaves]
+        states = dict.fromkeys((1, 2, 3), 4)
+        steps = []
+
+        def initialize(**kwargs):
+            steps.append("init")
+            backend._master.slaves = [object()] * 3
+            states.update(dict.fromkeys(states, 2))
+
+        def read_al(position, request):
+            status = states[position], 0
+            request.observed[position] = status
+            return status
+
+        def map_pdo(**kwargs):
+            steps.append("map")
+            backend._mapped = True
+            backend._mapping_attempted = True
+
+        def write_al(position, control, *args, **kwargs):
+            steps.append((position, control))
+            states[position] = control
+
+        monkeypatch.setattr(backend, "_config_init", initialize)
+        monkeypatch.setattr(backend, "_read_passive_register", lambda *args, **kwargs: 0)
+        monkeypatch.setattr(backend, "_read_al", read_al)
+        monkeypatch.setattr(backend, "_wait_al_control_ready", lambda *args, **kwargs: None)
+        monkeypatch.setattr(backend, "map_process_data", map_pdo)
+        monkeypatch.setattr(backend, "_write_al_control", write_al)
+        monkeypatch.setattr(backend, "read_states", lambda **kwargs: backend._slaves)
+        submit = runtime._submit
+        monkeypatch.setattr(runtime, "_submit", lambda operation, *args, **kwargs: (
+            backend.request_state(*args, process_data=kwargs["process_data"])
+            if operation == "request_state" else submit(operation, *args, **kwargs)
+        ))
+        for _ in range(2):
+            backend._mapped = False
+            steps.clear()
+            runtime.dispatch("request_state", {"position": 0, "state": 4})
+            assert steps == ["init", "map", (1, 4), (2, 4), (3, 4)]
+            assert backend.pdo_mapped
+        steps.clear()
+        runtime.dispatch("request_state", {"position": 0, "state": 4})
+        assert not steps
     finally:
         runtime.shutdown()
 

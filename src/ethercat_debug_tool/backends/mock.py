@@ -161,9 +161,14 @@ class MockBackend:
         return self.read_states()
 
     def request_state(
-        self, position: int | None, state: EtherCatState, timeout_us: int, *, process_data: bool = True
+        self, position: int | None, state: EtherCatState, timeout_us: int, *, process_data: bool = True,
+        mapped_only: bool = False,
     ) -> list[SlaveInfo]:
         self._check(position)
+        if position is None and state is EtherCatState.SAFE_OP and not self._mapped:
+            self.map_process_data()
+        elif state in (EtherCatState.INIT, EtherCatState.PRE_OP):
+            self._mapped = False
         targets = range(len(self._slaves)) if position is None else (position - 1,)
         for idx in targets:
             self._slaves[idx] = replace(self._slaves[idx], state=state, raw_state=int(state), al_status=0)
@@ -226,6 +231,10 @@ class MockBackend:
             PdoEntry(direction, 0x1A00, 0x6041, 0, 16, 0, "Statusword", "UNSIGNED16"),
             PdoEntry(direction, 0x1A00, 0x6064, 0, 32, 16, "Position actual", "INTEGER32"),
         ]
+
+    @property
+    def pdo_mapped(self) -> bool:
+        return self._mapped
 
     def map_process_data(self) -> int:
         self._check()

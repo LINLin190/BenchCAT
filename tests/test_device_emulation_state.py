@@ -151,7 +151,7 @@ def test_standard_clear_error_uses_ack_without_soem_initialization() -> None:
 
 def test_standard_preop_initializes_mailbox_without_automatic_preop_ack() -> None:
     device, transport, master = backend(0, 1, mailbox_ready=False)
-    with pytest.raises(BusInitializationRequired, match="请对全部从站执行"):
+    with pytest.raises(BusInitializationRequired, match="请先将全部从站切换到 SAFE-OP"):
         device.request_state(1, EtherCatState.PRE_OP, 2_000_000, process_data=False)
     assert transport.writes == master.config_init_calls == []
     assert device.request_state(None, EtherCatState.PRE_OP, 2_000_000, process_data=False)[0].raw_state == 2
@@ -508,7 +508,7 @@ def test_state_read_recovers_without_writes_or_exposing_transient_failure(monkey
 def test_single_slave_safeop_rejects_pending_bus_mapping():
     device, transport, master = backend(0, 2)
     master.slaves = [AlSlave(master)]
-    with pytest.raises(BusInitializationRequired, match="全总线 PDO 映射"):
+    with pytest.raises(BusInitializationRequired, match="请先将全部从站切换到 SAFE-OP"):
         device.request_state(1, EtherCatState.SAFE_OP, 2_000_000, process_data=False)
     assert transport.writes == master.config_init_calls == []
 
