@@ -27,6 +27,7 @@ from .backends.pysoem_backend import (
     AlControlWriteError,
     BusInitializationRequired,
     PysoemBackend,
+    ReconfigResult,
     StateReadFailure,
     StateRequestFailure,
     StateTransitionTimeoutError,
@@ -266,7 +267,7 @@ def _user_error_message(exc: BaseException, code: str, method: str, mutating: bo
         return str(exc)
     if isinstance(exc, EsiConfigSaveError):
         return str(exc)
-    if isinstance(exc, StateRequestDisplayError):
+    if isinstance(exc, (BusInitializationRequired, StateRequestDisplayError)):
         return str(exc)
     if isinstance(exc, StateReadFailure):
         return "刷新从站状态未完成；请查看从站状态详情。"
@@ -275,7 +276,7 @@ def _user_error_message(exc: BaseException, code: str, method: str, mutating: bo
     if code == "EEPROM_BUSY":
         return "EEPROM 操作正在进行，请等待完成后再操作"
     if code == "SESSION_CHANGED":
-        return "连接状态已变化，请刷新从站状态后再操作"
+        return "拓扑已更新，请重新操作"
     if code == "QUEUE_FULL":
         return "当前操作较多，请稍后再试"
     if code == "WORKER_STALLED":
@@ -322,7 +323,7 @@ def _structured_error(
         code = "CANCELLED"
     elif isinstance(exc, EepromExclusiveError):
         code = "EEPROM_BUSY"
-    elif "expired EtherCAT session" in str(exc):
+    elif isinstance(exc, StaleMasterSession):
         code = "SESSION_CHANGED"
     elif isinstance(exc, TimeoutError):
         code = "WORKER_STALLED"
@@ -590,13 +591,19 @@ class BridgeRuntime:
         timeout: float = 15.0,
         fault_on_timeout: bool = True,
         write_position: int | None = None,
+        bind_write: bool = False,
         **kwargs: Any,
     ) -> Any:
-        if write_position is not None:
+        if write_position is not None or bind_write:
             action = operation
+            write_session = self._active_hardware_session
+            if write_session is None:
+                write_session = self.session_id
 
             def checked_write(backend: Any, *args: Any, **kwargs: Any) -> Any:
-                if isinstance(backend, PysoemBackend):
+                if write_session != self.session_id:
+                    raise StaleMasterSession("拓扑已更新，请重新操作")
+                if write_position is not None and isinstance(backend, PysoemBackend):
                     backend.check_write_topology(write_position or None)
                 if callable(action):
                     return action(backend, *args, **kwargs)
@@ -921,7 +928,8 @@ class BridgeRuntime:
         }
 
     def dispatch(
-        self, method: str, params: dict[str, Any], *, deadline_at_ms: int | None = None
+        self, method: str, params: dict[str, Any], *, deadline_at_ms: int | None = None,
+        session_id: int | None = None,
     ) -> Any:
         spec = self.registry.require(method)
         if deadline_at_ms is not None and time.time_ns() // 1_000_000 >= deadline_at_ms:
@@ -950,6 +958,9 @@ class BridgeRuntime:
                     job.set()
             self.shutdown()
             return {"stopped": True}
+        admitted_session = self.session_id
+        if session_id is not None and session_id != admitted_session:
+            raise StaleMasterSession("拓扑已更新，请重新操作")
         exclusive_owner = method in {"eeprom_flash", "eeprom_restore"}
         with self._admission_lock:
             if method in {"disconnect", "scan", "auto_scan", "switch_mode"}:
@@ -976,8 +987,12 @@ class BridgeRuntime:
                             raise EepromExclusiveError("EEPROM 正在烧录或恢复，其他硬件命令已被拒绝")
                 if deadline_at_ms is not None and time.time_ns() // 1_000_000 >= deadline_at_ms:
                     raise TimeoutError("request expired while waiting in the hardware queue")
-                self._active_hardware_session = self.session_id
+                self._active_hardware_session = admitted_session if spec.mutating else self.session_id
                 try:
+                    if method == "start_cycle":
+                        # Starting the cycle sends frames to the admitted topology. Stop and
+                        # disconnect are safety commands and must never be rejected as stale.
+                        self._submit(lambda _backend: None, bind_write=True, priority=Priority.CONTROL)
                     return self._dispatch_serial(method, params)
                 finally:
                     self._active_hardware_session = None
@@ -1109,7 +1124,7 @@ class BridgeRuntime:
                 slaves = list(self._submit(
                     "clear_error", position, DEFAULT_STATE_TRANSITION_TIMEOUT_US, timeout=60, write_position=position,
                 ))
-            except TopologyChangedError:
+            except (StaleMasterSession, TopologyChangedError):
                 raise
             except BaseException:
                 if not self._worker_stalled:
@@ -1151,7 +1166,7 @@ class BridgeRuntime:
                     "request_state", position, state, MANUAL_STATE_REQUEST_TIMEOUT_US,
                     timeout=60, process_data=False, write_position=write_position,
                 ))
-            except (BusInitializationRequired, TopologyChangedError):
+            except (BusInitializationRequired, StaleMasterSession, TopologyChangedError):
                 raise
             except BaseException as exc:
                 if self._worker_stalled:
@@ -1219,7 +1234,9 @@ class BridgeRuntime:
                 raise RuntimeError("周期通信运行时不能重配置或恢复从站，请先停止周期通信")
             position = int(params["position"])
             try:
-                succeeded = bool(self._submit(method, position, 2_000_000, write_position=position))
+                operation = "reconfig_with_result" if method == "reconfig" and self.mode is BackendMode.REAL else method
+                result = self._submit(operation, position, 2_000_000, write_position=position)
+                succeeded = result.succeeded if isinstance(result, ReconfigResult) else bool(result)
                 if not succeeded:
                     raise RuntimeError(f"从站 {position} {method} 未成功")
                 slaves = list(self._submit("read_states"))
@@ -1227,7 +1244,9 @@ class BridgeRuntime:
                 if recovered is None:
                     raise RuntimeError(f"从站 {position} {method} 返回成功，但状态复核时未发现该从站")
                 raw = int(recovered.state) if recovered.raw_state is None else recovered.raw_state
-                expected = EtherCatState.SAFE_OP if method == "reconfig" else recovered.state
+                expected = recovered.state
+                if method == "reconfig":
+                    expected = result.target if isinstance(result, ReconfigResult) else EtherCatState.SAFE_OP
                 unexplained_code = method == "recover" and recovered.al_status and not raw & 0x40
                 if (expected is EtherCatState.NONE or recovered.state_error
                         or not al_state_reached(raw, expected) or unexplained_code):
@@ -1235,7 +1254,7 @@ class BridgeRuntime:
                         f"从站 {position} {method} 返回成功，但状态复核未通过："
                         f"{recovered.state.name}，AL 状态码 0x{int(recovered.al_status):04X}"
                     )
-            except TopologyChangedError:
+            except (BusInitializationRequired, StaleMasterSession, TopologyChangedError):
                 raise
             except BaseException as exc:
                 if not self._worker_stalled:
@@ -1244,7 +1263,10 @@ class BridgeRuntime:
                 raise
             self.master_state.topology_changed(slaves)
             self._session_changed()
-            return {"succeeded": True, "slaves": slaves}
+            response = {"succeeded": True, "slaves": slaves}
+            if isinstance(result, ReconfigResult) and result.notice is not None:
+                response["notice"] = result.notice
+            return response
         if method == "sdo_read":
             data = self._submit(
                 "sdo_read",
@@ -1258,7 +1280,7 @@ class BridgeRuntime:
             position = int(params["position"])
             index = int(params["index"])
             subindex = int(params["subindex"])
-            self._submit("sdo_write", position, index, subindex, data)
+            self._submit("sdo_write", position, index, subindex, data, bind_write=True)
             readback = self._submit("sdo_read", position, index, subindex)
             return {"data": data, "readback": readback, "verified": readback == data}
         if method == "object_dictionary":
@@ -1270,7 +1292,7 @@ class BridgeRuntime:
             return {"rx": rx, "tx": tx}
         if method == "set_output":
             data = bytes.fromhex(str(params["data"]))
-            self._submit("set_output", int(params["position"]), data)
+            self._submit("set_output", int(params["position"]), data, bind_write=True)
             return {"applied": True, "data": data}
         if method == "start_cycle":
             if self.cycle_running:
@@ -1853,12 +1875,10 @@ def _handle_request(
             if int(request.get("protocol", 0)) != runtime.registry.protocol_version:
                 raise ValueError("bridge protocol version mismatch")
             request_session = request.get("session_id")
-            if spec.lane == "hardware" and request_session is not None:
-                if int(request_session) != runtime.session_id:
-                    raise RuntimeError("request belongs to an expired EtherCAT session")
             result = runtime.dispatch(
                 method,
                 dict(request.get("params") or {}),
+                session_id=int(request_session) if spec.lane == "hardware" and request_session is not None else None,
                 deadline_at_ms=int(request["deadline_at_ms"])
                 if request.get("deadline_at_ms") is not None
                 else None,
@@ -2019,6 +2039,8 @@ def main() -> int:
                     }
                 )
                 continue
+            if spec.lane == "hardware" and spec.mutating and request.get("session_id") is None:
+                request["session_id"] = runtime.session_id
             writer.send({"type": "accepted", "id": int(request.get("id", 0)), "lane": spec.lane})
             if method == "shutdown":
                 _handle_request(runtime, writer, request, lane_slots)

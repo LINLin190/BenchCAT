@@ -98,11 +98,11 @@ class WebBridgeService:
         spec = self.runtime.registry.require(method)
         if method == "switch_mode" and params.get("mode") != BackendMode.REAL.value:
             raise PermissionError("独立浏览器仅支持实际设备模式")
-        if spec.lane == "hardware" and session_id is not None:
-            if int(session_id) != self.runtime.session_id:
-                raise RuntimeError("request belongs to an expired EtherCAT session")
         deadline_at_ms = int(time.time_ns() // 1_000_000) + spec.timeout_ms
-        result = self.runtime.dispatch(method, params, deadline_at_ms=deadline_at_ms)
+        result = self.runtime.dispatch(
+            method, params, deadline_at_ms=deadline_at_ms,
+            session_id=session_id if spec.lane == "hardware" else None,
+        )
         snapshot = self.snapshot()
         return {
             "result": _json_value(result),

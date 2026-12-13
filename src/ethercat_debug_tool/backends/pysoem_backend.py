@@ -49,6 +49,13 @@ class BusInitializationRequired(CommunicationError):
     """The requested single-slave operation requires whole-bus configuration."""
 
 
+@dataclass(frozen=True, slots=True)
+class ReconfigResult:
+    succeeded: bool
+    target: EtherCatState
+    notice: str | None = None
+
+
 class TopologyChangedError(CommunicationError):
     """The physical target could not be matched to the scan."""
 
@@ -330,7 +337,8 @@ class PysoemBackend:
 
     def _slave(self, position: int) -> Any:
         master = self._require_master()
-        self._ensure_operational()
+        if not master.slaves:
+            raise BusInitializationRequired("此操作需要先显式执行全总线初始化")
         if not 1 <= position <= len(master.slaves):
             raise CommunicationError(f"Slave {position} is not available")
         return master.slaves[position - 1]
@@ -874,7 +882,8 @@ class PysoemBackend:
                 raise
             except Exception as exc:
                 raise CommunicationError(f"读取从站状态失败：{exc}") from exc
-        self._ensure_operational()
+        if not master.slaves:
+            raise CommunicationError("无法读取从站状态：原始通道不可用，且尚未初始化全总线")
         master.read_state()
         if len(self._slaves) != len(master.slaves):
             self._slaves = [self._info(i, slave) for i, slave in enumerate(master.slaves, 1)]
@@ -989,13 +998,13 @@ class PysoemBackend:
 
     def _write_al_control(
         self, position: int, control: int, expected: EtherCatState, deadline: float, esc_config: int,
-        *, _request: _StateRequest | None = None,
+        *, _request: _StateRequest | None = None, always_write: bool = False,
     ) -> None:
         assert self._passive is not None
         if _request is not None:
             _request.begin("acknowledgement" if control & 0x10 else "transition", expected, (position,))
         if not self._wait_al_control_ready(
-            position, esc_config, deadline, _request, expected=None if control & 0x10 else expected,
+            position, esc_config, deadline, _request, expected=None if always_write or control & 0x10 else expected,
         ):
             return
         try:
@@ -1104,8 +1113,10 @@ class PysoemBackend:
         )
         if position is not None and not master.slaves:
             raise BusInitializationRequired(initialization_required)
-        self._ensure_operational(manual_state_change=True, _request=_request)
-        target = master if position is None else self._slave(position)
+        if position is None:
+            target = self._ensure_operational(manual_state_change=True, _request=_request)
+        else:
+            target = self._slave(position)
         if _request is None:
             master.read_state()
         in_init = (
@@ -1138,7 +1149,6 @@ class PysoemBackend:
             self._invalidate_mapping()
         if needs_mapping:
             self.map_process_data(_request=_request)
-            target = master if position is None else self._slave(position)
         if _request is not None and self._passive is not None:
             for index in positions:
                 raw, _code = self._read_al(index, _request)
@@ -1291,12 +1301,50 @@ class PysoemBackend:
         )
 
     def reconfig(self, position: int, timeout_us: int) -> bool:
+        return self.reconfig_with_result(position, timeout_us).succeeded
+
+    def reconfig_with_result(self, position: int, timeout_us: int) -> ReconfigResult:
+        master = self._require_master()
+        if master.slaves:
+            slave = self._slave(position)
+            self._invalidate_mapping()
+            raw = int(slave.reconfig(timeout_us))
+            return ReconfigResult(al_state_reached(raw, EtherCatState.SAFE_OP), EtherCatState.SAFE_OP)
+
+        if not any(info.position == position for info in self._slaves) or self._passive is None:
+            raise CommunicationError(f"从站 {position} 的原始重配置通道不可用，请先扫描总线")
+        deadline = time.monotonic() + timeout_us / 1_000_000
+        config = self._read_passive_register(position, 0x0141, 1, deadline=deadline)
+        raw, _ = self._read_al(position, deadline=deadline)
+        original = EtherCatState(raw & 0x0F)
+        target = min(original, EtherCatState.PRE_OP)
+        notice = None
+        if original in (EtherCatState.SAFE_OP, EtherCatState.OP):
+            notice = f"从站原为 {original.label}，恢复该状态需要全总线 PDO 映射，已停在 PRE-OP"
+        elif original is EtherCatState.BOOT:
+            notice = "从站原为 BOOT，本次重配置使用标准邮箱，已停在 PRE-OP"
+
         self._invalidate_mapping()
-        return (int(self._slave(position).reconfig(timeout_us)) & 0x0F) == int(EtherCatState.SAFE_OP)
+        if raw & 0x10 and not config & 1:
+            self._write_al_control(position, int(original) | 0x10, original, deadline, config)
+        self._write_al_control(
+            position, int(EtherCatState.INIT), EtherCatState.INIT, deadline, config, always_write=True,
+        )
+        if target is EtherCatState.PRE_OP:
+            mailbox = self._passive.read_mailbox_sm_config(position, deadline)
+            if mailbox:
+                # Start, length and control are writable only with the SM disabled.
+                self._passive.apwr(position, 0x0806, b"\0", _remaining_timeout_us(deadline))
+                self._passive.apwr(position, 0x080E, b"\0", _remaining_timeout_us(deadline))
+                self._passive.apwr(position, 0x0800, mailbox, _remaining_timeout_us(deadline))
+            self._passive.apwr(position, 0x0500, b"\x01", _remaining_timeout_us(deadline))
+            self._write_al_control(position, int(target), target, deadline, config)
+        return ReconfigResult(True, target, notice)
 
     def recover(self, position: int, timeout_us: int) -> bool:
+        slave = self._slave(position)
         self._invalidate_mapping()
-        return bool(self._slave(position).recover(timeout_us))
+        return bool(slave.recover(timeout_us))
 
     @staticmethod
     def _normalize_error(exc: Exception, operation: str) -> CommunicationError:
@@ -1306,23 +1354,26 @@ class PysoemBackend:
         return CommunicationError(f"{operation} failed{suffix}: {desc}")
 
     def sdo_read(self, position: int, index: int, subindex: int, size: int = 0) -> bytes:
+        slave = self._slave(position)
         try:
-            return self._slave(position).sdo_read(index, subindex, size=size, ca=False, release_gil=True)
+            return slave.sdo_read(index, subindex, size=size, ca=False, release_gil=True)
         except Exception as exc:
             raise self._normalize_error(exc, f"SDO read 0x{index:04X}:{subindex:02X}") from exc
 
     def sdo_write(self, position: int, index: int, subindex: int, data: bytes) -> None:
+        slave = self._slave(position)
         if 0x1600 <= index <= 0x1BFF or index in (0x1C12, 0x1C13):
             self._invalidate_mapping()
         try:
-            self._slave(position).sdo_write(index, subindex, bytes(data), ca=False, release_gil=True)
+            slave.sdo_write(index, subindex, bytes(data), ca=False, release_gil=True)
         except Exception as exc:
             raise self._normalize_error(exc, f"SDO write 0x{index:04X}:{subindex:02X}") from exc
 
     def read_object_dictionary(self, position: int) -> list[ObjectDictionaryEntry]:
+        slave = self._slave(position)
         result: list[ObjectDictionaryEntry] = []
         try:
-            for obj in self._slave(position).od:
+            for obj in slave.od:
                 entries = obj.entries
                 for subindex, entry in enumerate(entries):
                     if entry.data_type > 0 and entry.bit_length > 0:
@@ -1571,8 +1622,9 @@ class PysoemBackend:
             except PassiveDiscoveryError as exc:
                 raise self._normalize_error(exc, f"EEPROM write word 0x{word_address:04X}") from exc
             return
+        slave = self._slave(position)
         try:
-            self._slave(position).eeprom_write(word_address, bytes(data))
+            slave.eeprom_write(word_address, bytes(data))
         except Exception as exc:
             raise self._normalize_error(exc, f"EEPROM write word 0x{word_address:04X}") from exc
 
@@ -1590,8 +1642,9 @@ class PysoemBackend:
             if wkc != 1 or len(data) != size:
                 raise CommunicationError(f"APRD 0x{address:04X} WKC={wkc}，读取长度 {len(data)}/{size}")
             return data
+        slave = self._slave(position)
         try:
-            return self._slave(position)._fprd(address, size, timeout_us)
+            return slave._fprd(address, size, timeout_us)
         except Exception as exc:
             raise self._normalize_error(exc, f"FPRD 0x{address:04X}") from exc
 
@@ -1638,7 +1691,8 @@ class PysoemBackend:
             except PassiveDiscoveryError as exc:
                 raise self._normalize_error(exc, f"APWR 0x{address:04X}") from exc
             return
+        slave = self._slave(position)
         try:
-            self._slave(position)._fpwr(address, bytes(data), timeout_us)
+            slave._fpwr(address, bytes(data), timeout_us)
         except Exception as exc:
             raise self._normalize_error(exc, f"FPWR 0x{address:04X}") from exc

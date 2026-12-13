@@ -13,6 +13,7 @@ from ethercat_debug_tool import bridge
 from ethercat_debug_tool.backends.mock import MockBackend
 from ethercat_debug_tool.backends.pysoem_backend import (
     AlControlWriteError,
+    ReconfigResult,
     StateReadFailure,
     StateRegisterReadError,
     StateRequestFailure,
@@ -832,6 +833,73 @@ def test_reconfig_bridge_requires_safe_op_without_error_indication(monkeypatch, 
         else:
             with pytest.raises(RuntimeError, match="状态复核未通过"):
                 runtime.dispatch("reconfig", {"position": 1})
+    finally:
+        runtime.shutdown()
+
+
+@pytest.mark.parametrize("raw", [0x02, 0x12, 0x04])
+def test_reconfig_bridge_checks_raw_target_and_returns_notice(monkeypatch, raw):
+    runtime = BridgeRuntime(RecordingWriter(), BackendMode.DEMO)
+    try:
+        runtime.dispatch("auto_scan", {"preferred_adapter": "demo0"})
+        notice = "恢复 OP 需要全总线 PDO 映射，已停在 PRE-OP"
+        slave = replace(runtime.slaves[0], raw_state=raw, state=EtherCatState(raw & 0x0F))
+
+        def submit(operation, *args, **kwargs):
+            if operation == "reconfig":
+                return ReconfigResult(True, EtherCatState.PRE_OP, notice)
+            assert operation == "read_states"
+            return [slave, *runtime.slaves[1:]]
+
+        monkeypatch.setattr(runtime, "_submit", submit)
+        if raw == 0x02:
+            assert runtime.dispatch("reconfig", {"position": 1})["notice"] == notice
+        else:
+            with pytest.raises(RuntimeError, match="状态复核未通过"):
+                runtime.dispatch("reconfig", {"position": 1})
+    finally:
+        runtime.shutdown()
+
+
+@pytest.mark.parametrize("include_session", [False, True])
+def test_queued_sdo_write_is_rejected_after_rescan(monkeypatch, include_session):
+    writer = RecordingWriter()
+    runtime = BridgeRuntime(writer, BackendMode.DEMO)
+    queued = threading.Event()
+    lock = runtime._command_lock
+    writes = []
+
+    class QueueLock:
+        acquire = lock.acquire
+        release = lock.release
+
+        def __enter__(self):
+            queued.set()
+            lock.acquire()
+
+        def __exit__(self, *_args):
+            lock.release()
+
+    try:
+        runtime.dispatch("auto_scan", {"preferred_adapter": "demo0"})
+        monkeypatch.setattr(runtime, "_command_lock", QueueLock())
+        monkeypatch.setattr(MockBackend, "sdo_write", lambda *args: writes.append(args))
+        request = {"id": 1, "protocol": runtime.registry.protocol_version, "method": "sdo_write",
+                   "params": {"position": 1, "index": 0x2000, "subindex": 0, "data": "01"}}
+        if include_session:
+            request["session_id"] = runtime.session_id
+        with lock:
+            write = threading.Thread(target=_handle_request, args=(runtime, writer, request), daemon=True)
+            write.start()
+            assert queued.wait(1)
+            runtime.master_state.scan_succeeded(runtime.slaves)
+        write.join(timeout=1)
+        assert not write.is_alive()
+        assert not writes
+        error = writer.messages[-1]["error"]
+        assert error["code"] == "SESSION_CHANGED"
+        assert error["user_message"] == "拓扑已更新，请重新操作"
+        assert error["operation_result"] == "failed"
     finally:
         runtime.shutdown()
 

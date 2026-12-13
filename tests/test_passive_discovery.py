@@ -1,5 +1,7 @@
 import ctypes
 import struct
+import time
+from contextlib import nullcontext
 
 import pytest
 
@@ -121,6 +123,29 @@ def test_sii_category_bounds_and_strings_are_checked():
         _sii_summary(bytes(128), 256)
     # A scan prefix may end in a category whose remainder was intentionally not read.
     assert _sii_summary(struct.pack("<HH", 10, 50), 2048) == (None, None)
+
+
+@pytest.mark.parametrize("protocol", [0, 4])
+def test_mailbox_sm_config_reads_only_target_and_packs_esc_fields(monkeypatch, protocol):
+    channel = NpcapEthercatTransport("mock")
+    image = bytearray(256)
+    struct.pack_into("<H", image, 0x38, protocol)
+    struct.pack_into("<H", image, 0x7C, 1)
+    struct.pack_into("<HHH", image, 0x80, 0x1E, 1, 0)
+    data = bytes.fromhex("0010800026F003018010800022E00102")
+    struct.pack_into("<HH16sH", image, 0x86, 41, 8, data, 0xFFFF)
+    reads = []
+
+    def read(position, word, count):
+        assert position == 2
+        reads.append(word)
+        return bytes(image[word * 2:(word + count) * 2])
+
+    monkeypatch.setattr(channel, "_eeprom_access", lambda position: nullcontext())
+    monkeypatch.setattr(channel, "_eeprom_read_words", read)
+    config = channel.read_mailbox_sm_config(2, time.monotonic() + 2)
+    assert config == (bytes.fromhex("00108000260001008010800022000100") if protocol else b"")
+    assert reads == ([0x1C, 0x3E, 0x40, 0x43, 0x45] if protocol else [0x1C])
 
 
 @pytest.mark.parametrize("offset", [6, 14, 16, 17, 20, 22, 23])

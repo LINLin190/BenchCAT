@@ -461,13 +461,50 @@ class NpcapEthercatTransport:
     def eeprom_read(self, position: int, start_word: int, word_count: int) -> bytes:
         validate_eeprom_range(start_word, word_count * 2)
         with self._eeprom_access(position):
-            result = bytearray()
-            first_word = start_word & ~1
-            for word in range(first_word, start_word + word_count, 2):
-                self._eeprom_command(position, word)
-                result.extend(self._aprd_checked(position, 0x0508, 4))
-            offset = (start_word - first_word) * 2
-            return bytes(result[offset : offset + word_count * 2])
+            return self._eeprom_read_words(position, start_word, word_count)
+
+    def _eeprom_read_words(self, position: int, start_word: int, word_count: int) -> bytes:
+        result = bytearray()
+        first_word = start_word & ~1
+        for word in range(first_word, start_word + word_count, 2):
+            self._eeprom_command(position, word)
+            result.extend(self._aprd_checked(position, 0x0508, 4))
+        offset = (start_word - first_word) * 2
+        return bytes(result[offset : offset + word_count * 2])
+
+    def read_mailbox_sm_config(self, position: int, deadline: float) -> bytes:
+        with self._eeprom_access(position):
+            protocols = self._eeprom_read_words(position, 0x1C, 1)
+            if protocols == b"\0\0":
+                return b""
+            capacity_words = (_u16(self._eeprom_read_words(position, 0x3E, 1)) + 1) * 64
+            validate_eeprom_range(0, capacity_words * 2)
+            word = 0x40
+            while word < capacity_words:
+                if time.monotonic() >= deadline:
+                    raise PassiveDiscoveryError("读取 SII 邮箱配置超时")
+                header = self._eeprom_read_words(position, word, min(2, capacity_words - word))
+                kind = _u16(header)
+                if kind == 0xFFFF:
+                    break
+                length = _u16(header, 2)
+                word += 2
+                if len(header) != 4 or word + length > capacity_words:
+                    raise PassiveDiscoveryError("SII Category 超出声明容量")
+                if kind == 41:
+                    if length < 8 or length % 4:
+                        raise PassiveDiscoveryError("SII SyncManager 类别长度无效")
+                    entries = self._eeprom_read_words(position, word, 8)
+                    mailbox = bytearray()
+                    for index, sm_type in enumerate((1, 2)):
+                        sm = entries[index * 8 : index * 8 + 8]
+                        if sm[7] != sm_type or sm[6] & 0x0D != 1 or not _u16(sm) or _u16(sm, 2) <= 1:
+                            raise PassiveDiscoveryError(f"SII 邮箱 SM{index} 配置无效")
+                        # SII flags and type are not ESC activation or PDI control bytes.
+                        mailbox.extend(sm[:5] + b"\0\x01\0")
+                    return bytes(mailbox)
+                word += length
+            raise PassiveDiscoveryError("SII 声明支持邮箱，但缺少 SyncManager 类别")
 
     def eeprom_write(self, position: int, word_address: int, data: bytes) -> None:
         if len(data) != 2:

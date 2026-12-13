@@ -43,8 +43,9 @@ class _FakeRuntime:
             "revision": 0,
         }
 
-    def dispatch(self, method: str, params: dict[str, Any], *, deadline_at_ms: int) -> Any:
+    def dispatch(self, method: str, params: dict[str, Any], *, deadline_at_ms: int, session_id: int | None) -> Any:
         assert deadline_at_ms > 0
+        self.admitted_session = session_id
         if method == "status":
             return self.snapshot()
         return params
@@ -61,6 +62,8 @@ def test_web_service_is_real_only(monkeypatch: pytest.MonkeyPatch, tmp_path: Any
         assert _FakeRuntime.created_mode is BackendMode.REAL
         assert envelope["snapshot"]["mode"] == "real"
         assert envelope["snapshot"]["host_generation"] == web_bridge.HOST_GENERATION
+        service.request("switch_mode", {"mode": "real"}, 7)
+        assert service.runtime.admitted_session == 7
         with pytest.raises(PermissionError, match="仅支持实际设备模式"):
             service.request("switch_mode", {"mode": "demo"}, envelope["session_id"])
     finally:
