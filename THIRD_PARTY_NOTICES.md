@@ -10,10 +10,15 @@ BenchCAT depends on third-party software whose own licenses continue to apply.
 | Emotion | https://emotion.sh/ | MIT |
 | Vite | https://vite.dev/ | MIT |
 | pySOEM 1.1.13 | https://github.com/bnjmnp/pysoem | MIT |
+| SOEM (compiled into pySOEM) | https://github.com/bnjmnp/SOEM (fork of https://github.com/OpenEtherCATsociety/SOEM) | GPL-2.0 with special linking exception |
 | Python | https://www.python.org/ | PSF License |
 | PyInstaller bootloader | https://pyinstaller.org/ | GPL-2.0-or-later with bootloader exception |
 
 The dependency lockfiles are the authoritative component/version inventory for a build. Distribution tooling must collect the corresponding license texts when producing a bundle.
+
+## SOEM
+
+The pySOEM extension module statically includes the SOEM C library. SOEM is licensed under GPL-2.0 with a special exception: linking SOEM with other works does not by itself make those works subject to the GPL, but the SOEM source code must remain available under the GPL. The SOEM source is available from the repositories listed above. The SOEM license also notes that EtherCAT is a registered trademark of Beckhoff Automation GmbH and that creating, using or selling an EtherCAT master requires an EtherCAT Master License from Beckhoff.
 
 ## Npcap
 
