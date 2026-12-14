@@ -131,7 +131,7 @@ fn coe_request(
     if !(1..=i64::from(u16::MAX)).contains(&position) {
         return Err(TransportError::failed("从站位置无效"));
     }
-    let reply = channel.aprd(position, 0x0800, 16, Some(2000))?;
+    let reply = channel.aprd(position, 0x0800, 16, None)?;
     if reply.wkc != 1 {
         return Err(TransportError::failed(format!(
             "从站 {position} 邮箱配置读取 WKC 无效"
