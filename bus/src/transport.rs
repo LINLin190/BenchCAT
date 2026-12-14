@@ -17,7 +17,7 @@ const EEPROM_DATA: u16 = 0x0508;
 const APRD: u8 = 0x01;
 const APWR: u8 = 0x02;
 const FPRD: u8 = 0x04;
-const FPRW: u8 = 0x05;
+const FPWR: u8 = 0x05;
 const BRD: u8 = 0x07;
 
 #[derive(Debug, Serialize)]
@@ -30,6 +30,14 @@ impl TransportError {
     pub fn failed(message: impl Into<String>) -> Self {
         Self {
             kind: "failed",
+            message: message.into(),
+        }
+    }
+
+    // Argument errors; the Python client raises ValueError like the old channel.
+    fn invalid(message: impl Into<String>) -> Self {
+        Self {
+            kind: "invalid",
             message: message.into(),
         }
     }
@@ -226,13 +234,13 @@ impl<T: PacketIo> Transport<T> {
         timeout_us: i64,
     ) -> Result<Vec<Reply>, TransportError> {
         if !matches!(cmd, APRD | FPRD) || !(1..=frame::MAX_DATAGRAMS).contains(&requests.len()) {
-            return Err(TransportError::failed("Invalid register read frame"));
+            return Err(TransportError::invalid("Invalid register read frame"));
         }
         let mut datagrams = Vec::with_capacity(requests.len());
         let mut payload = 0;
         for &(ado, length) in requests {
             if !(1..=256).contains(&length) || !(0..=0x10000 - length).contains(&ado) {
-                return Err(TransportError::failed("Invalid register read range"));
+                return Err(TransportError::invalid("Invalid register read range"));
             }
             payload += length as usize + 12;
             datagrams.push(Datagram {
@@ -243,7 +251,7 @@ impl<T: PacketIo> Transport<T> {
             });
         }
         if payload > frame::MAX_PAYLOAD {
-            return Err(TransportError::failed(
+            return Err(TransportError::invalid(
                 "Register datagrams exceed the Ethernet frame capacity",
             ));
         }
@@ -295,7 +303,7 @@ impl<T: PacketIo> Transport<T> {
     }
 
     pub fn fp_wr(&mut self, position: i64, ado: u16, data: &[u8]) -> Result<(), TransportError> {
-        let wkc = self.write(FPRW, position as u16, ado, data, None)?;
+        let wkc = self.write(FPWR, position as u16, ado, data, None)?;
         if wkc != 1 {
             return Err(TransportError::failed(format!(
                 "FPWR 0x{ado:04X} 写入失败，WKC={wkc}"
@@ -452,12 +460,12 @@ impl<T: PacketIo> Transport<T> {
         word_count: i64,
     ) -> Result<Vec<u8>, TransportError> {
         if start_word < 0 || word_count <= 0 {
-            return Err(TransportError::failed(
+            return Err(TransportError::invalid(
                 "EEPROM 地址和长度必须是有效的整 Word 范围",
             ));
         }
         if word_count > 0x10000 - start_word {
-            return Err(TransportError::failed(
+            return Err(TransportError::invalid(
                 "EEPROM 操作超出当前支持的 128 KiB 地址范围",
             ));
         }
@@ -473,17 +481,17 @@ impl<T: PacketIo> Transport<T> {
         data: &[u8],
     ) -> Result<(), TransportError> {
         if data.len() != 2 {
-            return Err(TransportError::failed(
+            return Err(TransportError::invalid(
                 "EEPROM writes are exactly one 16-bit word",
             ));
         }
         if word_address < 0 {
-            return Err(TransportError::failed(
+            return Err(TransportError::invalid(
                 "EEPROM 地址和长度必须是有效的整 Word 范围",
             ));
         }
-        if word_address * 2 + 2 > 0x20000 {
-            return Err(TransportError::failed(
+        if word_address >= 0x10000 {
+            return Err(TransportError::invalid(
                 "EEPROM 操作超出当前支持的 128 KiB 地址范围",
             ));
         }
@@ -613,7 +621,7 @@ mod tests {
 
     fn fp_write(position: u16, ado: u16, bytes: &[u8]) -> Step {
         Step {
-            cmd: FPRW,
+            cmd: FPWR,
             adp: position,
             ado,
             request: bytes.to_vec(),

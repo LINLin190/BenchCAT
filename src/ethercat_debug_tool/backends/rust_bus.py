@@ -17,6 +17,7 @@ ERROR_TYPES = {
     "no_response": PassiveNoResponse,
     "media_disconnected": PassiveMediaDisconnected,
     "failed": PassiveDiscoveryError,
+    "invalid": ValueError,
 }
 
 
