@@ -61,6 +61,11 @@ MAX_STORED_LIBRARY_SOURCES = 256
 PROCESS_DATA_UI_INTERVAL_S = 0.1
 EEPROM_PROGRESS_UI_INTERVAL_S = 0.1
 MANUAL_STATE_REQUEST_TIMEOUT_US = 2_000_000
+READ_ONLY_HARDWARE_COMMANDS = frozenset({
+    "enumerate_adapters", "auto_scan", "connect", "disconnect", "scan", "read_states",
+    "register_read", "register_raw_read", "register_snapshot", "register_watch",
+})
+READ_ONLY_SESSION_MESSAGE = "当前为只读会话，不支持此操作，请断开后用原引擎重新连接"
 logger = logging.getLogger(__name__)
 
 
@@ -141,6 +146,11 @@ def _scan_adapter(
                 attempt["disconnect_error"] = str(exc)
         attempt["elapsed_ms"] = round((time.perf_counter() - started) * 1000)
     return attempt, slaves
+
+
+def _connect_adapter(backend: Any, adapter: str) -> bool:
+    backend.connect(adapter)
+    return bool(getattr(backend, "read_only", False))
 
 
 class JsonWriter:
@@ -229,6 +239,10 @@ class EepromExclusiveError(RuntimeError):
     """Raised when a hardware command is rejected during an EEPROM write/restore."""
 
 
+class ReadOnlySessionError(PermissionError):
+    pass
+
+
 class RegisterWriteVerificationError(RuntimeError):
     """Readback confirmed a failed write, rather than an uncertain outcome."""
 
@@ -264,7 +278,7 @@ _OPERATION_LABELS = {
 
 # Describe missing XML sources explicitly while preserving other operation errors.
 def _user_error_message(exc: BaseException, code: str, method: str, mutating: bool) -> str:
-    if isinstance(exc, RegisterWriteVerificationError):
+    if isinstance(exc, (RegisterWriteVerificationError, ReadOnlySessionError)):
         return str(exc)
     if isinstance(exc, EsiConfigSaveError):
         return str(exc)
@@ -409,6 +423,7 @@ class BridgeRuntime:
         self._register_jobs: dict[str, threading.Event] = {}
         self._register_capabilities: dict[tuple[int, int], tuple[int, int]] = {}
         self._eeprom_exclusive = False
+        self._read_only_session = False
         self._worker_lock = threading.Lock()
         self._active_hardware_session: int | None = None
         self._worker_stalled = False
@@ -479,6 +494,7 @@ class BridgeRuntime:
             self._worker_stalled = True
             self.worker.mark_stalled()
         self.master_state.faulted(reason)
+        self._read_only_session = False
         self._session_changed()
         self.writer.event(
             "worker_stalled", {"reason": reason, "session_id": self.session_id}, self.session_id
@@ -662,10 +678,12 @@ class BridgeRuntime:
                         self.session_id,
                     )
 
-                attempt, slaves = self._submit(
-                    lambda backend, name=item.name: _scan_adapter(
-                        backend, name, on_discovered
-                    ),
+                def scan_adapter(backend: Any, name: str = item.name) -> tuple[dict[str, Any], list[Any], bool]:
+                    attempt, slaves = _scan_adapter(backend, name, on_discovered)
+                    return attempt, slaves, bool(getattr(backend, "read_only", False))
+
+                attempt, slaves, read_only = self._submit(
+                    scan_adapter,
                     timeout=AUTO_SCAN_ADAPTER_TIMEOUT_S,
                     fault_on_timeout=False,
                 )
@@ -693,6 +711,7 @@ class BridgeRuntime:
                 self.session_id,
             )
             if slaves:
+                self._read_only_session = read_only
                 return {
                     "adapters": adapters,
                     "selected_adapter": item.name,
@@ -966,6 +985,7 @@ class BridgeRuntime:
                     job.set()
             self.shutdown()
             return {"stopped": True}
+        self._check_read_only_session(method)
         admitted_session = self.session_id
         if session_id is not None and session_id != admitted_session:
             raise StaleMasterSession("拓扑已更新，请重新操作")
@@ -987,6 +1007,7 @@ class BridgeRuntime:
                 self._eeprom_exclusive = True
         try:
             with self._command_lock:
+                self._check_read_only_session(method)
                 if not exclusive_owner:
                     # Close the race where this request passed admission immediately
                     # before an EEPROM request reserved exclusivity.
@@ -1010,6 +1031,10 @@ class BridgeRuntime:
             if exclusive_owner:
                 with self._admission_lock:
                     self._eeprom_exclusive = False
+
+    def _check_read_only_session(self, method: str) -> None:
+        if self._read_only_session and method not in READ_ONLY_HARDWARE_COMMANDS:
+            raise ReadOnlySessionError(READ_ONLY_SESSION_MESSAGE)
 
     def _start_pdo_cycle(
         self, period_ms: float, position: int | None, *, write_position: int | None = None,
@@ -1057,7 +1082,7 @@ class BridgeRuntime:
                 raise RuntimeError("Master 已连接；请先断开当前网卡")
             adapter = str(params["adapter"])
             try:
-                self._submit("connect", adapter)
+                self._read_only_session = self._submit(_connect_adapter, adapter)
             except BaseException as exc:
                 if not self._worker_stalled:
                     self.master_state.connect_failed(str(exc))
@@ -1079,6 +1104,7 @@ class BridgeRuntime:
             except BaseException as exc:
                 failure = exc
             finally:
+                self._read_only_session = False
                 if not self._worker_stalled:
                     self.master_state.disconnect_completed(str(failure) if failure is not None else None)
                     self._session_changed()

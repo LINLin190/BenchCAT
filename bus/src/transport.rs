@@ -1,0 +1,642 @@
+use crate::frame::{self, Datagram, Reply};
+use crate::npcap::{Handle, NpcapError};
+use serde::Serialize;
+use std::collections::hash_map::RandomState;
+use std::hash::{BuildHasher, Hasher};
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+const FIRST_INDEX: u8 = 16;
+const SINGLE_TIMEOUT: Duration = Duration::from_millis(60);
+const EEPROM_TIMEOUT: Duration = Duration::from_millis(100);
+const EEPROM_POLL_INTERVAL: Duration = Duration::from_micros(200);
+const EEPROM_ACCESS: u16 = 0x0500;
+const EEPROM_STATUS: u16 = 0x0502;
+const EEPROM_DATA: u16 = 0x0508;
+const APRD: u8 = 0x01;
+const APWR: u8 = 0x02;
+const FPRD: u8 = 0x04;
+const BRD: u8 = 0x07;
+
+#[derive(Debug, Serialize)]
+pub struct TransportError {
+    pub kind: &'static str,
+    pub message: String,
+}
+
+impl TransportError {
+    pub fn failed(message: impl Into<String>) -> Self {
+        Self {
+            kind: "failed",
+            message: message.into(),
+        }
+    }
+
+    fn no_response(message: String) -> Self {
+        Self {
+            kind: "no_response",
+            message,
+        }
+    }
+
+    fn pcap(error: NpcapError, context: &str) -> Self {
+        match error {
+            NpcapError::MediaDisconnected => Self {
+                kind: "media_disconnected",
+                message: "网卡链路未连接".into(),
+            },
+            NpcapError::Library(_) => Self::failed("未检测到 Npcap/wpcap.dll"),
+            NpcapError::ImmediateReceive(detail) => Self::failed(format!(
+                "无法设置 EtherCAT 即时接收：{}",
+                detail_or(&detail, "unknown error")
+            )),
+            NpcapError::CompileFilter(detail) => Self::failed(format!(
+                "无法编译 EtherCAT 接收过滤器：{}",
+                detail_or(&detail, "unknown error")
+            )),
+            NpcapError::SetFilter(detail) => Self::failed(format!(
+                "无法设置 EtherCAT 接收过滤器：{}",
+                detail_or(&detail, "unknown error")
+            )),
+            NpcapError::Other(detail) => {
+                Self::failed(format!("{context}：{}", detail_or(&detail, "未知错误")))
+            }
+        }
+    }
+}
+
+fn detail_or<'a>(detail: &'a str, fallback: &'a str) -> &'a str {
+    if detail.is_empty() {
+        fallback
+    } else {
+        detail
+    }
+}
+
+fn random_source() -> [u8; 6] {
+    let bytes = RandomState::new().build_hasher().finish().to_le_bytes();
+    [0x02, bytes[0], bytes[1], bytes[2], bytes[3], bytes[4]]
+}
+
+pub trait PacketIo {
+    fn set_source_filter(&mut self, source: [u8; 6]) -> Result<(), NpcapError>;
+    fn send(&mut self, frame: &[u8]) -> Result<(), NpcapError>;
+    fn next_packet(&mut self) -> Result<Option<&[u8]>, NpcapError>;
+}
+
+impl PacketIo for Handle {
+    fn set_source_filter(&mut self, source: [u8; 6]) -> Result<(), NpcapError> {
+        Handle::set_source_filter(self, source)
+    }
+
+    fn send(&mut self, frame: &[u8]) -> Result<(), NpcapError> {
+        Handle::send(self, frame)
+    }
+
+    fn next_packet(&mut self) -> Result<Option<&[u8]>, NpcapError> {
+        Handle::next_packet(self)
+    }
+}
+
+pub struct Transport<T = Handle> {
+    io: T,
+    source: [u8; 6],
+    index: u8,
+}
+
+impl Transport<Handle> {
+    pub fn open(adapter: &str) -> Result<Self, TransportError> {
+        let source = random_source();
+        let io = Handle::open(adapter)
+            .map_err(|error| TransportError::pcap(error, "无法打开 EtherCAT 被动发现通道"))?;
+        Self::with_io(io, source)
+    }
+}
+
+impl<T: PacketIo> Transport<T> {
+    fn with_io(mut io: T, source: [u8; 6]) -> Result<Self, TransportError> {
+        io.set_source_filter(source)
+            .map_err(|error| TransportError::pcap(error, "无法设置 EtherCAT 接收过滤器"))?;
+        Ok(Self {
+            io,
+            source,
+            index: FIRST_INDEX - 1,
+        })
+    }
+
+    fn exchange(
+        &mut self,
+        datagrams: &[Datagram],
+        timeout: Duration,
+        many: bool,
+    ) -> Result<Vec<Reply>, TransportError> {
+        if self.index == u8::MAX {
+            let mut source = random_source();
+            while source == self.source {
+                source = random_source();
+            }
+            self.io
+                .set_source_filter(source)
+                .map_err(|error| TransportError::pcap(error, "无法设置 EtherCAT 接收过滤器"))?;
+            self.source = source;
+            self.index = FIRST_INDEX;
+        } else {
+            self.index += 1;
+        }
+        let request =
+            frame::encode(self.source, self.index, datagrams).map_err(TransportError::failed)?;
+        let (send_error, receive_error) = if many {
+            ("发送寄存器读取帧失败", "接收寄存器读取帧失败")
+        } else {
+            ("发送 EtherCAT 读帧失败", "读取 EtherCAT 响应帧失败")
+        };
+        self.io
+            .send(&request)
+            .map_err(|error| TransportError::pcap(error, send_error))?;
+        let deadline = Instant::now() + timeout;
+        while Instant::now() < deadline {
+            let packet = self
+                .io
+                .next_packet()
+                .map_err(|error| TransportError::pcap(error, receive_error))?;
+            if let Some(replies) = packet.and_then(|packet| frame::match_reply(packet, &request)) {
+                return Ok(replies);
+            }
+        }
+        let message = if many {
+            "寄存器读取帧响应超时（无匹配帧）".into()
+        } else {
+            let Datagram { cmd, ado, .. } = datagrams[0];
+            format!("EtherCAT 0x{cmd:02X} 0x{ado:04X} 响应超时（无匹配帧）")
+        };
+        Err(TransportError::no_response(message))
+    }
+
+    fn single(
+        &mut self,
+        cmd: u8,
+        adp: u16,
+        ado: u16,
+        data: Vec<u8>,
+        timeout: Duration,
+    ) -> Result<Reply, TransportError> {
+        let replies = self.exchange(
+            &[Datagram {
+                cmd,
+                adp,
+                ado,
+                data,
+            }],
+            timeout,
+            false,
+        )?;
+        Ok(replies.into_iter().next().unwrap())
+    }
+
+    fn single_read(
+        &mut self,
+        cmd: u8,
+        adp: u16,
+        ado: u16,
+        length: usize,
+        timeout: Duration,
+    ) -> Result<Reply, TransportError> {
+        if length > frame::MAX_PAYLOAD - 12 {
+            return Err(TransportError::failed(
+                "Register datagrams exceed the Ethernet frame capacity",
+            ));
+        }
+        self.single(cmd, adp, ado, vec![0; length], timeout)
+    }
+
+    pub fn brd(&mut self, ado: u16, length: usize) -> Result<Reply, TransportError> {
+        self.single_read(BRD, 0, ado, length, SINGLE_TIMEOUT)
+    }
+
+    pub fn aprd(
+        &mut self,
+        position: i64,
+        ado: u16,
+        length: usize,
+        timeout_us: Option<i64>,
+    ) -> Result<Reply, TransportError> {
+        let timeout = timeout_us.map_or(SINGLE_TIMEOUT, read_timeout);
+        self.single_read(APRD, position_adp(position), ado, length, timeout)
+    }
+
+    pub fn read_many(
+        &mut self,
+        cmd: u8,
+        adp: u16,
+        requests: &[(i64, i64)],
+        timeout_us: i64,
+    ) -> Result<Vec<Reply>, TransportError> {
+        if !matches!(cmd, APRD | FPRD) || !(1..=frame::MAX_DATAGRAMS).contains(&requests.len()) {
+            return Err(TransportError::failed("Invalid register read frame"));
+        }
+        let mut datagrams = Vec::with_capacity(requests.len());
+        let mut payload = 0;
+        for &(ado, length) in requests {
+            if !(1..=256).contains(&length) || !(0..=0x10000 - length).contains(&ado) {
+                return Err(TransportError::failed("Invalid register read range"));
+            }
+            payload += length as usize + 12;
+            datagrams.push(Datagram {
+                cmd,
+                adp,
+                ado: ado as u16,
+                data: vec![0; length as usize],
+            });
+        }
+        if payload > frame::MAX_PAYLOAD {
+            return Err(TransportError::failed(
+                "Register datagrams exceed the Ethernet frame capacity",
+            ));
+        }
+        self.exchange(&datagrams, read_timeout(timeout_us), true)
+    }
+
+    fn apwr(&mut self, position: i64, ado: u16, data: &[u8]) -> Result<(), TransportError> {
+        let Reply { wkc, .. } = self.single(
+            APWR,
+            position_adp(position),
+            ado,
+            data.to_vec(),
+            SINGLE_TIMEOUT,
+        )?;
+        if wkc != 1 {
+            return Err(TransportError::failed(format!(
+                "APWR 0x{ado:04X} 写入失败，WKC={wkc}"
+            )));
+        }
+        Ok(())
+    }
+
+    fn aprd_checked(
+        &mut self,
+        position: i64,
+        ado: u16,
+        length: usize,
+    ) -> Result<Vec<u8>, TransportError> {
+        let Reply { data, wkc, .. } = self.aprd(position, ado, length, None)?;
+        if wkc != 1 || data.len() != length {
+            return Err(TransportError::failed(format!(
+                "APRD 0x{ado:04X} WKC={wkc}，读取长度 {}/{length}",
+                data.len()
+            )));
+        }
+        Ok(data)
+    }
+
+    fn eeprom_idle(&mut self, position: i64) -> Result<u16, TransportError> {
+        let deadline = Instant::now() + EEPROM_TIMEOUT;
+        loop {
+            let bytes = self.aprd_checked(position, EEPROM_STATUS, 2)?;
+            let status = u16::from_le_bytes([bytes[0], bytes[1]]);
+            if status & 0x8000 == 0 {
+                return Ok(status);
+            }
+            if Instant::now() >= deadline {
+                return Err(TransportError::failed(format!(
+                    "EEPROM Busy 超时，0x0502=0x{status:04X}"
+                )));
+            }
+            sleep(EEPROM_POLL_INTERVAL);
+        }
+    }
+
+    fn eeprom_command(&mut self, position: i64, word: u16) -> Result<(), TransportError> {
+        for attempt in 0..3 {
+            if self.eeprom_idle(position)? & 0x7800 != 0 {
+                self.apwr(position, EEPROM_STATUS, &[0, 0])?;
+                self.eeprom_idle(position)?;
+            }
+            let [low, high] = word.to_le_bytes();
+            self.apwr(position, EEPROM_STATUS, &[0, 1, low, high, 0, 0])?;
+            sleep(EEPROM_POLL_INTERVAL);
+            let status = self.eeprom_idle(position)?;
+            if status & 0x6000 == 0 {
+                return Ok(());
+            }
+            if status & 0x6000 == 0x2000 && attempt < 2 {
+                sleep(Duration::from_millis(1));
+                continue;
+            }
+            return Err(TransportError::failed(format!(
+                "EEPROM word 0x{word:04X} 命令失败，0x0502=0x{status:04X}"
+            )));
+        }
+        unreachable!()
+    }
+
+    fn eeprom_read_words(
+        &mut self,
+        position: i64,
+        start_word: i64,
+        word_count: i64,
+    ) -> Result<Vec<u8>, TransportError> {
+        self.apwr(position, EEPROM_ACCESS, &[2])?;
+        self.apwr(position, EEPROM_ACCESS, &[0])?;
+        let deadline = Instant::now() + EEPROM_TIMEOUT;
+        loop {
+            let access = self.aprd_checked(position, EEPROM_ACCESS, 2)?;
+            if (access[0] | access[1]) & 1 == 0 {
+                break;
+            }
+            if Instant::now() >= deadline {
+                return Err(TransportError::failed("未取得 EEPROM 控制权"));
+            }
+            sleep(EEPROM_POLL_INTERVAL);
+        }
+
+        let first_word = start_word & !1;
+        let mut data = Vec::new();
+        for word in (first_word..start_word + word_count).step_by(2) {
+            self.eeprom_command(position, word as u16)?;
+            data.extend(self.aprd_checked(position, EEPROM_DATA, 4)?);
+        }
+        let offset = ((start_word - first_word) * 2) as usize;
+        Ok(data[offset..offset + word_count as usize * 2].to_vec())
+    }
+
+    pub fn eeprom_read(
+        &mut self,
+        position: i64,
+        start_word: i64,
+        word_count: i64,
+    ) -> Result<Vec<u8>, TransportError> {
+        if start_word < 0 || word_count <= 0 {
+            return Err(TransportError::failed(
+                "EEPROM 地址和长度必须是有效的整 Word 范围",
+            ));
+        }
+        if word_count > 0x10000 - start_word {
+            return Err(TransportError::failed(
+                "EEPROM 操作超出当前支持的 128 KiB 地址范围",
+            ));
+        }
+
+        let original = self.aprd_checked(position, EEPROM_ACCESS, 2)?;
+        let mut restore = original[0] & 3;
+        if original[1] & 1 != 0 {
+            restore = 1;
+        }
+        self.eeprom_idle(position)?;
+        let operation = self.eeprom_read_words(position, start_word, word_count);
+        let restoration = (|| {
+            self.apwr(position, EEPROM_ACCESS, &[restore])?;
+            if self.aprd_checked(position, EEPROM_ACCESS, 1)?[0] & 3 != restore {
+                return Err(TransportError::failed("EEPROM 控制权归还后读数不符"));
+            }
+            Ok(())
+        })();
+        match (operation, restoration) {
+            (operation, Ok(())) => operation,
+            (Ok(_), Err(restore_error)) => Err(TransportError::failed(format!(
+                "EEPROM 控制权归还失败：{}",
+                restore_error.message
+            ))),
+            (Err(operation_error), Err(restore_error)) => Err(TransportError::failed(format!(
+                "{}；EEPROM 控制权归还失败：{}",
+                operation_error.message, restore_error.message
+            ))),
+        }
+    }
+}
+
+fn position_adp(position: i64) -> u16 {
+    1u16.wrapping_sub(position as u16)
+}
+
+fn read_timeout(timeout_us: i64) -> Duration {
+    Duration::from_micros(timeout_us.max(2000) as u64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::VecDeque;
+
+    struct Step {
+        cmd: u8,
+        ado: u16,
+        request: Vec<u8>,
+        response: Vec<u8>,
+    }
+
+    fn read(ado: u16, response: &[u8]) -> Step {
+        Step {
+            cmd: APRD,
+            ado,
+            request: vec![0; response.len()],
+            response: response.to_vec(),
+        }
+    }
+
+    fn write(ado: u16, bytes: &[u8]) -> Step {
+        Step {
+            cmd: APWR,
+            ado,
+            request: bytes.to_vec(),
+            response: bytes.to_vec(),
+        }
+    }
+
+    fn status(value: u16) -> Step {
+        read(EEPROM_STATUS, &value.to_le_bytes())
+    }
+
+    #[derive(Default)]
+    struct ScriptIo {
+        script: VecDeque<Step>,
+        repeat_busy: bool,
+        echo: bool,
+        filters: Vec<[u8; 6]>,
+        sent: Vec<([u8; 6], u8)>,
+        packet: Vec<u8>,
+        ready: bool,
+    }
+
+    impl PacketIo for ScriptIo {
+        fn set_source_filter(&mut self, source: [u8; 6]) -> Result<(), NpcapError> {
+            self.filters.push(source);
+            Ok(())
+        }
+
+        fn send(&mut self, frame: &[u8]) -> Result<(), NpcapError> {
+            let source = *self.filters.last().unwrap();
+            assert_eq!(frame[6..12], source);
+            self.sent.push((source, frame[17]));
+            let length = u16::from_le_bytes([frame[22], frame[23]]) as usize;
+            let end = 26 + length;
+            self.packet = frame.to_vec();
+            self.ready = true;
+            if self.echo {
+                return Ok(());
+            }
+            let step = self
+                .script
+                .pop_front()
+                .or_else(|| self.repeat_busy.then(|| status(0x8000)))
+                .expect("unexpected send");
+            assert_eq!(frame[16], step.cmd);
+            assert_eq!(frame[18..20], [0xff, 0xff]);
+            assert_eq!(frame[20..22], step.ado.to_le_bytes());
+            assert_eq!(frame[26..end], step.request);
+            self.packet[26..end].copy_from_slice(&step.response);
+            self.packet[end..end + 2].copy_from_slice(&[1, 0]);
+            Ok(())
+        }
+
+        fn next_packet(&mut self) -> Result<Option<&[u8]>, NpcapError> {
+            Ok(std::mem::take(&mut self.ready).then_some(&self.packet))
+        }
+    }
+
+    fn transport(io: ScriptIo) -> Transport<ScriptIo> {
+        Transport::with_io(io, [2, 1, 2, 3, 4, 5]).unwrap()
+    }
+
+    fn begin_read() -> Vec<Step> {
+        vec![
+            read(EEPROM_ACCESS, &[3, 1]),
+            status(0),
+            write(EEPROM_ACCESS, &[2]),
+            write(EEPROM_ACCESS, &[0]),
+            read(EEPROM_ACCESS, &[0, 0]),
+        ]
+    }
+
+    fn finish_read(value: u8) -> [Step; 2] {
+        [write(EEPROM_ACCESS, &[1]), read(EEPROM_ACCESS, &[value])]
+    }
+
+    fn command() -> [Step; 2] {
+        [status(0), write(EEPROM_STATUS, &[0, 1, 0, 0, 0, 0])]
+    }
+
+    fn retry() -> [Step; 4] {
+        [
+            status(0x2000),
+            status(0x2000),
+            write(EEPROM_STATUS, &[0, 0]),
+            status(0),
+        ]
+    }
+
+    #[test]
+    fn index_wrap_sets_a_new_filter_before_sending() {
+        let reads = (0..241).map(|_| read(0, &[7, 0])).collect();
+        let mut channel = transport(ScriptIo {
+            script: reads,
+            ..ScriptIo::default()
+        });
+        for _ in 0..241 {
+            assert_eq!(channel.aprd(2, 0, 2, None).unwrap().data, [7, 0]);
+        }
+        let first = channel.io.filters[0];
+        let second = channel.io.filters[1];
+        assert_ne!(first, second);
+        assert_eq!(second[0], 2);
+        let expected: Vec<_> = (16..=255)
+            .map(|index| (first, index))
+            .chain([(second, 16)])
+            .collect();
+        assert_eq!(channel.io.sent, expected);
+        assert_eq!(channel.io.filters.len(), 2);
+    }
+
+    #[test]
+    fn unmatched_frame_times_out_without_resending() {
+        let mut channel = transport(ScriptIo {
+            echo: true,
+            ..ScriptIo::default()
+        });
+        let start = Instant::now();
+        let error = channel.aprd(2, 0, 2, Some(0)).unwrap_err();
+        assert!(start.elapsed() >= Duration::from_millis(2));
+        assert_eq!(error.kind, "no_response");
+        assert_eq!(error.message, "EtherCAT 0x01 0x0000 响应超时（无匹配帧）");
+        assert_eq!(channel.io.sent.len(), 1);
+    }
+
+    #[test]
+    fn eeprom_nack_retries_and_reads_only_the_requested_word() {
+        let mut script = begin_read();
+        script.extend(command());
+        script.extend(retry());
+        script.extend([
+            write(EEPROM_STATUS, &[0, 1, 0, 0, 0, 0]),
+            status(0),
+            read(EEPROM_DATA, &[1, 2, 3, 4]),
+        ]);
+        script.extend(finish_read(1));
+        let mut channel = transport(ScriptIo {
+            script: script.into(),
+            ..ScriptIo::default()
+        });
+        assert_eq!(channel.eeprom_read(2, 1, 1).unwrap(), [3, 4]);
+        assert!(channel.io.script.is_empty());
+    }
+
+    #[test]
+    fn eeprom_nack_stops_after_three_commands_and_restores_access() {
+        let mut script = begin_read();
+        script.extend(command());
+        for _ in 0..2 {
+            script.extend(retry());
+            script.push(write(EEPROM_STATUS, &[0, 1, 0, 0, 0, 0]));
+        }
+        script.push(status(0x2000));
+        script.extend(finish_read(1));
+        let mut channel = transport(ScriptIo {
+            script: script.into(),
+            ..ScriptIo::default()
+        });
+        let error = channel.eeprom_read(2, 0, 1).unwrap_err();
+        assert_eq!(error.kind, "failed");
+        assert_eq!(error.message, "EEPROM word 0x0000 命令失败，0x0502=0x2000");
+        assert!(channel.io.script.is_empty());
+    }
+
+    #[test]
+    fn eeprom_busy_times_out_before_taking_control() {
+        let mut channel = transport(ScriptIo {
+            script: [read(EEPROM_ACCESS, &[1, 1])].into(),
+            repeat_busy: true,
+            ..ScriptIo::default()
+        });
+        let start = Instant::now();
+        let error = channel.eeprom_read(2, 0, 1).unwrap_err();
+        assert!(start.elapsed() >= EEPROM_TIMEOUT);
+        assert_eq!(error.kind, "failed");
+        assert_eq!(error.message, "EEPROM Busy 超时，0x0502=0x8000");
+    }
+
+    #[test]
+    fn eeprom_restore_mismatch_reports_both_errors_when_needed() {
+        for (controller_status, expected_prefix) in [
+            (0, ""),
+            (0x4000, "EEPROM word 0x0000 命令失败，0x0502=0x4000；"),
+        ] {
+            let mut script = begin_read();
+            script.extend(command());
+            script.push(status(controller_status));
+            if controller_status == 0 {
+                script.push(read(EEPROM_DATA, &[1, 2, 3, 4]));
+            }
+            script.extend(finish_read(0));
+            let mut channel = transport(ScriptIo {
+                script: script.into(),
+                ..ScriptIo::default()
+            });
+            let error = channel.eeprom_read(2, 0, 1).unwrap_err();
+            assert_eq!(error.kind, "failed");
+            assert_eq!(
+                error.message,
+                format!("{expected_prefix}EEPROM 控制权归还失败：EEPROM 控制权归还后读数不符")
+            );
+            assert!(channel.io.script.is_empty());
+        }
+    }
+}

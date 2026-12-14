@@ -11,6 +11,10 @@ use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
 #[derive(Debug)]
 pub enum NpcapError {
     MediaDisconnected,
+    Library(String),
+    ImmediateReceive(String),
+    CompileFilter(String),
+    SetFilter(String),
     Other(String),
 }
 
@@ -18,7 +22,11 @@ impl fmt::Display for NpcapError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::MediaDisconnected => write!(f, "media disconnected"),
-            Self::Other(message) => write!(f, "{message}"),
+            Self::Library(message)
+            | Self::ImmediateReceive(message)
+            | Self::CompileFilter(message)
+            | Self::SetFilter(message)
+            | Self::Other(message) => write!(f, "{message}"),
         }
     }
 }
@@ -137,15 +145,19 @@ impl Api {
         }
     }
 
-    fn handle_error(&self, handle: *mut c_void) -> NpcapError {
+    fn error_text(&self, handle: *mut c_void) -> String {
         unsafe {
             let detail = (self.geterr)(handle);
-            error(if detail.is_null() {
-                "unknown error".into()
+            if detail.is_null() {
+                String::new()
             } else {
                 CStr::from_ptr(detail).to_string_lossy().into_owned()
-            })
+            }
         }
+    }
+
+    fn handle_error(&self, handle: *mut c_void) -> NpcapError {
+        error(self.error_text(handle))
     }
 }
 
@@ -153,7 +165,7 @@ fn api() -> Result<&'static Api, NpcapError> {
     static API: OnceLock<Result<Api, String>> = OnceLock::new();
     API.get_or_init(Api::load)
         .as_ref()
-        .map_err(|message| NpcapError::Other(message.clone()))
+        .map_err(|message| NpcapError::Library(message.clone()))
 }
 
 pub struct Adapter {
@@ -214,7 +226,7 @@ impl Handle {
                 errbuf.as_mut_ptr(),
             );
             if handle.is_null() {
-                return Err(error(
+                return Err(NpcapError::Other(
                     CStr::from_ptr(errbuf.as_ptr())
                         .to_string_lossy()
                         .into_owned(),
@@ -222,7 +234,7 @@ impl Handle {
             }
             let result = Self { api, handle };
             if (api.setmintocopy)(handle, 0) != 0 {
-                return Err(api.handle_error(handle));
+                return Err(NpcapError::ImmediateReceive(api.error_text(handle)));
             }
             Ok(result)
         }
@@ -241,11 +253,11 @@ impl Handle {
         unsafe {
             if (self.api.compile)(self.handle, &mut program, expression.as_ptr(), 1, u32::MAX) != 0
             {
-                return Err(self.api.handle_error(self.handle));
+                return Err(NpcapError::CompileFilter(self.api.error_text(self.handle)));
             }
             let result = (self.api.setfilter)(self.handle, &mut program);
             let failure = if result != 0 {
-                Some(self.api.handle_error(self.handle))
+                Some(NpcapError::SetFilter(self.api.error_text(self.handle)))
             } else {
                 None
             };

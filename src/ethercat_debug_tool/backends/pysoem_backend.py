@@ -32,6 +32,7 @@ from .passive_discovery import (
     decode_native_text,
 )
 from .passive_discovery import discover as passive_discover
+from .rust_bus import RustBusTransport, rust_bus_enabled
 
 # Discovery must remain bounded when a slave does not implement an optional
 # ESC register.  EtherCAT round trips are normally below 1 ms; 2 ms leaves
@@ -236,7 +237,7 @@ class PysoemBackend:
         self._pysoem: Any = None
         self._master: Any = None
         self._master_open = False
-        self._passive: NpcapEthercatTransport | None = None
+        self._passive: NpcapEthercatTransport | RustBusTransport | None = None
         self._adapter_name: str | None = None
         self._connected = False
         self._mapped = False
@@ -253,6 +254,10 @@ class PysoemBackend:
     def connected(self) -> bool:
         return self._connected
 
+    @property
+    def read_only(self) -> bool:
+        return isinstance(self._passive, RustBusTransport)
+
     def _load(self) -> Any:
         if self._pysoem is None:
             try:
@@ -267,6 +272,9 @@ class PysoemBackend:
         return self._pysoem
 
     def enumerate_adapters(self) -> list[AdapterInfo]:
+        use_rust = self.read_only if self._connected else rust_bus_enabled()
+        if use_rust:
+            return RustBusTransport.list_adapters()
         pysoem = self._load()
         try:
             adapters = pysoem.find_adapters()
@@ -277,18 +285,23 @@ class PysoemBackend:
         return [AdapterInfo(a.name, _decode_adapter_description(a.desc)) for a in adapters]
 
     def connect(self, adapter_name: str) -> None:
-        pysoem = self._load()
-        master = pysoem.Master()
-        master.always_release_gil = True
-        passive = NpcapEthercatTransport(adapter_name)
-        try:
+        if rust_bus_enabled():
+            master = None
+            passive = RustBusTransport(adapter_name)
             passive.open()
-        except (ConnectionError, OSError, PassiveDiscoveryError) as exc:
-            passive.close()
-            hint = "请检查网卡状态、管理员权限以及 Npcap 的 WinPcap 兼容模式。"
-            if ctypes.util.find_library("wpcap") is None:
-                hint = "未检测到 Npcap/wpcap，请安装 Npcap 并启用 WinPcap API-compatible Mode。"
-            raise EnvironmentError(f"无法打开 EtherCAT 网卡。{hint}") from exc
+        else:
+            pysoem = self._load()
+            master = pysoem.Master()
+            master.always_release_gil = True
+            passive = NpcapEthercatTransport(adapter_name)
+            try:
+                passive.open()
+            except (ConnectionError, OSError, PassiveDiscoveryError) as exc:
+                passive.close()
+                hint = "请检查网卡状态、管理员权限以及 Npcap 的 WinPcap 兼容模式。"
+                if ctypes.util.find_library("wpcap") is None:
+                    hint = "未检测到 Npcap/wpcap，请安装 Npcap 并启用 WinPcap API-compatible Mode。"
+                raise EnvironmentError(f"无法打开 EtherCAT 网卡。{hint}") from exc
         self._master = master
         self._master_open = False
         self._passive = passive
@@ -320,6 +333,9 @@ class PysoemBackend:
         if not self._connected or self._master is None:
             raise CommunicationError("Master is not connected")
         return self._master
+
+    def _require_read_connection(self) -> Any:
+        return None if self.read_only else self._require_master()
 
     def _open_master(self) -> None:
         master = self._require_master()
@@ -741,7 +757,7 @@ class PysoemBackend:
     def scan(
         self, on_discovered: Callable[[list[SlaveInfo]], None] | None = None
     ) -> list[SlaveInfo]:
-        master = self._require_master()
+        master = self._require_read_connection()
         started = time.monotonic()
         stage = "prepare_channels"
         logger.info("Passive scan started: adapter=%s, soem_open=%s", self._adapter_name, self._master_open)
@@ -756,7 +772,8 @@ class PysoemBackend:
                 master.close()
                 self._master_open = False
                 logger.info("SOEM channel closed before passive scan: adapter=%s", self._adapter_name)
-            master.slaves = []
+            if master is not None:
+                master.slaves = []
             stage = "discovery"
             try:
                 discovered = passive_discover(self._adapter_name, transport=self._passive)
@@ -833,7 +850,7 @@ class PysoemBackend:
         return _state_observation(info, raw, code, CommunicationError("；".join(read_errors)) if read_errors else None)
 
     def read_states(self, refresh_eeprom: bool = False, *, _request: _StateRequest | None = None) -> list[SlaveInfo]:
-        master = self._require_master()
+        master = self._require_read_connection()
         deadline = _request.deadline if _request is not None else None
         if not self._slaves:
             return []
@@ -902,7 +919,7 @@ class PysoemBackend:
         return list(self._slaves)
 
     def probe_states(self) -> list[SlaveInfo]:
-        self._require_master()
+        self._require_read_connection()
         if self._passive is None:
             raise CommunicationError("被动状态探测通道不可用")
         states = []
@@ -1657,8 +1674,8 @@ class PysoemBackend:
     def register_read(self, position: int, address: int, size: int, timeout_us: int) -> bytes:
         if not 1 <= size <= 256 or not 0 <= address <= 0xFFFF or address + size > 0x10000:
             raise ValueError("Register range is invalid")
-        self._require_master()
-        if self._passive is not None and self._slaves:
+        master = self._require_read_connection()
+        if self._passive is not None and (self._slaves or master is None):
             if not 1 <= position <= len(self._slaves):
                 raise CommunicationError(f"从站 {position} 不可用")
             try:
@@ -1676,7 +1693,7 @@ class PysoemBackend:
 
     def register_read_many(self, position: int, requests: list[tuple[int, int]], timeout_us: int) -> list[RegisterRead]:
         """Read independent registers in one positional EtherCAT frame."""
-        self._require_master()
+        self._require_read_connection()
         if self._passive is None or not 1 <= position <= len(self._slaves):
             raise CommunicationError(f"从站 {position} 的寄存器通道不可用")
         started = time.perf_counter()
