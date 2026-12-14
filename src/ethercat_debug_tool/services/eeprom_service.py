@@ -229,12 +229,15 @@ class EepromService:
         aligned_size = len(target) + len(target) % 2
         validate_eeprom_range(0, aligned_size)
         self._check_cancel(cancel)
-        identity = bytearray(self._read_chunk(position, 0x08, 16))
-        for index in range(16):
-            address = 0x10 + index
-            if address < len(target):
-                identity[index] = target[address]
-        expected_identity = bytes(identity)
+        expected_identity = b""
+        if auto_reset:
+            # Identity words 0x08-0x0F expected after reset: old content overlaid by the target.
+            identity = bytearray(self._read_chunk(position, 0x08, 16))
+            for index in range(16):
+                address = 0x10 + index
+                if address < len(target):
+                    identity[index] = target[address]
+            expected_identity = bytes(identity)
         tail = b""
         if len(target) % 2:
             # Preserve the byte outside an odd-sized BIN instead of padding the file.

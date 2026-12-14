@@ -139,10 +139,6 @@ def test_flash_writes_all_words_before_any_read_and_defaults_to_no_reset(sample_
             writes += 1
 
         def tracked_read(position, word, size):
-            if writes == 0:
-                assert (word, size) == (0x08, 16)
-                events.append(("identity", word, size))
-                return read(position, word, size)
             assert writes == len(target) // 2
             events.append(("read", word))
             return read(position, word, size)
@@ -152,11 +148,10 @@ def test_flash_writes_all_words_before_any_read_and_defaults_to_no_reset(sample_
         monkeypatch.setattr(backend, "register_write", lambda *_: pytest.fail("Reset must be opt-in"))
         result = EepromService(backend, sleep=sleeps.append).flash(1, target, sample_esi.devices[0])
         assert result.image_success and result.words_written == len(target) // 2
-        assert events[0] == ("identity", 0x08, 16)
-        assert events[1:len(target) // 2 + 1] == [
+        assert events[:len(target) // 2] == [
             ("write", word) for word in range(len(target) // 2)
         ]
-        assert len(events) == 1 + len(target) // 2 + 16
+        assert len(events) == len(target) // 2 + 16
         assert result.reset_sequence is None and result.reload_verified is None
         assert sleeps == []
     finally:
