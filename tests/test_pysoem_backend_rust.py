@@ -11,7 +11,7 @@ from ethercat_debug_tool.backends.passive_discovery import (
 )
 from ethercat_debug_tool.backends.base import CommunicationError
 from ethercat_debug_tool.backends.rust_bus import MAX_FRAME_BYTES, RustBusTransport
-from ethercat_debug_tool.bridge import BridgeRuntime, RustSessionError, _structured_error
+from ethercat_debug_tool.bridge import BridgeRuntime, RustSessionError, _json_value, _structured_error
 from ethercat_debug_tool.framing import encode_frame, read_frame
 from ethercat_debug_tool.models import AdapterInfo, BackendMode, ObjectDictionaryEntry
 from ethercat_debug_tool.sii.parser import crc8
@@ -440,3 +440,20 @@ def test_rust_coe_rpc_logs_emergency_and_preserves_abort(monkeypatch, caplog):
         assert requests[2]["params"] == {"position": 2, "index": 0x1000, "subindex": 0, "data": "3400"}
     finally:
         channel.close()
+
+
+def test_rust_dictionary_keeps_subindex_zero_and_full_name(monkeypatch):
+    name = b"Device name longer than forty bytes, with suffix"
+    entry = {
+        "index": 0x1008, "subindex": 0, "name": list(name),
+        "data_type": 9, "bit_length": 80, "access": 7,
+    }
+    channel = RustBusTransport("adapter")
+    monkeypatch.setattr(channel, "open", lambda: None)
+    monkeypatch.setattr(
+        channel, "_request", lambda method, **params: {"data": [entry], "emergencies": []},
+    )
+
+    assert _json_value(channel.read_object_dictionary(2)) == [
+        {**entry, "name": name.hex(" ").upper(), "source": "online"},
+    ]

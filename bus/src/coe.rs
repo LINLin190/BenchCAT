@@ -283,12 +283,10 @@ impl Coe {
                     Err(CoeError::Abort(_)) if subindex < object.max_subindex => continue,
                     Err(error) => return Err(error),
                 };
-                // pySOEM 1.1.13 exposes no entries when MaxSub is zero.
-                if object.max_subindex != 0 && entry.data_type != 0 && entry.bit_length != 0 {
+                if entry.data_type != 0 && entry.bit_length != 0 {
                     if entry.name.is_empty() {
                         entry.name.clone_from(&object.name);
                     }
-                    entry.name.truncate(40);
                     entries.push(entry);
                 }
             }
@@ -903,14 +901,24 @@ mod tests {
         let dictionary = coe.read_object_dictionary(&mut slave).unwrap();
         assert_eq!(
             dictionary,
-            [ObjectDictionaryEntry {
-                index: 0x2001,
-                subindex: 0,
-                name: [vec![b'C'], vec![b'o'; 20], vec![b'u'; 19]].concat(),
-                data_type: 5,
-                bit_length: 8,
-                access: 7
-            },]
+            [
+                ObjectDictionaryEntry {
+                    index: 0x2000,
+                    subindex: 0,
+                    name: b"Limit".to_vec(),
+                    data_type: 7,
+                    bit_length: 32,
+                    access: 0x1F,
+                },
+                ObjectDictionaryEntry {
+                    index: 0x2001,
+                    subindex: 0,
+                    name: [vec![b'C'], vec![b'o'; 20], vec![b'u'; 20]].concat(),
+                    data_type: 5,
+                    bit_length: 8,
+                    access: 7,
+                },
+            ]
         );
         assert_eq!(info_name(&[0xC3; 41]), vec![0xC3; 41]);
         slave.done();
