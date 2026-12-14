@@ -1098,7 +1098,17 @@ class PysoemBackend:
                 if _request is not None:
                     self._read_al(target_position, _request)
                 configurations[target_position] = self._read_passive_register(target_position, 0x0141, 1, deadline=deadline)
-            configure_mailbox = {index for index in positions if rust_preop and not self._mailbox_ready(index, deadline)}
+            configure_mailbox: set[int] = set()
+            if rust_preop:
+                for index in positions:
+                    if configurations[index] & 1:
+                        continue
+                    raw = (
+                        _request.observed[index][0] if _request is not None
+                        else self._read_passive_register(index, 0x0130, 2, deadline=deadline)
+                    )
+                    if (raw & 0x0F) == int(EtherCatState.INIT) and not self._mailbox_ready(index, deadline):
+                        configure_mailbox.add(index)
             if _request is not None:
                 if not rebuild_safe_op and not configure_mailbox and all(
                     al_state_reached(_request.observed[index][0], state) for index in positions
@@ -1428,7 +1438,6 @@ class PysoemBackend:
         state = EtherCatState(raw & 0x0F)
         if state not in (EtherCatState.PRE_OP, EtherCatState.SAFE_OP, EtherCatState.OP):
             raise CommunicationError(f"从站 {position} 处于 {state.label}，请先将它切换到 PRE-OP")
-        self.check_write_topology(position)
         return channel
 
     def sdo_read(self, position: int, index: int, subindex: int, size: int = 0) -> bytes:
@@ -1436,7 +1445,7 @@ class PysoemBackend:
             channel = self._rust_coe_channel(position)
             try:
                 return channel.sdo_read(position, index, subindex, size)
-            except PassiveDiscoveryError as exc:
+            except (PassiveDiscoveryError, ValueError) as exc:
                 raise self._normalize_error(exc, f"SDO read 0x{index:04X}:{subindex:02X}") from exc
         slave = self._slave(position)
         try:
@@ -1446,23 +1455,29 @@ class PysoemBackend:
 
     def sdo_write(self, position: int, index: int, subindex: int, data: bytes) -> None:
         rust_channel = self._rust_coe_channel(position) if self.rust_engine else None
+        if rust_channel is not None:
+            self.check_write_topology(position)
         slave = self._slave(position) if rust_channel is None else None
         if 0x1600 <= index <= 0x1BFF or index in (0x1C12, 0x1C13):
             self._invalidate_mapping()
-        try:
-            if rust_channel is None:
+        operation = f"SDO write 0x{index:04X}:{subindex:02X}"
+        if rust_channel is None:
+            try:
                 slave.sdo_write(index, subindex, bytes(data), ca=False, release_gil=True)
-            else:
-                rust_channel.sdo_write(position, index, subindex, data)
-        except Exception as exc:
-            raise self._normalize_error(exc, f"SDO write 0x{index:04X}:{subindex:02X}") from exc
+            except Exception as exc:
+                raise self._normalize_error(exc, operation) from exc
+            return
+        try:
+            rust_channel.sdo_write(position, index, subindex, data)
+        except (PassiveDiscoveryError, ValueError) as exc:
+            raise self._normalize_error(exc, operation) from exc
 
     def read_object_dictionary(self, position: int) -> list[ObjectDictionaryEntry]:
         if self.rust_engine:
             channel = self._rust_coe_channel(position)
             try:
                 return channel.read_object_dictionary(position)
-            except PassiveDiscoveryError as exc:
+            except (PassiveDiscoveryError, ValueError) as exc:
                 raise self._normalize_error(exc, "CoE SDO Info object dictionary") from exc
         slave = self._slave(position)
         result: list[ObjectDictionaryEntry] = []

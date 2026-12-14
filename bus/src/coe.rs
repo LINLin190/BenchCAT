@@ -14,6 +14,7 @@ const SDO_HEADER_LEN: usize = 10;
 const SEGMENT_HEADER_LEN: usize = 3;
 const TOGGLE: u8 = 0x10;
 const DEFAULT_UPLOAD_LIMIT: usize = 256;
+const MAX_INFO_FRAGMENTS: usize = 128;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum CoeError {
@@ -108,7 +109,7 @@ impl Coe {
         let request = sdo_request(0x40, index, subindex);
         let response = self.sdo_exchange(bus, &request)?;
         let cmd = response[2];
-        if cmd & 0xF0 != 0x40 || response.get(3..6) != Some(&request[3..6]) {
+        if cmd & 0xF0 != 0x40 || response.get(3..5) != Some(&request[3..5]) {
             return Err(CoeError::Protocol("SDO 上传响应的命令或对象地址不符"));
         }
 
@@ -126,18 +127,11 @@ impl Coe {
         }
 
         let length = read_u32(response.get(6..).unwrap_or_default())? as usize;
-        let expected = (cmd & 1 != 0).then_some(length);
-        check_upload_limit(limit, expected.unwrap_or_default())?;
+        check_upload_limit(limit, length)?;
         let mut data = response[SDO_HEADER_LEN..].to_vec();
-        check_upload_limit(limit, data.len())?;
-        if let Some(expected) = expected {
-            if data.len() >= expected {
-                return if data.len() == expected {
-                    Ok(data)
-                } else {
-                    Err(invalid_upload_length())
-                };
-            }
+        if data.len() >= length {
+            data.truncate(length);
+            return Ok(data);
         }
 
         let mut toggle = 0;
@@ -145,8 +139,8 @@ impl Coe {
             let request = sdo_request(0x60 | toggle, index, subindex);
             let response = self.sdo_exchange(bus, &request)?;
             let cmd = response[2];
-            if cmd & 0xF0 != toggle {
-                return Err(CoeError::Protocol("SDO 上传分段响应的命令或 toggle 位不符"));
+            if cmd & 0xE0 != 0 {
+                return Err(CoeError::Protocol("SDO 上传分段响应的命令不符"));
             }
             let last = cmd & 1 != 0;
             let mut segment = &response[SEGMENT_HEADER_LEN..];
@@ -154,9 +148,12 @@ impl Coe {
             if last && segment.len() == 7 {
                 segment = &segment[..7 - unused];
             }
+            if !last && segment.is_empty() {
+                return Err(CoeError::Protocol("SDO 上传分段响应没有数据"));
+            }
             let total = data.len() + segment.len();
             check_upload_limit(limit, total)?;
-            if last && expected.is_some_and(|length| total != length) {
+            if last && total != length {
                 return Err(invalid_upload_length());
             }
             data.extend_from_slice(segment);
@@ -210,8 +207,8 @@ impl Coe {
             request.extend_from_slice(segment);
             request.resize(request.len() + padding, 0);
             let response = self.sdo_exchange(bus, &request)?;
-            if response[2] != (0x20 | toggle) {
-                return Err(CoeError::Protocol("SDO 下载分段确认的命令或 toggle 位不符"));
+            if response[2] & 0xE0 != 0x20 {
+                return Err(CoeError::Protocol("SDO 下载分段确认的命令不符"));
             }
             toggle ^= TOGGLE;
         }
@@ -279,8 +276,8 @@ impl Coe {
             for subindex in 0..=object.max_subindex {
                 let mut entry = match self.entry_description(bus, index, subindex) {
                     Ok(entry) => entry,
-                    // SOEM's OD walk returns the WKC from the last subindex.
-                    Err(CoeError::Abort(_)) if subindex < object.max_subindex => continue,
+                    // Only a missing subindex is skipped; other aborts must surface.
+                    Err(CoeError::Abort(0x0609_0011)) if subindex < object.max_subindex => continue,
                     Err(error) => return Err(error),
                 };
                 if entry.data_type != 0 && entry.bit_length != 0 {
@@ -368,6 +365,7 @@ impl Coe {
         request.extend_from_slice(query);
         self.mailbox.send(bus, COE, &request)?;
         let mut body = Vec::new();
+        let mut fragments = 0usize;
         loop {
             let response = self.receive(bus)?;
             if service(&response) != Some(SDO_INFO) || response.len() < 6 {
@@ -383,8 +381,12 @@ impl Coe {
             let left = u16::from_le_bytes([response[4], response[5]]);
             // Later fragments carry only the continuation of the response body.
             body.extend_from_slice(&response[6..]);
+            fragments += 1;
             if left == 0 {
                 return Ok(body);
+            }
+            if fragments >= MAX_INFO_FRAGMENTS {
+                return Err(CoeError::Protocol("SDO Info 分片数量超过上限"));
             }
         }
     }
@@ -773,7 +775,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_wrong_segment_toggle() {
+    fn accepts_upload_segment_without_toggle_echo() {
         let mut slave = Slave::default();
         let mut coe = coe();
         slave.expect(
@@ -785,8 +787,149 @@ mod tests {
             &[vec![0, 0x30, 0x1B, 1, 2, 0, 0, 0, 0, 0]],
         );
         assert_eq!(
+            coe.sdo_read(&mut slave, 0x1234, 1, 0).unwrap(),
+            [1, 2]
+        );
+        slave.done();
+    }
+
+    #[test]
+    fn rejects_upload_segment_with_invalid_command_bits() {
+        let mut slave = Slave::default();
+        let mut coe = coe();
+        slave.expect(
+            &upload_request(),
+            &[vec![0, 0x30, 0x41, 0x34, 0x12, 1, 2, 0, 0, 0]],
+        );
+        slave.expect(
+            &[0, 0x20, 0x60, 0x34, 0x12, 1, 0, 0, 0, 0],
+            &[vec![0, 0x30, 0x21, 1, 2, 0, 0, 0, 0, 0]],
+        );
+        assert_eq!(
             coe.sdo_read(&mut slave, 0x1234, 1, 0),
-            Err(CoeError::Protocol("SDO 上传分段响应的命令或 toggle 位不符"))
+            Err(CoeError::Protocol("SDO 上传分段响应的命令不符"))
+        );
+        slave.done();
+    }
+
+    #[test]
+    fn upload_response_checks_only_index() {
+        let mut slave = Slave::default();
+        let mut coe = coe();
+        slave.expect(
+            &upload_request(),
+            &[vec![0, 0x30, 0x4B, 0x34, 0x12, 0, 0xEF, 0xAB, 0, 0]],
+        );
+        assert_eq!(
+            coe.sdo_read(&mut slave, 0x1234, 1, 0).unwrap(),
+            [0xEF, 0xAB]
+        );
+        slave.done();
+    }
+
+    #[test]
+    fn normal_upload_truncates_to_declared_length() {
+        let mut slave = Slave::default();
+        let mut coe = coe();
+        slave.expect(
+            &upload_request(),
+            &[vec![
+                0, 0x30, 0x41, 0x34, 0x12, 1, 2, 0, 0, 0, 0xAA, 0xBB, 0xCC, 0xDD,
+            ]],
+        );
+        assert_eq!(
+            coe.sdo_read(&mut slave, 0x1234, 1, 0).unwrap(),
+            [0xAA, 0xBB]
+        );
+        slave.done();
+    }
+
+    #[test]
+    fn normal_upload_uses_declared_length_without_size_flag() {
+        let mut slave = Slave::default();
+        let mut coe = coe();
+        slave.expect(
+            &upload_request(),
+            &[vec![0, 0x30, 0x40, 0x34, 0x12, 1, 2, 0, 0, 0, 0xAA, 0xBB]],
+        );
+        assert_eq!(
+            coe.sdo_read(&mut slave, 0x1234, 1, 0).unwrap(),
+            [0xAA, 0xBB]
+        );
+        slave.done();
+    }
+
+    #[test]
+    fn rejects_upload_segment_without_progress() {
+        let mut slave = Slave::default();
+        let mut coe = coe();
+        slave.expect(
+            &upload_request(),
+            &[vec![0, 0x30, 0x41, 0x34, 0x12, 1, 2, 0, 0, 0]],
+        );
+        slave.expect(
+            &[0, 0x20, 0x60, 0x34, 0x12, 1, 0, 0, 0, 0],
+            &[vec![0, 0x30, 0x00]],
+        );
+        assert_eq!(
+            coe.sdo_read(&mut slave, 0x1234, 1, 0),
+            Err(CoeError::Protocol("SDO 上传分段响应没有数据"))
+        );
+        slave.done();
+    }
+
+    #[test]
+    fn accepts_download_ack_without_toggle_echo() {
+        let mut slave = Slave::default();
+        let mut coe = coe();
+        let ack = vec![0, 0x30, 0x60, 0x34, 0x12, 1, 0, 0, 0, 0];
+        slave.expect(
+            &[
+                0, 0x20, 0x21, 0x34, 0x12, 1, 9, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7,
+            ],
+            std::slice::from_ref(&ack),
+        );
+        slave.expect(
+            &[0, 0x20, 0x0D, 8, 0, 0, 0, 0, 0, 0],
+            &[vec![0, 0x30, 0x30]],
+        );
+        coe.sdo_write(&mut slave, 0x1234, 1, &(0..9).collect::<Vec<_>>())
+            .unwrap();
+        slave.done();
+    }
+
+    #[test]
+    fn limits_sdo_info_fragments() {
+        let mut slave = Slave::default();
+        let mut coe = coe();
+        let responses = vec![vec![0, 0x80, 0x82, 0, 1, 0, 1, 0]; 128];
+        slave.expect(&[0, 0x80, 1, 0, 0, 0, 1, 0], &responses);
+        assert_eq!(
+            coe.object_list(&mut slave),
+            Err(CoeError::Protocol("SDO Info 分片数量超过上限"))
+        );
+        slave.done();
+    }
+
+    #[test]
+    fn dictionary_propagates_other_intermediate_aborts() {
+        let mut slave = Slave::default();
+        let mut coe = coe();
+        slave.expect(
+            &[0, 0x80, 1, 0, 0, 0, 1, 0],
+            &[vec![0, 0x80, 0x82, 0, 0, 0, 1, 0, 0, 0x20]],
+        );
+        slave.expect(
+            &[0, 0x80, 3, 0, 0, 0, 0, 0x20],
+            &[vec![0, 0x80, 4, 0, 0, 0, 0, 0x20, 0, 0, 1, 9]],
+        );
+        slave.expect(
+            &[0, 0x80, 5, 0, 0, 0, 0, 0x20, 0, 7],
+            &[vec![0, 0x80, 7, 0, 0, 0, 0x22, 0, 0, 0x08]],
+        );
+        assert_eq!(
+            coe.read_object_dictionary(&mut slave),
+            Err(CoeError::Abort(0x08000022))
         );
         slave.done();
     }

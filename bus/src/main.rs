@@ -273,15 +273,9 @@ fn dispatch(
             ado,
             data,
             timeout_us,
-        } => {
-            let data = unhex(&data)?;
-            if (0x0800..0x0810).contains(&ado) || (ado == 0x0120 && data.first() == Some(&1)) {
-                sessions.remove(&position);
-            }
-            channel
-                .apwr(position, ado as u16, &data, timeout_us)
-                .map(|()| Value::Null)
-        }
+        } => channel
+            .apwr(position, ado as u16, &unhex(&data)?, timeout_us)
+            .map(|()| Value::Null),
         Request::FpRd {
             position,
             ado,

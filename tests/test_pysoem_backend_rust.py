@@ -13,7 +13,14 @@ from ethercat_debug_tool.backends.base import CommunicationError
 from ethercat_debug_tool.backends.rust_bus import MAX_FRAME_BYTES, RustBusTransport
 from ethercat_debug_tool.bridge import BridgeRuntime, RustSessionError, _json_value, _structured_error
 from ethercat_debug_tool.framing import encode_frame, read_frame
-from ethercat_debug_tool.models import AdapterInfo, BackendMode, ObjectDictionaryEntry
+from ethercat_debug_tool.models import (
+    AdapterInfo,
+    BackendMode,
+    EtherCatState,
+    ObjectDictionaryEntry,
+    SlaveIdentity,
+    SlaveInfo,
+)
 from ethercat_debug_tool.sii.parser import crc8
 
 
@@ -457,3 +464,145 @@ def test_rust_dictionary_keeps_subindex_zero_and_full_name(monkeypatch):
     assert _json_value(channel.read_object_dictionary(2)) == [
         {**entry, "name": name.hex(" ").upper(), "source": "online"},
     ]
+
+
+def test_rust_preop_only_configures_init_mailbox_and_skips_emulated():
+    mailbox = bytes.fromhex("00108000260001008010800022000100")
+
+    class FakeRust(RustBusTransport):
+        def __init__(self):
+            super().__init__("adapter")
+            self.state = EtherCatState.INIT
+            self.config = 0
+            self.mailbox_ready = False
+            self.error = False
+            self.reject = False
+            self.reads: list[int] = []
+            self.writes: list[tuple[int, bytes]] = []
+            self.sm_reads = 0
+
+        def open(self):
+            pass
+
+        def close(self):
+            pass
+
+        def aprd(self, position, address, length, timeout_us=None):
+            self.reads.append(address)
+            if address in (0x0130, 0x0134, 0x0141, 0x0220, 0x0005):
+                if address == 0x0130:
+                    value = int(self.state) | (0x10 if self.error else 0)
+                elif address == 0x0141:
+                    value = self.config
+                else:
+                    value = 0
+                return value.to_bytes(length, "little"), 1
+            if address == 0x0800:
+                return (mailbox[:length] if self.mailbox_ready else bytes(length)), 1
+            return bytes(length), 1
+
+        def apwr(self, position, address, data, timeout_us=None):
+            self.writes.append((address, bytes(data)))
+            if address == 0x0120:
+                if self.reject:
+                    self.error = True
+                else:
+                    self.state = EtherCatState(int.from_bytes(data, "little") & 0x0F)
+            elif address == 0x0800:
+                self.mailbox_ready = True
+
+        def read_mailbox_sm_config(self, position, deadline):
+            self.sm_reads += 1
+            return mailbox
+
+    def backend(state, config=0, mailbox_ready=False):
+        channel = FakeRust()
+        channel.state = state
+        channel.config = config
+        channel.mailbox_ready = mailbox_ready
+        device = pysoem_backend.PysoemBackend()
+        device._passive = channel
+        device._connected = True
+        device._slaves = [SlaveInfo(
+            1, "Slave", SlaveIdentity(1, 2, 3, 4), state, 0, None, None, 0x1000,
+            "E253", "LAN9252_COMPATIBLE",
+        )]
+        return device, channel
+
+    device, channel = backend(EtherCatState.INIT)
+    device.request_state(1, EtherCatState.PRE_OP, 2_000_000, process_data=False)
+    assert channel.sm_reads == 1
+    assert channel.writes == [
+        (0x0806, b"\0"), (0x080E, b"\0"), (0x0800, mailbox),
+        (0x0500, b"\x01"), (0x0120, b"\x02\0"),
+    ]
+
+    for state, config, reject in (
+        (EtherCatState.SAFE_OP, 0, False),
+        (EtherCatState.INIT, 1, False),
+        (EtherCatState.BOOT, 0, True),
+    ):
+        device, channel = backend(state, config=config)
+        channel.reject = reject
+        if reject:
+            with pytest.raises(CommunicationError, match="请求 PRE-OP 失败"):
+                device.request_state(1, EtherCatState.PRE_OP, 2_000_000, process_data=False)
+        else:
+            device.request_state(1, EtherCatState.PRE_OP, 2_000_000, process_data=False)
+        assert channel.sm_reads == 0
+        assert 0x0800 not in channel.reads
+        assert channel.writes == [(0x0120, b"\x02\0")]
+
+
+def test_rust_coe_value_error_is_normalized_and_topology_only_checked_on_write():
+    class FakeRust(RustBusTransport):
+        def __init__(self):
+            super().__init__("adapter")
+            self.topology_calls: list[str] = []
+
+        def open(self):
+            pass
+
+        def close(self):
+            pass
+
+        def aprd(self, position, address, length, timeout_us=None):
+            value = 2 if address == 0x0130 else 0
+            return value.to_bytes(length, "little"), 1
+
+        def brd(self, address, length, timeout_us=None):
+            self.topology_calls.append("brd")
+            return bytes(length), 1
+
+        def read_many(self, command, adp, requests, timeout_us=2000):
+            self.topology_calls.append("read_many")
+            return [(b"\x11\x00", 1) for _ in requests]
+
+        def sdo_read(self, position, index, subindex, size=0):
+            raise ValueError("bad argument")
+
+        def sdo_write(self, position, index, subindex, data):
+            raise ValueError("bad argument")
+
+        def read_object_dictionary(self, position):
+            raise ValueError("bad argument")
+
+    channel = FakeRust()
+    device = pysoem_backend.PysoemBackend()
+    device._passive = channel
+    device._connected = True
+    device._slaves = [SlaveInfo(
+        1, "Slave", SlaveIdentity(1, 2, 3, 4), EtherCatState.PRE_OP, 0, None, None, 0x1000,
+        "E253", "LAN9252_COMPATIBLE",
+    )]
+    device._write_fingerprints = {1: {0x0000: b"\x11\x00"}}
+
+    with pytest.raises(CommunicationError, match="^SDO read 0x1000:00 failed: bad argument$"):
+        device.sdo_read(1, 0x1000, 0)
+    with pytest.raises(CommunicationError, match="^CoE SDO Info object dictionary failed: bad argument$"):
+        device.read_object_dictionary(1)
+    assert channel.topology_calls == []
+
+    with pytest.raises(CommunicationError, match="^SDO write 0x1000:00 failed: bad argument$"):
+        device.sdo_write(1, 0x1000, 0, b"\x01")
+    assert channel.topology_calls == ["brd", "read_many"]
