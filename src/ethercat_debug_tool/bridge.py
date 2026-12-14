@@ -68,7 +68,7 @@ RUST_HARDWARE_COMMANDS = frozenset({
     "eeprom_read", "eeprom_header", "eeprom_capacity", "eeprom_backup", "eeprom_flash", "eeprom_restore",
     "clear_error", "reconfig", "request_state",
 })
-RUST_SESSION_MESSAGE = "当前为只读会话，不支持此操作，请断开后用原引擎重新连接"
+RUST_SESSION_MESSAGE = "Rust 引擎暂不支持此操作，请断开后用原引擎重新连接"
 logger = logging.getLogger(__name__)
 
 
@@ -1536,15 +1536,17 @@ class BridgeRuntime:
             profile = registry.get(profile_name)
             if not profile.reset_supported:
                 raise RuntimeError(f"{profile_name} 未声明支持 ESC RES 复位序列")
-            result = self._audited(
-                "register_reset_ecat",
-                {"position": position, "address": "0x0040", "sequence": "52 45 53"},
-                lambda: self._submit(
-                    lambda backend: ResetService(backend).reset_ecat(position), write_position=position,
-                ),
-            )
-            self.master_state.topology_changed((), "ESC 已复位，需要重新扫描总线")
-            self._session_changed()
+            try:
+                result = self._audited(
+                    "register_reset_ecat",
+                    {"position": position, "address": "0x0040", "sequence": "52 45 53"},
+                    lambda: self._submit(
+                        lambda backend: ResetService(backend).reset_ecat(position), write_position=position,
+                    ),
+                )
+            finally:
+                self.master_state.topology_changed((), "ESC 已复位，需要重新扫描总线")
+                self._session_changed()
             return result
         if method == "eeprom_read":
             if self.cycle_running:
@@ -1834,16 +1836,7 @@ class BridgeRuntime:
                 error=None if result.image_success else result.image_verification,
             )
             if result.reset_sequence is not None:
-                slaves: list[Any] = []
-                if result.rediscovered:
-                    try:
-                        slaves = list(self._submit("read_states"))
-                    except Exception:
-                        slaves = []
-                self.master_state.topology_changed(
-                    slaves,
-                    None if slaves else "EEPROM 复位后未重新发现从站，请重新扫描总线",
-                )
+                self.master_state.topology_changed((), "ESC 已复位，需要重新扫描总线")
                 self._session_changed()
             return {"success": result.image_success, "result": result, "slaves": self.slaves}
         if method == "eeprom_restore":
@@ -1887,16 +1880,7 @@ class BridgeRuntime:
                 error=None if result.image_success else result.image_verification,
             )
             if result.reset_sequence is not None:
-                slaves = []
-                if result.rediscovered:
-                    try:
-                        slaves = list(self._submit("read_states"))
-                    except Exception:
-                        slaves = []
-                self.master_state.topology_changed(
-                    slaves,
-                    None if slaves else "EEPROM 复位后未重新发现从站，请重新扫描总线",
-                )
+                self.master_state.topology_changed((), "ESC 已复位，需要重新扫描总线")
                 self._session_changed()
             return {"success": result.image_success, "result": result, "slaves": self.slaves}
         raise ValueError(f"Unknown bridge method: {method}")

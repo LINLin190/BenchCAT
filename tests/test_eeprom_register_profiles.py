@@ -1,9 +1,10 @@
+import struct
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
-from ethercat_debug_tool.backends.base import CommunicationError
+from ethercat_debug_tool.backends.base import CommunicationError, EepromReadback
 from ethercat_debug_tool.backends.mock import MockBackend
 from ethercat_debug_tool.backends.pysoem_backend import (
     _chip_from_identification_registers,
@@ -128,14 +129,21 @@ def test_flash_writes_all_words_before_any_read_and_defaults_to_no_reset(sample_
         backend._eeprom[0][:] = target
         events = []
         sleeps = []
+        writes = 0
         read, write = backend.eeprom_read_block, backend.eeprom_write
 
         def tracked_write(position, word, data):
+            nonlocal writes
             events.append(("write", word))
             write(position, word, data)
+            writes += 1
 
         def tracked_read(position, word, size):
-            assert sum(kind == "write" for kind, _ in events) == len(target) // 2
+            if writes == 0:
+                assert (word, size) == (0x08, 16)
+                events.append(("identity", word, size))
+                return read(position, word, size)
+            assert writes == len(target) // 2
             events.append(("read", word))
             return read(position, word, size)
 
@@ -144,8 +152,11 @@ def test_flash_writes_all_words_before_any_read_and_defaults_to_no_reset(sample_
         monkeypatch.setattr(backend, "register_write", lambda *_: pytest.fail("Reset must be opt-in"))
         result = EepromService(backend, sleep=sleeps.append).flash(1, target, sample_esi.devices[0])
         assert result.image_success and result.words_written == len(target) // 2
-        assert events[:len(target) // 2] == [("write", word) for word in range(len(target) // 2)]
-        assert len(events) == len(target) // 2 + 16
+        assert events[0] == ("identity", 0x08, 16)
+        assert events[1:len(target) // 2 + 1] == [
+            ("write", word) for word in range(len(target) // 2)
+        ]
+        assert len(events) == 1 + len(target) // 2 + 16
         assert result.reset_sequence is None and result.reload_verified is None
         assert sleeps == []
     finally:
@@ -250,38 +261,40 @@ def test_flash_persistent_mismatch_finishes_writes_then_reports_diagnostics(samp
         backend.disconnect()
 
 
-def test_rediscovery_polls_until_slave_returns(monkeypatch, sample_esi) -> None:
-    backend = MockBackend()
-    backend.connect("demo0")
-    clock = [0.0]
-    scans = 0
-    original_scan = backend.scan
-    slave = original_scan()[0]
-    device = replace(sample_esi.devices[0], vendor_id=slave.identity.vendor_id,
-                     product_code=slave.identity.product_code, revision=slave.identity.revision)
+def test_rediscovery_polls_until_slave_returns() -> None:
+    expected = bytes(range(16))
+    calls = []
+    attempts = 0
 
-    def delayed_scan():
-        nonlocal scans
-        scans += 1
-        return [] if scans < 3 else original_scan()
+    class Backend:
+        def eeprom_read_block(self, position: int, word: int, size: int):
+            nonlocal attempts
+            calls.append((position, word, size))
+            attempts += 1
+            if attempts == 1:
+                raise CommunicationError("not ready")
+            if attempts == 2:
+                return EepromReadback(b"\xff" * 16, 1, 0)
+            return EepromReadback(expected, 1, 0)
+
+        def scan(self, *_args, **_kwargs):
+            pytest.fail("rediscovery must not scan the bus")
+
+    clock = [0.0]
 
     def advance(seconds: float) -> None:
         clock[0] += seconds
 
-    monkeypatch.setattr(backend, "scan", delayed_scan)
-    try:
-        service = EepromService(
-            backend,
-            rediscovery_timeout_s=3,
-            rediscovery_poll_s=0.5,
-            sleep=advance,
-            monotonic=lambda: clock[0],
-        )
-        assert service._rediscover(1, device) is True
-        assert scans == 3
-        assert clock[0] == 1.0
-    finally:
-        backend.disconnect()
+    service = EepromService(
+        Backend(),
+        rediscovery_timeout_s=3,
+        rediscovery_poll_s=0.5,
+        sleep=advance,
+        monotonic=lambda: clock[0],
+    )
+    assert service._rediscover(1, expected) is True
+    assert calls == [(1, 0x08, 16)] * 3
+    assert clock[0] == 1.0
 
 
 def test_flash_ignores_cancel_after_programming_begins(sample_esi, monkeypatch) -> None:
@@ -384,10 +397,10 @@ def test_old_eeprom_is_not_read_before_reprogramming(sample_esi, monkeypatch):
             written.append(word)
             write(position, word, data)
 
-        def unreadable_before_write(*args):
+        def unreadable_before_write(position, word, size):
             if len(written) != len(target) // 2:
-                raise CommunicationError("Old EEPROM cannot be read")
-            return read(*args)
+                assert (position, word, size) == (1, 0x08, 16)
+            return read(position, word, size)
 
         monkeypatch.setattr(backend, "eeprom_write", tracked_write)
         monkeypatch.setattr(backend, "eeprom_read_block", unreadable_before_write)
@@ -427,7 +440,11 @@ def test_permanent_full_read_failure_is_programming_failure(sample_esi, monkeypa
     backend = MockBackend()
     backend.connect("demo0")
     try:
-        def unreadable(*args):
+        original_read = backend.eeprom_read_block
+
+        def unreadable(position, word, size):
+            if (word, size) == (0x08, 16):
+                return original_read(position, word, size)
             raise CommunicationError("no EEPROM response")
 
         monkeypatch.setattr(backend, "eeprom_read_block", unreadable)
@@ -458,11 +475,47 @@ def test_reset_failure_is_separate_from_completed_image(sample_esi, monkeypatch)
         backend.disconnect()
 
 
-def test_rediscovery_does_not_accept_a_different_slave_at_same_position(sample_esi):
+def test_rediscovery_rejects_different_serial_number() -> None:
     backend = MockBackend()
     backend.connect("demo0")
     try:
-        assert not EepromService(backend, rediscovery_timeout_s=0)._rediscover(1, sample_esi.devices[0])
+        vendor, product, revision, serial = struct.unpack_from("<IIII", backend._eeprom[0], 0x10)
+        expected = struct.pack("<IIII", vendor, product, revision, serial + 1)
+        assert not EepromService(backend, rediscovery_timeout_s=0)._rediscover(1, expected)
+    finally:
+        backend.disconnect()
+
+
+@pytest.mark.parametrize(
+    ("target_length", "expected"),
+    [
+        (0x40, b"NEW-IDENTITY-123"),
+        (0x14, b"NEW!" + b"OLD-IDENTITY-123"[4:]),
+        (0x04, b"OLD-IDENTITY-123"),
+    ],
+)
+def test_flash_rediscovery_expects_target_identity(monkeypatch, target_length, expected):
+    backend = MockBackend()
+    backend.connect("demo0")
+    old_identity = b"OLD-IDENTITY-123"
+    backend._eeprom[0][0x10:0x20] = old_identity
+    target = bytearray(b"\xAA" * target_length)
+    if target_length >= 0x20:
+        target[0x10:0x20] = b"NEW-IDENTITY-123"
+    elif target_length > 0x10:
+        target[0x10:target_length] = b"NEW!"[:target_length - 0x10]
+    try:
+        service = EepromService(backend, rediscovery_timeout_s=0)
+        rediscovered = []
+
+        def capture(position, identity):
+            rediscovered.append((position, identity))
+            return False
+
+        monkeypatch.setattr(service, "_rediscover", capture)
+        result = service.flash(1, bytes(target), auto_reset=True)
+        assert result.image_success and result.reset_sequence == (True, True, True)
+        assert rediscovered == [(1, expected)]
     finally:
         backend.disconnect()
 

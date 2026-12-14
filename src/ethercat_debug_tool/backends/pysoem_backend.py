@@ -39,6 +39,7 @@ from .rust_bus import RustBusTransport, rust_bus_enabled
 # room for a loaded Windows host without allowing one probe to consume the
 # whole scan deadline.
 DISCOVERY_FPRD_TIMEOUT_US = 2_000
+WRITE_TOPOLOGY_TIMEOUT_US = 60_000
 logger = logging.getLogger(__name__)
 
 
@@ -368,7 +369,7 @@ class PysoemBackend:
             raise TopologyChangedError(error)
         positions = tuple(self._write_fingerprints) if position is None else (position,)
         try:
-            _, count = self._passive.brd(0x0000, 2)
+            _, count = self._passive.brd(0x0000, 2, WRITE_TOPOLOGY_TIMEOUT_US)
             if count != len(self._slaves):
                 raise TopologyChangedError(error)
             for target in positions:
@@ -376,7 +377,9 @@ class PysoemBackend:
                 if not expected:
                     raise TopologyChangedError(error)
                 requests = [(address, len(data)) for address, data in expected.items()]
-                replies = self._passive.read_many(0x01, 1 - target, requests)
+                replies = self._passive.read_many(
+                    0x01, 1 - target, requests, WRITE_TOPOLOGY_TIMEOUT_US,
+                )
                 # Best effort: identical devices without station addresses share a
                 # fingerprint, so a swap between them cannot be detected here.
                 if replies != [(data, 1) for data in expected.values()]:
@@ -1721,6 +1724,8 @@ class PysoemBackend:
         """Send one positional write and retain its WKC, including zero responses."""
         if not 1 <= len(data) <= 256 or not 0 <= address < address + len(data) <= 0x10000:
             raise ValueError("Register range is invalid")
+        if address <= 0x0040 < address + len(data):
+            self._write_fingerprints.clear()
         self._require_connection()
         if self._passive is None or not 1 <= position <= len(self._slaves):
             raise CommunicationError(f"从站 {position} 的寄存器通道不可用")
@@ -1734,6 +1739,8 @@ class PysoemBackend:
     def register_write(self, position: int, address: int, data: bytes, timeout_us: int) -> None:
         if not data or not 0 <= address <= 0xFFFF or address + len(data) > 0x10000:
             raise ValueError("Register range is invalid")
+        if address <= 0x0040 < address + len(data):
+            self._write_fingerprints.clear()
         if address < 0x0900 and address + len(data) > 0x0600:
             self._invalidate_mapping()
         self._require_connection()

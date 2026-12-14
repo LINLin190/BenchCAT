@@ -58,6 +58,34 @@ def test_rust_bus_translates_framed_transport_errors(monkeypatch, kind, exceptio
         channel.close()
 
 
+def test_rust_bus_forwards_brd_timeout(monkeypatch):
+    class Process:
+        stdin = BytesIO()
+        stdout = BytesIO(
+            encode_frame({"id": 1, "ok": True, "result": None}, MAX_FRAME_BYTES)
+            + encode_frame({"id": 2, "ok": True, "result": ["1100", 1]}, MAX_FRAME_BYTES)
+        )
+
+        def wait(self):
+            assert self.stdin.closed and self.stdout.closed
+
+    process = Process()
+    monkeypatch.setattr(RustBusTransport, "_start", staticmethod(lambda: process))
+    channel = RustBusTransport("adapter")
+    try:
+        assert channel.brd(0, 2, 60_000) == (b"\x11\x00", 1)
+        process.stdin.seek(0)
+        assert read_frame(process.stdin, MAX_FRAME_BYTES) == {
+            "id": 1, "method": "open", "params": {"adapter": "adapter"},
+        }
+        assert read_frame(process.stdin, MAX_FRAME_BYTES) == {
+            "id": 2, "method": "brd",
+            "params": {"ado": 0, "length": 2, "timeout_us": 60_000},
+        }
+    finally:
+        channel.close()
+
+
 @pytest.mark.parametrize("connect_method", ["connect", "auto_scan"])
 def test_rust_session_reads_through_one_engine_and_rejects_other_hardware_commands(
     monkeypatch, tmp_path, connect_method,
@@ -76,7 +104,7 @@ def test_rust_session_reads_through_one_engine_and_rejects_other_hardware_comman
         def close(self):
             calls.append("close")
 
-        def brd(self, address, length):
+        def brd(self, address, length, timeout_us=None):
             calls.append("brd")
             return bytes(length), 1
 
@@ -142,7 +170,7 @@ def test_rust_session_reads_through_one_engine_and_rejects_other_hardware_comman
                 error = _structured_error(
                     caught.value, request_id=1, method=method, spec=spec, session_id=runtime.session_id,
                 )
-                assert error["user_message"] == "当前为只读会话，不支持此操作，请断开后用原引擎重新连接"
+                assert error["user_message"] == "Rust 引擎暂不支持此操作，请断开后用原引擎重新连接"
                 assert error["operation_result"] == "failed"
         assert calls == before
         assert runtime.dispatch("disconnect", {}) == {"connected": False}
@@ -185,7 +213,7 @@ def test_rust_session_routes_allowed_write_commands_through_raw_channel(monkeypa
         def close(self):
             calls.append("close")
 
-        def brd(self, address, length):
+        def brd(self, address, length, timeout_us=None):
             calls.append("brd")
             return bytes(length), 1
 
@@ -328,7 +356,7 @@ def test_rust_session_routes_allowed_write_commands_through_raw_channel(monkeypa
         for state in (4, 8):
             with pytest.raises(RustSessionError) as caught:
                 runtime.dispatch("request_state", {"position": 1, "state": state})
-            assert str(caught.value) == "当前为只读会话，不支持此操作，请断开后用原引擎重新连接"
+            assert str(caught.value) == "Rust 引擎暂不支持此操作，请断开后用原引擎重新连接"
         assert calls == before
 
         runtime.dispatch("register_reset", {"position": 1})

@@ -39,6 +39,7 @@ from ethercat_debug_tool.command_registry import load_command_registry
 from ethercat_debug_tool.framing import FrameError, read_frame, write_frame
 from ethercat_debug_tool.infrastructure.audit import AuditLogger
 from ethercat_debug_tool.models import AdapterInfo, BackendMode, EtherCatState
+from ethercat_debug_tool.services.register_service import ResetService
 from ethercat_debug_tool.worker.ethercat_worker import Priority, WorkerEvent, _WindowsCycleWait
 
 
@@ -687,8 +688,9 @@ def test_esi_full_flash_flow_uses_scan_init_and_config_override(tmp_path, worksp
         assert flash.reset_sequence == (True, True, True)
         assert flash.rediscovered is True and flash.reload_verified is True
 
-        with pytest.raises(RuntimeError, match="已变化"):
+        with pytest.raises(ValueError, match="Slave 1 is not available"):
             runtime.dispatch("eeprom_flash", {"position": 1, "target_id": target["target_id"]})
+        runtime.dispatch("scan", {})
         target = runtime.dispatch(
             "sii_generate",
             {"document_id": loaded["document_id"], "ordinal": 0, "config_data": override_config, "position": 1},
@@ -1313,6 +1315,56 @@ def test_pdo_failure_with_invalid_refresh_keeps_stage_and_per_slave_observations
     finally:
         runtime.shutdown()
 
+
+
+@pytest.mark.parametrize("method", ["eeprom_flash", "eeprom_restore"])
+def test_eeprom_auto_reset_requires_rescan(tmp_path, method):
+    runtime = BridgeRuntime(
+        RecordingWriter(), BackendMode.DEMO, audit_path=tmp_path / "audit.jsonl",
+        rediscovery_timeout_s=0,
+    )  # type: ignore[arg-type]
+    try:
+        runtime.dispatch("auto_scan", {"preferred_adapter": "demo0"})
+        source = tmp_path / "target.bin"
+        source.write_bytes(b"\xAA\xBB\xCC\xDD")
+        if method == "eeprom_flash":
+            target = runtime.dispatch("eeprom_bin_load", {"path": str(source)})
+            params = {"position": 1, "target_id": target["target_id"], "auto_reset": True}
+        else:
+            params = {"position": 1, "path": str(source), "auto_reset": True}
+        result = runtime.dispatch(method, params)
+        assert result["success"] is True
+        assert result["result"].reset_sequence == (True, True, True)
+        assert result["result"].rediscovered is True
+        snapshot = runtime.snapshot()
+        assert snapshot["phase"] == "adapter_open"
+        assert snapshot["slaves"] == []
+        assert snapshot["last_error"] == "ESC 已复位，需要重新扫描总线"
+    finally:
+        runtime.shutdown()
+
+
+def test_register_reset_failure_still_invalidates_topology(tmp_path, monkeypatch):
+    runtime = BridgeRuntime(
+        RecordingWriter(), BackendMode.DEMO, audit_path=tmp_path / "audit.jsonl",
+    )  # type: ignore[arg-type]
+    try:
+        runtime.dispatch("auto_scan", {"preferred_adapter": "demo0"})
+        session_before = runtime.session_id
+
+        def fail_reset(*_args, **_kwargs):
+            raise RuntimeError("RES write failed")
+
+        monkeypatch.setattr(ResetService, "reset_ecat", fail_reset)
+        with pytest.raises(RuntimeError, match="RES write failed"):
+            runtime.dispatch("register_reset", {"position": 1})
+        snapshot = runtime.snapshot()
+        assert snapshot["session_id"] != session_before
+        assert snapshot["phase"] == "adapter_open"
+        assert snapshot["slaves"] == []
+        assert snapshot["last_error"] == "ESC 已复位，需要重新扫描总线"
+    finally:
+        runtime.shutdown()
 
 
 def test_bin_target_is_frozen_and_writes_over_changed_old_sii(tmp_path):

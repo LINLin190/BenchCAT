@@ -365,8 +365,8 @@ class NpcapEthercatTransport:
         _, wkc = self.exchange(command, 0, adp, ado, bytes(data), timeout_us)
         return wkc
 
-    def brd(self, address: int, length: int) -> tuple[bytes, int]:
-        return self.read(0x07, 0, address, length)
+    def brd(self, address: int, length: int, timeout_us: int | None = None) -> tuple[bytes, int]:
+        return self.read(0x07, 0, address, length, timeout_us)
 
     def aprd(self, position: int, address: int, length: int, timeout_us: int | None = None) -> tuple[bytes, int]:
         return self.read(0x01, 1 - position, address, length, timeout_us)

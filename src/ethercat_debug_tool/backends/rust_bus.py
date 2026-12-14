@@ -86,9 +86,9 @@ class RustBusTransport:
             process.stdout.close()
             process.wait()
 
-    def brd(self, address: int, length: int) -> tuple[bytes, int]:
+    def brd(self, address: int, length: int, timeout_us: int | None = None) -> tuple[bytes, int]:
         self.open()
-        data, wkc = self._request("brd", ado=address, length=length)
+        data, wkc = self._request("brd", ado=address, length=length, timeout_us=timeout_us)
         return bytes.fromhex(data), wkc
 
     def aprd(

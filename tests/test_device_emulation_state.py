@@ -634,12 +634,12 @@ def test_write_topology_reads_count_then_one_frame_for_the_target(mismatch):
                                   2: {0: b"\x11\x01", 0x10: b"\x02\x10"}}
     calls = []
 
-    def brd(address, length):
-        calls.append((address, length))
+    def brd(address, length, timeout_us=None):
+        calls.append((address, length, timeout_us))
         return bytes(length), 1 if mismatch == "count" else 2
 
-    def read_many(command, adp, requests):
-        calls.append((command, adp, requests))
+    def read_many(command, adp, requests, timeout_us=2000):
+        calls.append((command, adp, requests, timeout_us))
         station = b"\x01\x10" if mismatch == "fingerprint" else b"\x02\x10"
         return [(b"\x11\x01", 1), (station, 0 if mismatch == "wkc" else 1)]
 
@@ -649,5 +649,46 @@ def test_write_topology_reads_count_then_one_frame_for_the_target(mismatch):
             device.check_write_topology(2)
     else:
         device.check_write_topology(2)
-    expected = [(0, 2), (1, -1, [(0, 2), (0x10, 2)])]
+    expected = [(0, 2, 60_000), (1, -1, [(0, 2), (0x10, 2)], 60_000)]
     assert calls == (expected[:1] if mismatch == "count" else expected)
+
+
+@pytest.mark.parametrize(
+    ("method", "address", "data", "clears"),
+    [
+        ("register_write", 0x0040, b"R", True),
+        ("register_write", 0x003F, b"\x00R", True),
+        ("register_write_raw", 0x0040, b"R", True),
+        ("register_write_raw", 0x003F, b"\x00R", True),
+        ("register_write", 0x003F, b"\x00", False),
+        ("register_write_raw", 0x0041, b"x", False),
+    ],
+)
+def test_write_covering_esc_reset_invalidates_write_topology(method, address, data, clears):
+    device, transport, _master = backend(0, 2)
+    device._write_fingerprints = {1: {0: b"\x11\x01"}}
+    calls = []
+
+    def record(address: int, data: bytes) -> None:
+        calls.append((address, data, bool(device._write_fingerprints)))
+
+    if method == "register_write":
+        def apwr(position, address, data, timeout_us=None):
+            record(address, data)
+
+        transport.apwr = apwr
+        device.register_write(1, address, data, 2000)
+    else:
+        def write(command, adp, ado, data, timeout_us=None):
+            record(ado, data)
+            return 1
+
+        transport.write = write
+        assert device.register_write_raw(1, address, data, 2000) == 1
+
+    assert calls == [(address, data, not clears)]
+    if clears:
+        with pytest.raises(TopologyChangedError, match="总线拓扑已变化，请重新扫描"):
+            device.check_write_topology(1)
+    else:
+        assert device._write_fingerprints

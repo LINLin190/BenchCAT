@@ -84,20 +84,11 @@ class EepromService:
         self.monotonic = monotonic
         self.parser = SiiParser()
 
-    def _rediscover(self, position: int, device: EsiDevice | None) -> bool:
+    def _rediscover(self, position: int, expected: bytes) -> bool:
         deadline = self.monotonic() + self.rediscovery_timeout_s
         while True:
             try:
-                if any(
-                    item.position == position and (
-                        device is None or (
-                            item.identity_valid is not False
-                            and (item.identity.vendor_id, item.identity.product_code, item.identity.revision)
-                            == (device.vendor_id, device.product_code, device.revision)
-                        )
-                    )
-                    for item in self.backend.scan()
-                ):
+                if self.backend.eeprom_read_block(position, 0x08, 16).data == expected:
                     return True
             except Exception:
                 pass
@@ -238,6 +229,12 @@ class EepromService:
         aligned_size = len(target) + len(target) % 2
         validate_eeprom_range(0, aligned_size)
         self._check_cancel(cancel)
+        identity = bytearray(self._read_chunk(position, 0x08, 16))
+        for index in range(16):
+            address = 0x10 + index
+            if address < len(target):
+                identity[index] = target[address]
+        expected_identity = bytes(identity)
         tail = b""
         if len(target) % 2:
             # Preserve the byte outside an odd-sized BIN instead of padding the file.
@@ -307,7 +304,7 @@ class EepromService:
             except Exception as exc:
                 reset = (False, False, False)
                 reload_error = f"镜像已写入，ESC 复位命令失败：{exc}"
-            rediscovered = self._rediscover(position, device)
+            rediscovered = self._rediscover(position, expected_identity)
             progress(OperationProgress(
                 "eeprom-flash", "reset", 1, 1,
                 "已重新发现从站" if rediscovered else "复位后未重新发现从站",

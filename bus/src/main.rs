@@ -20,6 +20,7 @@ enum Request {
     Brd {
         ado: i64,
         length: usize,
+        timeout_us: Option<i64>,
     },
     Aprd {
         position: i64,
@@ -131,7 +132,11 @@ fn dispatch(request: Request, channel: &mut Option<Transport>) -> Result<Value, 
         .as_mut()
         .ok_or_else(|| TransportError::failed("被动发现通道不可用，请重新连接网卡"))?;
     match request {
-        Request::Brd { ado, length } => channel.brd(ado as u16, length).map(read_result),
+        Request::Brd {
+            ado,
+            length,
+            timeout_us,
+        } => channel.brd(ado as u16, length, timeout_us).map(read_result),
         Request::Aprd {
             position,
             ado,

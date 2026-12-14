@@ -88,6 +88,20 @@ def test_missing_eeprom_does_not_hide_slave():
     assert info.eeprom_prefix_error and info.eeprom_capacity is None
 
 
+def test_brd_forwards_explicit_timeout(monkeypatch):
+    channel = NpcapEthercatTransport("mock")
+    calls = []
+
+    def read(command, adp, ado, length, timeout_us=None):
+        calls.append((command, adp, ado, length, timeout_us))
+        return b"\x11\x00", 1
+
+    monkeypatch.setattr(channel, "read", read)
+    assert channel.brd(0, 2) == (b"\x11\x00", 1)
+    assert channel.brd(0, 2, 60_000) == (b"\x11\x00", 1)
+    assert calls == [(0x07, 0, 0, 2, None), (0x07, 0, 0, 2, 60_000)]
+
+
 def test_link_failure_is_not_an_empty_success(monkeypatch):
     channel = DiscoveryTransport(b"")
 

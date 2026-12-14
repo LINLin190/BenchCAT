@@ -211,8 +211,14 @@ impl<T: PacketIo> Transport<T> {
         self.single(cmd, adp, ado, vec![0; length], timeout)
     }
 
-    pub fn brd(&mut self, ado: u16, length: usize) -> Result<Reply, TransportError> {
-        self.single_read(BRD, 0, ado, length, SINGLE_TIMEOUT)
+    pub fn brd(
+        &mut self,
+        ado: u16,
+        length: usize,
+        timeout_us: Option<i64>,
+    ) -> Result<Reply, TransportError> {
+        let timeout = timeout_us.map_or(SINGLE_TIMEOUT, read_timeout);
+        self.single_read(BRD, 0, ado, length, timeout)
     }
 
     pub fn aprd(
