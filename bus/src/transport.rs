@@ -131,10 +131,7 @@ impl<T: PacketIo> Transport<T> {
         many: bool,
     ) -> Result<Vec<Reply>, TransportError> {
         if self.index == u8::MAX {
-            let mut source = random_source();
-            while source == self.source {
-                source = random_source();
-            }
+            let source = random_source();
             self.io
                 .set_source_filter(source)
                 .map_err(|error| TransportError::pcap(error, "无法设置 EtherCAT 接收过滤器"))?;
@@ -201,11 +198,6 @@ impl<T: PacketIo> Transport<T> {
         length: usize,
         timeout: Duration,
     ) -> Result<Reply, TransportError> {
-        if length > frame::MAX_PAYLOAD - 12 {
-            return Err(TransportError::failed(
-                "Register datagrams exceed the Ethernet frame capacity",
-            ));
-        }
         self.single(cmd, adp, ado, vec![0; length], timeout)
     }
 

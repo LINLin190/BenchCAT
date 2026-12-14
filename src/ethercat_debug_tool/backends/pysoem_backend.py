@@ -273,35 +273,36 @@ class PysoemBackend:
 
     def enumerate_adapters(self) -> list[AdapterInfo]:
         use_rust = self.read_only if self._connected else rust_bus_enabled()
+        hint = "无法枚举网卡。请确认 Npcap 已安装并启用 WinPcap API-compatible Mode。"
         if use_rust:
-            return RustBusTransport.list_adapters()
+            try:
+                return RustBusTransport.list_adapters()
+            except PassiveDiscoveryError as exc:
+                raise EnvironmentError(hint) from exc
         pysoem = self._load()
         try:
             adapters = pysoem.find_adapters()
         except (OSError, RuntimeError) as exc:
-            raise EnvironmentError(
-                "无法枚举网卡。请确认 Npcap 已安装并启用 WinPcap API-compatible Mode。"
-            ) from exc
+            raise EnvironmentError(hint) from exc
         return [AdapterInfo(a.name, _decode_adapter_description(a.desc)) for a in adapters]
 
     def connect(self, adapter_name: str) -> None:
         if rust_bus_enabled():
             master = None
             passive = RustBusTransport(adapter_name)
-            passive.open()
         else:
             pysoem = self._load()
             master = pysoem.Master()
             master.always_release_gil = True
             passive = NpcapEthercatTransport(adapter_name)
-            try:
-                passive.open()
-            except (ConnectionError, OSError, PassiveDiscoveryError) as exc:
-                passive.close()
-                hint = "请检查网卡状态、管理员权限以及 Npcap 的 WinPcap 兼容模式。"
-                if ctypes.util.find_library("wpcap") is None:
-                    hint = "未检测到 Npcap/wpcap，请安装 Npcap 并启用 WinPcap API-compatible Mode。"
-                raise EnvironmentError(f"无法打开 EtherCAT 网卡。{hint}") from exc
+        try:
+            passive.open()
+        except (ConnectionError, OSError, PassiveDiscoveryError) as exc:
+            passive.close()
+            hint = "请检查网卡状态、管理员权限以及 Npcap 的 WinPcap 兼容模式。"
+            if ctypes.util.find_library("wpcap") is None:
+                hint = "未检测到 Npcap/wpcap，请安装 Npcap 并启用 WinPcap API-compatible Mode。"
+            raise EnvironmentError(f"无法打开 EtherCAT 网卡。{hint}") from exc
         self._master = master
         self._master_open = False
         self._passive = passive
