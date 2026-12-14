@@ -14,3 +14,11 @@ windows-sys = { version = "0.59", features = [
   "Win32_System_LibraryLoader",
   "Win32_System_SystemInformation"
 ] }
+
+# Timer and thread priority APIs used only by examples/cycle_probe.rs.
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.59", features = [
+  "Win32_Media",
+  "Win32_Security",
+  "Win32_System_Threading"
+] }
