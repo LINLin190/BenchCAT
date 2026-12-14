@@ -9,11 +9,11 @@ from ethercat_debug_tool.backends.passive_discovery import (
     PassiveMediaDisconnected,
     PassiveNoResponse,
 )
-from ethercat_debug_tool.backends.pysoem_backend import BusInitializationRequired
+from ethercat_debug_tool.backends.base import CommunicationError
 from ethercat_debug_tool.backends.rust_bus import MAX_FRAME_BYTES, RustBusTransport
 from ethercat_debug_tool.bridge import BridgeRuntime, RustSessionError, _structured_error
 from ethercat_debug_tool.framing import encode_frame, read_frame
-from ethercat_debug_tool.models import AdapterInfo, BackendMode
+from ethercat_debug_tool.models import AdapterInfo, BackendMode, ObjectDictionaryEntry
 from ethercat_debug_tool.sii.parser import crc8
 
 
@@ -161,6 +161,7 @@ def test_rust_session_reads_through_one_engine_and_rejects_other_hardware_comman
             "register_prepare_write", "register_execute_write", "register_raw_write", "register_reset",
             "eeprom_read", "eeprom_header", "eeprom_capacity", "eeprom_backup", "eeprom_flash",
             "eeprom_restore", "clear_error", "reconfig", "request_state",
+            "sdo_read", "sdo_write", "object_dictionary", "pdo_mapping",
         }
         before = list(calls)
         for method, spec in runtime.registry.commands.items():
@@ -250,6 +251,8 @@ def test_rust_session_routes_allowed_write_commands_through_raw_channel(monkeypa
             apwr_calls.append((position, address, bytes(data), timeout_us))
             if address == 0x0120:
                 self.al_state = int.from_bytes(data, "little") & 0x0F
+            elif address == 0x0800:
+                self.mailbox_ready = True
             elif address == 0x0012:
                 self.registers[address] = bytes(data)
 
@@ -275,6 +278,24 @@ def test_rust_session_routes_allowed_write_commands_through_raw_channel(monkeypa
             calls.append("read_mailbox_sm_config")
             return self.mailbox
 
+        def sdo_read(self, position, index, subindex, size=0):
+            calls.append(("sdo_read", position, index, subindex, size))
+            return {
+                (0x1000, 0): b"\x92\x01\0\0",
+                (0x1C12, 0): b"\x01",
+                (0x1C12, 1): b"\x00\x16",
+                (0x1600, 0): b"\x01",
+                (0x1600, 1): b"\x08\x00\x60\x60",
+                (0x1C13, 0): b"\0",
+            }[index, subindex]
+
+        def sdo_write(self, position, index, subindex, data):
+            calls.append(("sdo_write", position, index, subindex, data))
+
+        def read_object_dictionary(self, position):
+            calls.append(("object_dictionary", position))
+            return [ObjectDictionaryEntry(0x1600, 1, "PDO", 7, 32, 7)]
+
     class Writer:
         def event(self, *_args, **_kwargs):
             pass
@@ -290,6 +311,9 @@ def test_rust_session_routes_allowed_write_commands_through_raw_channel(monkeypa
     runtime = BridgeRuntime(Writer(), BackendMode.REAL, audit_path=tmp_path / "audit.jsonl")
     try:
         assert runtime.dispatch("connect", {"adapter": "adapter"})["connected"]
+        sdo = {"position": 1, "index": 0x1000, "subindex": 0}
+        with pytest.raises(CommunicationError, match="从站 1 未扫描"):
+            runtime.dispatch("sdo_read", sdo)
         assert len(runtime.dispatch("scan", {})) == 1
         channel = runtime.worker._backend._passive
         assert isinstance(channel, FakeRust)
@@ -343,14 +367,27 @@ def test_rust_session_routes_allowed_write_commands_through_raw_channel(monkeypa
 
         init_states = runtime.dispatch("request_state", {"position": 1, "state": 1})
         assert int(init_states[0].state) == 1
+        with pytest.raises(CommunicationError, match="^从站 1 处于 INIT，请先将它切换到 PRE-OP$"):
+            runtime.dispatch("sdo_read", sdo)
         preop_states = runtime.dispatch("request_state", {"position": 1, "state": 2})
         assert int(preop_states[0].state) == 2
 
         channel.al_state = 1
         channel.mailbox_ready = False
-        with pytest.raises(BusInitializationRequired, match="请先将全部从站切换到 SAFE-OP"):
-            runtime.dispatch("request_state", {"position": 1, "state": 2})
-        channel.mailbox_ready = True
+        before_config = len(apwr_calls)
+        preop_states = runtime.dispatch("request_state", {"position": 1, "state": 2})
+        assert int(preop_states[0].state) == 2
+        assert [call[:3] for call in apwr_calls[before_config:]] == [
+            (1, 0x0806, b"\0"), (1, 0x080E, b"\0"), (1, 0x0800, mailbox),
+            (1, 0x0500, b"\x01"), (1, 0x0120, b"\x02\0"),
+        ]
+        assert runtime.dispatch("sdo_read", sdo)["data"] == b"\x92\x01\0\0"
+        assert runtime.dispatch("sdo_write", {**sdo, "data": "92010000"})["verified"]
+        assert ("sdo_write", 1, 0x1000, 0, b"\x92\x01\0\0") in calls
+        assert runtime.dispatch("object_dictionary", {"position": 1})[0].index == 0x1600
+        mapping = runtime.dispatch("pdo_mapping", {"position": 1})
+        assert mapping["tx"] == []
+        assert [(entry.index, entry.bit_length, entry.bit_offset) for entry in mapping["rx"]] == [(0x6060, 8, 0)]
 
         before = list(calls)
         for state in (4, 8):
@@ -366,3 +403,40 @@ def test_rust_session_routes_allowed_write_commands_through_raw_channel(monkeypa
         assert runtime.dispatch("disconnect", {}) == {"connected": False}
     finally:
         runtime.shutdown()
+
+
+def test_rust_coe_rpc_logs_emergency_and_preserves_abort(monkeypatch, caplog):
+    class Process:
+        stdin = BytesIO()
+        stdout = BytesIO(b"".join(encode_frame(response, MAX_FRAME_BYTES) for response in [
+            {"id": 1, "ok": True, "result": None},
+            {"id": 2, "ok": True, "result": {"data": "3400", "emergencies": []}},
+            {"id": 3, "ok": True, "result": {
+                "error": {"kind": "sdo_abort", "abort_code": 0x06010002, "message": "对象只读"},
+                "emergencies": [{"code": 0x1234, "register": 7, "data": [1, 2, 3, 4, 5]}],
+            }},
+            {"id": 4, "ok": False, "error": {"kind": "failed", "message": "从站 2 邮箱未就绪"}},
+        ]))
+
+        def wait(self):
+            pass
+
+    process = Process()
+    monkeypatch.setattr(RustBusTransport, "_start", staticmethod(lambda: process))
+    channel = RustBusTransport("adapter")
+    try:
+        assert channel.sdo_read(2, 0x1000, 0, 4) == b"\x34\0"
+        with pytest.raises(PassiveDiscoveryError) as caught:
+            channel.sdo_write(2, 0x1000, 0, b"\x34\0")
+        assert str(pysoem_backend.PysoemBackend._normalize_error(
+            caught.value, "SDO write 0x1000:00",
+        )) == "SDO write 0x1000:00 failed (0x06010002): 对象只读"
+        assert "slave=2 code=0x1234 register=0x07 data=01 02 03 04 05" in caplog.text
+        with pytest.raises(PassiveDiscoveryError, match="从站 2 邮箱未就绪"):
+            channel.read_object_dictionary(2)
+        process.stdin.seek(0)
+        requests = [read_frame(process.stdin, MAX_FRAME_BYTES) for _ in range(4)]
+        assert requests[1]["params"] == {"position": 2, "index": 0x1000, "subindex": 0, "size": 4}
+        assert requests[2]["params"] == {"position": 2, "index": 0x1000, "subindex": 0, "data": "3400"}
+    finally:
+        channel.close()

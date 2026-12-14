@@ -1,10 +1,11 @@
 use crate::mailbox::{
     Mailbox, MailboxBus, MailboxConfig, MailboxError, MailboxMessage, RECEIVE_TIMEOUT,
 };
+use serde::Serialize;
 use std::fmt;
 use std::time::Instant;
 
-const COE: u8 = 0x04;
+const COE: u8 = 0x03;
 const EMERGENCY: u8 = 1;
 const SDO_REQUEST: u8 = 2;
 const SDO_RESPONSE: u8 = 3;
@@ -45,7 +46,7 @@ impl From<MailboxError> for CoeError {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct Emergency {
     pub code: u16,
     pub register: u8,
@@ -58,14 +59,14 @@ pub struct ObjectDescription {
     pub data_type: u16,
     pub max_subindex: u8,
     pub object_code: u8,
-    pub name: String,
+    pub name: Vec<u8>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct ObjectDictionaryEntry {
     pub index: u16,
     pub subindex: u8,
-    pub name: String,
+    pub name: Vec<u8>,
     pub data_type: u16,
     pub bit_length: u16,
     pub access: u16,
@@ -105,7 +106,7 @@ impl Coe {
         };
         self.drain_pending(bus)?;
         let request = sdo_request(0x40, index, subindex);
-        let response = self.sdo_exchange(bus, &request, index, subindex)?;
+        let response = self.sdo_exchange(bus, &request)?;
         let cmd = response[2];
         if cmd & 0xF0 != 0x40 || response.get(3..6) != Some(&request[3..6]) {
             return Err(CoeError::Protocol("SDO 上传响应的命令或对象地址不符"));
@@ -141,8 +142,8 @@ impl Coe {
 
         let mut toggle = 0;
         loop {
-            let request = sdo_request(0x60 | toggle, 0, 0);
-            let response = self.sdo_exchange(bus, &request, index, subindex)?;
+            let request = sdo_request(0x60 | toggle, index, subindex);
+            let response = self.sdo_exchange(bus, &request)?;
             let cmd = response[2];
             if cmd & 0xF0 != toggle {
                 return Err(CoeError::Protocol("SDO 上传分段响应的命令或 toggle 位不符"));
@@ -152,15 +153,11 @@ impl Coe {
             let unused = usize::from((cmd >> 1) & 7);
             if last && segment.len() == 7 {
                 segment = &segment[..7 - unused];
-            } else if unused != 0 || (!last && segment.is_empty()) {
-                return Err(invalid_upload_length());
             }
             let total = data.len() + segment.len();
             check_upload_limit(limit, total)?;
-            if let Some(expected) = expected {
-                if total > expected || (last != (total == expected)) {
-                    return Err(invalid_upload_length());
-                }
+            if last && expected.is_some_and(|length| total != length) {
+                return Err(invalid_upload_length());
             }
             data.extend_from_slice(segment);
             if last {
@@ -192,7 +189,7 @@ impl Coe {
             request.extend_from_slice(&data[..initial]);
             initial
         };
-        let response = self.sdo_exchange(bus, &request, index, subindex)?;
+        let response = self.sdo_exchange(bus, &request)?;
         if response[2] != 0x60 || response.get(3..6) != Some(&request[3..6]) {
             return Err(CoeError::Protocol("SDO 下载确认的命令或对象地址不符"));
         }
@@ -212,7 +209,7 @@ impl Coe {
             let mut request = vec![0, SDO_REQUEST << 4, command];
             request.extend_from_slice(segment);
             request.resize(request.len() + padding, 0);
-            let response = self.sdo_exchange(bus, &request, index, subindex)?;
+            let response = self.sdo_exchange(bus, &request)?;
             if response[2] != (0x20 | toggle) {
                 return Err(CoeError::Protocol("SDO 下载分段确认的命令或 toggle 位不符"));
             }
@@ -282,13 +279,16 @@ impl Coe {
             for subindex in 0..=object.max_subindex {
                 let mut entry = match self.entry_description(bus, index, subindex) {
                     Ok(entry) => entry,
-                    Err(CoeError::Abort(0x06090011)) => continue,
+                    // SOEM's OD walk returns the WKC from the last subindex.
+                    Err(CoeError::Abort(_)) if subindex < object.max_subindex => continue,
                     Err(error) => return Err(error),
                 };
-                if entry.data_type != 0 && entry.bit_length != 0 {
+                // pySOEM 1.1.13 exposes no entries when MaxSub is zero.
+                if object.max_subindex != 0 && entry.data_type != 0 && entry.bit_length != 0 {
                     if entry.name.is_empty() {
                         entry.name.clone_from(&object.name);
                     }
+                    entry.name.truncate(40);
                     entries.push(entry);
                 }
             }
@@ -344,18 +344,14 @@ impl Coe {
         &mut self,
         bus: &mut impl MailboxBus,
         request: &[u8],
-        index: u16,
-        subindex: u8,
     ) -> Result<Vec<u8>, CoeError> {
         self.mailbox.send(bus, COE, request)?;
         let response = self.receive(bus)?;
         let response_service = service(&response);
         if matches!(response_service, Some(SDO_REQUEST | SDO_RESPONSE)) && response[2] == 0x80 {
-            let [low, high] = index.to_le_bytes();
-            if response.get(3..6) != Some(&[low, high, subindex]) {
-                return Err(CoeError::Protocol("SDO 中止响应的对象地址不符"));
-            }
-            return Err(CoeError::Abort(read_u32(&response[6..])?));
+            return Err(CoeError::Abort(read_u32(
+                response.get(6..).unwrap_or_default(),
+            )?));
         }
         if response_service != Some(SDO_RESPONSE) {
             return Err(CoeError::Protocol("收到非 SDO 响应"));
@@ -374,7 +370,6 @@ impl Coe {
         request.extend_from_slice(query);
         self.mailbox.send(bus, COE, &request)?;
         let mut body = Vec::new();
-        let mut expected_left = None;
         loop {
             let response = self.receive(bus)?;
             if service(&response) != Some(SDO_INFO) || response.len() < 6 {
@@ -388,15 +383,11 @@ impl Coe {
                 return Err(CoeError::Protocol("SDO Info 响应命令不符"));
             }
             let left = u16::from_le_bytes([response[4], response[5]]);
-            if expected_left.is_some_and(|expected| left != expected) {
-                return Err(CoeError::Protocol("SDO Info 分片顺序不符"));
-            }
             // Later fragments carry only the continuation of the response body.
             body.extend_from_slice(&response[6..]);
-            if left == 0 && response[2] & 0x80 == 0 {
+            if left == 0 {
                 return Ok(body);
             }
-            expected_left = left.checked_sub(1);
         }
     }
 }
@@ -439,11 +430,14 @@ fn check_upload_limit(limit: usize, actual: usize) -> Result<(), CoeError> {
     Ok(())
 }
 
-fn info_name(data: &[u8]) -> String {
-    String::from_utf8_lossy(data.split(|&value| value == 0).next().unwrap_or_default()).into_owned()
+fn info_name(data: &[u8]) -> Vec<u8> {
+    data.split(|&byte| byte == 0)
+        .next()
+        .unwrap_or_default()
+        .to_vec()
 }
 
-fn abort_description(code: u32) -> &'static str {
+pub fn abort_description(code: u32) -> &'static str {
     match code {
         0x05030000 => "toggle 位错误",
         0x05040000 => "SDO 协议超时",
@@ -505,6 +499,7 @@ mod tests {
         pending: VecDeque<Vec<u8>>,
         consumed: Option<Vec<u8>>,
         counters: Vec<u8>,
+        mailbox_types: Vec<u8>,
         activation: u8,
         acknowledge: u8,
         repeat_writes: Vec<u8>,
@@ -512,6 +507,7 @@ mod tests {
         drop_read: bool,
         drop_write: bool,
         sm0_busy_once: bool,
+        sm1_status_miss: u8,
     }
 
     impl Slave {
@@ -543,7 +539,17 @@ mod tests {
                 } else {
                     0
                 }],
-                0x080D => vec![if self.pending.is_empty() { 0 } else { 8 }],
+                0x080D => {
+                    if self.sm1_status_miss > 0 {
+                        self.sm1_status_miss -= 1;
+                        return if self.sm1_status_miss == 0 {
+                            Err(BusError::NoResponse)
+                        } else {
+                            Ok((vec![0], 0))
+                        };
+                    }
+                    vec![if self.pending.is_empty() { 0 } else { 8 }]
+                }
                 0x080E => vec![self.activation],
                 0x080F => {
                     let ack = self.acknowledge;
@@ -564,7 +570,7 @@ mod tests {
                     frame[..2].copy_from_slice(&(payload.len() as u16).to_le_bytes());
                     frame[2..4].copy_from_slice(&0x1234u16.to_le_bytes());
                     frame[4] = 0x83;
-                    frame[5] = 0x64;
+                    frame[5] = 0x63;
                     frame[6..6 + payload.len()].copy_from_slice(&payload);
                     frame
                 }
@@ -592,8 +598,9 @@ mod tests {
             assert_eq!(ado, CONFIG.sm0_address);
             assert_eq!(data.len(), usize::from(CONFIG.sm0_length));
             assert_eq!(&data[2..5], [0, 0, 0]);
-            assert_eq!(data[5] & 0x8F, 4);
+            assert_eq!(data[5] & 0x8F, 3);
             self.counters.push(data[5] >> 4);
+            self.mailbox_types.push(data[5]);
             let len = usize::from(u16::from_le_bytes([data[0], data[1]]));
             let exchange = self.script.pop_front().expect("unexpected mailbox request");
             assert_eq!(&data[6..6 + len], exchange.request);
@@ -616,6 +623,24 @@ mod tests {
 
     fn expedited_response() -> Vec<u8> {
         vec![0, 0x30, 0x4B, 0x34, 0x12, 1, 0xEF, 0xAB, 0, 0]
+    }
+
+    #[test]
+    fn sm0_header_uses_coe_type_and_polls_after_missing_status_frames() {
+        let mut slave = Slave {
+            sm1_status_miss: 2,
+            ..Slave::default()
+        };
+        let mut coe = coe();
+        for _ in 0..8 {
+            slave.expect(&upload_request(), &[expedited_response()]);
+            coe.sdo_read(&mut slave, 0x1234, 1, 0).unwrap();
+        }
+        assert_eq!(
+            slave.mailbox_types,
+            [0x13, 0x23, 0x33, 0x43, 0x53, 0x63, 0x73, 0x13]
+        );
+        slave.done();
     }
 
     #[test]
@@ -663,16 +688,32 @@ mod tests {
             ]],
         );
         slave.expect(
-            &[0, 0x20, 0x60, 0, 0, 0, 0, 0, 0, 0],
+            &[0, 0x20, 0x60, 0x34, 0x12, 1, 0, 0, 0, 0],
             &[vec![0, 0x30, 0, 5, 6, 7, 8, 9, 10, 11, 12]],
         );
         slave.expect(
-            &[0, 0x20, 0x70, 0, 0, 0, 0, 0, 0, 0],
+            &[0, 0x20, 0x70, 0x34, 0x12, 1, 0, 0, 0, 0],
             &[vec![0, 0x30, 0x1B, 13, 14, 0, 0, 0, 0, 0]],
         );
         assert_eq!(
             coe.sdo_read(&mut slave, 0x1234, 1, 15).unwrap(),
             (0..15).collect::<Vec<_>>()
+        );
+        slave.expect(
+            &upload_request(),
+            &[vec![0, 0x30, 0x41, 0x34, 0x12, 1, 6, 0, 0, 0]],
+        );
+        slave.expect(
+            &[0, 0x20, 0x60, 0x34, 0x12, 1, 0, 0, 0, 0],
+            &[vec![0, 0x30, 2, 1, 2, 3, 4, 5, 6]],
+        );
+        slave.expect(
+            &[0, 0x20, 0x70, 0x34, 0x12, 1, 0, 0, 0, 0],
+            &[vec![0, 0x30, 0x11]],
+        );
+        assert_eq!(
+            coe.sdo_read(&mut slave, 0x1234, 1, 6).unwrap(),
+            [1, 2, 3, 4, 5, 6]
         );
         slave.done();
     }
@@ -716,7 +757,7 @@ mod tests {
         let mut coe = coe();
         slave.expect(
             &upload_request(),
-            &[vec![0, 0x20, 0x80, 0x34, 0x12, 1, 0, 0, 2, 6]],
+            &[vec![0, 0x20, 0x80, 0, 0, 0, 0, 0, 2, 6]],
         );
         let error = coe.sdo_read(&mut slave, 0x1234, 1, 0).unwrap_err();
         assert_eq!(error, CoeError::Abort(0x06020000));
@@ -742,7 +783,7 @@ mod tests {
             &[vec![0, 0x30, 0x41, 0x34, 0x12, 1, 2, 0, 0, 0]],
         );
         slave.expect(
-            &[0, 0x20, 0x60, 0, 0, 0, 0, 0, 0, 0],
+            &[0, 0x20, 0x60, 0x34, 0x12, 1, 0, 0, 0, 0],
             &[vec![0, 0x30, 0x1B, 1, 2, 0, 0, 0, 0, 0]],
         );
         assert_eq!(
@@ -820,7 +861,8 @@ mod tests {
             &[0, 0x80, 1, 0, 0, 0, 1, 0],
             &[
                 vec![0, 0x80, 0x82, 0, 1, 0, 1, 0, 0, 0x20],
-                vec![0, 0x80, 0x02, 0, 0, 0, 1, 0x20],
+                vec![0, 0x80, 0x82, 0, 1, 0, 1],
+                vec![0, 0x80, 0x82, 0, 0, 0, 0x20],
             ],
         );
         slave.expect(
@@ -838,7 +880,7 @@ mod tests {
         );
         slave.expect(
             &[0, 0x80, 3, 0, 0, 0, 1, 0x20],
-            &[vec![0, 0x80, 4, 0, 0, 0, 1, 0x20, 0, 0, 1, 9]],
+            &[vec![0, 0x80, 4, 0, 0, 0, 1, 0x20, 0, 0, 2, 9]],
         );
         slave.expect(
             &[0, 0x80, 5, 0, 0, 0, 1, 0x20, 0, 7],
@@ -846,35 +888,31 @@ mod tests {
                 vec![
                     0, 0x80, 0x86, 0, 1, 0, 1, 0x20, 0, 7, 5, 0, 8, 0, 7, 0, b'C',
                 ],
-                vec![0, 0x80, 6, 0, 0, 0, b'o', b'u', b'n', b't'],
+                [vec![0, 0x80, 0x86, 0, 1, 0], vec![b'o'; 20]].concat(),
+                [vec![0, 0x80, 6, 0, 0, 0], vec![b'u'; 20]].concat(),
             ],
         );
         slave.expect(
             &[0, 0x80, 5, 0, 0, 0, 1, 0x20, 1, 7],
             &[vec![0, 0x80, 7, 0, 0, 0, 0x11, 0, 9, 6]],
         );
+        slave.expect(
+            &[0, 0x80, 5, 0, 0, 0, 1, 0x20, 2, 7],
+            &[vec![0, 0x80, 6, 0, 0, 0, 1, 0x20, 2, 7, 0, 0, 0, 0, 0, 0]],
+        );
         let dictionary = coe.read_object_dictionary(&mut slave).unwrap();
         assert_eq!(
             dictionary,
-            [
-                ObjectDictionaryEntry {
-                    index: 0x2000,
-                    subindex: 0,
-                    name: "Limit".into(),
-                    data_type: 7,
-                    bit_length: 32,
-                    access: 0x1F
-                },
-                ObjectDictionaryEntry {
-                    index: 0x2001,
-                    subindex: 0,
-                    name: "Count".into(),
-                    data_type: 5,
-                    bit_length: 8,
-                    access: 7
-                },
-            ]
+            [ObjectDictionaryEntry {
+                index: 0x2001,
+                subindex: 0,
+                name: [vec![b'C'], vec![b'o'; 20], vec![b'u'; 19]].concat(),
+                data_type: 5,
+                bit_length: 8,
+                access: 7
+            },]
         );
+        assert_eq!(info_name(&[0xC3; 41]), vec![0xC3; 41]);
         slave.done();
     }
 }

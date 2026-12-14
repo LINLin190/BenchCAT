@@ -1,8 +1,11 @@
+use benchcat_bus::coe::{Coe, CoeError};
 use benchcat_bus::frame::Reply;
+use benchcat_bus::mailbox::{BusError, MailboxConfig, MailboxError};
 use benchcat_bus::npcap;
 use benchcat_bus::transport::{Transport, TransportError};
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::io::{self, Read, Write};
 use std::time::{Duration, Instant};
@@ -71,6 +74,21 @@ enum Request {
         position: i64,
         timeout_us: i64,
     },
+    SdoRead {
+        position: i64,
+        index: u16,
+        subindex: u8,
+        size: usize,
+    },
+    SdoWrite {
+        position: i64,
+        index: u16,
+        subindex: u8,
+        data: String,
+    },
+    ObjectDictionary {
+        position: i64,
+    },
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -102,7 +120,86 @@ fn unhex(text: &str) -> Result<Vec<u8>, TransportError> {
     Ok(result)
 }
 
-fn dispatch(request: Request, channel: &mut Option<Transport>) -> Result<Value, TransportError> {
+type CoeSessions = HashMap<i64, ([u8; 16], Coe)>;
+
+fn coe_request(
+    channel: &mut Transport,
+    sessions: &mut CoeSessions,
+    position: i64,
+    run: impl FnOnce(&mut Coe, &mut Transport) -> Result<Value, CoeError>,
+) -> Result<Value, TransportError> {
+    if !(1..=i64::from(u16::MAX)).contains(&position) {
+        return Err(TransportError::failed("从站位置无效"));
+    }
+    let reply = channel.aprd(position, 0x0800, 16, Some(2000))?;
+    if reply.wkc != 1 {
+        return Err(TransportError::failed(format!(
+            "从站 {position} 邮箱配置读取 WKC 无效"
+        )));
+    }
+    let mut sm: [u8; 16] = reply
+        .data
+        .try_into()
+        .map_err(|_| TransportError::failed("SM0/SM1 配置长度无效"))?;
+    let config = MailboxConfig {
+        sm0_address: u16::from_le_bytes([sm[0], sm[1]]),
+        sm0_length: u16::from_le_bytes([sm[2], sm[3]]),
+        sm1_address: u16::from_le_bytes([sm[8], sm[9]]),
+        sm1_length: u16::from_le_bytes([sm[10], sm[11]]),
+    };
+    if sm[6] & 1 == 0
+        || sm[14] & 1 == 0
+        || config.sm0_address == 0
+        || config.sm1_address == 0
+        || config.sm0_length == 0
+        || config.sm1_length == 0
+    {
+        sessions.remove(&position);
+        return Err(TransportError::failed(format!(
+            "从站 {position} 邮箱未就绪"
+        )));
+    }
+    // Status, repeat request and repeat acknowledgement are live state.
+    for offset in [0, 8] {
+        sm[offset + 5] = 0;
+        sm[offset + 6] &= !2;
+        sm[offset + 7] &= !2;
+    }
+    if sessions.get(&position).map(|(previous, _)| previous) != Some(&sm) {
+        sessions.remove(&position);
+        let coe = Coe::new(position, config)
+            .map_err(|error| TransportError::failed(error.to_string()))?;
+        sessions.insert(position, (sm, coe));
+    }
+    let (_, coe) = sessions.get_mut(&position).unwrap();
+    let result = run(coe, channel);
+    let emergencies = coe.take_emergencies();
+    Ok(match result {
+        Ok(data) => json!({"data": data, "emergencies": emergencies}),
+        Err(error) => {
+            let kind = match &error {
+                CoeError::Abort(_) => "sdo_abort",
+                CoeError::Mailbox(MailboxError::Timeout(_)) => "no_response",
+                CoeError::Mailbox(MailboxError::Bus(BusError::Failed { kind, .. })) => kind,
+                _ => "failed",
+            };
+            let (message, abort_code) = match error {
+                CoeError::Abort(code) => (
+                    benchcat_bus::coe::abort_description(code).to_owned(),
+                    Some(code),
+                ),
+                _ => (error.to_string(), None),
+            };
+            json!({"error": {"kind": kind, "message": message, "abort_code": abort_code}, "emergencies": emergencies})
+        }
+    })
+}
+
+fn dispatch(
+    request: Request,
+    channel: &mut Option<Transport>,
+    sessions: &mut CoeSessions,
+) -> Result<Value, TransportError> {
     let request = match request {
         Request::ListAdapters {} => {
             let devices = npcap::list_adapters().map_err(|_| {
@@ -119,11 +216,13 @@ fn dispatch(request: Request, channel: &mut Option<Transport>) -> Result<Value, 
         }
         Request::Open { adapter } => {
             *channel = None;
+            sessions.clear();
             *channel = Some(Transport::open(&adapter)?);
             return Ok(Value::Null);
         }
         Request::Close {} => {
             *channel = None;
+            sessions.clear();
             return Ok(Value::Null);
         }
         request => request,
@@ -174,9 +273,15 @@ fn dispatch(request: Request, channel: &mut Option<Transport>) -> Result<Value, 
             ado,
             data,
             timeout_us,
-        } => channel
-            .apwr(position, ado as u16, &unhex(&data)?, timeout_us)
-            .map(|()| Value::Null),
+        } => {
+            let data = unhex(&data)?;
+            if (0x0800..0x0810).contains(&ado) || (ado == 0x0120 && data.first() == Some(&1)) {
+                sessions.remove(&position);
+            }
+            channel
+                .apwr(position, ado as u16, &data, timeout_us)
+                .map(|()| Value::Null)
+        }
         Request::FpRd {
             position,
             ado,
@@ -207,12 +312,40 @@ fn dispatch(request: Request, channel: &mut Option<Transport>) -> Result<Value, 
                 .read_mailbox_sm_config(position, deadline)
                 .map(|data| json!(hex(&data)))
         }
+        Request::SdoRead {
+            position,
+            index,
+            subindex,
+            size,
+        } => coe_request(channel, sessions, position, |coe, bus| {
+            coe.sdo_read(bus, index, subindex, size)
+                .map(|data| json!(hex(&data)))
+        }),
+        Request::SdoWrite {
+            position,
+            index,
+            subindex,
+            data,
+        } => {
+            let data = unhex(&data)?;
+            coe_request(channel, sessions, position, |coe, bus| {
+                coe.sdo_write(bus, index, subindex, &data)
+                    .map(|()| Value::Null)
+            })
+        }
+        Request::ObjectDictionary { position } => {
+            coe_request(channel, sessions, position, |coe, bus| {
+                coe.read_object_dictionary(bus)
+                    .map(|entries| json!(entries))
+            })
+        }
         _ => unreachable!(),
     }
 }
 
 fn serve(mut input: impl Read, mut output: impl Write) -> Result<(), Box<dyn std::error::Error>> {
     let mut channel = None;
+    let mut sessions = CoeSessions::new();
     let mut header = [0; 4];
     while input.read(&mut header[..1])? != 0 {
         input.read_exact(&mut header[1..])?;
@@ -226,7 +359,7 @@ fn serve(mut input: impl Read, mut output: impl Write) -> Result<(), Box<dyn std
         let id = request["id"].clone();
         let result = serde_json::from_value(request)
             .map_err(|error| TransportError::failed(error.to_string()))
-            .and_then(|request| dispatch(request, &mut channel));
+            .and_then(|request| dispatch(request, &mut channel, &mut sessions));
         let response = match result {
             Ok(result) => json!({"id": id, "ok": true, "result": result}),
             Err(error) => json!({"id": id, "ok": false, "error": error}),

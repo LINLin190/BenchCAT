@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import os
 import subprocess
 import time
@@ -7,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from ..framing import FrameError, read_frame, write_frame
-from ..models import AdapterInfo
+from ..models import AdapterInfo, ObjectDictionaryEntry
 from ..sii.parser import validate_eeprom_range
 from .passive_discovery import PassiveDiscoveryError, PassiveMediaDisconnected, PassiveNoResponse
 
@@ -19,6 +20,14 @@ ERROR_TYPES = {
     "failed": PassiveDiscoveryError,
     "invalid": ValueError,
 }
+logger = logging.getLogger(__name__)
+
+
+class RustSdoAbort(PassiveDiscoveryError):
+    def __init__(self, abort_code: int, desc: str) -> None:
+        super().__init__(desc)
+        self.abort_code = abort_code
+        self.desc = desc
 
 
 def rust_bus_enabled() -> bool:
@@ -149,3 +158,29 @@ class RustBusTransport:
         return bytes.fromhex(self._request(
             "read_mailbox_sm_config", position=position, timeout_us=remaining_us,
         ))
+
+    def _coe_request(self, method: str, position: int, **params: Any) -> Any:
+        self.open()
+        result = self._request(method, position=position, **params)
+        for emergency in result["emergencies"]:
+            logger.warning(
+                "CoE Emergency: slave=%d code=0x%04X register=0x%02X data=%s",
+                position, emergency["code"], emergency["register"], bytes(emergency["data"]).hex(" "),
+            )
+        if error := result.get("error"):
+            if error["kind"] == "sdo_abort":
+                raise RustSdoAbort(error["abort_code"], error["message"])
+            raise ERROR_TYPES.get(error["kind"], PassiveDiscoveryError)(error["message"])
+        return result["data"]
+
+    def sdo_read(self, position: int, index: int, subindex: int, size: int = 0) -> bytes:
+        return bytes.fromhex(self._coe_request("sdo_read", position, index=index, subindex=subindex, size=size))
+
+    def sdo_write(self, position: int, index: int, subindex: int, data: bytes) -> None:
+        self._coe_request("sdo_write", position, index=index, subindex=subindex, data=bytes(data).hex())
+
+    def read_object_dictionary(self, position: int) -> list[ObjectDictionaryEntry]:
+        return [
+            ObjectDictionaryEntry(**{**entry, "name": bytes(entry["name"])})
+            for entry in self._coe_request("object_dictionary", position)
+        ]

@@ -1,4 +1,5 @@
 use crate::frame::{self, Datagram, Reply};
+use crate::mailbox::{BusError, MailboxBus};
 use crate::npcap::{Handle, NpcapError};
 use serde::Serialize;
 use std::collections::hash_map::RandomState;
@@ -574,6 +575,44 @@ impl<T: PacketIo> Transport<T> {
     }
 }
 
+impl From<TransportError> for BusError {
+    fn from(error: TransportError) -> Self {
+        if error.kind == "no_response" {
+            Self::NoResponse
+        } else {
+            Self::Failed {
+                kind: error.kind,
+                message: error.message,
+            }
+        }
+    }
+}
+
+impl<T: PacketIo> MailboxBus for Transport<T> {
+    fn read(
+        &mut self,
+        position: i64,
+        ado: u16,
+        len: usize,
+        timeout: Duration,
+    ) -> Result<(Vec<u8>, u16), BusError> {
+        let reply = self.single_read(APRD, position_adp(position), ado, len, timeout)?;
+        Ok((reply.data, reply.wkc))
+    }
+
+    fn write(
+        &mut self,
+        position: i64,
+        ado: u16,
+        data: &[u8],
+        timeout: Duration,
+    ) -> Result<u16, BusError> {
+        Ok(self
+            .single(APWR, position_adp(position), ado, data.to_vec(), timeout)?
+            .wkc)
+    }
+}
+
 fn position_adp(position: i64) -> u16 {
     1u16.wrapping_sub(position as u16)
 }
@@ -864,7 +903,10 @@ mod tests {
         assert_eq!(channel.fp_rd(1, 0x0130, 2).unwrap(), [2, 0]);
         channel.fp_wr(1, 0x0120, &[1, 0]).unwrap();
         channel.apwr(2, 0x0120, &[2, 0], None).unwrap();
-        assert_eq!(channel.write(0x03, 0x0010, 0x0010, &[0xAA], None).unwrap(), 1);
+        assert_eq!(
+            channel.write(0x03, 0x0010, 0x0010, &[0xAA], None).unwrap(),
+            1
+        );
         assert!(channel.io.script.is_empty());
     }
 
@@ -960,8 +1002,8 @@ mod tests {
         assert_eq!(
             mailbox,
             [
-                0x00, 0x10, 0x80, 0x00, 0x26, 0x00, 0x01, 0x00,
-                0x80, 0x10, 0x80, 0x00, 0x22, 0x00, 0x01, 0x00,
+                0x00, 0x10, 0x80, 0x00, 0x26, 0x00, 0x01, 0x00, 0x80, 0x10, 0x80, 0x00, 0x22, 0x00,
+                0x01, 0x00,
             ]
         );
         assert!(channel.io.script.is_empty());

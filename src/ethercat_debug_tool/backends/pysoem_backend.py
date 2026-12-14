@@ -982,6 +982,16 @@ class PysoemBackend:
             for offset in (0, 8)
         )
 
+    def _configure_passive_mailbox(self, position: int, deadline: float) -> None:
+        assert self._passive is not None
+        mailbox = self._passive.read_mailbox_sm_config(position, deadline)
+        if mailbox:
+            # The SM must be disabled before changing its start, length or control.
+            self._passive.apwr(position, 0x0806, b"\0", _remaining_timeout_us(deadline))
+            self._passive.apwr(position, 0x080E, b"\0", _remaining_timeout_us(deadline))
+            self._passive.apwr(position, 0x0800, mailbox, _remaining_timeout_us(deadline))
+        self._passive.apwr(position, 0x0500, b"\x01", _remaining_timeout_us(deadline))
+
     def _read_al(
         self, position: int, request: _StateRequest | None = None, *, deadline: float | None = None,
     ) -> tuple[int, int]:
@@ -1076,6 +1086,7 @@ class PysoemBackend:
             raise CommunicationError("未发现可用于状态请求的从站")
         rebuild_safe_op = position is None and state is EtherCatState.SAFE_OP and not self.pdo_mapped
         configurations: dict[int, int] = {}
+        rust_preop = self.rust_engine and state is EtherCatState.PRE_OP
         if self._passive is not None and self._slaves:
             positions = range(1, len(self._slaves) + 1) if position is None else (position,)
             positions = tuple(positions)
@@ -1087,8 +1098,11 @@ class PysoemBackend:
                 if _request is not None:
                     self._read_al(target_position, _request)
                 configurations[target_position] = self._read_passive_register(target_position, 0x0141, 1, deadline=deadline)
+            configure_mailbox = {index for index in positions if rust_preop and not self._mailbox_ready(index, deadline)}
             if _request is not None:
-                if not rebuild_safe_op and all(al_state_reached(_request.observed[index][0], state) for index in positions):
+                if not rebuild_safe_op and not configure_mailbox and all(
+                    al_state_reached(_request.observed[index][0], state) for index in positions
+                ):
                     return self._state_request_result(state, _request)
                 for index in positions:
                     step = EtherCatState.PRE_OP if state is EtherCatState.SAFE_OP and (
@@ -1099,17 +1113,19 @@ class PysoemBackend:
                         index, configurations[index], _request.deadline, _request, expected=state,
                     )
                     _request.remaining_us()
-                if not rebuild_safe_op and all(al_state_reached(_request.observed[index][0], state) for index in positions):
+                if not rebuild_safe_op and not configure_mailbox and all(
+                    al_state_reached(_request.observed[index][0], state) for index in positions
+                ):
                     return self._state_request_result(state, _request)
             emulated = all(config & 1 for config in configurations.values())
-            direct_preop = (
+            direct_preop = rust_preop or (
                 not process_data and state is EtherCatState.PRE_OP
                 and all(
                     config & 1 or self._mailbox_ready(index, deadline)
                     for index, config in configurations.items()
                 )
             )
-            direct = (
+            direct = rust_preop or (
                 emulated and (not process_data or state in (EtherCatState.INIT, EtherCatState.PRE_OP))
             ) or (not process_data and (
                 state in (EtherCatState.INIT, EtherCatState.OP) or direct_preop
@@ -1122,7 +1138,9 @@ class PysoemBackend:
                     self._invalidate_mapping()
                 for target_position in positions:
                     config = configurations[target_position]
-                    if _request is not None and al_state_reached(_request.observed[target_position][0], state):
+                    if target_position not in configure_mailbox and _request is not None and al_state_reached(
+                        _request.observed[target_position][0], state
+                    ):
                         continue
                     if (config & 1) == 0 and state in (EtherCatState.INIT, EtherCatState.PRE_OP):
                         raw = self._read_passive_register(target_position, 0x0130, 2, deadline=deadline)
@@ -1131,12 +1149,17 @@ class PysoemBackend:
                                 target_position, (raw & 0x0F) | 0x10,
                                 EtherCatState(raw & 0x0F), deadline, config, _request=_request,
                             )
+                    if target_position in configure_mailbox:
+                        if _request is not None:
+                            _request.begin("initialization", state, (target_position,))
+                        self._configure_passive_mailbox(target_position, deadline)
                     self._write_al_control(
                         target_position, int(state), state, deadline, config, _request=_request,
+                        always_write=target_position in configure_mailbox,
                     )
                 return self._state_request_result(state, _request)
         if self.rust_engine:
-            raise BusInitializationRequired("请先将全部从站切换到 SAFE-OP")
+            raise CommunicationError("当前 Rust 会话无法请求该状态，请确认总线已扫描")
         # Single-slave states need the bus configured by a full SAFE-OP request first.
         initialization_required = "请先将全部从站切换到 SAFE-OP"
         if position is not None and not master.slaves:
@@ -1380,13 +1403,7 @@ class PysoemBackend:
             position, int(EtherCatState.INIT), EtherCatState.INIT, deadline, config, always_write=True,
         )
         if target is EtherCatState.PRE_OP:
-            mailbox = self._passive.read_mailbox_sm_config(position, deadline)
-            if mailbox:
-                # Start, length and control are writable only with the SM disabled.
-                self._passive.apwr(position, 0x0806, b"\0", _remaining_timeout_us(deadline))
-                self._passive.apwr(position, 0x080E, b"\0", _remaining_timeout_us(deadline))
-                self._passive.apwr(position, 0x0800, mailbox, _remaining_timeout_us(deadline))
-            self._passive.apwr(position, 0x0500, b"\x01", _remaining_timeout_us(deadline))
+            self._configure_passive_mailbox(position, deadline)
             self._write_al_control(position, int(target), target, deadline, config)
         return ReconfigResult(True, target, notice)
 
@@ -1402,7 +1419,25 @@ class PysoemBackend:
         suffix = f" (0x{abort:08X})" if abort is not None else ""
         return CommunicationError(f"{operation} failed{suffix}: {desc}")
 
+    def _rust_coe_channel(self, position: int) -> RustBusTransport:
+        channel = self._passive
+        assert isinstance(channel, RustBusTransport)
+        if not any(slave.position == position for slave in self._slaves):
+            raise CommunicationError(f"从站 {position} 未扫描，请先扫描总线")
+        raw, _ = self._read_al(position)
+        state = EtherCatState(raw & 0x0F)
+        if state not in (EtherCatState.PRE_OP, EtherCatState.SAFE_OP, EtherCatState.OP):
+            raise CommunicationError(f"从站 {position} 处于 {state.label}，请先将它切换到 PRE-OP")
+        self.check_write_topology(position)
+        return channel
+
     def sdo_read(self, position: int, index: int, subindex: int, size: int = 0) -> bytes:
+        if self.rust_engine:
+            channel = self._rust_coe_channel(position)
+            try:
+                return channel.sdo_read(position, index, subindex, size)
+            except PassiveDiscoveryError as exc:
+                raise self._normalize_error(exc, f"SDO read 0x{index:04X}:{subindex:02X}") from exc
         slave = self._slave(position)
         try:
             return slave.sdo_read(index, subindex, size=size, ca=False, release_gil=True)
@@ -1410,15 +1445,25 @@ class PysoemBackend:
             raise self._normalize_error(exc, f"SDO read 0x{index:04X}:{subindex:02X}") from exc
 
     def sdo_write(self, position: int, index: int, subindex: int, data: bytes) -> None:
-        slave = self._slave(position)
+        rust_channel = self._rust_coe_channel(position) if self.rust_engine else None
+        slave = self._slave(position) if rust_channel is None else None
         if 0x1600 <= index <= 0x1BFF or index in (0x1C12, 0x1C13):
             self._invalidate_mapping()
         try:
-            slave.sdo_write(index, subindex, bytes(data), ca=False, release_gil=True)
+            if rust_channel is None:
+                slave.sdo_write(index, subindex, bytes(data), ca=False, release_gil=True)
+            else:
+                rust_channel.sdo_write(position, index, subindex, data)
         except Exception as exc:
             raise self._normalize_error(exc, f"SDO write 0x{index:04X}:{subindex:02X}") from exc
 
     def read_object_dictionary(self, position: int) -> list[ObjectDictionaryEntry]:
+        if self.rust_engine:
+            channel = self._rust_coe_channel(position)
+            try:
+                return channel.read_object_dictionary(position)
+            except PassiveDiscoveryError as exc:
+                raise self._normalize_error(exc, "CoE SDO Info object dictionary") from exc
         slave = self._slave(position)
         result: list[ObjectDictionaryEntry] = []
         try:

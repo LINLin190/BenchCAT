@@ -67,6 +67,7 @@ RUST_HARDWARE_COMMANDS = frozenset({
     "register_prepare_write", "register_execute_write", "register_raw_write", "register_reset",
     "eeprom_read", "eeprom_header", "eeprom_capacity", "eeprom_backup", "eeprom_flash", "eeprom_restore",
     "clear_error", "reconfig", "request_state",
+    "sdo_read", "sdo_write", "object_dictionary", "pdo_mapping",
 })
 RUST_SESSION_MESSAGE = "Rust 引擎暂不支持此操作，请断开后用原引擎重新连接"
 logger = logging.getLogger(__name__)

@@ -138,11 +138,11 @@ impl Mailbox {
         bus: &mut impl MailboxBus,
         deadline: Instant,
     ) -> Result<Option<MailboxMessage>, MailboxError> {
-        let timeout = remaining(deadline, FRAME_TIMEOUT, "检查 SM1 响应")?;
-        match self.read_once(bus, SM1_STATUS, 1, timeout)? {
-            Some(data) if data[0] & FULL != 0 => self.read_message(bus, deadline).map(Some),
-            Some(_) => Ok(None),
-            None => Err(MailboxError::Timeout("读取 SM1 状态")),
+        let status = self.wait_bits(bus, SM1_STATUS, 0, 0, deadline, "读取 SM1 状态")?;
+        if status & FULL != 0 {
+            self.read_message(bus, deadline).map(Some)
+        } else {
+            Ok(None)
         }
     }
 
