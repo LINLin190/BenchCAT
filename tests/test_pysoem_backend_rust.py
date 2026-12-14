@@ -1,3 +1,4 @@
+import struct
 from io import BytesIO
 
 import pytest
@@ -8,10 +9,12 @@ from ethercat_debug_tool.backends.passive_discovery import (
     PassiveMediaDisconnected,
     PassiveNoResponse,
 )
+from ethercat_debug_tool.backends.pysoem_backend import BusInitializationRequired
 from ethercat_debug_tool.backends.rust_bus import MAX_FRAME_BYTES, RustBusTransport
-from ethercat_debug_tool.bridge import BridgeRuntime, ReadOnlySessionError, _structured_error
+from ethercat_debug_tool.bridge import BridgeRuntime, RustSessionError, _structured_error
 from ethercat_debug_tool.framing import encode_frame, read_frame
 from ethercat_debug_tool.models import AdapterInfo, BackendMode
+from ethercat_debug_tool.sii.parser import crc8
 
 
 @pytest.mark.parametrize(
@@ -127,11 +130,14 @@ def test_rust_session_reads_through_one_engine_and_rejects_other_hardware_comman
         allowed = {
             "enumerate_adapters", "auto_scan", "connect", "disconnect", "scan", "read_states",
             "register_read", "register_raw_read", "register_snapshot", "register_watch",
+            "register_prepare_write", "register_execute_write", "register_raw_write", "register_reset",
+            "eeprom_read", "eeprom_header", "eeprom_capacity", "eeprom_backup", "eeprom_flash",
+            "eeprom_restore", "clear_error", "reconfig", "request_state",
         }
         before = list(calls)
         for method, spec in runtime.registry.commands.items():
             if spec.lane == "hardware" and method not in allowed:
-                with pytest.raises(ReadOnlySessionError) as caught:
+                with pytest.raises(RustSessionError) as caught:
                     runtime.dispatch(method, {})
                 error = _structured_error(
                     caught.value, request_id=1, method=method, spec=spec, session_id=runtime.session_id,
@@ -142,5 +148,193 @@ def test_rust_session_reads_through_one_engine_and_rejects_other_hardware_comman
         assert runtime.dispatch("disconnect", {}) == {"connected": False}
         assert calls[-1] == "close"
         assert runtime.dispatch("switch_mode", {"mode": "demo"}) == {"mode": "demo"}
+    finally:
+        runtime.shutdown()
+
+
+def test_rust_session_routes_allowed_write_commands_through_raw_channel(monkeypatch, tmp_path):
+    calls = []
+    apwr_calls = []
+    write_calls = []
+    mailbox = bytes([0, 0, 0x80, 0, 0, 0, 1, 0, 0, 0, 0x80, 0, 0, 0, 1, 0])
+
+    class FakeRust(RustBusTransport):
+        @classmethod
+        def list_adapters(cls):
+            calls.append("list_adapters")
+            return [AdapterInfo("adapter", "Ethernet")]
+
+        def __init__(self, adapter_name="adapter"):
+            super().__init__(adapter_name)
+            self.al_state = 2
+            self.mailbox = mailbox
+            self.mailbox_ready = True
+            self.eeprom = bytearray(b"\xff" * 256)
+            header = bytearray(128)
+            config = bytes.fromhex("890E80CC88130000000000800000")
+            header[:14] = config
+            header[14] = crc8(config)
+            header[0x10:0x20] = struct.pack("<IIII", 0x153, 0x1234, 1, 99)
+            header[0x7C:0x80] = struct.pack("<HH", 1, 1)
+            self.eeprom[:128] = header
+            self.registers = {0x0012: b"\x34\x12"}
+
+        def open(self):
+            calls.append("open")
+
+        def close(self):
+            calls.append("close")
+
+        def brd(self, address, length):
+            calls.append("brd")
+            return bytes(length), 1
+
+        def value(self, address, length):
+            if address == 0x0130:
+                data = self.al_state.to_bytes(2, "little")
+            elif address == 0x0012:
+                data = self.registers[0x0012]
+            elif address == 0x0800:
+                data = self.mailbox if self.mailbox_ready else bytes(16)
+            elif address == 0x0000:
+                data = b"\x11\x00"
+            else:
+                data = bytes(2)
+            return data[:length].ljust(length, b"\0")
+
+        def aprd(self, position, address, length, timeout_us=None):
+            calls.append("aprd")
+            return self.value(address, length), 1
+
+        def read_many(self, command, adp, requests, timeout_us=2000):
+            calls.append("read_many")
+            return [(self.value(address, length), 1) for address, length in requests]
+
+        def write(self, command, adp, ado, data, timeout_us=None):
+            calls.append("write")
+            write_calls.append((command, adp, ado, bytes(data), timeout_us))
+            if ado == 0x0012:
+                self.registers[ado] = bytes(data)
+            return 1
+
+        def apwr(self, position, address, data, timeout_us=None):
+            calls.append("apwr")
+            apwr_calls.append((position, address, bytes(data), timeout_us))
+            if address == 0x0120:
+                self.al_state = int.from_bytes(data, "little") & 0x0F
+            elif address == 0x0012:
+                self.registers[address] = bytes(data)
+
+        def fp_rd(self, position, address, length):
+            calls.append("fp_rd")
+            return self.value(address, length)
+
+        def fp_wr(self, position, address, data):
+            calls.append("fp_wr")
+            apwr_calls.append((position, address, bytes(data), None))
+
+        def eeprom_read(self, position, start_word, word_count):
+            calls.append("eeprom_read")
+            start = start_word * 2
+            return bytes(self.eeprom[start:start + word_count * 2])
+
+        def eeprom_write(self, position, word_address, data):
+            calls.append("eeprom_write")
+            start = word_address * 2
+            self.eeprom[start:start + 2] = bytes(data)
+
+        def read_mailbox_sm_config(self, position, deadline):
+            calls.append("read_mailbox_sm_config")
+            return self.mailbox
+
+    class Writer:
+        def event(self, *_args, **_kwargs):
+            pass
+
+    def forbid_python(*_args, **_kwargs):
+        pytest.fail("Rust session opened a Python bus engine")
+
+    monkeypatch.setenv("BENCHCAT_BUS_ENGINE", "rust")
+    monkeypatch.setattr(pysoem_backend, "RustBusTransport", FakeRust)
+    monkeypatch.setattr(pysoem_backend, "NpcapEthercatTransport", forbid_python)
+    monkeypatch.setattr(pysoem_backend.PysoemBackend, "_load", forbid_python)
+    monkeypatch.setattr(BridgeRuntime, "_idle_monitor_loop", lambda self: None)
+    runtime = BridgeRuntime(Writer(), BackendMode.REAL, audit_path=tmp_path / "audit.jsonl")
+    try:
+        assert runtime.dispatch("connect", {"adapter": "adapter"})["connected"]
+        assert len(runtime.dispatch("scan", {})) == 1
+        channel = runtime.worker._backend._passive
+        assert isinstance(channel, FakeRust)
+
+        prepared = runtime.dispatch("register_prepare_write", {
+            "position": 1, "address": 0x0012, "size": 2, "data": "3412",
+            "semantics": "RW", "known_register": False,
+        })
+        written = runtime.dispatch("register_execute_write", {"plan_id": prepared["plan_id"]})
+        assert written.verified is True
+        assert apwr_calls[-1] == (1, 0x0012, b"\x34\x12", 2000)
+
+        raw_write = runtime.dispatch("register_raw_write", {
+            "position": 1, "address": 0x0012, "size": 2, "data": "3412",
+        })
+        assert raw_write.write_wkc == 1 and raw_write.readback.data == b"\x34\x12"
+        assert write_calls[-1] == (0x02, 0, 0x0012, b"\x34\x12", 2000)
+
+        header = runtime.dispatch("eeprom_header", {"position": 1})
+        assert header["size"] == 256
+        assert runtime.dispatch("eeprom_capacity", {"position": 1}) == {"size": 256}
+        raw = runtime.dispatch("eeprom_read", {"position": 1})
+        assert raw["size"] == 256 and raw["data"][:14] == bytes.fromhex("890E80CC88130000000000800000")
+        backup = runtime.dispatch("eeprom_backup", {"position": 1, "directory": str(tmp_path / "backup")})
+        assert backup.binary_path.read_bytes() == raw["data"]
+
+        target_file = tmp_path / "target.bin"
+        target_file.write_bytes(b"\xAA\xBB")
+        target = runtime.dispatch("eeprom_bin_load", {"path": str(target_file)})
+        flashed = runtime.dispatch("eeprom_flash", {"position": 1, "target_id": target["target_id"]})
+        assert flashed["success"] is True
+        assert channel.eeprom[:2] == b"\xAA\xBB"
+        restore_file = tmp_path / "restore.bin"
+        restore_file.write_bytes(b"\xCC\xDD")
+        restored = runtime.dispatch("eeprom_restore", {"position": 1, "path": str(restore_file)})
+        assert restored["success"] is True
+        assert channel.eeprom[:2] == b"\xCC\xDD"
+        assert calls.count("eeprom_write") == 2
+
+        channel.al_state = 0x12
+        states = runtime.dispatch("clear_error", {"position": 1})
+        assert int(states[0].state) == 2
+        assert apwr_calls[-1][:3] == (1, 0x0120, b"\x12\x00")
+
+        channel.al_state = 2
+        before_mailbox = calls.count("read_mailbox_sm_config")
+        reconfigured = runtime.dispatch("reconfig", {"position": 1})
+        assert reconfigured["succeeded"] is True
+        assert calls.count("read_mailbox_sm_config") == before_mailbox + 1
+        assert (1, 0x0800, mailbox) in [call[:3] for call in apwr_calls]
+
+        init_states = runtime.dispatch("request_state", {"position": 1, "state": 1})
+        assert int(init_states[0].state) == 1
+        preop_states = runtime.dispatch("request_state", {"position": 1, "state": 2})
+        assert int(preop_states[0].state) == 2
+
+        channel.al_state = 1
+        channel.mailbox_ready = False
+        with pytest.raises(BusInitializationRequired, match="请先将全部从站切换到 SAFE-OP"):
+            runtime.dispatch("request_state", {"position": 1, "state": 2})
+        channel.mailbox_ready = True
+
+        before = list(calls)
+        for state in (4, 8):
+            with pytest.raises(RustSessionError) as caught:
+                runtime.dispatch("request_state", {"position": 1, "state": state})
+            assert str(caught.value) == "当前为只读会话，不支持此操作，请断开后用原引擎重新连接"
+        assert calls == before
+
+        runtime.dispatch("register_reset", {"position": 1})
+        assert apwr_calls[-3:] == [
+            (1, 0x0040, b"R", 2000), (1, 0x0040, b"E", 2000), (1, 0x0040, b"S", 2000),
+        ]
+        assert runtime.dispatch("disconnect", {}) == {"connected": False}
     finally:
         runtime.shutdown()

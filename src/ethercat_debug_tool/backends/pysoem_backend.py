@@ -255,7 +255,7 @@ class PysoemBackend:
         return self._connected
 
     @property
-    def read_only(self) -> bool:
+    def rust_engine(self) -> bool:
         return isinstance(self._passive, RustBusTransport)
 
     def _load(self) -> Any:
@@ -272,7 +272,7 @@ class PysoemBackend:
         return self._pysoem
 
     def enumerate_adapters(self) -> list[AdapterInfo]:
-        use_rust = self.read_only if self._connected else rust_bus_enabled()
+        use_rust = self.rust_engine if self._connected else rust_bus_enabled()
         hint = "无法枚举网卡。请确认 Npcap 已安装并启用 WinPcap API-compatible Mode。"
         if use_rust:
             try:
@@ -335,8 +335,8 @@ class PysoemBackend:
             raise CommunicationError("Master is not connected")
         return self._master
 
-    def _require_read_connection(self) -> Any:
-        return None if self.read_only else self._require_master()
+    def _require_connection(self) -> Any:
+        return None if self.rust_engine else self._require_master()
 
     def _open_master(self) -> None:
         master = self._require_master()
@@ -758,7 +758,7 @@ class PysoemBackend:
     def scan(
         self, on_discovered: Callable[[list[SlaveInfo]], None] | None = None
     ) -> list[SlaveInfo]:
-        master = self._require_read_connection()
+        master = self._require_connection()
         started = time.monotonic()
         stage = "prepare_channels"
         logger.info("Passive scan started: adapter=%s, soem_open=%s", self._adapter_name, self._master_open)
@@ -851,7 +851,7 @@ class PysoemBackend:
         return _state_observation(info, raw, code, CommunicationError("；".join(read_errors)) if read_errors else None)
 
     def read_states(self, refresh_eeprom: bool = False, *, _request: _StateRequest | None = None) -> list[SlaveInfo]:
-        master = self._require_read_connection()
+        master = self._require_connection()
         deadline = _request.deadline if _request is not None else None
         if not self._slaves:
             return []
@@ -920,7 +920,7 @@ class PysoemBackend:
         return list(self._slaves)
 
     def probe_states(self) -> list[SlaveInfo]:
-        self._require_read_connection()
+        self._require_connection()
         if self._passive is None:
             raise CommunicationError("被动状态探测通道不可用")
         states = []
@@ -1065,7 +1065,7 @@ class PysoemBackend:
                 raise
             except Exception as exc:
                 raise StateRequestFailure(request, exc) from exc
-        master = self._require_master()
+        master = None if self.rust_engine else self._require_master()
         if mapped_only and not self.pdo_mapped:
             raise BusInitializationRequired("请先将全部从站切换到 SAFE-OP")
         deadline = _request.deadline if _request is not None else time.monotonic() + timeout_us / 1_000_000
@@ -1132,6 +1132,8 @@ class PysoemBackend:
                         target_position, int(state), state, deadline, config, _request=_request,
                     )
                 return self._state_request_result(state, _request)
+        if self.rust_engine:
+            raise BusInitializationRequired("请先将全部从站切换到 SAFE-OP")
         # Single-slave states need the bus configured by a full SAFE-OP request first.
         initialization_required = "请先将全部从站切换到 SAFE-OP"
         if position is not None and not master.slaves:
@@ -1210,7 +1212,11 @@ class PysoemBackend:
         return self.read_states()
 
     def clear_error(self, position: int, timeout_us: int) -> list[SlaveInfo]:
-        self._require_master()
+        if self.rust_engine:
+            if self._passive is None or not self._slaves:
+                raise CommunicationError(f"从站 {position} 的原始通道不可用，请先扫描总线")
+        else:
+            self._require_master()
         if self._passive is not None and self._slaves:
             if not 1 <= position <= len(self._slaves):
                 raise CommunicationError(f"从站 {position} 不可用")
@@ -1344,8 +1350,8 @@ class PysoemBackend:
         return self.reconfig_with_result(position, timeout_us).succeeded
 
     def reconfig_with_result(self, position: int, timeout_us: int) -> ReconfigResult:
-        master = self._require_master()
-        if master.slaves:
+        master = None if self.rust_engine else self._require_master()
+        if master is not None and master.slaves:
             slave = self._slave(position)
             self._invalidate_mapping()
             raw = int(slave.reconfig(timeout_us))
@@ -1559,7 +1565,7 @@ class PysoemBackend:
         if byte_count <= 0 or byte_count % 2:
             raise ValueError("EEPROM read length must be a positive whole-word size")
         validate_eeprom_range(word_address, byte_count)
-        self._require_master()
+        self._require_connection()
         if self._passive is not None and self._slaves:
             if not 1 <= position <= len(self._slaves):
                 raise CommunicationError(f"从站 {position} 不可用")
@@ -1580,6 +1586,8 @@ class PysoemBackend:
                     f"EEPROM read word 0x{word_address:04X} "
                     f"(0x0502={f'0x{status:04X}' if status is not None else 'unavailable'})",
                 ) from exc
+        if self.rust_engine:
+            raise CommunicationError("未发现可用于 EEPROM 读取的从站")
         slave = self._slave(position)
         timeout_us = 20_000
         status: int | None = None
@@ -1657,7 +1665,7 @@ class PysoemBackend:
         if len(data) != 2:
             raise ValueError("EEPROM writes are exactly one 16-bit word")
         validate_eeprom_range(word_address, len(data))
-        self._require_master()
+        self._require_connection()
         if self._passive is not None and self._slaves:
             if not 1 <= position <= len(self._slaves):
                 raise CommunicationError(f"从站 {position} 不可用")
@@ -1666,6 +1674,8 @@ class PysoemBackend:
             except PassiveDiscoveryError as exc:
                 raise self._normalize_error(exc, f"EEPROM write word 0x{word_address:04X}") from exc
             return
+        if self.rust_engine:
+            raise CommunicationError("未发现可用于 EEPROM 写入的从站")
         slave = self._slave(position)
         try:
             slave.eeprom_write(word_address, bytes(data))
@@ -1675,7 +1685,7 @@ class PysoemBackend:
     def register_read(self, position: int, address: int, size: int, timeout_us: int) -> bytes:
         if not 1 <= size <= 256 or not 0 <= address <= 0xFFFF or address + size > 0x10000:
             raise ValueError("Register range is invalid")
-        master = self._require_read_connection()
+        master = self._require_connection()
         if self._passive is not None and (self._slaves or master is None):
             if not 1 <= position <= len(self._slaves):
                 raise CommunicationError(f"从站 {position} 不可用")
@@ -1694,7 +1704,7 @@ class PysoemBackend:
 
     def register_read_many(self, position: int, requests: list[tuple[int, int]], timeout_us: int) -> list[RegisterRead]:
         """Read independent registers in one positional EtherCAT frame."""
-        self._require_read_connection()
+        self._require_connection()
         if self._passive is None or not 1 <= position <= len(self._slaves):
             raise CommunicationError(f"从站 {position} 的寄存器通道不可用")
         started = time.perf_counter()
@@ -1711,7 +1721,7 @@ class PysoemBackend:
         """Send one positional write and retain its WKC, including zero responses."""
         if not 1 <= len(data) <= 256 or not 0 <= address < address + len(data) <= 0x10000:
             raise ValueError("Register range is invalid")
-        self._require_master()
+        self._require_connection()
         if self._passive is None or not 1 <= position <= len(self._slaves):
             raise CommunicationError(f"从站 {position} 的寄存器通道不可用")
         if address < 0x0900 and address + len(data) > 0x0600:
@@ -1726,7 +1736,7 @@ class PysoemBackend:
             raise ValueError("Register range is invalid")
         if address < 0x0900 and address + len(data) > 0x0600:
             self._invalidate_mapping()
-        self._require_master()
+        self._require_connection()
         if self._passive is not None and self._slaves:
             if not 1 <= position <= len(self._slaves):
                 raise CommunicationError(f"从站 {position} 不可用")
@@ -1735,6 +1745,8 @@ class PysoemBackend:
             except PassiveDiscoveryError as exc:
                 raise self._normalize_error(exc, f"APWR 0x{address:04X}") from exc
             return
+        if self.rust_engine:
+            raise CommunicationError(f"从站 {position} 的寄存器通道不可用")
         slave = self._slave(position)
         try:
             slave._fpwr(address, bytes(data), timeout_us)

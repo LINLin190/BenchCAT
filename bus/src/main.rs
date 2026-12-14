@@ -5,6 +5,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::fmt::Write as _;
 use std::io::{self, Read, Write};
+use std::time::{Duration, Instant};
 
 const MAX_FRAME_BYTES: usize = 8 * 1024 * 1024;
 
@@ -37,6 +38,38 @@ enum Request {
         start_word: i64,
         word_count: i64,
     },
+    Write {
+        cmd: u8,
+        adp: i64,
+        ado: i64,
+        data: String,
+        timeout_us: Option<i64>,
+    },
+    Apwr {
+        position: i64,
+        ado: i64,
+        data: String,
+        timeout_us: Option<i64>,
+    },
+    FpRd {
+        position: i64,
+        ado: i64,
+        length: usize,
+    },
+    FpWr {
+        position: i64,
+        ado: i64,
+        data: String,
+    },
+    EepromWrite {
+        position: i64,
+        word_address: i64,
+        data: String,
+    },
+    ReadMailboxSmConfig {
+        position: i64,
+        timeout_us: i64,
+    },
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -49,6 +82,23 @@ fn hex(bytes: &[u8]) -> String {
 
 fn read_result(reply: Reply) -> Value {
     json!([hex(&reply.data), reply.wkc])
+}
+
+fn unhex(text: &str) -> Result<Vec<u8>, TransportError> {
+    let bytes = text.as_bytes();
+    if bytes.len() % 2 != 0 {
+        return Err(TransportError::failed("Invalid hex data"));
+    }
+    let mut result = Vec::with_capacity(bytes.len() / 2);
+    for pair in bytes.chunks(2) {
+        let high = (pair[0] as char).to_digit(16);
+        let low = (pair[1] as char).to_digit(16);
+        match (high, low) {
+            (Some(high), Some(low)) => result.push((high * 16 + low) as u8),
+            _ => return Err(TransportError::failed("Invalid hex data")),
+        }
+    }
+    Ok(result)
 }
 
 fn dispatch(request: Request, channel: &mut Option<Transport>) -> Result<Value, TransportError> {
@@ -105,6 +155,53 @@ fn dispatch(request: Request, channel: &mut Option<Transport>) -> Result<Value, 
         } => channel
             .eeprom_read(position, start_word, word_count)
             .map(|data| json!(hex(&data))),
+        Request::Write {
+            cmd,
+            adp,
+            ado,
+            data,
+            timeout_us,
+        } => channel
+            .write(cmd, adp as u16, ado as u16, &unhex(&data)?, timeout_us)
+            .map(|wkc| json!(wkc)),
+        Request::Apwr {
+            position,
+            ado,
+            data,
+            timeout_us,
+        } => channel
+            .apwr(position, ado as u16, &unhex(&data)?, timeout_us)
+            .map(|()| Value::Null),
+        Request::FpRd {
+            position,
+            ado,
+            length,
+        } => channel
+            .fp_rd(position, ado as u16, length)
+            .map(|data| json!(hex(&data))),
+        Request::FpWr {
+            position,
+            ado,
+            data,
+        } => channel
+            .fp_wr(position, ado as u16, &unhex(&data)?)
+            .map(|()| Value::Null),
+        Request::EepromWrite {
+            position,
+            word_address,
+            data,
+        } => channel
+            .eeprom_write(position, word_address, &unhex(&data)?)
+            .map(|()| Value::Null),
+        Request::ReadMailboxSmConfig {
+            position,
+            timeout_us,
+        } => {
+            let deadline = Instant::now() + Duration::from_micros(timeout_us.max(0) as u64);
+            channel
+                .read_mailbox_sm_config(position, deadline)
+                .map(|data| json!(hex(&data)))
+        }
         _ => unreachable!(),
     }
 }

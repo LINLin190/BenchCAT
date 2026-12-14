@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import time
 from pathlib import Path
 from typing import Any
 
@@ -107,3 +108,43 @@ class RustBusTransport:
         validate_eeprom_range(start_word, word_count * 2)
         self.open()
         return bytes.fromhex(self._request("eeprom_read", position=position, start_word=start_word, word_count=word_count))
+
+    def write(
+        self, command: int, adp: int, ado: int, data: bytes, timeout_us: int | None = None,
+    ) -> int:
+        self.open()
+        return int(self._request(
+            "write", cmd=command, adp=adp, ado=ado, data=bytes(data).hex(), timeout_us=timeout_us,
+        ))
+
+    def apwr(
+        self, position: int, address: int, data: bytes, timeout_us: int | None = None,
+    ) -> None:
+        self.open()
+        self._request(
+            "apwr", position=position, ado=address, data=bytes(data).hex(), timeout_us=timeout_us,
+        )
+
+    def fp_rd(self, position: int, address: int, length: int) -> bytes:
+        self.open()
+        return bytes.fromhex(self._request("fp_rd", position=position, ado=address, length=length))
+
+    def fp_wr(self, position: int, address: int, data: bytes) -> None:
+        self.open()
+        self._request("fp_wr", position=position, ado=address, data=bytes(data).hex())
+
+    def eeprom_write(self, position: int, word_address: int, data: bytes) -> None:
+        if len(data) != 2:
+            raise ValueError("EEPROM writes are exactly one 16-bit word")
+        validate_eeprom_range(word_address, len(data))
+        self.open()
+        self._request(
+            "eeprom_write", position=position, word_address=word_address, data=bytes(data).hex(),
+        )
+
+    def read_mailbox_sm_config(self, position: int, deadline: float) -> bytes:
+        self.open()
+        remaining_us = max(0, int((deadline - time.monotonic()) * 1_000_000))
+        return bytes.fromhex(self._request(
+            "read_mailbox_sm_config", position=position, timeout_us=remaining_us,
+        ))

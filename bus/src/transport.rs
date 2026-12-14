@@ -10,12 +10,14 @@ const FIRST_INDEX: u8 = 16;
 const SINGLE_TIMEOUT: Duration = Duration::from_millis(60);
 const EEPROM_TIMEOUT: Duration = Duration::from_millis(100);
 const EEPROM_POLL_INTERVAL: Duration = Duration::from_micros(200);
+const EEPROM_WRITE_DELAY: Duration = Duration::from_micros(400);
 const EEPROM_ACCESS: u16 = 0x0500;
 const EEPROM_STATUS: u16 = 0x0502;
 const EEPROM_DATA: u16 = 0x0508;
 const APRD: u8 = 0x01;
 const APWR: u8 = 0x02;
 const FPRD: u8 = 0x04;
+const FPRW: u8 = 0x05;
 const BRD: u8 = 0x07;
 
 #[derive(Debug, Serialize)]
@@ -248,17 +250,55 @@ impl<T: PacketIo> Transport<T> {
         self.exchange(&datagrams, read_timeout(timeout_us), true)
     }
 
-    fn apwr(&mut self, position: i64, ado: u16, data: &[u8]) -> Result<(), TransportError> {
-        let Reply { wkc, .. } = self.single(
-            APWR,
-            position_adp(position),
-            ado,
-            data.to_vec(),
-            SINGLE_TIMEOUT,
-        )?;
+    pub fn write(
+        &mut self,
+        cmd: u8,
+        adp: u16,
+        ado: u16,
+        data: &[u8],
+        timeout_us: Option<i64>,
+    ) -> Result<u16, TransportError> {
+        let timeout = timeout_us.map_or(SINGLE_TIMEOUT, read_timeout);
+        Ok(self.single(cmd, adp, ado, data.to_vec(), timeout)?.wkc)
+    }
+
+    pub fn apwr(
+        &mut self,
+        position: i64,
+        ado: u16,
+        data: &[u8],
+        timeout_us: Option<i64>,
+    ) -> Result<(), TransportError> {
+        let wkc = self.write(APWR, position_adp(position), ado, data, timeout_us)?;
         if wkc != 1 {
             return Err(TransportError::failed(format!(
                 "APWR 0x{ado:04X} 写入失败，WKC={wkc}"
+            )));
+        }
+        Ok(())
+    }
+
+    pub fn fp_rd(
+        &mut self,
+        position: i64,
+        ado: u16,
+        length: usize,
+    ) -> Result<Vec<u8>, TransportError> {
+        let Reply { data, wkc, .. } =
+            self.single_read(FPRD, position as u16, ado, length, SINGLE_TIMEOUT)?;
+        if wkc != 1 || data.len() != length {
+            return Err(TransportError::failed(format!(
+                "FPRD 0x{ado:04X} 读取失败，WKC={wkc}"
+            )));
+        }
+        Ok(data)
+    }
+
+    pub fn fp_wr(&mut self, position: i64, ado: u16, data: &[u8]) -> Result<(), TransportError> {
+        let wkc = self.write(FPRW, position as u16, ado, data, None)?;
+        if wkc != 1 {
+            return Err(TransportError::failed(format!(
+                "FPWR 0x{ado:04X} 写入失败，WKC={wkc}"
             )));
         }
         Ok(())
@@ -297,20 +337,40 @@ impl<T: PacketIo> Transport<T> {
         }
     }
 
-    fn eeprom_command(&mut self, position: i64, word: u16) -> Result<(), TransportError> {
+    fn eeprom_command(
+        &mut self,
+        position: i64,
+        word: u16,
+        data: Option<&[u8]>,
+    ) -> Result<u16, TransportError> {
         for attempt in 0..3 {
             if self.eeprom_idle(position)? & 0x7800 != 0 {
-                self.apwr(position, EEPROM_STATUS, &[0, 0])?;
+                self.apwr(position, EEPROM_STATUS, &[0, 0], None)?;
                 self.eeprom_idle(position)?;
             }
-            let [low, high] = word.to_le_bytes();
-            self.apwr(position, EEPROM_STATUS, &[0, 1, low, high, 0, 0])?;
-            sleep(EEPROM_POLL_INTERVAL);
-            let status = self.eeprom_idle(position)?;
-            if status & 0x6000 == 0 {
-                return Ok(());
+            if let Some(data) = data {
+                self.apwr(position, EEPROM_DATA, data, None)?;
             }
-            if status & 0x6000 == 0x2000 && attempt < 2 {
+            let command = if data.is_some() { 0x0201u16 } else { 0x0100u16 };
+            let [cmd_low, cmd_high] = command.to_le_bytes();
+            let [low, high] = word.to_le_bytes();
+            self.apwr(
+                position,
+                EEPROM_STATUS,
+                &[cmd_low, cmd_high, low, high, 0, 0],
+                None,
+            )?;
+            sleep(if data.is_some() {
+                EEPROM_WRITE_DELAY
+            } else {
+                EEPROM_POLL_INTERVAL
+            });
+            let status = self.eeprom_idle(position)?;
+            // Loading/CRC flags describe the old SII; they must not prohibit repair.
+            if status & 0x6000 == 0 {
+                return Ok(status);
+            }
+            if status & 0x2000 != 0 && status & 0x4000 == 0 && attempt < 2 {
                 sleep(Duration::from_millis(1));
                 continue;
             }
@@ -321,30 +381,64 @@ impl<T: PacketIo> Transport<T> {
         unreachable!()
     }
 
-    fn eeprom_read_words(
-        &mut self,
-        position: i64,
-        start_word: i64,
-        word_count: i64,
-    ) -> Result<Vec<u8>, TransportError> {
-        self.apwr(position, EEPROM_ACCESS, &[2])?;
-        self.apwr(position, EEPROM_ACCESS, &[0])?;
+    fn eeprom_take(&mut self, position: i64) -> Result<(), TransportError> {
+        self.apwr(position, EEPROM_ACCESS, &[2], None)?;
+        self.apwr(position, EEPROM_ACCESS, &[0], None)?;
         let deadline = Instant::now() + EEPROM_TIMEOUT;
         loop {
             let access = self.aprd_checked(position, EEPROM_ACCESS, 2)?;
             if (access[0] | access[1]) & 1 == 0 {
-                break;
+                return Ok(());
             }
             if Instant::now() >= deadline {
                 return Err(TransportError::failed("未取得 EEPROM 控制权"));
             }
             sleep(EEPROM_POLL_INTERVAL);
         }
+    }
 
+    fn eeprom_access<R>(
+        &mut self,
+        position: i64,
+        run: impl FnOnce(&mut Self) -> Result<R, TransportError>,
+    ) -> Result<R, TransportError> {
+        let original = self.aprd_checked(position, EEPROM_ACCESS, 2)?;
+        let mut restore = original[0] & 3;
+        if original[1] & 1 != 0 {
+            restore = 1;
+        }
+        self.eeprom_idle(position)?;
+        let operation = self.eeprom_take(position).and_then(|()| run(self));
+        let restoration = (|| {
+            self.apwr(position, EEPROM_ACCESS, &[restore], None)?;
+            if self.aprd_checked(position, EEPROM_ACCESS, 1)?[0] & 3 != restore {
+                return Err(TransportError::failed("EEPROM 控制权归还后读数不符"));
+            }
+            Ok(())
+        })();
+        match (operation, restoration) {
+            (operation, Ok(())) => operation,
+            (Ok(_), Err(restore_error)) => Err(TransportError::failed(format!(
+                "EEPROM 控制权归还失败：{}",
+                restore_error.message
+            ))),
+            (Err(operation_error), Err(restore_error)) => Err(TransportError::failed(format!(
+                "{}；EEPROM 控制权归还失败：{}",
+                operation_error.message, restore_error.message
+            ))),
+        }
+    }
+
+    fn eeprom_read_words(
+        &mut self,
+        position: i64,
+        start_word: i64,
+        word_count: i64,
+    ) -> Result<Vec<u8>, TransportError> {
         let first_word = start_word & !1;
         let mut data = Vec::new();
         for word in (first_word..start_word + word_count).step_by(2) {
-            self.eeprom_command(position, word as u16)?;
+            self.eeprom_command(position, word as u16, None)?;
             data.extend(self.aprd_checked(position, EEPROM_DATA, 4)?);
         }
         let offset = ((start_word - first_word) * 2) as usize;
@@ -367,32 +461,102 @@ impl<T: PacketIo> Transport<T> {
                 "EEPROM 操作超出当前支持的 128 KiB 地址范围",
             ));
         }
+        self.eeprom_access(position, |this| {
+            this.eeprom_read_words(position, start_word, word_count)
+        })
+    }
 
-        let original = self.aprd_checked(position, EEPROM_ACCESS, 2)?;
-        let mut restore = original[0] & 3;
-        if original[1] & 1 != 0 {
-            restore = 1;
+    pub fn eeprom_write(
+        &mut self,
+        position: i64,
+        word_address: i64,
+        data: &[u8],
+    ) -> Result<(), TransportError> {
+        if data.len() != 2 {
+            return Err(TransportError::failed(
+                "EEPROM writes are exactly one 16-bit word",
+            ));
         }
-        self.eeprom_idle(position)?;
-        let operation = self.eeprom_read_words(position, start_word, word_count);
-        let restoration = (|| {
-            self.apwr(position, EEPROM_ACCESS, &[restore])?;
-            if self.aprd_checked(position, EEPROM_ACCESS, 1)?[0] & 3 != restore {
-                return Err(TransportError::failed("EEPROM 控制权归还后读数不符"));
-            }
+        if word_address < 0 {
+            return Err(TransportError::failed(
+                "EEPROM 地址和长度必须是有效的整 Word 范围",
+            ));
+        }
+        if word_address * 2 + 2 > 0x20000 {
+            return Err(TransportError::failed(
+                "EEPROM 操作超出当前支持的 128 KiB 地址范围",
+            ));
+        }
+        self.eeprom_access(position, |this| {
+            this.eeprom_command(position, word_address as u16, Some(data))?;
             Ok(())
-        })();
-        match (operation, restoration) {
-            (operation, Ok(())) => operation,
-            (Ok(_), Err(restore_error)) => Err(TransportError::failed(format!(
-                "EEPROM 控制权归还失败：{}",
-                restore_error.message
-            ))),
-            (Err(operation_error), Err(restore_error)) => Err(TransportError::failed(format!(
-                "{}；EEPROM 控制权归还失败：{}",
-                operation_error.message, restore_error.message
-            ))),
-        }
+        })
+    }
+
+    pub fn read_mailbox_sm_config(
+        &mut self,
+        position: i64,
+        deadline: Instant,
+    ) -> Result<Vec<u8>, TransportError> {
+        self.eeprom_access(position, |this| {
+            let protocols = this.eeprom_read_words(position, 0x1C, 1)?;
+            if protocols.as_slice() == [0, 0] {
+                return Ok(Vec::new());
+            }
+            let size = this.eeprom_read_words(position, 0x3E, 1)?;
+            let capacity_words = (u16::from_le_bytes([size[0], size[1]]) as i64 + 1) * 64;
+            if capacity_words * 2 > 0x20000 {
+                return Err(TransportError::failed(
+                    "EEPROM 操作超出当前支持的 128 KiB 地址范围",
+                ));
+            }
+            let mut word = 0x40;
+            while word < capacity_words {
+                if Instant::now() >= deadline {
+                    return Err(TransportError::failed("读取 SII 邮箱配置超时"));
+                }
+                let count = 2.min(capacity_words - word);
+                let header = this.eeprom_read_words(position, word, count)?;
+                let kind = u16::from_le_bytes([header[0], header[1]]);
+                if kind == 0xFFFF {
+                    break;
+                }
+                let length = if header.len() >= 4 {
+                    u16::from_le_bytes([header[2], header[3]]) as i64
+                } else {
+                    0
+                };
+                word += 2;
+                if header.len() != 4 || word + length > capacity_words {
+                    return Err(TransportError::failed("SII Category 超出声明容量"));
+                }
+                if kind == 41 {
+                    if length < 8 || length % 4 != 0 {
+                        return Err(TransportError::failed("SII SyncManager 类别长度无效"));
+                    }
+                    let entries = this.eeprom_read_words(position, word, 8)?;
+                    let mut mailbox = Vec::with_capacity(16);
+                    for (index, sm_type) in [1u8, 2u8].into_iter().enumerate() {
+                        let sm = &entries[index * 8..index * 8 + 8];
+                        let start = u16::from_le_bytes([sm[0], sm[1]]);
+                        let sm_length = u16::from_le_bytes([sm[2], sm[3]]);
+                        if sm[7] != sm_type || sm[6] & 0x0D != 1 || start == 0 || sm_length <= 1 {
+                            return Err(TransportError::failed(format!(
+                                "SII 邮箱 SM{index} 配置无效"
+                            )));
+                        }
+                        // SII flags and type are not ESC activation or PDI control bytes.
+                        mailbox.extend_from_slice(&sm[..5]);
+                        mailbox.extend_from_slice(&[0, 1, 0]);
+                    }
+                    return Ok(mailbox);
+                }
+                word += length;
+            }
+            Err(TransportError::failed(
+                "SII 声明支持邮箱，但缺少 SyncManager 类别",
+            ))
+        })
     }
 }
 
@@ -411,6 +575,7 @@ mod tests {
 
     struct Step {
         cmd: u8,
+        adp: u16,
         ado: u16,
         request: Vec<u8>,
         response: Vec<u8>,
@@ -419,6 +584,7 @@ mod tests {
     fn read(ado: u16, response: &[u8]) -> Step {
         Step {
             cmd: APRD,
+            adp: 0xFFFF,
             ado,
             request: vec![0; response.len()],
             response: response.to_vec(),
@@ -428,6 +594,27 @@ mod tests {
     fn write(ado: u16, bytes: &[u8]) -> Step {
         Step {
             cmd: APWR,
+            adp: 0xFFFF,
+            ado,
+            request: bytes.to_vec(),
+            response: bytes.to_vec(),
+        }
+    }
+
+    fn fp_read(position: u16, ado: u16, response: &[u8]) -> Step {
+        Step {
+            cmd: FPRD,
+            adp: position,
+            ado,
+            request: vec![0; response.len()],
+            response: response.to_vec(),
+        }
+    }
+
+    fn fp_write(position: u16, ado: u16, bytes: &[u8]) -> Step {
+        Step {
+            cmd: FPRW,
+            adp: position,
             ado,
             request: bytes.to_vec(),
             response: bytes.to_vec(),
@@ -472,7 +659,7 @@ mod tests {
                 .or_else(|| self.repeat_busy.then(|| status(0x8000)))
                 .expect("unexpected send");
             assert_eq!(frame[16], step.cmd);
-            assert_eq!(frame[18..20], [0xff, 0xff]);
+            assert_eq!(frame[18..20], step.adp.to_le_bytes());
             assert_eq!(frame[20..22], step.ado.to_le_bytes());
             assert_eq!(frame[26..end], step.request);
             self.packet[26..end].copy_from_slice(&step.response);
@@ -513,6 +700,16 @@ mod tests {
             status(0x2000),
             write(EEPROM_STATUS, &[0, 0]),
             status(0),
+        ]
+    }
+
+    fn read_command(word: u16, data: [u8; 4]) -> [Step; 4] {
+        let [low, high] = word.to_le_bytes();
+        [
+            status(0),
+            write(EEPROM_STATUS, &[0, 1, low, high, 0, 0]),
+            status(0),
+            read(EEPROM_DATA, &data),
         ]
     }
 
@@ -628,6 +825,172 @@ mod tests {
                 error.message,
                 format!("{expected_prefix}EEPROM 控制权归还失败：EEPROM 控制权归还后读数不符")
             );
+            assert!(channel.io.script.is_empty());
+        }
+    }
+
+    #[test]
+    fn write_apwr_fp_rd_and_fp_wr_use_expected_addressing() {
+        let script = vec![
+            fp_read(1, 0x0130, &[2, 0]),
+            fp_write(1, 0x0120, &[1, 0]),
+            write(0x0120, &[2, 0]),
+            Step {
+                cmd: 0x03,
+                adp: 0x0010,
+                ado: 0x0010,
+                request: vec![0xAA],
+                response: vec![0xAA],
+            },
+        ];
+        let mut channel = transport(ScriptIo {
+            script: script.into(),
+            ..ScriptIo::default()
+        });
+        assert_eq!(channel.fp_rd(1, 0x0130, 2).unwrap(), [2, 0]);
+        channel.fp_wr(1, 0x0120, &[1, 0]).unwrap();
+        channel.apwr(2, 0x0120, &[2, 0], None).unwrap();
+        assert_eq!(channel.write(0x03, 0x0010, 0x0010, &[0xAA], None).unwrap(), 1);
+        assert!(channel.io.script.is_empty());
+    }
+
+    #[test]
+    fn eeprom_write_sends_data_then_write_command_and_restores_access() {
+        let mut script = begin_read();
+        script.extend([
+            status(0),
+            write(EEPROM_DATA, &[0x34, 0x12]),
+            write(EEPROM_STATUS, &[1, 2, 0x10, 0, 0, 0]),
+            status(0),
+        ]);
+        script.extend(finish_read(1));
+        let mut channel = transport(ScriptIo {
+            script: script.into(),
+            ..ScriptIo::default()
+        });
+        channel.eeprom_write(2, 0x0010, &[0x34, 0x12]).unwrap();
+        assert!(channel.io.script.is_empty());
+    }
+
+    #[test]
+    fn eeprom_write_retries_nack_and_clears_status_before_retry() {
+        let mut script = begin_read();
+        script.extend([
+            status(0),
+            write(EEPROM_DATA, &[0x34, 0x12]),
+            write(EEPROM_STATUS, &[1, 2, 0x10, 0, 0, 0]),
+            status(0x2000),
+            status(0x2000),
+            write(EEPROM_STATUS, &[0, 0]),
+            status(0),
+            write(EEPROM_DATA, &[0x34, 0x12]),
+            write(EEPROM_STATUS, &[1, 2, 0x10, 0, 0, 0]),
+            status(0),
+        ]);
+        script.extend(finish_read(1));
+        let mut channel = transport(ScriptIo {
+            script: script.into(),
+            ..ScriptIo::default()
+        });
+        channel.eeprom_write(2, 0x0010, &[0x34, 0x12]).unwrap();
+        assert!(channel.io.script.is_empty());
+    }
+
+    #[test]
+    fn eeprom_write_failure_still_restores_access() {
+        for (restore_value, expected) in [
+            (1, "EEPROM word 0x0010 命令失败，0x0502=0x4000"),
+            (
+                0,
+                "EEPROM word 0x0010 命令失败，0x0502=0x4000；\
+                 EEPROM 控制权归还失败：EEPROM 控制权归还后读数不符",
+            ),
+        ] {
+            let mut script = begin_read();
+            script.extend([
+                status(0),
+                write(EEPROM_DATA, &[0x34, 0x12]),
+                write(EEPROM_STATUS, &[1, 2, 0x10, 0, 0, 0]),
+                status(0x4000),
+            ]);
+            script.extend(finish_read(restore_value));
+            let mut channel = transport(ScriptIo {
+                script: script.into(),
+                ..ScriptIo::default()
+            });
+            let error = channel.eeprom_write(2, 0x0010, &[0x34, 0x12]).unwrap_err();
+            assert_eq!(error.kind, "failed");
+            assert_eq!(error.message, expected);
+            assert!(channel.io.script.is_empty());
+        }
+    }
+
+    #[test]
+    fn mailbox_sm_config_reads_and_validates_syncmanager_category() {
+        let mut script = begin_read();
+        script.extend(read_command(0x001C, [1, 0, 0, 0]));
+        script.extend(read_command(0x003E, [3, 0, 0, 0]));
+        script.extend(read_command(0x0040, [0x29, 0, 0x08, 0]));
+        script.extend(read_command(0x0042, [0x00, 0x10, 0x80, 0x00]));
+        script.extend(read_command(0x0044, [0x26, 0x00, 0x01, 0x01]));
+        script.extend(read_command(0x0046, [0x80, 0x10, 0x80, 0x00]));
+        script.extend(read_command(0x0048, [0x22, 0x00, 0x01, 0x02]));
+        script.extend(finish_read(1));
+        let mut channel = transport(ScriptIo {
+            script: script.into(),
+            ..ScriptIo::default()
+        });
+        let mailbox = channel
+            .read_mailbox_sm_config(2, Instant::now() + Duration::from_secs(1))
+            .unwrap();
+        assert_eq!(
+            mailbox,
+            [
+                0x00, 0x10, 0x80, 0x00, 0x26, 0x00, 0x01, 0x00,
+                0x80, 0x10, 0x80, 0x00, 0x22, 0x00, 0x01, 0x00,
+            ]
+        );
+        assert!(channel.io.script.is_empty());
+    }
+
+    #[test]
+    fn mailbox_sm_config_rejects_invalid_category_and_sm_entries() {
+        let mut invalid_length = begin_read();
+        invalid_length.extend(read_command(0x001C, [1, 0, 0, 0]));
+        invalid_length.extend(read_command(0x003E, [3, 0, 0, 0]));
+        invalid_length.extend(read_command(0x0040, [0x29, 0, 0x06, 0]));
+        invalid_length.extend(finish_read(1));
+
+        let mut invalid_sm = begin_read();
+        invalid_sm.extend(read_command(0x001C, [1, 0, 0, 0]));
+        invalid_sm.extend(read_command(0x003E, [3, 0, 0, 0]));
+        invalid_sm.extend(read_command(0x0040, [0x29, 0, 0x08, 0]));
+        invalid_sm.extend(read_command(0x0042, [0x00, 0x10, 0x80, 0x00]));
+        invalid_sm.extend(read_command(0x0044, [0x26, 0x00, 0x01, 0x03]));
+        invalid_sm.extend(read_command(0x0046, [0x80, 0x10, 0x80, 0x00]));
+        invalid_sm.extend(read_command(0x0048, [0x22, 0x00, 0x01, 0x02]));
+        invalid_sm.extend(finish_read(1));
+
+        let mut missing = begin_read();
+        missing.extend(read_command(0x001C, [1, 0, 0, 0]));
+        missing.extend(read_command(0x003E, [3, 0, 0, 0]));
+        missing.extend(read_command(0x0040, [0xFF, 0xFF, 0, 0]));
+        missing.extend(finish_read(1));
+
+        for (script, expected) in [
+            (invalid_length, "SII SyncManager 类别长度无效"),
+            (invalid_sm, "SII 邮箱 SM0 配置无效"),
+            (missing, "SII 声明支持邮箱，但缺少 SyncManager 类别"),
+        ] {
+            let mut channel = transport(ScriptIo {
+                script: script.into(),
+                ..ScriptIo::default()
+            });
+            let error = channel
+                .read_mailbox_sm_config(2, Instant::now() + Duration::from_secs(1))
+                .unwrap_err();
+            assert_eq!(error.kind, "failed");
+            assert_eq!(error.message, expected);
             assert!(channel.io.script.is_empty());
         }
     }
