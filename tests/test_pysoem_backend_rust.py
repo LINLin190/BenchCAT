@@ -404,9 +404,8 @@ def test_rust_session_routes_allowed_write_commands_through_raw_channel(monkeypa
         assert calls == before
 
         runtime.dispatch("register_reset", {"position": 1})
-        assert apwr_calls[-3:] == [
-            (1, 0x0040, b"R", 2000), (1, 0x0040, b"E", 2000), (1, 0x0040, b"S", 2000),
-        ]
+        assert apwr_calls[-2:] == [(1, 0x0040, b"R", 2000), (1, 0x0040, b"E", 2000)]
+        assert write_calls[-1] == (0x02, 0, 0x0040, b"S", 2000)
         assert runtime.dispatch("disconnect", {}) == {"connected": False}
     finally:
         runtime.shutdown()

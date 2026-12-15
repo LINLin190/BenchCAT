@@ -42,6 +42,12 @@ class AlTransport:
         value = {0x0141: self.configuration, 0x0130: self.state, 0x0134: self.code, 0x0502: 0x00C0}[address]
         return value.to_bytes(size, "little"), 1
 
+    def write(self, command: int, adp: int, address: int, data: bytes, timeout_us: int | None = None) -> int:
+        # The final reset byte goes through the raw write path.
+        assert (command, adp, address) == (0x02, 0, 0x0040)
+        self.reset_bytes.append(data)
+        return 1
+
     def apwr(self, position: int, address: int, data: bytes, timeout_us: int | None = None) -> None:
         if (position, address) == (1, 0x0040):
             self.reset_bytes.append(data)
