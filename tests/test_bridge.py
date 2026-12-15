@@ -1651,7 +1651,7 @@ def test_rust_bridge_cycle_fault_uses_approved_single_and_whole_link_texts(monke
         runtime._apply_worker_events([
             WorkerEvent("cycle_fault", {"reason": "timeout", "positions": [2]}, runtime.session_id),
         ])
-        assert writer.events[-1] == ("cycle_fault", single)
+        assert writer.events[-1] == ("cycle_fault", {"message": single, "positions": [2]})
         assert runtime.master_state.snapshot().last_error == single
         assert runtime.cycle_running
 

@@ -25,7 +25,6 @@ import {
   Divider,
   Drawer,
   FormControl,
-  InputLabel,
   IconButton,
   LinearProgress,
   List,
@@ -50,16 +49,17 @@ import {
   Typography,
 } from "@mui/material";
 import {
+  AccountTreeRounded,
   AutoStoriesRounded,
   CloseRounded,
   DashboardRounded,
   DeveloperBoardRounded,
   GitHub as GitHubIcon,
   MemoryRounded,
-  PlayArrowRounded,
   RefreshRounded,
   SettingsRounded,
   StopRounded,
+  SyncAltRounded,
   TuneRounded,
   UsbRounded,
   WarningAmberRounded,
@@ -104,12 +104,12 @@ import type {
   AutoScanResult,
   WorkbenchStatus,
 } from "./types";
-import { hex, stateLabel } from "./types";
+import { hex, slaveInCycle, stateLabel } from "./types";
 import { checkForUpdate, type AvailableUpdate } from "./updater";
 
 const appIconUrl = new URL("../src-tauri/icons/icon.png", import.meta.url).href;
 
-type PageKey = "overview" | "registers" | "eeprom";
+type PageKey = "overview" | "registers" | "eeprom" | "io" | "pdo";
 type Run = <T>(operation: () => Promise<T>, success?: string | ((result: T) => string | undefined), statePositions?: number[]) => Promise<T | undefined>;
 interface ToastMessage { text: string; severity: "success" | "error" | "info" | "warning"; record?: boolean; id?: number; historyId?: number }
 const PREFERRED_ADAPTER_KEY = "benchcat.preferred-adapter";
@@ -144,6 +144,8 @@ const pages: { key: PageKey; label: string; icon: ReactNode }[] = [
   { key: "overview", label: "概览", icon: <DashboardRounded /> },
   { key: "registers", label: "寄存器", icon: <TuneRounded /> },
   { key: "eeprom", label: "EEPROM", icon: <MemoryRounded /> },
+  { key: "io", label: "在线 I/O", icon: <SyncAltRounded /> },
+  { key: "pdo", label: "PDO 映射", icon: <AccountTreeRounded /> },
 ];
 
 const cardSx = { borderRadius: 1.25, minWidth: 0 };
@@ -335,6 +337,8 @@ const OverviewPage = memo(function OverviewPage({ slave, status, busy, stateRequ
     }
   };
   const alCode = slave ? currentAlCode(slave) : undefined;
+  const stationInCycle = slaveInCycle(status, slave?.position);
+  const clearErrorBlocked = !status.cycle_positions && status.cycle_running;
   const alInfo = alStatusInfo(alCode ?? 0, alLanguage);
   return (
     <>
@@ -355,12 +359,12 @@ const OverviewPage = memo(function OverviewPage({ slave, status, busy, stateRequ
               <Box className="ov-runtime-actions">
                 <Typography className="section-label">状态请求</Typography>
                 <StateSelector key={`${status.session_id}:${slaveIdentityKey(slave)}`} state={isSlaveStateUnknown(slave) ? undefined : slave.state} disabled={busy || stateRequestBusy} onRequest={requestState} label="从站状态请求" className="overview-state-buttons" />
-                <Tooltip title={status.cycle_running ? "请先请求 SAFE-OP，再清除从站状态错误。" : "确认当前从站的状态错误，保持当前状态"}>
-                  <span><Button className="overview-clear-error" size="small" variant="outlined" disabled={busy || status.cycle_running} onClick={() => run(() => bridgeRequest<SlaveInfo[]>("clear_error", { position: slave.position }), result => result.some(item => item.position === slave.position && isSlaveStateHealthy(item)) ? "已确认从站状态错误" : undefined)}>Clear Error</Button></span>
+                <Tooltip title={clearErrorBlocked ? "请先请求 SAFE-OP，再清除从站状态错误。" : "确认当前从站的状态错误，保持当前状态"}>
+                  <span><Button className="overview-clear-error" size="small" variant="outlined" disabled={busy || clearErrorBlocked} onClick={() => run(() => bridgeRequest<SlaveInfo[]>("clear_error", { position: slave.position }), result => result.some(item => item.position === slave.position && isSlaveStateHealthy(item)) ? "已确认从站状态错误" : undefined)}>Clear Error</Button></span>
                 </Tooltip>
-                <Tooltip title={status.cycle_running ? "请先请求 SAFE-OP；停止周期通信将影响整条总线。" : busy ? "操作进行中" : ""}>
+                <Tooltip title={stationInCycle ? (status.cycle_positions ? "请先将该从站切换到 SAFE-OP，再执行故障恢复。" : "请先请求 SAFE-OP；停止周期通信将影响整条总线。") : busy ? "操作进行中" : ""}>
                 <Stack direction="row" gap={0.75} className="ov-repair-actions">
-                  <Button disabled={busy || status.cycle_running} size="small" color="warning" variant="outlined" onClick={() => repair("recover", "恢复并通过状态复核")}>故障恢复</Button>
+                  <Button disabled={busy || stationInCycle} size="small" color="warning" variant="outlined" onClick={() => repair("recover", "恢复并通过状态复核")}>故障恢复</Button>
                 </Stack>
                 </Tooltip>
               </Box>
@@ -381,8 +385,8 @@ const OverviewPage = memo(function OverviewPage({ slave, status, busy, stateRequ
               </Box>
                 <Divider sx={{ my: 1.5 }} />
               </>}
-              modelControl={<Tooltip title={status.cycle_running ? "请先请求 SAFE-OP，再切换 ESC 型号；停止周期通信将影响整条总线。" : ""}><FormControl size="small" sx={{ width: 152, maxWidth: "100%" }}>
-                <Select inputProps={{ "aria-label": "ESC 型号" }} value={registerProfile} onChange={(event) => void changeEscModel(String(event.target.value))} disabled={busy || status.cycle_running || Boolean(switchingProfile)}>
+              modelControl={<Tooltip title={stationInCycle ? (status.cycle_positions ? "请先将该从站切换到 SAFE-OP，再切换 ESC 型号。" : "请先请求 SAFE-OP，再切换 ESC 型号；停止周期通信将影响整条总线。") : ""}><FormControl size="small" sx={{ width: 152, maxWidth: "100%" }}>
+                <Select inputProps={{ "aria-label": "ESC 型号" }} value={registerProfile} onChange={(event) => void changeEscModel(String(event.target.value))} disabled={busy || stationInCycle || Boolean(switchingProfile)}>
                   {registerProfiles.map((profile) => <MenuItem key={profile} value={profile}>{escModelLabel(slave.chip_model, profile)}</MenuItem>)}
                 </Select>
               </FormControl></Tooltip>}
@@ -452,16 +456,21 @@ function PdoPage({ slave, run }: { slave?: SlaveInfo; run: Run }) {
     </Card></>;
 }
 
-interface Snapshot { inputs: string[]; outputs: string[]; actual_wkc: number; expected_wkc: number; cycle_count: number; timeout_count: number; wkc_error_count: number; consecutive_errors: number }
+interface Snapshot { inputs: string[]; outputs: string[]; input_valid?: boolean[]; actual_wkc: number; expected_wkc: number; cycle_count: number; timeout_count: number; wkc_error_count: number; consecutive_errors: number }
 function IoPage({ slave, status, snapshot, run, refresh }: { slave?: SlaveInfo; status: WorkbenchStatus; snapshot?: Snapshot; run: Run; refresh: () => void }) {
-  const [period, setPeriod] = useState("1");
   const [output, setOutput] = useState("");
-  const toggle = () => run(() => bridgeRequest(status.cycle_running ? "stop_cycle" : "start_cycle", status.cycle_running ? {} : { period_ms: Number(period) }).then((result) => { refresh(); return result; }), status.cycle_running ? "周期通信已安全停止" : "周期通信已启动");
-  return <><PageTitle title="在线 I/O" subtitle="周期通信、WKC 健康度与过程数据" actions={<><FormControl size="small" sx={{ width: 126 }}><InputLabel>周期</InputLabel><Select label="周期" value={period} disabled={status.cycle_running} onChange={(e) => setPeriod(e.target.value)}>{["0.5", "1", "2", "5", "10", "20"].map((p) => <MenuItem value={p} key={p}>{p} ms</MenuItem>)}</Select></FormControl><Button color={status.cycle_running ? "error" : "primary"} variant="contained" disabled={!status.connected || !status.slaves.length} startIcon={status.cycle_running ? <StopRounded /> : <PlayArrowRounded />} onClick={toggle}>{status.cycle_running ? "安全停止" : "启动周期"}</Button></>} />
+  // Slaves enter OP from the overview page; this page only stops the cycle.
+  const stop = () => run(() => bridgeRequest("stop_cycle", {}).then((result) => { refresh(); return result; }), "周期通信已安全停止");
+  const inCycle = slaveInCycle(status, slave?.position);
+  const index = slave ? slave.position - 1 : -1;
+  const input = snapshot?.inputs?.[index];
+  // Inputs of a slave outside the cycle, or flagged invalid by the bus, are not current values.
+  const inputText = !input ? "尚无周期数据" : !inCycle || snapshot?.input_valid?.[index] === false ? "数据已失效" : input;
+  return <><PageTitle title="在线 I/O" subtitle="周期通信、WKC 健康度与过程数据" actions={<Button color="error" variant="contained" disabled={!status.cycle_running} startIcon={<StopRounded />} onClick={stop}>安全停止</Button>} />
     <Box sx={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 2, mb: 2 }}>{[["WKC", snapshot ? `${snapshot.actual_wkc} / ${snapshot.expected_wkc}` : "—"], ["周期计数", snapshot?.cycle_count ?? "—"], ["WKC 错误", snapshot?.wkc_error_count ?? "—"], ["超时", snapshot?.timeout_count ?? "—"]].map(([label, value]) => <Card sx={cardSx} key={String(label)}><CardContent><Typography color="text.secondary" variant="caption">{label}</Typography><Typography variant="h6" className="mono" sx={{ mt: 0.8 }}>{value}</Typography></CardContent></Card>)}</Box>
     {!slave ? <EmptyState text="选择从站后查看其过程数据" /> : <Box sx={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 2 }}>
-      <Card sx={cardSx}><CardContent><Typography variant="h6">输入数据</Typography><Typography className="mono" sx={{ mt: 2, p: 2, bgcolor: "#F7F8FB", borderRadius: 2, minHeight: 82 }}>{snapshot?.inputs?.[slave.position - 1] || "尚无周期数据"}</Typography></CardContent></Card>
-      <Card sx={cardSx}><CardContent><Typography variant="h6">输出数据</Typography><Stack direction="row" gap={1} sx={{ mt: 2 }}><TextField fullWidth size="small" label={`SM OUT · ${slave.output_size} B`} value={output} onChange={(e) => setOutput(e.target.value)} inputProps={{ className: "mono" }} /><Button variant="contained" disabled={!status.cycle_running || !slave.output_size || !output.trim()} onClick={() => run(() => bridgeRequest("set_output", { position: slave.position, data: output }), "输出已应用")}>应用</Button></Stack><Typography variant="caption" color="text.secondary">仅在周期运行时可写；后台确认成功后才更新状态。</Typography></CardContent></Card>
+      <Card sx={cardSx}><CardContent><Typography variant="h6">输入数据</Typography><Typography className="mono" sx={{ mt: 2, p: 2, bgcolor: "#F7F8FB", borderRadius: 2, minHeight: 82 }}>{inputText}</Typography></CardContent></Card>
+      <Card sx={cardSx}><CardContent><Typography variant="h6">输出数据</Typography><Stack direction="row" gap={1} sx={{ mt: 2 }}><TextField fullWidth size="small" label={`SM OUT · ${slave.output_size} B`} value={output} onChange={(e) => setOutput(e.target.value)} inputProps={{ className: "mono" }} /><Button variant="contained" disabled={!inCycle || !slave.output_size || !output.trim()} onClick={() => run(() => bridgeRequest("set_output", { position: slave.position, data: output }), `从站 ${slave.position} 的输出已发送`)}>发送输出</Button></Stack><Typography variant="caption" color="text.secondary">仅在周期运行时可写；后台确认成功后才更新状态。</Typography></CardContent></Card>
     </Box>}</>;
 }
 
@@ -735,10 +744,15 @@ export default function App() {
         // Heartbeat is telemetry only. Command responses and bus_snapshot events
         // are the authoritative source of EtherCAT session and state.
       }
-      if (event.kind === "cycle_fault" && !cycleFaultRecorded.current) {
-        cycleFaultRecorded.current = true;
-        const fault = messageHistory.append(cycleFaultHistory(event.data));
-        setMessage({ text: "周期通信已中断，无法继续交换数据。请刷新从站状态后再操作。", severity: "error", record: false, historyId: fault?.id });
+      if (event.kind === "cycle_fault") {
+        // A Rust session reports slaves leaving the cycle with their positions; only whole-cycle faults are deduplicated.
+        const stationFault = event.data as { message?: string; positions?: number[] } | undefined;
+        const stationText = stationFault?.positions?.length ? stationFault.message : undefined;
+        if (stationText || !cycleFaultRecorded.current) {
+          if (!stationText) cycleFaultRecorded.current = true;
+          const fault = messageHistory.append(cycleFaultHistory(event.data));
+          setMessage({ text: stationText ?? "周期通信已中断，无法继续交换数据。请刷新从站状态后再操作。", severity: "error", record: false, historyId: fault?.id });
+        }
       }
       // Background observations update the snapshot without replacing operation notifications.
       if (event.kind === "worker_fatal") {
@@ -1016,9 +1030,11 @@ export default function App() {
   const content = useMemo(() => {
     const props = { slave, run };
     if (page === "overview") return <OverviewPage {...props} status={status} busy={busy} stateRequestBusy={stateRequestBusy} refresh={refreshStates} registerProfile={registerProfile} alLanguage={alLanguage} opCyclePeriodMs={opCyclePeriodMs} onRegisterProfileChange={changeRegisterProfile} />;
+    if (page === "io") return <IoPage {...props} status={status} snapshot={snapshot} refresh={refreshStates} />;
+    if (page === "pdo") return <PdoPage {...props} />;
     if (page === "registers") return <RegistersPage key={`${status.host_generation}:${status.session_id}:${selectedSlaveKey}:${registerProfile}`} {...props} onError={reportRegisterError} registerProfile={registerProfile} deviceOperationsBlocked={updating} sessionContext={`${status.host_generation}:${status.session_id}`} />;
     return <EepromPage key={eepromReadCacheKey} {...props} status={status} progress={progress} setProgress={setProgress} readResult={eepromReadCache[eepromReadCacheKey]} setReadResult={setSelectedEepromReadResult} initialSelection={eepromDetailSelection} onInitialSelectionConsumed={consumeEepromDetailSelection} autoResetEsc={eepromAutoReset} onAutoResetChange={changeEepromAutoReset} fileDropEnabled={!quickFlashOpen} deviceOperationsBlocked={updating} />;
-  }, [page, changeRegisterProfile, registerProfile, selectedSlaveKey, selectedPosition, slave, status, progress, refreshStates, run, reportRegisterError, busy, stateRequestBusy, updating, alLanguage, opCyclePeriodMs, eepromAutoReset, changeEepromAutoReset, quickFlashOpen, eepromReadCache, eepromReadCacheKey, eepromDetailSelection, setSelectedEepromReadResult, consumeEepromDetailSelection]);
+  }, [page, snapshot, changeRegisterProfile, registerProfile, selectedSlaveKey, selectedPosition, slave, status, progress, refreshStates, run, reportRegisterError, busy, stateRequestBusy, updating, alLanguage, opCyclePeriodMs, eepromAutoReset, changeEepromAutoReset, quickFlashOpen, eepromReadCache, eepromReadCacheKey, eepromDetailSelection, setSelectedEepromReadResult, consumeEepromDetailSelection]);
 
   return <Box sx={{ display: "flex", height: "100vh", bgcolor: "background.default" }}>
     <Drawer variant="permanent" PaperProps={{ sx: { width: 64, borderRight: 1, borderColor: "divider", bgcolor: "#FBFCFE", overflow: "hidden" } }}>

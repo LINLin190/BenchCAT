@@ -56,6 +56,8 @@ export interface WorkbenchStatus {
   adapter?: string | null;
   connected: boolean;
   cycle_running: boolean;
+  /** Cycle members of a Rust session; absent for the original engine. */
+  cycle_positions?: number[] | null;
   slaves: SlaveInfo[];
   worker_healthy?: boolean;
   worker_state?: string;
@@ -197,3 +199,7 @@ export const stateLabel = (state: number) =>
 
 export const hex = (value: number, width = 4) =>
   `0x${value.toString(16).toUpperCase().padStart(width, "0")}`;
+
+// Rust sessions gate operations per slave; the original engine gates on the whole bus.
+export const slaveInCycle = (status: WorkbenchStatus, position?: number) =>
+  status.cycle_positions ? position !== undefined && status.cycle_positions.includes(position) : status.cycle_running;

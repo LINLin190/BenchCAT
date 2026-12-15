@@ -172,6 +172,7 @@ class RustBusTransport:
             positions = tuple(range(1, max(members) + 1))
         inputs: list[bytes] = []
         outputs: list[bytes] = []
+        input_valid: list[bool] = []
         actual_wkc = 0
         expected_wkc = 0
         for position in positions:
@@ -179,8 +180,10 @@ class RustBusTransport:
             if item is None:
                 inputs.append(b"")
                 outputs.append(b"")
+                input_valid.append(False)
                 continue
             inputs.append(bytes.fromhex(str(item.get("inputs", ""))))
+            input_valid.append(bool(item.get("input_valid", False)))
             outputs.append(bytes.fromhex(str(item.get("outputs", ""))))
             actual_wkc += int(item.get("actual_wkc", 0))
             expected_wkc += int(item.get("expected_wkc", 0))
@@ -194,6 +197,7 @@ class RustBusTransport:
             int(data.get("wkc_error_count", 0)),
             int(data.get("consecutive_errors", 0)),
             time.time(),
+            tuple(input_valid),
         )
 
     def _slave_info(self, position: int) -> SlaveInfo:

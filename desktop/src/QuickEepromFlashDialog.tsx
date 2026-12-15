@@ -16,7 +16,7 @@ import {
   type EepromBinTarget, type FixedEsiEntry, type FixedEsiState, type FlashHistoryEntry,
 } from "./eepromConfig";
 import type { EsiDevice, OperationProgress, SlaveInfo, WorkbenchStatus } from "./types";
-import { hex } from "./types";
+import { hex, slaveInCycle } from "./types";
 
 export interface EepromProgressState extends OperationProgress {
   percent: number;
@@ -387,7 +387,7 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
 
   const blocker = operationInProgress ? "EEPROM 操作正在执行"
     : configSaving ? "正在修改 XML 文件"
-    : status.cycle_running ? "周期通信正在运行，请先停止周期通信"
+    : slaveInCycle(status, slave?.position) ? (status.cycle_positions ? "请先将该从站切换到 SAFE-OP" : "周期通信正在运行，请先停止周期通信")
       : !slave ? "请选择从站"
         : loading ? "正在加载 XML/BIN"
           : generationError ? generationError

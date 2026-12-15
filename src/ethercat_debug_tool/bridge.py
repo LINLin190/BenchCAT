@@ -359,6 +359,9 @@ def _user_error_message(exc: BaseException, code: str, method: str, mutating: bo
     unsupported_error = _find_exception(exc, RustUnsupportedLayoutError)
     if unsupported_error is not None:
         return _rust_unsupported_layout_message(unsupported_error)
+    output_length_error = _find_exception(exc, RustOutputLength)
+    if output_length_error is not None:
+        return str(output_length_error)
     if isinstance(exc, StateReadFailure):
         return "刷新从站状态未完成；请查看从站状态详情。"
     if code == "CANCELLED":
@@ -558,6 +561,7 @@ class BridgeRuntime:
             "adapter": snapshot.adapter,
             "connected": snapshot.connected,
             "cycle_running": bool(self._cycle_positions) if self._rust_session else snapshot.cycle_running,
+            "cycle_positions": sorted(self._cycle_positions) if self._rust_session else None,
             "slaves": list(snapshot.slaves),
             "session_id": snapshot.session_id,
             "revision": snapshot.revision,
@@ -657,10 +661,11 @@ class BridgeRuntime:
                         message = _rust_cycle_fault_message(payload)
                         if positions:
                             self.master_state.cycle_error(message, expected_session=event.session_id)
+                            payload = {"message": message, "positions": sorted(positions)}
                         else:
                             self._cycle_positions.clear()
                             self.master_state.cycle_faulted(message, expected_session=event.session_id)
-                        payload = message
+                            payload = message
                     else:
                         self.master_state.cycle_faulted(
                             str(event.payload), expected_session=event.session_id

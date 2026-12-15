@@ -142,6 +142,8 @@ class ProcessDataSnapshot:
     wkc_error_count: int
     consecutive_errors: int
     timestamp: float
+    # Per position; empty for engines that do not report input validity.
+    input_valid: tuple[bool, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
