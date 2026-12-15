@@ -151,6 +151,27 @@ impl<T: FrameExchange> Transport<T> {
             .map_or(Address::Position(position), |adp| Address::Station { position, adp })
     }
 
+    /// Check the WKC of a datagram sent to a modeled station address. WKC 0 can be a
+    /// SyncManager buffer that blocks the access or a slave that lost its address, so
+    /// one APRD of 0x0010 tells them apart; WKC above 1 is always an address conflict.
+    pub(super) fn check_station_wkc(&mut self, address: Address, wkc: u16) -> Result<(), TransportError> {
+        let Address::Station { position, adp } = address else {
+            return Ok(());
+        };
+        if wkc == 1 {
+            return Ok(());
+        }
+        if wkc == 0
+            && self.single_read(APRD, position_adp(position), STATION_ADDRESS, 2, SINGLE_TIMEOUT)
+                .is_ok_and(|reply| reply.wkc == 1 && reply.data == adp.to_le_bytes())
+            && self.topology.is_some()
+        {
+            return Ok(());
+        }
+        self.invalidate_topology();
+        Err(address_error(position))
+    }
+
     pub(super) fn protocol_read_address(&mut self, position: i64) -> Result<Address, TransportError> {
         if self.topology.is_some() {
             self.check_write_topology(Some(position))?;

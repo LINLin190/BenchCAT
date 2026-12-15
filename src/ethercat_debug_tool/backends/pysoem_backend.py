@@ -980,6 +980,8 @@ class PysoemBackend:
                 else self._passive.aprd
             )
             data, wkc = read(position, address, size, _remaining_timeout_us(deadline))
+        except RustStationAddressError:
+            raise
         except PassiveDiscoveryError as exc:
             _remaining_timeout_us(deadline)
             raise StateRegisterReadError(f"从站 {position} 寄存器 0x{address:04X} 读取失败：{exc}") from exc

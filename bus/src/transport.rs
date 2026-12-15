@@ -268,12 +268,11 @@ impl<T: FrameExchange> Transport<T> {
         length: usize,
         timeout_us: Option<i64>,
     ) -> Result<Reply, TransportError> {
-        let (cmd, adp) = self.read_address(position).read();
+        let address = self.read_address(position);
+        let (cmd, adp) = address.read();
         let timeout = timeout_us.map_or(SINGLE_TIMEOUT, read_timeout);
         let reply = self.single_read(cmd, adp, ado, length, timeout)?;
-        if cmd == FPRD && reply.wkc != 1 {
-            self.invalidate_topology();
-        }
+        self.check_station_wkc(address, reply.wkc)?;
         Ok(reply)
     }
 
@@ -283,10 +282,11 @@ impl<T: FrameExchange> Transport<T> {
         requests: &[(i64, i64)],
         timeout_us: i64,
     ) -> Result<Vec<Reply>, TransportError> {
-        let (cmd, adp) = self.read_address(position).read();
+        let address = self.read_address(position);
+        let (cmd, adp) = address.read();
         let replies = self.read_many(cmd, adp, requests, timeout_us)?;
-        if cmd == FPRD && replies.iter().any(|reply| reply.wkc != 1) {
-            self.invalidate_topology();
+        if let Some(wkc) = replies.iter().map(|reply| reply.wkc).filter(|&wkc| wkc != 1).max() {
+            self.check_station_wkc(address, wkc)?;
         }
         Ok(replies)
     }
@@ -298,7 +298,8 @@ impl<T: FrameExchange> Transport<T> {
         data: &[u8],
         timeout_us: Option<i64>,
     ) -> Result<u16, TransportError> {
-        let (cmd, adp) = self.write_address(position)?.write();
+        let address = self.write_address(position)?;
+        let (cmd, adp) = address.write();
         let byte_at = |offset: u16| offset.checked_sub(ado).and_then(|i| data.get(usize::from(i)));
         let end = usize::from(ado) + data.len();
         let changes_topology = (ado < 0x0014 && end > 0x0010)
@@ -307,11 +308,11 @@ impl<T: FrameExchange> Transport<T> {
         if changes_topology {
             self.invalidate_topology();
         }
-        let result = self.write(cmd, adp, ado, data, timeout_us);
-        if matches!(&result, Ok(wkc) if *wkc != 1) {
-            self.invalidate_topology();
+        let wkc = self.write(cmd, adp, ado, data, timeout_us)?;
+        if !changes_topology {
+            self.check_station_wkc(address, wkc)?;
         }
-        result
+        Ok(wkc)
     }
 
     pub fn station_write(
@@ -362,6 +363,7 @@ impl<T: FrameExchange> Transport<T> {
         if modeled && self.topology.is_none() {
             return Err(topology::address_error(address.position()));
         }
+        self.check_station_wkc(address, wkc)?;
         if wkc != 1 {
             let name = if cmd == APWR { "APWR" } else { "FPWR" };
             return Err(TransportError::failed(format!(
@@ -383,6 +385,7 @@ impl<T: FrameExchange> Transport<T> {
         if modeled && self.topology.is_none() {
             return Err(topology::address_error(address.position()));
         }
+        self.check_station_wkc(address, wkc)?;
         if wkc != 1 || data.len() != length {
             let name = if cmd == APRD { "APRD" } else { "FPRD" };
             return Err(TransportError::failed(format!(
@@ -782,7 +785,7 @@ mod tests {
     struct ScriptIo {
         script: VecDeque<Step>,
         repeat_busy: bool,
-        echo: bool,
+        lost: bool,
         sent: Vec<([u8; 6], u8)>,
         packet: Vec<u8>,
         ready: bool,
@@ -794,8 +797,8 @@ mod tests {
             let source = frame[6..12].try_into().unwrap();
             self.sent.push((source, frame[17]));
             self.packet = frame.to_vec();
-            self.ready = true;
-            if self.echo {
+            self.ready = !self.lost;
+            if self.lost {
                 return Ok(());
             }
             let mut offset = 16;
@@ -896,7 +899,7 @@ mod tests {
     #[test]
     fn unmatched_frame_times_out_without_resending() {
         let mut channel = transport(ScriptIo {
-            echo: true,
+            lost: true,
             ..ScriptIo::default()
         });
         let start = Instant::now();
@@ -1130,6 +1133,29 @@ mod tests {
         channel.exchange.io.script.extend([read(0x0130, &[1, 0]), read(0x0130, &[1, 0])]);
         channel.aprd(2, 0x0130, 2, None).unwrap();
         channel.station_read(2, 0x0130, 2, None).unwrap();
+        assert!(channel.exchange.io.script.is_empty());
+    }
+
+    #[test]
+    fn station_wkc_zero_is_checked_against_the_position_address() {
+        let mut channel = modeled(&[(0, 0, false), (0x4321, 0, false)]);
+        channel.exchange.io.script.extend([
+            Step { wkc: 0, ..fp_read(0x4321, 0x1080, &[0; 2]) },
+            position_read(2, 0x0010, &0x4321u16.to_le_bytes()),
+            fp_read(0x4321, 0x0130, &[2, 0]),
+            Step { wkc: 0, ..fp_read(0x4321, 0x0130, &[0; 2]) },
+            position_read(2, 0x0010, &[0, 0]),
+            position_read(2, 0x0130, &[1, 0]),
+        ]);
+        assert_eq!(channel.station_read(2, 0x1080, 2, None).unwrap().wkc, 0);
+        assert_eq!(channel.station_read(2, 0x0130, 2, None).unwrap().data, [2, 0]);
+        assert_eq!(channel.station_read(2, 0x0130, 2, None).unwrap_err().kind, "station_address");
+        assert_eq!(channel.station_read(2, 0x0130, 2, None).unwrap().data, [1, 0]);
+        assert!(channel.exchange.io.script.is_empty());
+
+        let mut channel = modeled(&[(0, 0, false), (0x4321, 0, false)]);
+        channel.exchange.io.script.push_back(Step { wkc: 2, ..fp_read(0x4321, 0x0130, &[2, 0]) });
+        assert_eq!(channel.station_read(2, 0x0130, 2, None).unwrap_err().kind, "station_address");
         assert!(channel.exchange.io.script.is_empty());
     }
 

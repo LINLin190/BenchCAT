@@ -71,7 +71,9 @@ pub fn match_reply(packet: &[u8], request: &[u8]) -> Option<Vec<Reply>> {
     let header = u16_at(request, 14);
     let payload = (header & 0x07FF) as usize;
     let end = 16 + payload;
-    if u16_at(packet, 14) != header || packet.len() < end || packet[..end] == request[..end] {
+    // The capture is opened without local loopback, so a byte-identical packet is a
+    // real reply with WKC 0 (an FP or LRW datagram that no slave processed).
+    if u16_at(packet, 14) != header || packet.len() < end {
         return None;
     }
     let mut replies = Vec::new();
@@ -179,8 +181,6 @@ mod tests {
     fn rejects_foreign_or_malformed_packets() {
         let tx = bytes(MANY_TX);
         let rx = bytes(MANY_RX);
-        // Own request seen on the wire.
-        assert_eq!(match_reply(&tx, &tx), None);
         // Other source MAC.
         assert_eq!(match_reply(&bytes(WRAP_RX), &bytes(APRD_TX)), None);
         // Other frame index.
@@ -201,6 +201,8 @@ mod tests {
     fn configured_address_must_be_returned_unchanged() {
         let src = [0x02, 1, 2, 3, 4, 5];
         let tx = encode(src, 20, &[read(0x04, 0x1001, 0x0130, 2)]).unwrap();
+        // No slave answered: the frame returns unchanged with WKC 0.
+        assert_eq!(match_reply(&tx, &tx), Some(vec![reply(0x1001, &[0, 0], 0)]));
         let mut rx = tx.clone();
         rx[16 + 10] = 0x08; // data
         rx[16 + 12] = 1; // WKC
