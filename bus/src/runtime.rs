@@ -285,10 +285,18 @@ fn run(
         let mut deadline = None;
         let mut capture_event = None;
         if let Some((active, capture)) = &mut link {
-            active.schedule(client.is_closing(), &mut events);
-            match active.receive(&mut events) {
-                Ok(true) => continue,
-                Ok(false) => {
+            // Match every reply that has already arrived before judging deadlines,
+            // so a late wake-up of this thread is not mistaken for a missing reply.
+            let received = loop {
+                match active.receive(&mut events) {
+                    Ok(true) => {}
+                    Ok(false) => break Ok(()),
+                    Err(error) => break Err(error),
+                }
+            };
+            match received {
+                Ok(()) => {
+                    active.schedule(client.is_closing(), &mut events);
                     deadline = active.deadline();
                     capture_event = Some(*capture);
                 }
@@ -585,31 +593,22 @@ impl<T: PacketIo> Link<T> {
         let Some(packet) = self.io.next_packet()? else {
             return Ok(false);
         };
-        let now = Instant::now();
-        if let Some((wire, replies)) = self
+        // A request still in flight has not been expired by `schedule`, so its
+        // reply is accepted; replies to expired requests match `retired`.
+        if let Some(replies) = self
             .cyclic
             .as_ref()
-            .and_then(|wire| frame::match_reply(packet, &wire.frame).map(|replies| (wire, replies)))
+            .and_then(|wire| frame::match_reply(packet, &wire.frame))
         {
-            let in_time = now < wire.deadline;
             self.cyclic = None;
-            if !in_time {
-                self.late_replies += 1;
-            }
-            self.cycle_result(in_time.then_some(replies), events);
+            self.cycle_result(Some(replies), events);
         } else if let Some(replies) = self
             .acyclic
             .as_ref()
             .and_then(|flight| frame::match_reply(packet, &flight.wire.frame))
         {
             let flight = self.acyclic.take().unwrap();
-            let result = if now < flight.wire.deadline {
-                Ok(replies)
-            } else {
-                self.late_replies += 1;
-                Err(flight.request.timeout_error())
-            };
-            let _ = flight.done.send(result);
+            let _ = flight.done.send(Ok(replies));
         } else if self
             .retired
             .iter()
@@ -842,6 +841,17 @@ mod tests {
         reply(&mut link, 1, 1);
         assert_eq!(next.try_recv().unwrap().unwrap()[0].wkc, 1);
         assert_eq!(link.io.sent.len(), 2);
+    }
+
+    #[test]
+    fn reply_read_before_expiry_is_accepted_after_a_late_wake_up() {
+        let mut link = Link::new(FakeLink::default());
+        let request = queue(&mut link, 0x02, Instant::now() + Duration::from_secs(1));
+        link.schedule(false, &mut |_| {});
+        link.acyclic.as_mut().unwrap().wire.deadline = Instant::now();
+        reply(&mut link, 0, 1);
+        assert_eq!(request.try_recv().unwrap().unwrap()[0].wkc, 1);
+        assert_eq!(link.late_replies, 0);
     }
 
     #[test]

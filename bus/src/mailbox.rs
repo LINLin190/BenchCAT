@@ -4,8 +4,10 @@ use std::time::{Duration, Instant};
 
 pub const SEND_TIMEOUT: Duration = Duration::from_millis(20);
 pub const RECEIVE_TIMEOUT: Duration = Duration::from_millis(700);
-const FRAME_TIMEOUT: Duration = Duration::from_millis(2);
-const SEND_FRAME_TIMEOUT: Duration = Duration::from_millis(6);
+// Windows host stalls of several milliseconds were observed on the wire, so a
+// single mailbox frame gets 20 ms (capped by its stage deadline).
+const FRAME_TIMEOUT: Duration = Duration::from_millis(20);
+const SEND_FRAME_TIMEOUT: Duration = Duration::from_millis(20);
 const POLL_INTERVAL: Duration = Duration::from_micros(200);
 const HEADER_LEN: usize = 6;
 const SM0_STATUS: u16 = 0x0805;
