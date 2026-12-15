@@ -1401,11 +1401,6 @@ class BridgeRuntime:
                             self._dispatch_serial(method, {**params, "position": slave.position})
                         except StateRequestDisplayError as exc:
                             failures.append(exc)
-                        except RustNotSent as exc:
-                            failures.append(StateRequestDisplayError(
-                                f"从站 {slave.position}：{exc}",
-                                {"positions": [slave.position], "cause": str(exc)},
-                            ))
                     if len(failures) == 1:
                         raise failures[0]
                     if failures:
