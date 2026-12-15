@@ -14,10 +14,17 @@ from ethercat_debug_tool.backends.passive_discovery import (
 from ethercat_debug_tool.backends.base import CommunicationError, TopologyChangedError
 from ethercat_debug_tool.backends.rust_bus import (
     MAX_FRAME_BYTES,
+    RustAlError,
     RustBusTransport,
+    RustLayoutError,
+    RustNotConfigured,
+    RustNotInCycle,
     RustNotSent,
+    RustOutputLength,
     RustStationAddressError,
+    RustTransitionTimeout,
     RustUnconfirmed,
+    RustUnsupportedLayoutError,
 )
 from ethercat_debug_tool.bridge import BridgeRuntime, RustSessionError, _json_value, _structured_error
 from ethercat_debug_tool.framing import read_frame, write_frame
@@ -90,6 +97,13 @@ class FakeRustBus(RustBusTransport):
         ("unconfirmed", RustUnconfirmed),
         ("media_disconnected", PassiveMediaDisconnected),
         ("station_address", RustStationAddressError),
+        ("transition_timeout", RustTransitionTimeout),
+        ("al_error", RustAlError),
+        ("layout", RustLayoutError),
+        ("unsupported_layout", RustUnsupportedLayoutError),
+        ("not_in_cycle", RustNotInCycle),
+        ("output_length", RustOutputLength),
+        ("not_configured", RustNotConfigured),
         ("failed", PassiveDiscoveryError),
     ],
 )
@@ -185,9 +199,16 @@ def test_rust_bus_dispatches_out_of_order_responses_and_clears_faulted_cycle(mon
             assert reading.wait(5)
             executor.submit(channel.cycle_stop).result(5)
             assert read.result(5) == (b"\x11\x00", 1)
-        assert channel.poll_events(1) == [("cycle_fault", {"reason": "timeout", "positions": []})]
-        expected = [("process_data", {"cycle_count": 25})] if restart else []
-        assert channel.poll_events() == expected
+        assert channel.poll_events(1) == [
+            ("cycle_fault", {"reason": "timeout", "positions": []}),
+        ]
+        events = channel.poll_events()
+        if restart:
+            assert len(events) == 1 and events[0][0] == "process_data"
+            snapshot = events[0][1]
+            assert snapshot.cycle_count == 25 and snapshot.actual_wkc == 0
+        else:
+            assert events == []
         assert channel.poll_events() == []
     finally:
         channel.close()
@@ -276,8 +297,8 @@ def test_rust_session_reads_through_one_engine_and_rejects_other_hardware_comman
             "register_read", "register_raw_read", "register_snapshot", "register_watch",
             "register_prepare_write", "register_execute_write", "register_raw_write", "register_reset",
             "eeprom_read", "eeprom_header", "eeprom_capacity", "eeprom_backup", "eeprom_flash",
-            "eeprom_restore", "clear_error", "reconfig", "request_state",
-            "sdo_read", "sdo_write", "object_dictionary", "pdo_mapping",
+            "eeprom_restore", "clear_error", "reconfig", "recover", "request_state", "stop_cycle",
+            "set_output", "sdo_read", "sdo_write", "object_dictionary", "pdo_mapping",
         }
         before = list(calls)
         for method, spec in runtime.registry.commands.items():
@@ -412,6 +433,15 @@ def test_rust_session_routes_allowed_write_commands_through_raw_channel(monkeypa
             calls.append(("object_dictionary", position))
             return [ObjectDictionaryEntry(0x1600, 1, "PDO", 7, 32, 7)]
 
+        def process_layout(self, position):
+            calls.append(("process_layout", position))
+            raise RustNotConfigured(f"从站 {position} 未配置过程数据")
+
+        def request_state(self, position, state, period_ms, timeout_us):
+            calls.append(("request_state", position, state, period_ms, timeout_us))
+            self.al_state = state
+            return {"al_status": state, "al_code": 0}
+
     class Writer:
         def event(self, *_args, **_kwargs):
             pass
@@ -505,12 +535,14 @@ def test_rust_session_routes_allowed_write_commands_through_raw_channel(monkeypa
         assert mapping["tx"] == []
         assert [(entry.index, entry.bit_length, entry.bit_offset) for entry in mapping["rx"]] == [(0x6060, 8, 0)]
 
-        before = list(calls)
-        for state in (4, 8):
-            with pytest.raises(RustSessionError) as caught:
-                runtime.dispatch("request_state", {"position": 1, "state": state})
-            assert str(caught.value) == "Rust 引擎暂不支持此操作，请断开后用原引擎重新连接"
-        assert calls == before
+        safes = runtime.dispatch("request_state", {"position": 1, "state": 4, "cycle_period_ms": 20})
+        assert int(safes[0].state) == 4
+        ops = runtime.dispatch("request_state", {"position": 1, "state": 8, "cycle_period_ms": 4})
+        assert int(ops[0].state) == 8
+        assert [call for call in calls if call[0] == "request_state" and call[2] in (4, 8)] == [
+            ("request_state", 1, 4, 20, pytest.approx(2_000_000, abs=100_000)),
+            ("request_state", 1, 8, 4, pytest.approx(2_000_000, abs=100_000)),
+        ]
 
         runtime.dispatch("register_reset", {"position": 1})
         assert apwr_calls[-2:] == [(1, 0x0040, b"R", 2000), (1, 0x0040, b"E", 2000)]
@@ -580,6 +612,7 @@ def test_rust_preop_only_configures_init_mailbox_and_skips_emulated():
             self.reads: list[int] = []
             self.writes: list[tuple[int, bytes]] = []
             self.sm_reads = 0
+            self.rust_requests: list[tuple[int, int, int]] = []
 
         def open(self):
             pass
@@ -614,6 +647,11 @@ def test_rust_preop_only_configures_init_mailbox_and_skips_emulated():
         def read_mailbox_sm_config(self, position, deadline):
             self.sm_reads += 1
             return mailbox
+
+        def request_state(self, position, state, period_ms, timeout_us):
+            self.rust_requests.append((position, state, period_ms))
+            self.state = EtherCatState(state)
+            return {"al_status": state, "al_code": 0}
 
     def backend(state, config=0, mailbox_ready=False):
         channel = FakeRust()
@@ -651,7 +689,12 @@ def test_rust_preop_only_configures_init_mailbox_and_skips_emulated():
             device.request_state(1, EtherCatState.PRE_OP, 2_000_000, process_data=False)
         assert channel.sm_reads == 0
         assert 0x0800 not in channel.reads
-        assert channel.writes == [(0x0120, b"\x02\0")]
+        if state is EtherCatState.SAFE_OP:
+            assert channel.rust_requests == [(1, 2, 10)]
+            assert channel.writes == []
+        else:
+            assert channel.rust_requests == []
+            assert channel.writes == [(0x0120, b"\x02\0")]
 
 
 def test_rust_coe_normalizes_errors_and_leaves_topology_checks_to_rust():
@@ -706,3 +749,377 @@ def test_rust_coe_normalizes_errors_and_leaves_topology_checks_to_rust():
     with pytest.raises(TopologyChangedError, match="^无法确认从站 1 的通信地址，请重新扫描。$"):
         device.sdo_write(1, 0x1000, 0, b"\x01")
     assert channel.topology_calls == []
+
+
+def test_rust_bus_converts_events_to_worker_payloads():
+    channel = RustBusTransport("adapter")
+    slaves = [
+        SlaveInfo(1, "One", SlaveIdentity(1, 1, 1, 1), EtherCatState.PRE_OP, 0, 2, 2),
+        SlaveInfo(2, "Two", SlaveIdentity(1, 1, 1, 2), EtherCatState.PRE_OP, 0, 2, 2),
+        SlaveInfo(3, "Three", SlaveIdentity(1, 1, 1, 3), EtherCatState.PRE_OP, 0, 2, 2),
+    ]
+    channel.set_slaves(slaves)
+    channel.set_event_session(9)
+    data = {
+        "cycle_count": 5, "timeout_count": 1, "wkc_error_count": 2, "consecutive_errors": 0,
+        "last_interval_us": 1000, "max_interval_us": 1200,
+        "slaves": [{
+            "position": 2, "inputs": "0102", "outputs": "03",
+            "actual_wkc": 3, "expected_wkc": 3, "input_valid": True, "layout_revision": 4,
+        }],
+    }
+    channel._record_event({"event": "process_data", "data": data})
+    channel._record_event({"event": "process_data", "data": {**data, "cycle_count": 6}})
+    events = channel.poll_events_with_session()
+    assert len(events) == 1
+    kind, snapshot, session = events[0]
+    assert (kind, session) == ("process_data", 9)
+    assert snapshot.inputs == (b"", b"\x01\x02", b"")
+    assert snapshot.outputs == (b"", b"\x03", b"")
+    assert (snapshot.actual_wkc, snapshot.expected_wkc) == (3, 3)
+    assert (snapshot.cycle_count, snapshot.timeout_count, snapshot.wkc_error_count) == (6, 1, 2)
+
+    channel._record_event({"event": "cycle_members", "data": {"period_ms": 10, "positions": [2, 3]}})
+    events = channel.poll_events_with_session()
+    assert [(event_kind, [item.position for item in payload], event_session)
+            for event_kind, payload, event_session in events] == [("cycle_started", [2, 3], 9)]
+
+    channel._record_event({"event": "cycle_members", "data": {"period_ms": None, "positions": []}})
+    assert channel.poll_events_with_session() == [("cycle_stopped", [], 9)]
+
+    channel._record_event({"event": "slaves_changed", "data": {
+        "slaves": [{"position": 2, "al_status": 0x14, "al_code": 0x001B}],
+    }})
+    (kind, changed, session), = channel.poll_events_with_session()
+    assert (kind, session) == ("slaves_changed", 9)
+    assert [item.position for item in changed] == [1, 2, 3]
+    assert changed[1].state is EtherCatState.SAFE_OP
+    assert (changed[1].raw_state, changed[1].al_status) == (0x14, 0x001B)
+    assert changed[1].observed_al_status == 0x001B
+
+    channel._record_event({"event": "process_data", "data": {**data, "cycle_count": 7}})
+    channel._record_event({"event": "cycle_fault", "data": {"reason": "timeout", "positions": [2]}})
+    assert channel.poll_events_with_session() == [
+        ("cycle_fault", {"reason": "timeout", "positions": [2]}, 9),
+    ]
+
+
+def test_rust_bus_exposes_state_output_and_layout_rpc(monkeypatch):
+    layout = {
+        "revision": 3, "source": "coe", "expected_wkc": 3,
+        "outputs": {"bytes": 2, "entries": [
+            {"pdo_index": 0x1600, "index": 0x6040, "subindex": 0, "bit_offset": 0, "bit_length": 16},
+        ]},
+        "inputs": {"bytes": 6, "entries": []},
+    }
+    process = FramedProcess.scripted(
+        {"ok": True, "result": None},
+        {"ok": True, "result": {"al_status": 4, "al_code": 0}},
+        {"ok": True, "result": {"cycle_count": 7}},
+        {"ok": True, "result": layout},
+    )
+    monkeypatch.setattr(RustBusTransport, "_start", staticmethod(lambda: process))
+    channel = RustBusTransport("adapter")
+    try:
+        assert channel.request_state(2, 4, 20, 3000) == {"al_status": 4, "al_code": 0}
+        assert channel.set_output(2, b"\x01\x02") == {"cycle_count": 7}
+        assert channel.process_layout(2) == layout
+        assert [(entry["method"], entry["params"]) for entry in process.seen[1:]] == [
+            ("request_state", {"position": 2, "state": 4, "period_ms": 20, "timeout_us": 3000}),
+            ("set_output", {"position": 2, "data": "0102"}),
+            ("process_layout", {"position": 2}),
+        ]
+    finally:
+        channel.close()
+
+
+def test_rust_bus_attaches_new_error_fields(monkeypatch):
+    process = FramedProcess.scripted(
+        {"ok": True, "result": None},
+        {"ok": False, "error": {
+            "kind": "layout", "message": "无法确认输入和输出配置，未能切换到 SAFE-OP。",
+            "position": 2, "from_state": 2, "to_state": 4, "al_status": 0x12, "al_code": 0x1B,
+        }},
+    )
+    monkeypatch.setattr(RustBusTransport, "_start", staticmethod(lambda: process))
+    channel = RustBusTransport("adapter")
+    try:
+        with pytest.raises(RustLayoutError) as caught:
+            channel.request_state(2, 4, 10, 2000)
+        assert caught.value.kind == "layout"
+        assert caught.value.position == 2
+        assert (caught.value.al_status, caught.value.al_code) == (0x12, 0x1B)
+    finally:
+        channel.close()
+
+
+def test_rust_request_state_routes_by_target_and_station_state():
+    class FakeRust(FakeRustBus):
+        def __init__(self):
+            super().__init__("adapter")
+            self.states = {1: EtherCatState.INIT, 2: EtherCatState.SAFE_OP}
+            self.writes: list[tuple[int, int, bytes]] = []
+            self.requests: list[tuple[int, int, int]] = []
+
+        def open(self):
+            pass
+
+        def close(self):
+            pass
+
+        def aprd(self, position, address, length, timeout_us=None):
+            if address == 0x0130:
+                value = int(self.states[position])
+            elif address == 0x0141:
+                value = 1
+            else:
+                value = 0
+            return value.to_bytes(length, "little"), 1
+
+        def apwr(self, position, address, data, timeout_us=None):
+            self.writes.append((position, address, bytes(data)))
+            if address == 0x0120:
+                self.states[position] = EtherCatState(int.from_bytes(data, "little") & 0x0F)
+
+        def request_state(self, position, state, period_ms, timeout_us):
+            self.requests.append((position, state, period_ms))
+            self.states[position] = EtherCatState(state)
+            return {"al_status": state, "al_code": 0}
+
+    channel = FakeRust()
+    device = pysoem_backend.PysoemBackend()
+    device._passive = channel
+    device._connected = True
+    device._slaves = [
+        SlaveInfo(1, "One", SlaveIdentity(1, 2, 3, 4), EtherCatState.INIT, 0, None, None),
+        SlaveInfo(2, "Two", SlaveIdentity(1, 2, 3, 5), EtherCatState.SAFE_OP, 0, None, None),
+    ]
+
+    states = device.request_state(1, EtherCatState.SAFE_OP, 2_000_000, process_data=False, cycle_period_ms=20)
+    assert channel.requests == [(1, 4, 20)]
+    assert (1, 0x0120, b"\x02\x00") in channel.writes
+    assert states[0].state is EtherCatState.SAFE_OP and states[1].state is EtherCatState.SAFE_OP
+
+    writes = list(channel.writes)
+    states = device.request_state(2, EtherCatState.PRE_OP, 2_000_000, process_data=False)
+    assert channel.requests[-1] == (2, 2, 10)
+    assert channel.writes == writes
+    assert states[1].state is EtherCatState.PRE_OP
+
+
+def test_rust_all_station_request_stops_on_first_failure():
+    class FakeRust(FakeRustBus):
+        def __init__(self):
+            super().__init__("adapter")
+            self.requests: list[tuple[int, int, int]] = []
+
+        def open(self):
+            pass
+
+        def close(self):
+            pass
+
+        def aprd(self, position, address, length, timeout_us=None):
+            value = int(EtherCatState.PRE_OP) if address == 0x0130 else 0
+            return value.to_bytes(length, "little"), 1
+
+        def request_state(self, position, state, period_ms, timeout_us):
+            self.requests.append((position, state, period_ms))
+            error = RustLayoutError("无法确认输入和输出配置，未能切换到 SAFE-OP。")
+            error.position = position
+            error.kind = "layout"
+            raise error
+
+    channel = FakeRust()
+    device = pysoem_backend.PysoemBackend()
+    device._passive = channel
+    device._connected = True
+    device._slaves = [
+        SlaveInfo(position, f"Slave {position}", SlaveIdentity(1, 2, 3, position),
+                  EtherCatState.PRE_OP, 0, None, None)
+        for position in (1, 2, 3)
+    ]
+    with pytest.raises(pysoem_backend.StateRequestFailure) as caught:
+        device.request_state(None, EtherCatState.SAFE_OP, 2_000_000, process_data=False, cycle_period_ms=10)
+    assert caught.value.position == 1
+    assert isinstance(caught.value.__cause__, RustLayoutError)
+    assert channel.requests == [(1, 4, 10)]
+
+
+def test_rust_pdo_layout_output_and_process_data_routes():
+    class FakeRust(FakeRustBus):
+        def __init__(self):
+            super().__init__("adapter")
+            self.layout_calls: list[int] = []
+            self.outputs: list[tuple[int, bytes]] = []
+
+        def open(self):
+            pass
+
+        def close(self):
+            pass
+
+        def process_layout(self, position):
+            self.layout_calls.append(position)
+            return {
+                "revision": 3, "source": "coe", "expected_wkc": 3,
+                "outputs": {"bytes": 2, "entries": [
+                    {"pdo_index": 0x1600, "index": 0x6040, "subindex": 0,
+                     "bit_offset": 0, "bit_length": 16},
+                ]},
+                "inputs": {"bytes": 2, "entries": [
+                    {"pdo_index": 0x1A00, "index": 0x6041, "subindex": 0,
+                     "bit_offset": 0, "bit_length": 16},
+                ]},
+            }
+
+        def set_output(self, position, data):
+            self.outputs.append((position, bytes(data)))
+            return {"cycle_count": 5}
+
+    channel = FakeRust()
+    device = pysoem_backend.PysoemBackend()
+    device._passive = channel
+    device._connected = True
+    device._slaves = [
+        SlaveInfo(1, "One", SlaveIdentity(1, 2, 3, 4), EtherCatState.OP, 0, 2, 2),
+    ]
+    device._sync_rust_slaves()
+
+    rx = device.read_pdo_mapping(1, pysoem_backend.PdoDirection.RX)
+    tx = device.read_pdo_mapping(1, pysoem_backend.PdoDirection.TX)
+    assert channel.layout_calls == [1, 1]
+    assert [(entry.direction, entry.pdo_index, entry.index, entry.subindex, entry.bit_offset, entry.bit_length)
+            for entry in rx] == [(pysoem_backend.PdoDirection.RX, 0x1600, 0x6040, 0, 0, 16)]
+    assert [(entry.direction, entry.pdo_index, entry.index, entry.subindex, entry.bit_offset, entry.bit_length)
+            for entry in tx] == [(pysoem_backend.PdoDirection.TX, 0x1A00, 0x6041, 0, 0, 16)]
+
+    device.set_output(1, b"\x01\x02")
+    assert channel.outputs == [(1, b"\x01\x02")]
+
+    channel._record_event({"event": "process_data", "data": {
+        "cycle_count": 8, "timeout_count": 0, "wkc_error_count": 0, "consecutive_errors": 0,
+        "slaves": [{"position": 1, "inputs": "AABB", "outputs": "CCDD",
+                    "actual_wkc": 3, "expected_wkc": 3, "input_valid": True, "layout_revision": 3}],
+    }})
+    snapshot = device.exchange_process_data(2000)
+    assert snapshot.inputs == (b"\xaa\xbb",)
+    assert snapshot.outputs == (b"\xcc\xdd",)
+    assert (snapshot.actual_wkc, snapshot.expected_wkc, snapshot.cycle_count) == (3, 3, 8)
+
+
+def test_rust_reconfig_restores_safe_op_and_recover_checks_topology():
+    class FakeRust(FakeRustBus):
+        def __init__(self):
+            super().__init__("adapter")
+            self.state = EtherCatState.SAFE_OP
+            self.writes: list[tuple[int, bytes]] = []
+            self.requests: list[tuple[int, int, int]] = []
+            self.topology_checks: list[int] = []
+
+        def open(self):
+            pass
+
+        def close(self):
+            pass
+
+        def aprd(self, position, address, length, timeout_us=None):
+            if address == 0x0130:
+                value = int(self.state)
+            elif address == 0x0141:
+                value = 1
+            else:
+                value = 0
+            return value.to_bytes(length, "little"), 1
+
+        def apwr(self, position, address, data, timeout_us=None):
+            self.writes.append((address, bytes(data)))
+            if address == 0x0120:
+                self.state = EtherCatState(int.from_bytes(data, "little") & 0x0F)
+
+        def read_mailbox_sm_config(self, position, deadline):
+            return b""
+
+        def request_state(self, position, state, period_ms, timeout_us):
+            self.requests.append((position, state, period_ms))
+            self.state = EtherCatState(state)
+            return {"al_status": state, "al_code": 0}
+
+        def check_write_topology(self, position):
+            self.topology_checks.append(position)
+
+    channel = FakeRust()
+    device = pysoem_backend.PysoemBackend()
+    device._passive = channel
+    device._connected = True
+    device._slaves = [
+        SlaveInfo(1, "One", SlaveIdentity(1, 2, 3, 4), EtherCatState.SAFE_OP, 0, 2, 2),
+    ]
+    result = device.reconfig_with_result(1, 2_000_000)
+    assert result.succeeded and result.target is EtherCatState.SAFE_OP
+    assert result.notice is None
+    assert channel.requests == [(1, 4, 10)]
+    assert (0x0120, b"\x01\x00") in channel.writes
+    assert (0x0120, b"\x02\x00") in channel.writes
+    assert device.recover(1, 2_000_000) is True
+    assert channel.topology_checks == [1]
+
+
+def test_rust_request_state_maps_transition_and_al_errors():
+    class FakeRust(FakeRustBus):
+        def __init__(self, error):
+            super().__init__("adapter")
+            self.error = error
+
+        def open(self):
+            pass
+
+        def close(self):
+            pass
+
+        def aprd(self, position, address, length, timeout_us=None):
+            value = int(EtherCatState.PRE_OP) if address == 0x0130 else 0
+            return value.to_bytes(length, "little"), 1
+
+        def request_state(self, position, state, period_ms, timeout_us):
+            error = type(self.error)(str(self.error))
+            for key, value in self.error.__dict__.items():
+                setattr(error, key, value)
+            raise error
+
+    def device(error):
+        channel = FakeRust(error)
+        backend = pysoem_backend.PysoemBackend()
+        backend._passive = channel
+        backend._connected = True
+        backend._slaves = [
+            SlaveInfo(1, "One", SlaveIdentity(1, 2, 3, 4), EtherCatState.PRE_OP, 0, None, None),
+        ]
+        return backend, channel
+
+    timeout = RustTransitionTimeout("transition timeout")
+    timeout.position = 1
+    timeout.al_status = 0x12
+    timeout.al_code = 0x001B
+    backend, _channel = device(timeout)
+    with pytest.raises(pysoem_backend.StateRequestFailure) as caught:
+        backend.request_state(1, EtherCatState.SAFE_OP, 2_000_000, process_data=False)
+    assert caught.value.timed_out is True
+    assert caught.value.position == 1
+    assert caught.value.phase == "transition"
+    assert isinstance(caught.value.cause, pysoem_backend.StateTransitionTimeoutError)
+
+    al_error = RustAlError("slave rejected state")
+    al_error.position = 1
+    al_error.al_status = 0x14
+    al_error.al_code = 0x001B
+    backend, _channel = device(al_error)
+    with pytest.raises(pysoem_backend.StateRequestFailure) as caught:
+        backend.request_state(1, EtherCatState.SAFE_OP, 2_000_000, process_data=False)
+    assert isinstance(caught.value.cause, RustAlError)
+    assert caught.value.observed[1] == (0x14, 0x001B)
+
+    not_sent = RustNotSent("EtherCAT request expired before transmission")
+    backend, _channel = device(not_sent)
+    with pytest.raises(RustNotSent, match="expired before transmission"):
+        backend.request_state(1, EtherCatState.SAFE_OP, 2_000_000, process_data=False)

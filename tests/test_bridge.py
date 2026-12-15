@@ -13,6 +13,7 @@ import pytest
 
 from ethercat_debug_tool import bridge
 from ethercat_debug_tool.backends.mock import MockBackend
+from ethercat_debug_tool.backends.base import CommunicationError
 from ethercat_debug_tool.backends.pysoem_backend import (
     AlControlWriteError,
     BusInitializationRequired,
@@ -24,6 +25,13 @@ from ethercat_debug_tool.backends.pysoem_backend import (
     StateTransitionTimeoutError,
     TopologyChangedError,
     _StateRequest,
+)
+from ethercat_debug_tool.backends.rust_bus import (
+    RustLayoutError,
+    RustNotSent,
+    RustStationAddressError,
+    RustUnconfirmed,
+    RustUnsupportedLayoutError,
 )
 from ethercat_debug_tool.bridge import (
     BridgeRuntime,
@@ -38,7 +46,13 @@ from ethercat_debug_tool.bridge import (
 from ethercat_debug_tool.command_registry import load_command_registry
 from ethercat_debug_tool.framing import FrameError, read_frame, write_frame
 from ethercat_debug_tool.infrastructure.audit import AuditLogger
-from ethercat_debug_tool.models import AdapterInfo, BackendMode, EtherCatState
+from ethercat_debug_tool.models import (
+    AdapterInfo,
+    BackendMode,
+    EtherCatState,
+    SlaveIdentity,
+    SlaveInfo,
+)
 from ethercat_debug_tool.services.register_service import ResetService
 from ethercat_debug_tool.worker.ethercat_worker import Priority, WorkerEvent, _WindowsCycleWait
 
@@ -1423,3 +1437,256 @@ def test_confirmed_register_write_mismatch_is_failed_instead_of_unknown():
     assert error["operation_result"] == "failed"
     assert error["category"] == "verification"
     assert error["user_message"] == "写入值与回读值不一致"
+
+
+def _rust_test_slaves(count: int = 2, state: EtherCatState = EtherCatState.PRE_OP) -> list[SlaveInfo]:
+    return [
+        SlaveInfo(
+            position, f"Slave {position}", SlaveIdentity(1, 2, 3, position), state, 0, 2, 2,
+            chip_model="ET1100", register_family="ET1100_COMPATIBLE",
+        )
+        for position in range(1, count + 1)
+    ]
+
+
+def _rust_test_runtime(monkeypatch, writer: RecordingWriter, slaves: list[SlaveInfo]) -> BridgeRuntime:
+    monkeypatch.setattr(BridgeRuntime, "_idle_monitor_loop", lambda self: None)
+    runtime = BridgeRuntime(writer, BackendMode.REAL, audit_path=None)
+    runtime.master_state.connect_succeeded("adapter")
+    runtime.master_state.scan_succeeded(slaves)
+    runtime._rust_session = True
+    return runtime
+
+
+def test_rust_bridge_request_state_routes_with_period_without_stopping_other_members(monkeypatch) -> None:
+    writer = RecordingWriter()
+    runtime = _rust_test_runtime(monkeypatch, writer, _rust_test_slaves())
+    calls: list[tuple[str, tuple[Any, ...], dict[str, Any]]] = []
+
+    def fake_submit(operation, *args, **kwargs):
+        calls.append((operation, args, kwargs))
+        return list(runtime.slaves)
+
+    monkeypatch.setattr(runtime, "_submit", fake_submit)
+    try:
+        runtime.dispatch("request_state", {"position": 2, "state": 4, "cycle_period_ms": 20})
+        assert calls[-1][0] == "request_state"
+        assert calls[-1][1] == (2, EtherCatState.SAFE_OP, 2_000_000)
+        assert calls[-1][2]["process_data"] is False
+        assert calls[-1][2]["cycle_period_ms"] == 20
+        assert all(call[0] != "stop_cycle" for call in calls)
+
+        runtime._apply_worker_events([
+            WorkerEvent("cycle_members", {"period_ms": 20, "positions": [2]}, runtime.session_id),
+        ])
+        assert runtime.cycle_running and runtime._cycle_positions == {2}
+
+        calls.clear()
+        runtime.dispatch("request_state", {"position": 1, "state": 4})
+        assert [(call[0], call[1][:2]) for call in calls] == [
+            ("request_state", (1, EtherCatState.SAFE_OP)),
+        ]
+        assert all(call[0] != "stop_cycle" for call in calls)
+
+        calls.clear()
+        runtime.dispatch("request_state", {"position": 2, "state": 8, "cycle_period_ms": 4})
+        assert calls[-1][2]["cycle_period_ms"] == 4
+        with pytest.raises(ValueError, match="cycle_period_ms"):
+            runtime.dispatch("request_state", {"position": 1, "state": 4, "cycle_period_ms": 7})
+    finally:
+        runtime.shutdown()
+
+
+def test_rust_bridge_stop_cycle_stops_only_cycle_members(monkeypatch) -> None:
+    writer = RecordingWriter()
+    runtime = _rust_test_runtime(monkeypatch, writer, _rust_test_slaves(3))
+    runtime._apply_worker_events([
+        WorkerEvent("cycle_members", {"period_ms": 10, "positions": [2, 3]}, runtime.session_id),
+    ])
+    calls: list[tuple[str, tuple[Any, ...], dict[str, Any]]] = []
+
+    def fake_submit(operation, *args, **kwargs):
+        calls.append((operation, args, kwargs))
+        return list(runtime.slaves)
+
+    monkeypatch.setattr(runtime, "_submit", fake_submit)
+    try:
+        result = runtime.dispatch("stop_cycle", {})
+        assert result["running"] is False
+        assert [(call[1][0], call[1][1]) for call in calls if call[0] == "request_state"] == [
+            (2, EtherCatState.SAFE_OP), (3, EtherCatState.SAFE_OP),
+        ]
+    finally:
+        runtime.shutdown()
+
+
+def test_rust_bridge_per_station_gates_and_rescan_gate(monkeypatch) -> None:
+    writer = RecordingWriter()
+    runtime = _rust_test_runtime(
+        monkeypatch, writer, _rust_test_slaves(2, state=EtherCatState.SAFE_OP),
+    )
+    runtime._apply_worker_events([
+        WorkerEvent("cycle_members", {"period_ms": 10, "positions": [2]}, runtime.session_id),
+    ])
+    try:
+        assert runtime.cycle_running
+        gates = [
+            ("recover", {"position": 2}, "请先将该从站切换到 SAFE-OP，再执行故障恢复。"),
+            ("reconfig", {"position": 2}, "请先将该从站切换到 SAFE-OP，再切换 ESC 型号。"),
+            ("eeprom_read", {"position": 2}, "请先将该从站切换到 SAFE-OP"),
+            ("eeprom_header", {"position": 2}, "请先将该从站切换到 SAFE-OP"),
+            ("eeprom_capacity", {"position": 2}, "请先将该从站切换到 SAFE-OP"),
+            ("eeprom_backup", {"position": 2, "directory": "unused"}, "请先将该从站切换到 SAFE-OP"),
+            ("eeprom_flash", {"position": 2, "target_id": "unused"}, "请先将该从站切换到 SAFE-OP"),
+            ("eeprom_restore", {"position": 2, "path": "unused"}, "请先将该从站切换到 SAFE-OP"),
+            ("register_reset", {"position": 2}, "请先将该从站切换到 SAFE-OP"),
+        ]
+        for method, params, message in gates:
+            with pytest.raises(RuntimeError) as caught:
+                runtime.dispatch(method, params)
+            assert str(caught.value) == message
+        with pytest.raises(RuntimeError) as caught:
+            runtime.dispatch("scan", {})
+        assert str(caught.value) == "请先将处于 OP 的从站切换到 SAFE-OP，再重新扫描。"
+
+        calls: list[tuple[str, tuple[Any, ...]]] = []
+
+        def fake_submit(operation, *args, **kwargs):
+            calls.append((operation, args))
+            return list(runtime.slaves)
+
+        monkeypatch.setattr(runtime, "_submit", fake_submit)
+        runtime.dispatch("clear_error", {"position": 2})
+        assert calls == [("clear_error", (2, 9_000_000))]
+    finally:
+        runtime.shutdown()
+
+
+def test_rust_bridge_repairs_other_station_while_cycle_member_runs(monkeypatch) -> None:
+    writer = RecordingWriter()
+    runtime = _rust_test_runtime(
+        monkeypatch, writer, _rust_test_slaves(2, state=EtherCatState.SAFE_OP),
+    )
+    runtime._apply_worker_events([
+        WorkerEvent("cycle_members", {"period_ms": 10, "positions": [2]}, runtime.session_id),
+    ])
+    calls: list[tuple[str, tuple[Any, ...]]] = []
+
+    def fake_submit(operation, *args, **kwargs):
+        calls.append((operation, args))
+        if operation == "read_states":
+            return list(runtime.slaves)
+        if operation == "reconfig_with_result":
+            return ReconfigResult(True, EtherCatState.SAFE_OP)
+        return True
+
+    monkeypatch.setattr(runtime, "_submit", fake_submit)
+    try:
+        recovered = runtime.dispatch("recover", {"position": 1})
+        assert recovered["succeeded"] is True
+        reconfigured = runtime.dispatch("reconfig", {"position": 1})
+        assert reconfigured["succeeded"] is True
+        assert [call[0] for call in calls if call[0] != "read_states"] == [
+            "recover", "reconfig_with_result",
+        ]
+        assert runtime._cycle_positions == {2}
+        assert runtime.cycle_running
+    finally:
+        runtime.shutdown()
+
+
+@pytest.mark.parametrize(
+    ("error_type", "expected"),
+    [
+        (RustLayoutError, "从站 1：无法确认输入和输出配置，未能切换到 SAFE-OP。"),
+        (RustUnsupportedLayoutError, "从站 1：过程数据配置暂不受支持。"),
+    ],
+)
+def test_rust_bridge_state_failure_maps_runtime_layout_texts(monkeypatch, error_type, expected) -> None:
+    writer = RecordingWriter()
+    runtime = _rust_test_runtime(monkeypatch, writer, _rust_test_slaves(1))
+    runtime_slaves = list(runtime.slaves)
+
+    def fake_submit(operation, *args, **kwargs):
+        if operation == "request_state":
+            request = _StateRequest(args[2], time.monotonic() + 2, EtherCatState(args[1]))
+            request.observed = {1: (2, 0)}
+            request.begin("transition", EtherCatState(args[1]), (1,))
+            cause = error_type("native layout failure")
+            cause.position = 1
+            cause.kind = "layout" if error_type is RustLayoutError else "unsupported_layout"
+            raise StateRequestFailure(request, cause)
+        if operation == "read_states":
+            return runtime_slaves
+        pytest.fail(operation)
+
+    monkeypatch.setattr(runtime, "_submit", fake_submit)
+    try:
+        with pytest.raises(StateRequestDisplayError) as caught:
+            runtime.dispatch("request_state", {"position": 1, "state": 4})
+        assert str(caught.value) == expected
+        error = _structured_error(
+            caught.value, request_id=1, method="request_state",
+            spec=runtime.registry.require("request_state"), session_id=runtime.session_id,
+        )
+        assert error["code"] == "STATE_REQUEST_FAILED"
+        assert error["user_message"] == expected
+        assert error["operation_result"] == "failed"
+    finally:
+        runtime.shutdown()
+
+
+def test_rust_bridge_cycle_fault_uses_approved_single_and_whole_link_texts(monkeypatch) -> None:
+    writer = RecordingWriter()
+    runtime = _rust_test_runtime(
+        monkeypatch, writer, _rust_test_slaves(2, state=EtherCatState.OP),
+    )
+    runtime._apply_worker_events([
+        WorkerEvent("cycle_members", {"period_ms": 10, "positions": [1, 2]}, runtime.session_id),
+    ])
+    single = "从站 2 的周期通信已中断，其他从站继续运行。请刷新从站状态后再操作。"
+    whole = "周期通信已中断，无法继续交换数据。请刷新从站状态后再操作。"
+    try:
+        writer.events.clear()
+        runtime._apply_worker_events([
+            WorkerEvent("cycle_fault", {"reason": "timeout", "positions": [2]}, runtime.session_id),
+        ])
+        assert writer.events[-1] == ("cycle_fault", single)
+        assert runtime.master_state.snapshot().last_error == single
+        assert runtime.cycle_running
+
+        writer.events.clear()
+        runtime._apply_worker_events([
+            WorkerEvent("cycle_fault", {"reason": "link", "positions": []}, runtime.session_id),
+        ])
+        assert writer.events[-1] == ("cycle_fault", whole)
+        assert runtime.master_state.snapshot().last_error == whole
+        assert not runtime.cycle_running
+    finally:
+        runtime.shutdown()
+
+
+def test_not_sent_is_known_failure_and_unconfirmed_stays_unknown() -> None:
+    spec = load_command_registry().require("sdo_write")
+    error = _structured_error(
+        RustNotSent("EtherCAT request expired before transmission"),
+        request_id=1, method="sdo_write", spec=spec, session_id=1,
+    )
+    assert error["operation_result"] == "failed"
+    assert error["user_message"] == "SDO 操作未完成。请查看错误详情和当前操作条件。"
+    assert "无法确认" not in error["user_message"]
+
+    wrapped = CommunicationError("SDO write failed: EtherCAT request expired before transmission")
+    wrapped.__cause__ = RustNotSent("EtherCAT request expired before transmission")
+    wrapped_error = _structured_error(
+        wrapped, request_id=2, method="sdo_write", spec=spec, session_id=1,
+    )
+    assert wrapped_error["operation_result"] == "failed"
+    assert wrapped_error["user_message"] == error["user_message"]
+
+    unconfirmed = _structured_error(
+        RustUnconfirmed("write sent without a recognizable reply"),
+        request_id=3, method="sdo_write", spec=spec, session_id=1,
+    )
+    assert unconfirmed["operation_result"] == "unknown"
+    assert "无法确认" in unconfirmed["user_message"]

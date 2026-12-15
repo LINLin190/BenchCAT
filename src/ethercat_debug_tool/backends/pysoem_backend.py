@@ -38,7 +38,20 @@ from .passive_discovery import (
     decode_native_text,
 )
 from .passive_discovery import discover as passive_discover
-from .rust_bus import RustBusTransport, RustNotSent, RustStationAddressError, rust_bus_enabled
+from .rust_bus import (
+    RustAlError,
+    RustBusTransport,
+    RustLayoutError,
+    RustNotConfigured,
+    RustNotInCycle,
+    RustNotSent,
+    RustOutputLength,
+    RustStationAddressError,
+    RustTransitionTimeout,
+    RustUnconfirmed,
+    RustUnsupportedLayoutError,
+    rust_bus_enabled,
+)
 
 # Discovery must remain bounded when a slave does not implement an optional
 # ESC register.  EtherCAT round trips are normally below 1 ms; 2 ms leaves
@@ -167,6 +180,7 @@ class StateRequestFailure(CommunicationError):
         self.initial_states = dict(request.initial_states)
         self.sources = dict(request.sources)
         self.observed = dict(request.observed)
+        self.cause = cause
         self.timed_out = isinstance(cause, StateTransitionTimeoutError)
         self.read_failed = isinstance(cause, StateRegisterReadError)
         self.write_failed = isinstance(cause, AlControlWriteError)
@@ -252,6 +266,7 @@ class PysoemBackend:
         self._timeouts = 0
         self._consecutive = 0
         self._pdo_size_cache: dict[tuple[int, int, int], tuple[int, int]] = {}
+        self._rust_latest_snapshot: ProcessDataSnapshot | None = None
 
     @property
     def connected(self) -> bool:
@@ -261,9 +276,34 @@ class PysoemBackend:
     def rust_engine(self) -> bool:
         return isinstance(self._passive, RustBusTransport)
 
-    def poll_events(self, limit: int) -> list[tuple[str, dict[str, Any]]]:
+    def poll_events(self, limit: int) -> list[tuple[str, Any]]:
+        return [(kind, payload) for kind, payload, _session in self.poll_events_with_session(limit)]
+
+    def poll_events_with_session(self, limit: int) -> list[tuple[str, Any, int | None]]:
         channel = self._passive
-        return channel.poll_events(limit) if isinstance(channel, RustBusTransport) else []
+        if not isinstance(channel, RustBusTransport):
+            return []
+        events = channel.poll_events_with_session(limit)
+        for kind, payload, _session in events:
+            if kind == "process_data":
+                self._rust_latest_snapshot = payload
+        return events
+
+    def set_event_session(self, session_id: int | None) -> None:
+        channel = self._passive
+        if isinstance(channel, RustBusTransport):
+            channel.set_event_session(session_id)
+
+    def clear_pending_events(self) -> None:
+        channel = self._passive
+        if isinstance(channel, RustBusTransport):
+            channel.clear_events()
+        self._rust_latest_snapshot = None
+
+    def _sync_rust_slaves(self) -> None:
+        channel = self._passive
+        if isinstance(channel, RustBusTransport):
+            channel.set_slaves(self._slaves)
 
     def _load(self) -> Any:
         if self._pysoem is None:
@@ -336,6 +376,7 @@ class PysoemBackend:
             self._mapping_attempted = False
             self._slaves = []
             self._write_fingerprints.clear()
+            self._rust_latest_snapshot = None
 
     def _require_master(self) -> Any:
         if not self._connected or self._master is None:
@@ -781,6 +822,8 @@ class PysoemBackend:
             self._mapping_attempted = False
             self._slaves = []
             self._write_fingerprints.clear()
+            self._rust_latest_snapshot = None
+            self._sync_rust_slaves()
             if self._master_open:
                 master.close()
                 self._master_open = False
@@ -816,6 +859,7 @@ class PysoemBackend:
             elif rust_channel is None:
                 self._write_fingerprints = fingerprints
             self._slaves = slaves
+            self._sync_rust_slaves()
             for item in discovered:
                 logger.info("Passive scan slave: position=%d, raw_state=0x%04X, al_code=0x%04X, "
                             "configured_address=%s, sii_status=%s, scan_errors=%s, sii_error=%s",
@@ -917,6 +961,7 @@ class PysoemBackend:
                         else:
                             refreshed.append(replace(info, eeprom_status=status, eeprom_status_error=None))
                     self._slaves = refreshed
+                self._sync_rust_slaves()
                 if any(info.state_error for info in self._slaves):
                     raise StateReadFailure(list(self._slaves))
                 return list(self._slaves)
@@ -939,6 +984,7 @@ class PysoemBackend:
                 self._eeprom_status_info(info, slave)
                 for info, slave in zip(self._slaves, master.slaves, strict=True)
             ]
+        self._sync_rust_slaves()
         return list(self._slaves)
 
     def probe_states(self) -> list[SlaveInfo]:
@@ -965,6 +1011,7 @@ class PysoemBackend:
             except (CommunicationError, PassiveDiscoveryError, OSError) as exc:
                 states.append(_state_observation(info, raw, code, exc))
         self._slaves = states
+        self._sync_rust_slaves()
         return list(states)
 
     def _read_passive_register(
@@ -1069,7 +1116,7 @@ class PysoemBackend:
             return
         try:
             self._passive.apwr(position, 0x0120, control.to_bytes(2, "little"), _remaining_timeout_us(deadline))
-        except RustStationAddressError:
+        except (RustStationAddressError, RustNotSent):
             raise
         except PassiveDiscoveryError as exc:
             _remaining_timeout_us(deadline)
@@ -1089,6 +1136,123 @@ class PysoemBackend:
                 raise StateTransitionTimeoutError(detail)
             time.sleep(min(0.001, max(0, deadline - time.monotonic())))
 
+    @staticmethod
+    def _apply_rust_error_observation(
+        request: _StateRequest | None, position: int, exc: Exception,
+    ) -> None:
+        if request is None:
+            return
+        previous = request.observed.get(position)
+        raw = getattr(exc, "al_status", None)
+        code = getattr(exc, "al_code", None)
+        if raw is None and code is not None:
+            raw = (previous[0] if previous is not None else 0) | 0x10
+        if raw is None and previous is not None:
+            raw = previous[0]
+        if code is None and previous is not None:
+            code = previous[1]
+        if raw is not None:
+            request.observed[position] = (int(raw), int(code or 0))
+
+    def _apply_rust_state_result(
+        self, position: int, result: dict[str, Any], request: _StateRequest | None,
+    ) -> None:
+        raw = int(result.get("al_status", 0))
+        code = int(result.get("al_code", 0))
+        low = raw & 0x0F
+        for index, info in enumerate(self._slaves):
+            if info.position != position:
+                continue
+            state = EtherCatState(low) if low in {1, 2, 3, 4, 8} else info.state
+            self._slaves[index] = replace(
+                info,
+                state=state,
+                raw_state=raw,
+                al_status=code,
+                observed_al_status=code,
+                state_error=None,
+                state_error_kind=None,
+                last_confirmed_state=state,
+                last_confirmed_raw_state=raw,
+                last_confirmed_al_status=code,
+            )
+            break
+        if request is not None:
+            request.observed[position] = (raw, code)
+        self._sync_rust_slaves()
+
+    def _rust_python_state(
+        self, position: int, state: EtherCatState, deadline: float, request: _StateRequest | None,
+    ) -> None:
+        self.request_state(
+            position, state, _remaining_timeout_us(deadline), process_data=False,
+            _request=request, _rust_flow=True,
+        )
+
+    def _rust_request_state(
+        self,
+        position: int | None,
+        state: EtherCatState,
+        timeout_us: int,
+        *,
+        process_data: bool,
+        mapped_only: bool,
+        cycle_period_ms: int,
+        _request: _StateRequest | None,
+    ) -> list[SlaveInfo]:
+        if _request is None:
+            request = _StateRequest(timeout_us, time.monotonic() + timeout_us / 1_000_000, state)
+            try:
+                return self._rust_request_state(
+                    position, state, timeout_us, process_data=process_data, mapped_only=mapped_only,
+                    cycle_period_ms=cycle_period_ms, _request=request,
+                )
+            except (BusInitializationRequired, RustStationAddressError, RustNotSent):
+                raise
+            except Exception as exc:
+                raise StateRequestFailure(request, exc) from exc
+        channel = self._passive
+        if not isinstance(channel, RustBusTransport):
+            raise CommunicationError("当前 Rust 会话无法请求该状态，请确认总线已扫描")
+        if not self._slaves:
+            raise CommunicationError("未发现可用于状态请求的从站")
+        if cycle_period_ms not in {4, 10, 20, 50}:
+            raise ValueError("cycle_period_ms must be one of 4, 10, 20, or 50")
+        deadline = _request.deadline
+        positions = tuple(range(1, len(self._slaves) + 1)) if position is None else (position,)
+        for target_position in positions:
+            if not 1 <= target_position <= len(self._slaves):
+                raise CommunicationError(f"从站 {target_position} 不可用")
+        _request.begin("read", state, positions)
+        for target_position in positions:
+            _request.position = target_position
+            raw, _code = self._read_al(target_position, _request, deadline=deadline)
+            low = raw & 0x0F
+            current = EtherCatState(low) if low in {1, 2, 3, 4, 8} else EtherCatState.NONE
+            needs_rust = state in (EtherCatState.SAFE_OP, EtherCatState.OP) or current in (
+                EtherCatState.SAFE_OP, EtherCatState.OP,
+            )
+            if not needs_rust:
+                self._rust_python_state(target_position, state, deadline, _request)
+                continue
+            if state in (EtherCatState.SAFE_OP, EtherCatState.OP) and current is EtherCatState.INIT:
+                self._rust_python_state(target_position, EtherCatState.PRE_OP, deadline, _request)
+            _request.begin("transition", state, (target_position,))
+            _request.position = target_position
+            remaining_us = _remaining_timeout_us(deadline)
+            try:
+                result = channel.request_state(
+                    target_position, int(state), cycle_period_ms, remaining_us,
+                )
+            except RustTransitionTimeout as exc:
+                self._apply_rust_error_observation(_request, target_position, exc)
+                raise StateTransitionTimeoutError(str(exc)) from exc
+            except RustAlError as exc:
+                self._apply_rust_error_observation(_request, target_position, exc)
+                raise
+            self._apply_rust_state_result(target_position, result, _request)
+        return list(self._slaves)
+
     def request_state(
         self,
         position: int | None,
@@ -1097,16 +1261,26 @@ class PysoemBackend:
         *,
         process_data: bool = True,
         mapped_only: bool = False,
+        cycle_period_ms: int = 10,
         _request: _StateRequest | None = None,
+        _rust_flow: bool = False,
     ) -> list[SlaveInfo]:
         if not process_data and _request is None:
             request = _StateRequest(timeout_us, time.monotonic() + timeout_us / 1_000_000, state)
             try:
-                return self.request_state(position, state, timeout_us, process_data=False, _request=request)
-            except (BusInitializationRequired, RustStationAddressError):
+                return self.request_state(
+                    position, state, timeout_us, process_data=False, cycle_period_ms=cycle_period_ms,
+                    _request=request, _rust_flow=_rust_flow,
+                )
+            except (BusInitializationRequired, RustStationAddressError, RustNotSent):
                 raise
             except Exception as exc:
                 raise StateRequestFailure(request, exc) from exc
+        if self.rust_engine and not _rust_flow:
+            return self._rust_request_state(
+                position, state, timeout_us, process_data=process_data, mapped_only=mapped_only,
+                cycle_period_ms=cycle_period_ms, _request=_request,
+            )
         master = None if self.rust_engine else self._require_master()
         if mapped_only and not self.pdo_mapped:
             raise BusInitializationRequired("请先将全部从站切换到 SAFE-OP")
@@ -1430,7 +1604,10 @@ class PysoemBackend:
         original = EtherCatState(raw & 0x0F)
         target = min(original, EtherCatState.PRE_OP)
         notice = None
-        if original in (EtherCatState.SAFE_OP, EtherCatState.OP):
+        restore_safe_op = self.rust_engine and original in (EtherCatState.SAFE_OP, EtherCatState.OP)
+        if restore_safe_op:
+            target = EtherCatState.SAFE_OP
+        elif original in (EtherCatState.SAFE_OP, EtherCatState.OP):
             notice = f"从站原为 {original.label}，恢复该状态需要全总线 PDO 映射，已停在 PRE-OP"
         elif original is EtherCatState.BOOT:
             notice = "从站原为 BOOT，本次重配置使用标准邮箱，已停在 PRE-OP"
@@ -1441,19 +1618,58 @@ class PysoemBackend:
         self._write_al_control(
             position, int(EtherCatState.INIT), EtherCatState.INIT, deadline, config, always_write=True,
         )
-        if target is EtherCatState.PRE_OP:
+        if target in (EtherCatState.PRE_OP, EtherCatState.SAFE_OP):
             self._configure_passive_mailbox(position, deadline)
-            self._write_al_control(position, int(target), target, deadline, config)
+            self._write_al_control(position, int(EtherCatState.PRE_OP), EtherCatState.PRE_OP, deadline, config)
+        if restore_safe_op:
+            channel = self._passive
+            assert isinstance(channel, RustBusTransport)
+            try:
+                result = channel.request_state(
+                    position, int(EtherCatState.SAFE_OP), 10, _remaining_timeout_us(deadline),
+                )
+            except RustNotSent:
+                raise
+            except (PassiveDiscoveryError, ValueError) as exc:
+                raise self._normalize_error(exc, "重新配置") from exc
+            self._apply_rust_state_result(position, result, None)
         return ReconfigResult(True, target, notice)
 
     def recover(self, position: int, timeout_us: int) -> bool:
+        if self.rust_engine:
+            if not any(info.position == position for info in self._slaves) or self._passive is None:
+                raise CommunicationError(f"从站 {position} 的原始重配置通道不可用，请先扫描总线")
+            self._invalidate_mapping()
+            channel = self._passive
+            assert isinstance(channel, RustBusTransport)
+            try:
+                channel.check_write_topology(position)
+            except (RustStationAddressError, TopologyChangedError):
+                return False
+            except RustNotSent:
+                raise
+            except PassiveDiscoveryError as exc:
+                raise self._normalize_error(exc, "恢复从站") from exc
+            return True
         slave = self._slave(position)
         self._invalidate_mapping()
         return bool(slave.recover(timeout_us))
 
     @staticmethod
-    def _normalize_error(exc: Exception, operation: str) -> CommunicationError:
+    def _normalize_error(exc: Exception, operation: str) -> Exception:
+        if isinstance(exc, (
+            RustNotSent, RustUnconfirmed, RustTransitionTimeout, RustAlError, RustLayoutError,
+            RustUnsupportedLayoutError, RustNotInCycle, RustOutputLength, RustNotConfigured,
+        )):
+            wrapped = type(exc)(str(exc))
+            for key in ("kind", "position", "from_state", "to_state", "al_status", "al_code"):
+                if hasattr(exc, key):
+                    setattr(wrapped, key, getattr(exc, key))
+            return wrapped
         if isinstance(exc, RustStationAddressError):
+            position = getattr(exc, "position", None)
+            if position is not None:
+                return TopologyChangedError(f"无法确认从站 {position} 的通信地址，请重新扫描。")
             return TopologyChangedError(str(exc))
         abort = getattr(exc, "abort_code", None)
         desc = getattr(exc, "desc", None) or getattr(exc, "message", None) or str(exc)
@@ -1530,6 +1746,33 @@ class PysoemBackend:
         return result
 
     def read_pdo_mapping(self, position: int, direction: PdoDirection) -> list[PdoEntry]:
+        if self.rust_engine:
+            channel = self._passive
+            if not isinstance(channel, RustBusTransport):
+                raise CommunicationError(f"从站 {position} 未扫描，请先扫描总线")
+            if not any(info.position == position for info in self._slaves):
+                raise CommunicationError(f"从站 {position} 未扫描，请先扫描总线")
+            try:
+                layout = channel.process_layout(position)
+            except RustNotConfigured:
+                layout = None
+            except RustNotSent:
+                raise
+            except PassiveDiscoveryError as exc:
+                raise self._normalize_error(exc, "读取 PDO 映射") from exc
+            if layout is not None:
+                section = layout.get("outputs" if direction is PdoDirection.RX else "inputs") or {}
+                return [
+                    PdoEntry(
+                        direction,
+                        int(entry["pdo_index"]),
+                        int(entry["index"]),
+                        int(entry["subindex"]),
+                        int(entry["bit_length"]),
+                        int(entry["bit_offset"]),
+                    )
+                    for entry in section.get("entries", [])
+                ]
         assignment = 0x1C12 if direction is PdoDirection.RX else 0x1C13
         count = int.from_bytes(self.sdo_read(position, assignment, 0), "little")
         result: list[PdoEntry] = []
@@ -1546,6 +1789,8 @@ class PysoemBackend:
 
     @property
     def pdo_mapped(self) -> bool:
+        if self.rust_engine:
+            return bool(self._slaves)
         return self._mapped and bool(self._require_master().slaves)
 
     def map_process_data(self, *, _request: _StateRequest | None = None) -> int:
@@ -1618,6 +1863,14 @@ class PysoemBackend:
         ]
 
     def exchange_process_data(self, timeout_us: int) -> ProcessDataSnapshot:
+        if self.rust_engine:
+            snapshot = self._rust_latest_snapshot
+            channel = self._passive
+            if snapshot is None and isinstance(channel, RustBusTransport):
+                snapshot = channel.latest_process_data()
+            if snapshot is None:
+                raise CommunicationError("尚无周期过程数据")
+            return snapshot
         master = self._require_master()
         if not self._mapped:
             raise CommunicationError("Process data is not mapped")
@@ -1645,6 +1898,19 @@ class PysoemBackend:
         )
 
     def set_output(self, position: int, data: bytes) -> None:
+        if self.rust_engine:
+            channel = self._passive
+            if not isinstance(channel, RustBusTransport):
+                raise CommunicationError(f"从站 {position} 不可用")
+            if not any(info.position == position for info in self._slaves):
+                raise CommunicationError(f"从站 {position} 不可用")
+            try:
+                channel.set_output(position, bytes(data))
+            except (RustNotSent, RustNotInCycle, RustOutputLength):
+                raise
+            except PassiveDiscoveryError as exc:
+                raise self._normalize_error(exc, "设置输出") from exc
+            return
         slave = self._slave(position)
         expected = len(slave.output)
         if len(data) != expected:

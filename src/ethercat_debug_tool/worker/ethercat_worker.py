@@ -222,9 +222,19 @@ class EtherCatWorker:
                     self._latest_process_data = None
         backend = self._backend
         if len(result) < limit and isinstance(backend, PysoemBackend):
-            result.extend(WorkerEvent(kind, data, self._cycle_session_id)
-                          for kind, data in backend.poll_events(limit - len(result)))
+            remaining = limit - len(result)
+            if backend.rust_engine:
+                result.extend(WorkerEvent(kind, payload, session_id)
+                              for kind, payload, session_id in backend.poll_events_with_session(remaining))
+            else:
+                result.extend(WorkerEvent(kind, data, self._cycle_session_id)
+                              for kind, data in backend.poll_events(remaining))
         return result
+
+    def clear_backend_events(self) -> None:
+        backend = self._backend
+        if isinstance(backend, PysoemBackend):
+            backend.clear_pending_events()
 
     def _publish_process_data(self, snapshot: ProcessDataSnapshot, session_id: int | None) -> None:
         with self._process_data_lock:
@@ -339,6 +349,8 @@ class EtherCatWorker:
     def _execute(self, task: _Task) -> None:
         if self._backend is None or not task.future.set_running_or_notify_cancel():
             return
+        if isinstance(self._backend, PysoemBackend):
+            self._backend.set_event_session(task.event_session_id)
         if self._trace_dir is not None:
             operation_id, method = task.trace_operation or (
                 f"internal:{task.sequence}", task.operation if isinstance(task.operation, str) else "worker_task",

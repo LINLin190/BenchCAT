@@ -7,11 +7,19 @@ import threading
 import time
 from collections import deque
 from concurrent.futures import Future
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 from ..framing import FrameError, read_frame, write_frame
-from ..models import AdapterInfo, ObjectDictionaryEntry
+from ..models import (
+    AdapterInfo,
+    EtherCatState,
+    ObjectDictionaryEntry,
+    ProcessDataSnapshot,
+    SlaveIdentity,
+    SlaveInfo,
+)
 from ..sii.parser import validate_eeprom_range
 from .base import TopologyChangedError
 from .passive_discovery import PassiveDiscoveryError, PassiveMediaDisconnected, PassiveNoResponse
@@ -32,12 +40,47 @@ class RustStationAddressError(PassiveDiscoveryError, TopologyChangedError):
     pass
 
 
+class RustTransitionTimeout(PassiveDiscoveryError):
+    pass
+
+
+class RustAlError(PassiveDiscoveryError):
+    pass
+
+
+class RustLayoutError(PassiveDiscoveryError):
+    pass
+
+
+class RustUnsupportedLayoutError(PassiveDiscoveryError):
+    pass
+
+
+class RustNotInCycle(PassiveDiscoveryError):
+    pass
+
+
+class RustOutputLength(ValueError):
+    pass
+
+
+class RustNotConfigured(PassiveDiscoveryError):
+    pass
+
+
 ERROR_TYPES = {
     "no_response": PassiveNoResponse,
     "not_sent": RustNotSent,
     "unconfirmed": RustUnconfirmed,
     "media_disconnected": PassiveMediaDisconnected,
     "station_address": RustStationAddressError,
+    "transition_timeout": RustTransitionTimeout,
+    "al_error": RustAlError,
+    "layout": RustLayoutError,
+    "unsupported_layout": RustUnsupportedLayoutError,
+    "not_in_cycle": RustNotInCycle,
+    "output_length": RustOutputLength,
+    "not_configured": RustNotConfigured,
     "failed": PassiveDiscoveryError,
     "invalid": ValueError,
 }
@@ -55,6 +98,18 @@ def rust_bus_enabled() -> bool:
     return os.environ.get("BENCHCAT_BUS_ENGINE") == "rust"
 
 
+def _build_error(error: dict[str, Any]) -> Exception:
+    kind = str(error.get("kind", "failed"))
+    exception_type = ERROR_TYPES.get(kind, PassiveDiscoveryError)
+    exception = exception_type(str(error.get("message", "")))
+    for key, value in error.items():
+        if key in {"kind", "message"}:
+            continue
+        setattr(exception, key, value)
+    setattr(exception, "kind", kind)
+    return exception
+
+
 class RustBusTransport:
     def __init__(self, adapter_name: str) -> None:
         self.adapter_name = adapter_name
@@ -65,8 +120,11 @@ class RustBusTransport:
         self._reader: threading.Thread | None = None
         self._reader_error: PassiveDiscoveryError | None = None
         self._pending: dict[int, Future[dict[str, Any]]] = {}
-        self._events: deque[tuple[str, dict[str, Any]]] = deque()
-        self._latest_cycle: dict[str, Any] | None = None
+        self._slaves: list[SlaveInfo] = []
+        self._positions: tuple[int, ...] = ()
+        self._event_session_id: int | None = None
+        self._events: deque[tuple[str, Any, int | None]] = deque()
+        self._latest_snapshot: tuple[ProcessDataSnapshot, int | None] | None = None
 
     @staticmethod
     def _start() -> subprocess.Popen[bytes]:
@@ -89,6 +147,131 @@ class RustBusTransport:
         )
         self._reader.start()
 
+    def set_slaves(self, slaves: list[SlaveInfo]) -> None:
+        with self._lock:
+            self._slaves = list(slaves)
+            self._positions = tuple(sorted(slave.position for slave in self._slaves))
+
+    def set_event_session(self, session_id: int | None) -> None:
+        with self._lock:
+            self._event_session_id = session_id
+
+    def clear_events(self) -> None:
+        with self._lock:
+            self._events.clear()
+            self._latest_snapshot = None
+
+    def latest_process_data(self) -> ProcessDataSnapshot | None:
+        with self._lock:
+            return self._latest_snapshot[0] if self._latest_snapshot is not None else None
+
+    def _process_data_snapshot(self, data: dict[str, Any]) -> ProcessDataSnapshot:
+        members = {int(item["position"]): item for item in data.get("slaves", [])}
+        positions = self._positions
+        if not positions and members:
+            positions = tuple(range(1, max(members) + 1))
+        inputs: list[bytes] = []
+        outputs: list[bytes] = []
+        actual_wkc = 0
+        expected_wkc = 0
+        for position in positions:
+            item = members.get(position)
+            if item is None:
+                inputs.append(b"")
+                outputs.append(b"")
+                continue
+            inputs.append(bytes.fromhex(str(item.get("inputs", ""))))
+            outputs.append(bytes.fromhex(str(item.get("outputs", ""))))
+            actual_wkc += int(item.get("actual_wkc", 0))
+            expected_wkc += int(item.get("expected_wkc", 0))
+        return ProcessDataSnapshot(
+            tuple(inputs),
+            tuple(outputs),
+            actual_wkc,
+            expected_wkc,
+            int(data.get("cycle_count", 0)),
+            int(data.get("timeout_count", 0)),
+            int(data.get("wkc_error_count", 0)),
+            int(data.get("consecutive_errors", 0)),
+            time.time(),
+        )
+
+    def _slave_info(self, position: int) -> SlaveInfo:
+        for info in self._slaves:
+            if info.position == position:
+                return info
+        return SlaveInfo(
+            position, f"Slave {position}", SlaveIdentity(0, 0, 0, 0), EtherCatState.NONE, 0, None, None,
+        )
+
+    def _member_slaves(self, positions: list[int]) -> list[SlaveInfo]:
+        return [self._slave_info(position) for position in positions]
+
+    def _apply_slave_changes(self, updates: list[dict[str, Any]]) -> list[SlaveInfo]:
+        by_position = {info.position: info for info in self._slaves}
+        for item in updates:
+            position = int(item["position"])
+            old = by_position.get(position)
+            raw_value = item.get("al_status")
+            code_value = item.get("al_code")
+            raw_state = int(raw_value) if raw_value is not None else (
+                old.raw_state if old is not None and old.raw_state is not None else 0
+            )
+            al_code = int(code_value) if code_value is not None else (
+                old.al_status if old is not None else 0
+            )
+            low = raw_state & 0x0F
+            state = EtherCatState(low) if low in {1, 2, 3, 4, 8} else (
+                old.state if old is not None else EtherCatState.NONE
+            )
+            if old is None:
+                old = SlaveInfo(
+                    position, f"Slave {position}", SlaveIdentity(0, 0, 0, 0), state, al_code, None, None,
+                )
+            by_position[position] = replace(
+                old,
+                state=state,
+                raw_state=raw_state,
+                al_status=al_code,
+                observed_al_status=al_code,
+                state_error=None,
+                state_error_kind=None,
+                last_confirmed_state=state,
+                last_confirmed_raw_state=raw_state,
+                last_confirmed_al_status=al_code,
+            )
+        positions = self._positions or tuple(sorted(by_position))
+        for position in positions:
+            if position not in by_position:
+                by_position[position] = SlaveInfo(
+                    position, f"Slave {position}", SlaveIdentity(0, 0, 0, 0),
+                    EtherCatState.NONE, 0, None, None,
+                )
+        self._slaves = [by_position[position] for position in positions if position in by_position]
+        return list(self._slaves)
+
+    def _record_event(self, message: dict[str, Any]) -> None:
+        kind, data = message["event"], message["data"]
+        session = self._event_session_id
+        if kind == "process_data":
+            self._latest_snapshot = (self._process_data_snapshot(data), session)
+        elif kind == "cycle_fault":
+            self._latest_snapshot = None
+            positions = [int(position) for position in data.get("positions", [])]
+            self._events.append(("cycle_fault", {
+                "reason": str(data.get("reason", "")), "positions": positions,
+            }, session))
+        elif kind == "cycle_members":
+            positions = [int(position) for position in data.get("positions", [])]
+            if positions:
+                self._events.append(("cycle_started", self._member_slaves(positions), session))
+            else:
+                self._events.append(("cycle_stopped", [], session))
+        elif kind == "slaves_changed":
+            self._events.append(("slaves_changed", self._apply_slave_changes(data.get("slaves", [])), session))
+        else:
+            self._events.append((kind, data, session))
+
     def _read_responses(self, process: subprocess.Popen[bytes]) -> None:
         assert process.stdout is not None
         try:
@@ -97,13 +280,7 @@ class RustBusTransport:
                     message = read_frame(process.stdout, MAX_FRAME_BYTES)
                     with self._lock:
                         if "event" in message:
-                            kind, data = message["event"], message["data"]
-                            if kind == "process_data":
-                                self._latest_cycle = data
-                            else:
-                                if kind == "cycle_fault":
-                                    self._latest_cycle = None
-                                self._events.append((kind, data))
+                            self._record_event(message)
                         else:
                             future = self._pending.pop(message["id"], None)
                             if future is None:
@@ -135,8 +312,7 @@ class RustBusTransport:
                 raise PassiveDiscoveryError(f"benchcat-bus 通信失败：{exc}") from exc
         response = future.result()
         if not response["ok"]:
-            error = response["error"]
-            raise ERROR_TYPES.get(error["kind"], PassiveDiscoveryError)(error["message"])
+            raise _build_error(response["error"])
         return response["result"]
 
     @classmethod
@@ -172,22 +348,37 @@ class RustBusTransport:
                 self._reader = None
             with self._lock:
                 self._events.clear()
-                self._latest_cycle = None
-
-    def cycle_start(self, period_ms: float) -> None:
-        self.open()
-        self._request("cycle_start", period_ms=period_ms)
+                self._latest_snapshot = None
+                self._event_session_id = None
 
     def cycle_stop(self) -> None:
         self._request("cycle_stop")
 
-    def poll_events(self, limit: int = 100) -> list[tuple[str, dict[str, Any]]]:
+    def request_state(self, position: int, state: int, period_ms: int, timeout_us: int) -> dict[str, Any]:
+        self.open()
+        return self._request(
+            "request_state", position=position, state=state, period_ms=period_ms, timeout_us=timeout_us,
+        )
+
+    def set_output(self, position: int, data: bytes) -> dict[str, Any]:
+        self.open()
+        return self._request("set_output", position=position, data=bytes(data).hex())
+
+    def process_layout(self, position: int) -> dict[str, Any]:
+        self.open()
+        return self._request("process_layout", position=position)
+
+    def poll_events_with_session(self, limit: int = 100) -> list[tuple[str, Any, int | None]]:
         with self._lock:
             events = [self._events.popleft() for _ in range(min(limit, len(self._events)))]
-            if len(events) < limit and self._latest_cycle is not None:
-                events.append(("process_data", self._latest_cycle))
-                self._latest_cycle = None
+            if len(events) < limit and self._latest_snapshot is not None:
+                snapshot, session = self._latest_snapshot
+                self._latest_snapshot = None
+                events.append(("process_data", snapshot, session))
             return events
+
+    def poll_events(self, limit: int = 100) -> list[tuple[str, Any]]:
+        return [(kind, payload) for kind, payload, _session in self.poll_events_with_session(limit)]
 
     def brd(self, address: int, length: int, timeout_us: int | None = None) -> tuple[bytes, int]:
         self.open()
@@ -201,6 +392,9 @@ class RustBusTransport:
     def build_topology(self, fingerprints: list[dict[int, bytes]]) -> None:
         serialized = [[(address, data.hex()) for address, data in station.items()] for station in fingerprints]
         self._request("build_topology", fingerprints=serialized)
+        with self._lock:
+            if fingerprints and not self._slaves:
+                self._positions = tuple(range(1, len(fingerprints) + 1))
 
     def check_write_topology(self, position: int | None) -> None:
         self._request("check_write_topology", position=position)
@@ -288,7 +482,7 @@ class RustBusTransport:
         if error := result.get("error"):
             if error["kind"] == "sdo_abort":
                 raise RustSdoAbort(error["abort_code"], error["message"])
-            raise ERROR_TYPES.get(error["kind"], PassiveDiscoveryError)(error["message"])
+            raise _build_error(error)
         return result["data"]
 
     def sdo_read(self, position: int, index: int, subindex: int, size: int = 0) -> bytes:

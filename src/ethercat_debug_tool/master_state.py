@@ -346,6 +346,18 @@ class MasterStateMachine:
                 last_error=message,
             )
 
+    def cycle_error(self, message: str, *, expected_session: int | None = None) -> None:
+        with self._lock:
+            self._require_session(expected_session)
+            if self._phase is MasterPhase.FAULTED:
+                return
+            self._replace(
+                phase=self._phase,
+                adapter=self._adapter,
+                slaves=self._slaves,
+                last_error=message,
+            )
+
     def faulted(self, message: str) -> None:
         with self._lock:
             self._replace(
