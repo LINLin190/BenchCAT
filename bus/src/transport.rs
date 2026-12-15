@@ -687,11 +687,11 @@ impl<T: FrameExchange> StationBus<'_, T> {
         if self.modeled && self.transport.topology.is_none() {
             return Err(topology::address_error(self.address.position()));
         }
-        let result = self.transport.single_until(datagram, timeout, deadline);
+        let reply = self.transport.single_until(datagram, timeout, deadline)?;
         if self.modeled && self.transport.topology.is_none() {
             return Err(topology::address_error(self.address.position()));
         }
-        result
+        Ok(reply)
     }
 }
 

@@ -1452,7 +1452,7 @@ class PysoemBackend:
     @staticmethod
     def _normalize_error(exc: Exception, operation: str) -> CommunicationError:
         if isinstance(exc, RustStationAddressError):
-            return exc
+            return TopologyChangedError(str(exc))
         abort = getattr(exc, "abort_code", None)
         desc = getattr(exc, "desc", None) or getattr(exc, "message", None) or str(exc)
         suffix = f" (0x{abort:08X})" if abort is not None else ""
