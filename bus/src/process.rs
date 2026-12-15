@@ -320,6 +320,17 @@ impl ProcessDataSession {
         }) {
             return Err(unsupported_layout(position));
         }
+        if fmmu_count != 0 {
+            // PRE-OP does not reset FMMUs left by a previous master session.
+            let block = channel
+                .fp_rd(position, FMMU_BASE, usize::from(fmmu_count) * usize::from(FMMU_SIZE))
+                .map_err(|error| layout_error(position, error))?;
+            for (index, registers) in block.chunks_exact(usize::from(FMMU_SIZE)).enumerate() {
+                if registers[12] & 1 != 0 {
+                    disable_fmmu(channel, position, index as u8)?;
+                }
+            }
+        }
         for (index, sm) in sm_registers {
             let register = SM_BASE + index as u16 * 8;
             let expected = sm.encode();
@@ -341,6 +352,12 @@ impl ProcessDataSession {
         let active = channel
             .inventory_fmmus()
             .map_err(|error| layout_error(position, error))?;
+        if active.iter().any(|(owner, _, _)| *owner == position) {
+            return Err(layout_error(
+                position,
+                TransportError::failed("目标从站停用后的 FMMU 盘点仍有启用项"),
+            ));
+        }
         let mut occupied: Vec<_> = active
             .iter()
             .filter_map(|(position, index, fmmu)| {
@@ -382,12 +399,7 @@ impl ProcessDataSession {
             // SII function numbers are distinct from the ESC R/W bits.
             let usage = if kind == FMMU_TYPE_WRITE { 1 } else { 2 };
             let index = (0..fmmu_count)
-                .filter(|index| {
-                    !active
-                        .iter()
-                        .any(|(owner, occupied, _)| *owner == position && *occupied == *index)
-                        && !fmmus.iter().any(|(chosen, _)| chosen == index)
-                })
+                .filter(|index| !fmmus.iter().any(|(chosen, _)| chosen == index))
                 .min_by_key(
                     |index| match sii.fmmu_usage.get(usize::from(*index)).copied() {
                         Some(function) if function == usage => 0,
@@ -451,16 +463,9 @@ impl ProcessDataSession {
             configured.ready = false;
             if configured.address == station.address {
                 for &(index, owned) in &configured.fmmus {
-                    let register = fmmu_register(index);
-                    let current = read_fmmu(channel, position, register)?;
+                    let current = read_fmmu(channel, position, fmmu_register(index))?;
                     if current == owned {
-                        channel.fp_wr(position, register + 12, &[0])?;
-                        if read_fmmu(channel, position, register)?.active {
-                            return Err(layout_error(
-                                position,
-                                TransportError::failed(format!("FMMU{index} 停用回读不符")),
-                            ));
-                        }
+                        disable_fmmu(channel, position, index)?;
                     }
                 }
             }
@@ -558,6 +563,20 @@ fn coe_error(error: CoeError) -> TransportError {
 
 fn fmmu_register(index: u8) -> u16 {
     FMMU_BASE + u16::from(index) * FMMU_SIZE
+}
+
+fn disable_fmmu(channel: &mut Transport, position: i64, index: u8) -> Result<(), TransportError> {
+    let register = fmmu_register(index);
+    channel
+        .fp_wr(position, register + 12, &[0])
+        .map_err(|error| layout_error(position, error))?;
+    if read_fmmu(channel, position, register)?.active {
+        return Err(layout_error(
+            position,
+            TransportError::failed(format!("FMMU{index} 停用回读不符")),
+        ));
+    }
+    Ok(())
 }
 
 fn read_fmmu(

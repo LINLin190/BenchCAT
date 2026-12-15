@@ -348,6 +348,7 @@ impl Cycle {
         for (positions, replies) in frames {
             let replies = replies.as_deref();
             all_missing &= replies.is_none();
+            self.stats.timeout_count += u64::from(replies.is_none());
             for (index, position) in positions.into_iter().enumerate() {
                 let member = self.members.get_mut(&position).unwrap();
                 let expected = member.config.expected_wkc;
@@ -375,8 +376,6 @@ impl Cycle {
                             .inputs
                             .copy_from_slice(&lrw.data[member.outputs.len()..]);
                     }
-                } else {
-                    self.stats.timeout_count += 2;
                 }
                 member.input_valid = valid;
                 bad_round |= !valid;

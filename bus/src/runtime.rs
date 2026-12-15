@@ -1087,6 +1087,13 @@ mod tests {
         for position in [1, 2] {
             link.cycle.as_mut().unwrap().set_transition(position, false);
         }
+        tick(&mut link, &mut |_| {});
+        assert_eq!(link.cyclic.len(), 1);
+        link.cyclic[0].wire.as_mut().unwrap().deadline = Instant::now();
+        link.schedule(false, 0, &mut |_| {});
+        assert_eq!(json!(link.cycle.as_ref().unwrap().snapshot())["timeout_count"], 1);
+        let sent = tick(&mut link, &mut |_| {});
+        cycle_reply(&mut link, sent, &[(3, 8), (3, 8)], &mut |_| {});
         for trial in 0..5 {
             let sent = tick(&mut link, &mut |_| {});
             cycle_reply(&mut link, sent, &[(2, 8), (3, 8)], &mut |_| {});
