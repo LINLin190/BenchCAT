@@ -32,7 +32,7 @@ from .passive_discovery import (
     decode_native_text,
 )
 from .passive_discovery import discover as passive_discover
-from .rust_bus import RustBusTransport, rust_bus_enabled
+from .rust_bus import RustBusTransport, RustNotSent, rust_bus_enabled
 
 # Discovery must remain bounded when a slave does not implement an optional
 # ESC register.  EtherCAT round trips are normally below 1 ms; 2 ms leaves
@@ -258,6 +258,10 @@ class PysoemBackend:
     @property
     def rust_engine(self) -> bool:
         return isinstance(self._passive, RustBusTransport)
+
+    def poll_events(self, limit: int) -> list[tuple[str, dict[str, Any]]]:
+        channel = self._passive
+        return channel.poll_events(limit) if isinstance(channel, RustBusTransport) else []
 
     def _load(self) -> Any:
         if self._pysoem is None:
@@ -1793,6 +1797,8 @@ class PysoemBackend:
             self._invalidate_mapping()
         try:
             return self._passive.write(0x02, 1 - position, address, bytes(data), timeout_us)
+        except RustNotSent:
+            raise
         except PassiveDiscoveryError as exc:
             raise self._normalize_error(exc, f"APWR 0x{address:04X}") from exc
 

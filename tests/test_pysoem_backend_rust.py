@@ -1,5 +1,7 @@
+import os
 import struct
-from io import BytesIO
+import threading
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -10,9 +12,9 @@ from ethercat_debug_tool.backends.passive_discovery import (
     PassiveNoResponse,
 )
 from ethercat_debug_tool.backends.base import CommunicationError
-from ethercat_debug_tool.backends.rust_bus import MAX_FRAME_BYTES, RustBusTransport
+from ethercat_debug_tool.backends.rust_bus import MAX_FRAME_BYTES, RustBusTransport, RustNotSent, RustUnconfirmed
 from ethercat_debug_tool.bridge import BridgeRuntime, RustSessionError, _json_value, _structured_error
-from ethercat_debug_tool.framing import encode_frame, read_frame
+from ethercat_debug_tool.framing import read_frame, write_frame
 from ethercat_debug_tool.models import (
     AdapterInfo,
     BackendMode,
@@ -24,40 +26,64 @@ from ethercat_debug_tool.models import (
 from ethercat_debug_tool.sii.parser import crc8
 
 
+class FramedProcess:
+    def __init__(self, run):
+        request_r, request_w = os.pipe()
+        response_r, response_w = os.pipe()
+        self.stdin = os.fdopen(request_w, "wb", buffering=0)
+        self.stdout = os.fdopen(response_r, "rb", buffering=0)
+        self.seen = []
+
+        def serve():
+            with os.fdopen(request_r, "rb", buffering=0) as requests, os.fdopen(response_w, "wb", buffering=0) as responses:
+                def receive():
+                    request = read_frame(requests, MAX_FRAME_BYTES)
+                    self.seen.append(request)
+                    return request
+
+                run(receive, lambda message: write_frame(responses, message, MAX_FRAME_BYTES))
+
+        self.server = threading.Thread(target=serve)
+        self.server.start()
+
+    @classmethod
+    def scripted(cls, *responses):
+        def run(receive, send):
+            for response in responses:
+                send({"id": receive()["id"], **response})
+
+        return cls(run)
+
+    def wait(self):
+        self.server.join()
+        assert self.stdin.closed and self.stdout.closed
+
+
 @pytest.mark.parametrize(
     ("kind", "exception"),
     [
         ("no_response", PassiveNoResponse),
+        ("not_sent", RustNotSent),
+        ("unconfirmed", RustUnconfirmed),
         ("media_disconnected", PassiveMediaDisconnected),
         ("failed", PassiveDiscoveryError),
     ],
 )
 def test_rust_bus_translates_framed_transport_errors(monkeypatch, kind, exception):
-    class Process:
-        stdin = BytesIO()
-        stdout = BytesIO(
-            encode_frame({"id": 1, "ok": True, "result": None}, MAX_FRAME_BYTES)
-            + encode_frame(
-                {"id": 2, "ok": False, "error": {"kind": kind, "message": "寄存器读取失败"}},
-                MAX_FRAME_BYTES,
-            )
-        )
-
-        def wait(self):
-            assert self.stdin.closed and self.stdout.closed
-
-    process = Process()
+    process = FramedProcess.scripted(
+        {"ok": True, "result": None},
+        {"ok": False, "error": {"kind": kind, "message": "寄存器读取失败"}},
+    )
     monkeypatch.setattr(RustBusTransport, "_start", staticmethod(lambda: process))
     channel = RustBusTransport("adapter")
     try:
         with pytest.raises(exception, match="^寄存器读取失败$") as caught:
             channel.aprd(3, 0x0130, 2, 2000)
         assert type(caught.value) is exception
-        process.stdin.seek(0)
-        assert read_frame(process.stdin, MAX_FRAME_BYTES) == {
+        assert process.seen[0] == {
             "id": 1, "method": "open", "params": {"adapter": "adapter"},
         }
-        assert read_frame(process.stdin, MAX_FRAME_BYTES) == {
+        assert process.seen[1] == {
             "id": 2, "method": "aprd",
             "params": {"position": 3, "ado": 0x0130, "length": 2, "timeout_us": 2000},
         }
@@ -66,29 +92,53 @@ def test_rust_bus_translates_framed_transport_errors(monkeypatch, kind, exceptio
 
 
 def test_rust_bus_forwards_brd_timeout(monkeypatch):
-    class Process:
-        stdin = BytesIO()
-        stdout = BytesIO(
-            encode_frame({"id": 1, "ok": True, "result": None}, MAX_FRAME_BYTES)
-            + encode_frame({"id": 2, "ok": True, "result": ["1100", 1]}, MAX_FRAME_BYTES)
-        )
-
-        def wait(self):
-            assert self.stdin.closed and self.stdout.closed
-
-    process = Process()
+    process = FramedProcess.scripted({"ok": True, "result": None}, {"ok": True, "result": ["1100", 1]})
     monkeypatch.setattr(RustBusTransport, "_start", staticmethod(lambda: process))
     channel = RustBusTransport("adapter")
     try:
         assert channel.brd(0, 2, 60_000) == (b"\x11\x00", 1)
-        process.stdin.seek(0)
-        assert read_frame(process.stdin, MAX_FRAME_BYTES) == {
+        assert process.seen[0] == {
             "id": 1, "method": "open", "params": {"adapter": "adapter"},
         }
-        assert read_frame(process.stdin, MAX_FRAME_BYTES) == {
+        assert process.seen[1] == {
             "id": 2, "method": "brd",
             "params": {"ado": 0, "length": 2, "timeout_us": 60_000},
         }
+    finally:
+        channel.close()
+
+
+@pytest.mark.parametrize("restart", [False, True])
+def test_rust_bus_dispatches_out_of_order_responses_and_clears_faulted_cycle(monkeypatch, restart):
+    reading = threading.Event()
+
+    def run(receive, send):
+        send({"id": receive()["id"], "ok": True, "result": None})
+        read = receive()
+        reading.set()
+        stop = receive()
+        assert stop["method"] == "cycle_stop"
+        send({"event": "process_data", "data": {"cycle_count": 25}})
+        send({"event": "cycle_fault", "data": {"reason": "timeout", "positions": []}})
+        if restart:
+            send({"event": "process_data", "data": {"cycle_count": 1}})
+            send({"event": "process_data", "data": {"cycle_count": 25}})
+        send({"id": stop["id"], "ok": True, "result": None})
+        send({"id": read["id"], "ok": True, "result": ["1100", 1]})
+
+    process = FramedProcess(run)
+    monkeypatch.setattr(RustBusTransport, "_start", staticmethod(lambda: process))
+    channel = RustBusTransport("adapter")
+    try:
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            read = executor.submit(channel.brd, 0x0130, 2)
+            assert reading.wait(5)
+            executor.submit(channel.cycle_stop).result(5)
+            assert read.result(5) == (b"\x11\x00", 1)
+        assert channel.poll_events(1) == [("cycle_fault", {"reason": "timeout", "positions": []})]
+        expected = [("process_data", {"cycle_count": 25})] if restart else []
+        assert channel.poll_events() == expected
+        assert channel.poll_events() == []
     finally:
         channel.close()
 
@@ -412,22 +462,15 @@ def test_rust_session_routes_allowed_write_commands_through_raw_channel(monkeypa
 
 
 def test_rust_coe_rpc_logs_emergency_and_preserves_abort(monkeypatch, caplog):
-    class Process:
-        stdin = BytesIO()
-        stdout = BytesIO(b"".join(encode_frame(response, MAX_FRAME_BYTES) for response in [
-            {"id": 1, "ok": True, "result": None},
-            {"id": 2, "ok": True, "result": {"data": "3400", "emergencies": []}},
-            {"id": 3, "ok": True, "result": {
+    process = FramedProcess.scripted(
+            {"ok": True, "result": None},
+            {"ok": True, "result": {"data": "3400", "emergencies": []}},
+            {"ok": True, "result": {
                 "error": {"kind": "sdo_abort", "abort_code": 0x06010002, "message": "对象只读"},
                 "emergencies": [{"code": 0x1234, "register": 7, "data": [1, 2, 3, 4, 5]}],
             }},
-            {"id": 4, "ok": False, "error": {"kind": "failed", "message": "从站 2 邮箱未就绪"}},
-        ]))
-
-        def wait(self):
-            pass
-
-    process = Process()
+            {"ok": False, "error": {"kind": "failed", "message": "从站 2 邮箱未就绪"}},
+    )
     monkeypatch.setattr(RustBusTransport, "_start", staticmethod(lambda: process))
     channel = RustBusTransport("adapter")
     try:
@@ -440,8 +483,7 @@ def test_rust_coe_rpc_logs_emergency_and_preserves_abort(monkeypatch, caplog):
         assert "slave=2 code=0x1234 register=0x07 data=01 02 03 04 05" in caplog.text
         with pytest.raises(PassiveDiscoveryError, match="从站 2 邮箱未就绪"):
             channel.read_object_dictionary(2)
-        process.stdin.seek(0)
-        requests = [read_frame(process.stdin, MAX_FRAME_BYTES) for _ in range(4)]
+        requests = process.seen
         assert requests[1]["params"] == {"position": 2, "index": 0x1000, "subindex": 0, "size": 4}
         assert requests[2]["params"] == {"position": 2, "index": 0x1000, "subindex": 0, "data": "3400"}
     finally:

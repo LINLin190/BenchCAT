@@ -29,6 +29,7 @@ pub trait MailboxBus {
         ado: u16,
         len: usize,
         timeout: Duration,
+        deadline: Instant,
     ) -> Result<(Vec<u8>, u16), BusError>;
 
     fn write(
@@ -37,6 +38,7 @@ pub trait MailboxBus {
         ado: u16,
         data: &[u8],
         timeout: Duration,
+        deadline: Instant,
     ) -> Result<u16, BusError>;
 }
 
@@ -121,7 +123,7 @@ impl Mailbox {
         // The local mailbox uses address, channel and priority zero.
         data[5] = (self.counter << 4) | protocol;
         data[HEADER_LEN..HEADER_LEN + payload.len()].copy_from_slice(payload);
-        self.write_once(bus, self.config.sm0_address, &data, timeout, "写入 SM0")
+        self.write_once(bus, self.config.sm0_address, &data, timeout, deadline, "写入 SM0")
     }
 
     pub fn receive(
@@ -155,14 +157,14 @@ impl Mailbox {
         let len = usize::from(self.config.sm1_length);
         let data = loop {
             let timeout = remaining(deadline, FRAME_TIMEOUT, "读取 SM1 邮箱")?;
-            if let Some(data) = self.read_once(bus, ado, len, timeout)? {
+            if let Some(data) = self.read_once(bus, ado, len, timeout, deadline)? {
                 break data;
             }
             // The ESC may already have consumed the mailbox when its frame was lost.
             let activate = self.wait_bits(bus, SM1_ACTIVATE, 0, 0, deadline, "读取 Repeat 状态")?;
             let request = activate ^ REPEAT;
             let timeout = remaining(deadline, FRAME_TIMEOUT, "设置 Repeat 请求")?;
-            self.write_once(bus, SM1_ACTIVATE, &[request], timeout, "设置 Repeat 请求")?;
+            self.write_once(bus, SM1_ACTIVATE, &[request], timeout, deadline, "设置 Repeat 请求")?;
             self.wait_bits(
                 bus,
                 SM1_PDI_CONTROL,
@@ -199,7 +201,7 @@ impl Mailbox {
     ) -> Result<u8, MailboxError> {
         loop {
             let timeout = remaining(deadline, FRAME_TIMEOUT, operation)?;
-            if let Some(data) = self.read_once(bus, ado, 1, timeout)? {
+            if let Some(data) = self.read_once(bus, ado, 1, timeout, deadline)? {
                 if data[0] & mask == expected {
                     return Ok(data[0]);
                 }
@@ -214,8 +216,9 @@ impl Mailbox {
         ado: u16,
         len: usize,
         timeout: Duration,
+        deadline: Instant,
     ) -> Result<Option<Vec<u8>>, MailboxError> {
-        match bus.read(self.position, ado, len, timeout) {
+        match bus.read(self.position, ado, len, timeout, deadline) {
             Ok((_, 0)) | Err(BusError::NoResponse) => Ok(None),
             Ok((data, 1)) if data.len() == len => Ok(Some(data)),
             Ok((_, 1)) => Err(MailboxError::Invalid("邮箱回帧长度不符")),
@@ -230,9 +233,10 @@ impl Mailbox {
         ado: u16,
         data: &[u8],
         timeout: Duration,
+        deadline: Instant,
         operation: &'static str,
     ) -> Result<(), MailboxError> {
-        match bus.write(self.position, ado, data, timeout) {
+        match bus.write(self.position, ado, data, timeout, deadline) {
             Ok(1) => Ok(()),
             Ok(wkc) => Err(MailboxError::WorkCounter { ado, wkc }),
             Err(BusError::NoResponse) => Err(MailboxError::Timeout(operation)),

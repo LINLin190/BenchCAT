@@ -1,13 +1,11 @@
 use crate::frame::{self, Datagram, Reply};
 use crate::mailbox::{BusError, MailboxBus};
-use crate::npcap::{Handle, NpcapError};
+use crate::npcap::NpcapError;
+use crate::runtime::{BusClient, Exchange, FrameExchange};
 use serde::Serialize;
-use std::collections::hash_map::RandomState;
-use std::hash::{BuildHasher, Hasher};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-const FIRST_INDEX: u8 = 16;
 const SINGLE_TIMEOUT: Duration = Duration::from_millis(60);
 const EEPROM_TIMEOUT: Duration = Duration::from_millis(100);
 const EEPROM_POLL_INTERVAL: Duration = Duration::from_micros(200);
@@ -43,14 +41,14 @@ impl TransportError {
         }
     }
 
-    fn no_response(message: String) -> Self {
+    pub fn not_sent() -> Self {
         Self {
-            kind: "no_response",
-            message,
+            kind: "not_sent",
+            message: "EtherCAT request expired before transmission".into(),
         }
     }
 
-    fn pcap(error: NpcapError, context: &str) -> Self {
+    pub(crate) fn pcap(error: NpcapError, context: &str) -> Self {
         match error {
             NpcapError::MediaDisconnected => Self {
                 kind: "media_disconnected",
@@ -84,100 +82,39 @@ fn detail_or<'a>(detail: &'a str, fallback: &'a str) -> &'a str {
     }
 }
 
-fn random_source() -> [u8; 6] {
-    let bytes = RandomState::new().build_hasher().finish().to_le_bytes();
-    [0x02, bytes[0], bytes[1], bytes[2], bytes[3], bytes[4]]
+pub struct Transport<T = BusClient> {
+    exchange: T,
+    arrival: Option<Instant>,
+    operation_deadline: Option<Instant>,
+    cleanup: bool,
 }
 
-pub trait PacketIo {
-    fn set_source_filter(&mut self, source: [u8; 6]) -> Result<(), NpcapError>;
-    fn send(&mut self, frame: &[u8]) -> Result<(), NpcapError>;
-    fn next_packet(&mut self) -> Result<Option<&[u8]>, NpcapError>;
-}
-
-impl PacketIo for Handle {
-    fn set_source_filter(&mut self, source: [u8; 6]) -> Result<(), NpcapError> {
-        Handle::set_source_filter(self, source)
+impl<T: FrameExchange> Transport<T> {
+    pub fn new(exchange: T) -> Self {
+        Self { exchange, arrival: None, operation_deadline: None, cleanup: false }
     }
 
-    fn send(&mut self, frame: &[u8]) -> Result<(), NpcapError> {
-        Handle::send(self, frame)
-    }
-
-    fn next_packet(&mut self) -> Result<Option<&[u8]>, NpcapError> {
-        Handle::next_packet(self)
-    }
-}
-
-pub struct Transport<T = Handle> {
-    io: T,
-    source: [u8; 6],
-    index: u8,
-}
-
-impl Transport<Handle> {
-    pub fn open(adapter: &str) -> Result<Self, TransportError> {
-        let source = random_source();
-        let io = Handle::open(adapter)
-            .map_err(|error| TransportError::pcap(error, "无法打开 EtherCAT 被动发现通道"))?;
-        Self::with_io(io, source)
-    }
-}
-
-impl<T: PacketIo> Transport<T> {
-    fn with_io(mut io: T, source: [u8; 6]) -> Result<Self, TransportError> {
-        io.set_source_filter(source)
-            .map_err(|error| TransportError::pcap(error, "无法设置 EtherCAT 接收过滤器"))?;
-        Ok(Self {
-            io,
-            source,
-            index: FIRST_INDEX - 1,
-        })
+    pub fn begin_request(&mut self, arrival: Instant, deadline: Option<Instant>) {
+        self.arrival = Some(arrival);
+        self.operation_deadline = deadline;
     }
 
     fn exchange(
         &mut self,
-        datagrams: &[Datagram],
+        datagrams: Vec<Datagram>,
         timeout: Duration,
         many: bool,
+        deadline: Option<Instant>,
     ) -> Result<Vec<Reply>, TransportError> {
-        if self.index == u8::MAX {
-            let source = random_source();
-            self.io
-                .set_source_filter(source)
-                .map_err(|error| TransportError::pcap(error, "无法设置 EtherCAT 接收过滤器"))?;
-            self.source = source;
-            self.index = FIRST_INDEX;
-        } else {
-            self.index += 1;
-        }
-        let request =
-            frame::encode(self.source, self.index, datagrams).map_err(TransportError::failed)?;
-        let (send_error, receive_error) = if many {
-            ("发送寄存器读取帧失败", "接收寄存器读取帧失败")
-        } else {
-            ("发送 EtherCAT 读帧失败", "读取 EtherCAT 响应帧失败")
-        };
-        self.io
-            .send(&request)
-            .map_err(|error| TransportError::pcap(error, send_error))?;
-        let deadline = Instant::now() + timeout;
-        while Instant::now() < deadline {
-            let packet = self
-                .io
-                .next_packet()
-                .map_err(|error| TransportError::pcap(error, receive_error))?;
-            if let Some(replies) = packet.and_then(|packet| frame::match_reply(packet, &request)) {
-                return Ok(replies);
-            }
-        }
-        let message = if many {
-            "寄存器读取帧响应超时（无匹配帧）".into()
-        } else {
-            let Datagram { cmd, ado, .. } = datagrams[0];
-            format!("EtherCAT 0x{cmd:02X} 0x{ado:04X} 响应超时（无匹配帧）")
-        };
-        Err(TransportError::no_response(message))
+        // Reserve a send slot separately from the on-wire response budget.
+        let queued = self.arrival.take().unwrap_or_else(Instant::now);
+        let admission = queued + SINGLE_TIMEOUT;
+        let limit = if self.cleanup { None } else { self.operation_deadline };
+        let deadline = limit.into_iter().chain(deadline).min().unwrap_or(admission + timeout);
+        self.exchange.exchange(Exchange {
+            datagrams, timeout, deadline, many, cleanup: self.cleanup,
+            send_by: deadline.min(admission),
+        })
     }
 
     fn single(
@@ -188,16 +125,16 @@ impl<T: PacketIo> Transport<T> {
         data: Vec<u8>,
         timeout: Duration,
     ) -> Result<Reply, TransportError> {
-        let replies = self.exchange(
-            &[Datagram {
-                cmd,
-                adp,
-                ado,
-                data,
-            }],
-            timeout,
-            false,
-        )?;
+        self.single_until(Datagram { cmd, adp, ado, data }, timeout, None)
+    }
+
+    fn single_until(
+        &mut self,
+        datagram: Datagram,
+        timeout: Duration,
+        deadline: Option<Instant>,
+    ) -> Result<Reply, TransportError> {
+        let replies = self.exchange(vec![datagram], timeout, false, deadline)?;
         Ok(replies.into_iter().next().unwrap())
     }
 
@@ -262,7 +199,7 @@ impl<T: PacketIo> Transport<T> {
                 "Register datagrams exceed the Ethernet frame capacity",
             ));
         }
-        self.exchange(&datagrams, read_timeout(timeout_us), true)
+        self.exchange(datagrams, read_timeout(timeout_us), true, None)
     }
 
     pub fn write(
@@ -424,6 +361,7 @@ impl<T: PacketIo> Transport<T> {
         }
         self.eeprom_idle(position)?;
         let operation = self.eeprom_take(position).and_then(|()| run(self));
+        self.cleanup = true;
         let restoration = (|| {
             self.apwr(position, EEPROM_ACCESS, &[restore], None)?;
             if self.aprd_checked(position, EEPROM_ACCESS, 1)?[0] & 3 != restore {
@@ -431,16 +369,17 @@ impl<T: PacketIo> Transport<T> {
             }
             Ok(())
         })();
+        self.cleanup = false;
         match (operation, restoration) {
             (operation, Ok(())) => operation,
-            (Ok(_), Err(restore_error)) => Err(TransportError::failed(format!(
-                "EEPROM 控制权归还失败：{}",
-                restore_error.message
-            ))),
-            (Err(operation_error), Err(restore_error)) => Err(TransportError::failed(format!(
-                "{}；EEPROM 控制权归还失败：{}",
-                operation_error.message, restore_error.message
-            ))),
+            (Ok(_), Err(restore_error)) => Err(TransportError {
+                kind: restore_error.kind,
+                message: format!("EEPROM 控制权归还失败：{}", restore_error.message),
+            }),
+            (Err(operation_error), Err(restore_error)) => Err(TransportError {
+                kind: operation_error.kind,
+                message: format!("{}；EEPROM 控制权归还失败：{}", operation_error.message, restore_error.message),
+            }),
         }
     }
 
@@ -588,15 +527,19 @@ impl From<TransportError> for BusError {
     }
 }
 
-impl<T: PacketIo> MailboxBus for Transport<T> {
+impl<T: FrameExchange> MailboxBus for Transport<T> {
     fn read(
         &mut self,
         position: i64,
         ado: u16,
         len: usize,
         timeout: Duration,
+        deadline: Instant,
     ) -> Result<(Vec<u8>, u16), BusError> {
-        let reply = self.single_read(APRD, position_adp(position), ado, len, timeout)?;
+        let reply = self.single_until(
+            Datagram { cmd: APRD, adp: position_adp(position), ado, data: vec![0; len] },
+            timeout, Some(deadline),
+        )?;
         Ok((reply.data, reply.wkc))
     }
 
@@ -606,9 +549,13 @@ impl<T: PacketIo> MailboxBus for Transport<T> {
         ado: u16,
         data: &[u8],
         timeout: Duration,
+        deadline: Instant,
     ) -> Result<u16, BusError> {
         Ok(self
-            .single(APWR, position_adp(position), ado, data.to_vec(), timeout)?
+            .single_until(
+                Datagram { cmd: APWR, adp: position_adp(position), ado, data: data.to_vec() },
+                timeout, Some(deadline),
+            )?
             .wkc)
     }
 }
@@ -624,6 +571,7 @@ fn read_timeout(timeout_us: i64) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::runtime::{Link, PacketIo};
     use std::collections::VecDeque;
 
     struct Step {
@@ -683,21 +631,14 @@ mod tests {
         script: VecDeque<Step>,
         repeat_busy: bool,
         echo: bool,
-        filters: Vec<[u8; 6]>,
         sent: Vec<([u8; 6], u8)>,
         packet: Vec<u8>,
         ready: bool,
     }
 
     impl PacketIo for ScriptIo {
-        fn set_source_filter(&mut self, source: [u8; 6]) -> Result<(), NpcapError> {
-            self.filters.push(source);
-            Ok(())
-        }
-
         fn send(&mut self, frame: &[u8]) -> Result<(), NpcapError> {
-            let source = *self.filters.last().unwrap();
-            assert_eq!(frame[6..12], source);
+            let source = frame[6..12].try_into().unwrap();
             self.sent.push((source, frame[17]));
             let length = u16::from_le_bytes([frame[22], frame[23]]) as usize;
             let end = 26 + length;
@@ -725,8 +666,8 @@ mod tests {
         }
     }
 
-    fn transport(io: ScriptIo) -> Transport<ScriptIo> {
-        Transport::with_io(io, [2, 1, 2, 3, 4, 5]).unwrap()
+    fn transport(io: ScriptIo) -> Transport<Link<ScriptIo>> {
+        Transport::new(Link::new(io))
     }
 
     fn begin_read() -> Vec<Step> {
@@ -767,7 +708,7 @@ mod tests {
     }
 
     #[test]
-    fn index_wrap_sets_a_new_filter_before_sending() {
+    fn index_wrap_changes_the_source_mac() {
         let reads = (0..241).map(|_| read(0, &[7, 0])).collect();
         let mut channel = transport(ScriptIo {
             script: reads,
@@ -776,16 +717,15 @@ mod tests {
         for _ in 0..241 {
             assert_eq!(channel.aprd(2, 0, 2, None).unwrap().data, [7, 0]);
         }
-        let first = channel.io.filters[0];
-        let second = channel.io.filters[1];
+        let first = channel.exchange.io.sent[0].0;
+        let second = channel.exchange.io.sent[240].0;
         assert_ne!(first, second);
         assert_eq!(second[0], 2);
         let expected: Vec<_> = (16..=255)
             .map(|index| (first, index))
             .chain([(second, 16)])
             .collect();
-        assert_eq!(channel.io.sent, expected);
-        assert_eq!(channel.io.filters.len(), 2);
+        assert_eq!(channel.exchange.io.sent, expected);
     }
 
     #[test]
@@ -799,7 +739,7 @@ mod tests {
         assert!(start.elapsed() >= Duration::from_millis(2));
         assert_eq!(error.kind, "no_response");
         assert_eq!(error.message, "EtherCAT 0x01 0x0000 响应超时（无匹配帧）");
-        assert_eq!(channel.io.sent.len(), 1);
+        assert_eq!(channel.exchange.io.sent.len(), 1);
     }
 
     #[test]
@@ -818,7 +758,7 @@ mod tests {
             ..ScriptIo::default()
         });
         assert_eq!(channel.eeprom_read(2, 1, 1).unwrap(), [3, 4]);
-        assert!(channel.io.script.is_empty());
+        assert!(channel.exchange.io.script.is_empty());
     }
 
     #[test]
@@ -838,7 +778,7 @@ mod tests {
         let error = channel.eeprom_read(2, 0, 1).unwrap_err();
         assert_eq!(error.kind, "failed");
         assert_eq!(error.message, "EEPROM word 0x0000 命令失败，0x0502=0x2000");
-        assert!(channel.io.script.is_empty());
+        assert!(channel.exchange.io.script.is_empty());
     }
 
     #[test]
@@ -878,7 +818,7 @@ mod tests {
                 error.message,
                 format!("{expected_prefix}EEPROM 控制权归还失败：EEPROM 控制权归还后读数不符")
             );
-            assert!(channel.io.script.is_empty());
+            assert!(channel.exchange.io.script.is_empty());
         }
     }
 
@@ -907,7 +847,7 @@ mod tests {
             channel.write(0x03, 0x0010, 0x0010, &[0xAA], None).unwrap(),
             1
         );
-        assert!(channel.io.script.is_empty());
+        assert!(channel.exchange.io.script.is_empty());
     }
 
     #[test]
@@ -925,7 +865,7 @@ mod tests {
             ..ScriptIo::default()
         });
         channel.eeprom_write(2, 0x0010, &[0x34, 0x12]).unwrap();
-        assert!(channel.io.script.is_empty());
+        assert!(channel.exchange.io.script.is_empty());
     }
 
     #[test]
@@ -949,7 +889,7 @@ mod tests {
             ..ScriptIo::default()
         });
         channel.eeprom_write(2, 0x0010, &[0x34, 0x12]).unwrap();
-        assert!(channel.io.script.is_empty());
+        assert!(channel.exchange.io.script.is_empty());
     }
 
     #[test]
@@ -977,7 +917,7 @@ mod tests {
             let error = channel.eeprom_write(2, 0x0010, &[0x34, 0x12]).unwrap_err();
             assert_eq!(error.kind, "failed");
             assert_eq!(error.message, expected);
-            assert!(channel.io.script.is_empty());
+            assert!(channel.exchange.io.script.is_empty());
         }
     }
 
@@ -1006,7 +946,7 @@ mod tests {
                 0x01, 0x00,
             ]
         );
-        assert!(channel.io.script.is_empty());
+        assert!(channel.exchange.io.script.is_empty());
     }
 
     #[test]
@@ -1047,7 +987,7 @@ mod tests {
                 .unwrap_err();
             assert_eq!(error.kind, "failed");
             assert_eq!(error.message, expected);
-            assert!(channel.io.script.is_empty());
+            assert!(channel.exchange.io.script.is_empty());
         }
     }
 }

@@ -220,6 +220,10 @@ class EtherCatWorker:
                 if self._latest_process_data is not None:
                     result.append(self._latest_process_data)
                     self._latest_process_data = None
+        backend = self._backend
+        if len(result) < limit and isinstance(backend, PysoemBackend):
+            result.extend(WorkerEvent(kind, data, self._cycle_session_id)
+                          for kind, data in backend.poll_events(limit - len(result)))
         return result
 
     def _publish_process_data(self, snapshot: ProcessDataSnapshot, session_id: int | None) -> None:

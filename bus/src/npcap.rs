@@ -2,7 +2,7 @@ use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::fmt;
 use std::ptr::{null, null_mut};
 use std::sync::OnceLock;
-use windows_sys::Win32::Foundation::FreeLibrary;
+use windows_sys::Win32::Foundation::{FreeLibrary, HANDLE, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::System::LibraryLoader::{
     GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32,
 };
@@ -74,6 +74,8 @@ struct Api {
     ) -> *mut c_void,
     close: unsafe extern "C" fn(*mut c_void),
     setmintocopy: unsafe extern "C" fn(*mut c_void, c_int) -> c_int,
+    setnonblock: unsafe extern "C" fn(*mut c_void, c_int, *mut c_char) -> c_int,
+    getevent: unsafe extern "C" fn(*mut c_void) -> HANDLE,
     compile: unsafe extern "C" fn(*mut c_void, *mut BpfProgram, *const c_char, c_int, u32) -> c_int,
     setfilter: unsafe extern "C" fn(*mut c_void, *mut BpfProgram) -> c_int,
     freecode: unsafe extern "C" fn(*mut BpfProgram),
@@ -135,6 +137,8 @@ impl Api {
                 open: symbol!("pcap_open"),
                 close: symbol!("pcap_close"),
                 setmintocopy: symbol!("pcap_setmintocopy"),
+                setnonblock: symbol!("pcap_setnonblock"),
+                getevent: symbol!("pcap_getevent"),
                 compile: symbol!("pcap_compile"),
                 setfilter: symbol!("pcap_setfilter"),
                 freecode: symbol!("pcap_freecode"),
@@ -246,6 +250,27 @@ impl Handle {
             source[0], source[1], source[2], source[3], source[4], source[5]
         ))
         .unwrap();
+        self.set_filter(&expression)
+    }
+
+    pub(crate) fn enable_ethercat_receive(&mut self) -> Result<HANDLE, NpcapError> {
+        self.set_filter(c"ether proto 0x88a4")?;
+        let mut errbuf = [0 as c_char; 256];
+        unsafe {
+            if (self.api.setnonblock)(self.handle, 1, errbuf.as_mut_ptr()) != 0 {
+                return Err(NpcapError::ImmediateReceive(
+                    CStr::from_ptr(errbuf.as_ptr()).to_string_lossy().into_owned(),
+                ));
+            }
+            let event = (self.api.getevent)(self.handle);
+            if event.is_null() || event == INVALID_HANDLE_VALUE {
+                return Err(NpcapError::ImmediateReceive(self.api.error_text(self.handle)));
+            }
+            Ok(event)
+        }
+    }
+
+    fn set_filter(&mut self, expression: &CStr) -> Result<(), NpcapError> {
         let mut program = BpfProgram {
             len: 0,
             insns: null_mut(),

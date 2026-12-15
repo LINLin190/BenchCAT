@@ -2,12 +2,14 @@ use benchcat_bus::coe::{Coe, CoeError};
 use benchcat_bus::frame::Reply;
 use benchcat_bus::mailbox::{BusError, MailboxConfig, MailboxError};
 use benchcat_bus::npcap;
+use benchcat_bus::runtime::{BusClient, CycleEvent, CycleStats};
 use benchcat_bus::transport::{Transport, TransportError};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fmt::Write as _;
 use std::io::{self, Read, Write};
+use std::sync::{mpsc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 const MAX_FRAME_BYTES: usize = 8 * 1024 * 1024;
@@ -20,6 +22,8 @@ enum Request {
         adapter: String,
     },
     Close {},
+    CycleStart { period_ms: f64 },
+    CycleStop {},
     Brd {
         ado: i64,
         length: usize,
@@ -197,8 +201,11 @@ fn coe_request(
 
 fn dispatch(
     request: Request,
+    bus: &BusClient,
     channel: &mut Option<Transport>,
     sessions: &mut CoeSessions,
+    arrival: Instant,
+    epoch: u64,
 ) -> Result<Value, TransportError> {
     let request = match request {
         Request::ListAdapters {} => {
@@ -217,12 +224,21 @@ fn dispatch(
         Request::Open { adapter } => {
             *channel = None;
             sessions.clear();
-            *channel = Some(Transport::open(&adapter)?);
+            bus.open(adapter)?;
+            *channel = Some(Transport::new(bus.clone()));
             return Ok(Value::Null);
         }
         Request::Close {} => {
             *channel = None;
             sessions.clear();
+            bus.close()?;
+            return Ok(Value::Null);
+        }
+        Request::CycleStart { period_ms } => {
+            if ![4.0, 10.0, 20.0, 50.0].contains(&period_ms) {
+                return Err(TransportError::failed("Unsupported cycle period"));
+            }
+            bus.cycle_start(Duration::from_secs_f64(period_ms / 1000.0), epoch)?;
             return Ok(Value::Null);
         }
         request => request,
@@ -230,6 +246,13 @@ fn dispatch(
     let channel = channel
         .as_mut()
         .ok_or_else(|| TransportError::failed("被动发现通道不可用，请重新连接网卡"))?;
+    let deadline = match &request {
+        Request::ReadMailboxSmConfig { timeout_us, .. } => {
+            Some(arrival + Duration::from_micros((*timeout_us).max(0) as u64))
+        }
+        _ => None,
+    };
+    channel.begin_request(arrival, deadline);
     match request {
         Request::Brd {
             ado,
@@ -297,15 +320,9 @@ fn dispatch(
         } => channel
             .eeprom_write(position, word_address, &unhex(&data)?)
             .map(|()| Value::Null),
-        Request::ReadMailboxSmConfig {
-            position,
-            timeout_us,
-        } => {
-            let deadline = Instant::now() + Duration::from_micros(timeout_us.max(0) as u64);
-            channel
-                .read_mailbox_sm_config(position, deadline)
-                .map(|data| json!(hex(&data)))
-        }
+        Request::ReadMailboxSmConfig { position, .. } => channel
+            .read_mailbox_sm_config(position, deadline.unwrap())
+            .map(|data| json!(hex(&data))),
         Request::SdoRead {
             position,
             index,
@@ -337,9 +354,95 @@ fn dispatch(
     }
 }
 
-fn serve(mut input: impl Read, mut output: impl Write) -> Result<(), Box<dyn std::error::Error>> {
-    let mut channel = None;
-    let mut sessions = CoeSessions::new();
+struct Job {
+    id: Value,
+    request: Request,
+    arrival: Instant,
+    epoch: u64,
+}
+
+#[derive(Default)]
+struct Messages {
+    ordered: VecDeque<OrderedMessage>,
+    latest_cycle: Option<CycleStats>,
+    closed: bool,
+}
+
+enum OrderedMessage {
+    Response(Value),
+    Fault(&'static str),
+}
+
+#[derive(Default)]
+struct Outbox {
+    messages: Mutex<Messages>,
+    ready: Condvar,
+}
+
+impl Outbox {
+    fn response(&self, id: Value, result: Result<Value, TransportError>) {
+        let message = match result {
+            Ok(result) => json!({"id": id, "ok": true, "result": result}),
+            Err(error) => json!({"id": id, "ok": false, "error": error}),
+        };
+        self.messages.lock().unwrap().ordered.push_back(OrderedMessage::Response(message));
+        self.ready.notify_one();
+    }
+
+    fn event(&self, event: CycleEvent) {
+        let mut messages = self.messages.lock().unwrap();
+        match event {
+            CycleEvent::Snapshot(stats) => messages.latest_cycle = Some(stats),
+            CycleEvent::Fault(reason) => {
+                messages.latest_cycle = None;
+                messages.ordered.push_back(OrderedMessage::Fault(reason));
+            }
+            CycleEvent::Clear => messages.latest_cycle = None,
+        }
+        self.ready.notify_one();
+    }
+
+    fn close(&self) {
+        self.messages.lock().unwrap().closed = true;
+        self.ready.notify_one();
+    }
+
+    fn write(&self, mut output: impl Write) -> io::Result<()> {
+        loop {
+            let mut messages = self.messages.lock().unwrap();
+            while messages.ordered.is_empty() && messages.latest_cycle.is_none() && !messages.closed {
+                messages = self.ready.wait(messages).unwrap();
+            }
+            let ordered = messages.ordered.pop_front();
+            let latest = if ordered.is_none() { messages.latest_cycle.take() } else { None };
+            drop(messages);
+            let message = match (ordered, latest) {
+                (Some(OrderedMessage::Response(message)), _) => message,
+                (Some(OrderedMessage::Fault(reason)), _) => json!({
+                    "event": "cycle_fault", "data": {"reason": reason, "positions": []}
+                }),
+                (_, Some(stats)) => json!({"event": "process_data", "data": stats}),
+                _ => return Ok(()),
+            };
+            let mut payload = serde_json::to_vec(&message)?;
+            if payload.len() > MAX_FRAME_BYTES {
+                let error = TransportError::failed(format!("frame too large: {} > {MAX_FRAME_BYTES}", payload.len()));
+                payload = serde_json::to_vec(&json!({"id": message["id"], "ok": false, "error": error}))?;
+            }
+            output.write_all(&(payload.len() as u32).to_le_bytes())?;
+            output.write_all(&payload)?;
+            output.flush()?;
+        }
+    }
+}
+
+fn read_requests(
+    mut input: impl Read,
+    jobs: &mpsc::Sender<Job>,
+    stop_cycle: impl Fn(u64) -> Result<(), TransportError>,
+    outbox: &Outbox,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut epoch = 0;
     let mut header = [0; 4];
     while input.read(&mut header[..1])? != 0 {
         input.read_exact(&mut header[1..])?;
@@ -349,30 +452,118 @@ fn serve(mut input: impl Read, mut output: impl Write) -> Result<(), Box<dyn std
         }
         let mut payload = vec![0; size];
         input.read_exact(&mut payload)?;
+        let arrival = Instant::now();
         let request: Value = serde_json::from_slice(&payload)?;
         let id = request["id"].clone();
-        let result = serde_json::from_value(request)
-            .map_err(|error| TransportError::failed(error.to_string()))
-            .and_then(|request| dispatch(request, &mut channel, &mut sessions));
-        let response = match result {
-            Ok(result) => json!({"id": id, "ok": true, "result": result}),
-            Err(error) => json!({"id": id, "ok": false, "error": error}),
-        };
-        let payload = serde_json::to_vec(&response)?;
-        if payload.len() > MAX_FRAME_BYTES {
-            return Err(format!("frame too large: {} > {MAX_FRAME_BYTES}", payload.len()).into());
+        match serde_json::from_value(request) {
+            Ok(Request::CycleStop {}) => {
+                epoch += 1;
+                outbox.response(id, stop_cycle(epoch).map(|()| Value::Null));
+            }
+            Ok(request) => jobs.send(Job { id, request, arrival, epoch })?,
+            Err(error) => outbox.response(id, Err(TransportError::failed(error.to_string()))),
         }
-        output.write_all(&(payload.len() as u32).to_le_bytes())?;
-        output.write_all(&payload)?;
-        output.flush()?;
     }
     Ok(())
 }
 
+fn serve(input: impl Read, output: impl Write + Send) -> Result<(), Box<dyn std::error::Error>> {
+    let outbox = std::sync::Arc::new(Outbox::default());
+    let events = outbox.clone();
+    let (bus, bus_thread) = BusClient::start(move |event| events.event(event))?;
+    std::thread::scope(|scope| {
+        let (jobs, incoming) = mpsc::channel::<Job>();
+        let writer = scope.spawn(|| outbox.write(output));
+        let op_bus = &bus;
+        let op_outbox = &outbox;
+        let operations = scope.spawn(move || {
+            let mut channel = None;
+            let mut sessions = CoeSessions::new();
+            while let Ok(Job { id, request, arrival, epoch }) = incoming.recv() {
+                let result = if op_bus.is_closing() {
+                    Err(TransportError::not_sent())
+                } else {
+                    dispatch(request, op_bus, &mut channel, &mut sessions, arrival, epoch)
+                };
+                op_outbox.response(id, result);
+            }
+        });
+        let read_result = read_requests(input, &jobs, |epoch| bus.cycle_stop(epoch), &outbox);
+        bus.cancel_operations();
+        let _ = bus.cycle_stop(u64::MAX);
+        drop(jobs);
+        operations.join().unwrap();
+        bus.shutdown();
+        bus_thread.join().unwrap();
+        outbox.close();
+        let write_result = writer.join().unwrap();
+        read_result?;
+        write_result?;
+        Ok(())
+    })
+}
+
 fn main() -> std::process::ExitCode {
-    if let Err(error) = serve(io::stdin().lock(), io::stdout().lock()) {
+    if let Err(error) = serve(io::stdin().lock(), io::stdout()) {
         eprintln!("{error}");
         return std::process::ExitCode::FAILURE;
     }
     std::process::ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fault_discards_snapshot_waiting_to_be_written() {
+        let outbox = Outbox::default();
+        outbox.event(CycleEvent::Snapshot(CycleStats::default()));
+        outbox.event(CycleEvent::Fault("timeout"));
+        outbox.close();
+        let mut output = Vec::new();
+        outbox.write(&mut output).unwrap();
+        let size = u32::from_le_bytes(output[..4].try_into().unwrap()) as usize;
+        assert_eq!(output.len(), 4 + size);
+        let message: Value = serde_json::from_slice(&output[4..]).unwrap();
+        assert_eq!(message, json!({"event": "cycle_fault", "data": {"reason": "timeout", "positions": []}}));
+    }
+
+    #[test]
+    fn reader_handles_stop_while_ordinary_work_is_running_and_queued() {
+        let mut input = Vec::new();
+        for (id, method) in [(1, "list_adapters"), (2, "list_adapters"), (3, "cycle_stop")] {
+            let request = serde_json::to_vec(&json!({"id": id, "method": method, "params": {}})).unwrap();
+            input.extend_from_slice(&(request.len() as u32).to_le_bytes());
+            input.extend(request);
+        }
+        let (jobs, receiver) = mpsc::channel();
+        let (running, started) = mpsc::channel();
+        let (release, blocked) = mpsc::channel();
+        let outbox = Outbox::default();
+        let op_outbox = &outbox;
+        std::thread::scope(|scope| {
+            let operation = scope.spawn(move || {
+                let first: Job = receiver.recv().unwrap();
+                running.send(first.id.clone()).unwrap();
+                blocked.recv().unwrap();
+                op_outbox.response(first.id, Ok(Value::Null));
+                assert_eq!(receiver.try_recv().unwrap().id, 2);
+            });
+            read_requests(input.as_slice(), &jobs, |epoch| {
+                assert_eq!(epoch, 1);
+                assert_eq!(started.recv().unwrap(), 1);
+                Ok(())
+            }, &outbox).unwrap();
+            let messages = outbox.messages.lock().unwrap();
+            let Some(OrderedMessage::Response(stop)) = messages.ordered.front() else {
+                panic!("missing stop response");
+            };
+            assert_eq!(stop["id"], 3);
+            assert_eq!(messages.ordered.len(), 1);
+            drop(messages);
+            release.send(()).unwrap();
+            operation.join().unwrap();
+        });
+    }
 }

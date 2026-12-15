@@ -531,6 +531,7 @@ mod tests {
             ado: u16,
             len: usize,
             _timeout: Duration,
+            _deadline: Instant,
         ) -> Result<(Vec<u8>, u16), BusError> {
             assert_eq!(position, POSITION);
             let data = match ado {
@@ -586,6 +587,7 @@ mod tests {
             ado: u16,
             data: &[u8],
             _timeout: Duration,
+            _deadline: Instant,
         ) -> Result<u16, BusError> {
             assert_eq!(position, POSITION);
             if ado == 0x080E {

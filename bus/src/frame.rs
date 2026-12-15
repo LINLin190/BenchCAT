@@ -8,8 +8,6 @@ pub const MAX_PAYLOAD: usize = 1498;
 const ETHERTYPE: [u8; 2] = [0x88, 0xA4];
 const MIN_FRAME: usize = 60;
 const MORE_FOLLOWS: u16 = 0x8000;
-const FPRD: u8 = 0x04;
-const FPWR: u8 = 0x05;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Datagram {
@@ -67,15 +65,17 @@ fn u16_at(bytes: &[u8], offset: usize) -> u16 {
 // Return per-datagram replies only when every datagram of `packet` matches
 // the request built by `encode`; otherwise the packet belongs to someone else.
 pub fn match_reply(packet: &[u8], request: &[u8]) -> Option<Vec<Reply>> {
-    if packet.len() < 16 || packet[..14] != request[..14] || packet == request {
+    if packet.len() < 16 || packet[..14] != request[..14] {
         return None;
     }
     let header = u16_at(request, 14);
     let payload = (header & 0x07FF) as usize;
-    if u16_at(packet, 14) != header || packet.len() < 16 + payload {
+    let end = 16 + payload;
+    if u16_at(packet, 14) != header || packet.len() < end || packet[..end] == request[..end] {
         return None;
     }
     let mut replies = Vec::new();
+    let mut traversed = None;
     let mut offset = 16;
     while offset < 16 + payload {
         let flags = u16_at(request, offset + 6);
@@ -88,13 +88,23 @@ pub fn match_reply(packet: &[u8], request: &[u8]) -> Option<Vec<Reply>> {
         {
             return None;
         }
-        // Only configured addressing returns ADP unchanged.
-        if (cmd == FPRD || cmd == FPWR) && packet[offset + 2..offset + 4] != request[offset + 2..offset + 4] {
-            return None;
+        let adp = u16_at(packet, offset + 2);
+        let requested_adp = u16_at(request, offset + 2);
+        // AP and broadcast increment ADP once per traversed slave. All such
+        // datagrams in the same frame must see the same increment.
+        match cmd {
+            0x01..=0x03 | 0x07..=0x09 | 0x0D => {
+                let delta = adp.wrapping_sub(requested_adp);
+                if *traversed.get_or_insert(delta) != delta {
+                    return None;
+                }
+            }
+            _ if adp != requested_adp => return None,
+            _ => {}
         }
         let data_start = offset + 10;
         replies.push(Reply {
-            adp: u16_at(packet, offset + 2),
+            adp,
             data: packet[data_start..data_start + length].to_vec(),
             wkc: u16_at(packet, data_start + length),
         });
@@ -190,13 +200,26 @@ mod tests {
     #[test]
     fn configured_address_must_be_returned_unchanged() {
         let src = [0x02, 1, 2, 3, 4, 5];
-        let tx = encode(src, 20, &[read(FPRD, 0x1001, 0x0130, 2)]).unwrap();
+        let tx = encode(src, 20, &[read(0x04, 0x1001, 0x0130, 2)]).unwrap();
         let mut rx = tx.clone();
         rx[16 + 10] = 0x08; // data
         rx[16 + 12] = 1; // WKC
         assert_eq!(match_reply(&rx, &tx), Some(vec![reply(0x1001, &[0x08, 0], 1)]));
         rx[16 + 2] = 0x02;
         assert_eq!(match_reply(&rx, &tx), None);
+    }
+
+    #[test]
+    fn logical_reply_must_match_both_halves_of_the_address() {
+        let tx = encode([2, 1, 2, 3, 4, 5], 16, &[read(0x0C, 0xABCD, 0x1234, 2)]).unwrap();
+        let mut rx = tx.clone();
+        rx[28] = 3;
+        assert!(match_reply(&rx, &tx).is_some());
+        for offset in [18, 20] {
+            let mut wrong = rx.clone();
+            wrong[offset] ^= 1;
+            assert!(match_reply(&wrong, &tx).is_none());
+        }
     }
 
     #[test]

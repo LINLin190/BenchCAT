@@ -3,7 +3,10 @@ from __future__ import annotations
 import logging
 import os
 import subprocess
+import threading
 import time
+from collections import deque
+from concurrent.futures import Future
 from pathlib import Path
 from typing import Any
 
@@ -14,8 +17,20 @@ from .passive_discovery import PassiveDiscoveryError, PassiveMediaDisconnected, 
 
 MAX_FRAME_BYTES = 8 * 1024 * 1024
 DEFAULT_EXECUTABLE = Path(__file__).resolve().parents[3] / "bus" / "target" / "release" / "benchcat-bus.exe"
+
+
+class RustNotSent(PassiveDiscoveryError):
+    pass
+
+
+class RustUnconfirmed(PassiveDiscoveryError):
+    pass
+
+
 ERROR_TYPES = {
     "no_response": PassiveNoResponse,
+    "not_sent": RustNotSent,
+    "unconfirmed": RustUnconfirmed,
     "media_disconnected": PassiveMediaDisconnected,
     "failed": PassiveDiscoveryError,
     "invalid": ValueError,
@@ -39,6 +54,13 @@ class RustBusTransport:
         self.adapter_name = adapter_name
         self._process: subprocess.Popen[bytes] | None = None
         self._request_id = 0
+        self._lifecycle = threading.RLock()
+        self._lock = threading.Lock()
+        self._reader: threading.Thread | None = None
+        self._reader_error: PassiveDiscoveryError | None = None
+        self._pending: dict[int, Future[dict[str, Any]]] = {}
+        self._events: deque[tuple[str, dict[str, Any]]] = deque()
+        self._latest_cycle: dict[str, Any] | None = None
 
     @staticmethod
     def _start() -> subprocess.Popen[bytes]:
@@ -51,17 +73,61 @@ class RustBusTransport:
         except OSError as exc:
             raise PassiveDiscoveryError(f"无法启动 benchcat-bus：{exc}") from exc
 
-    def _request(self, method: str, **params: Any) -> Any:
-        process = self._process
-        assert process is not None and process.stdin is not None and process.stdout is not None
-        self._request_id += 1
+    def _start_reader(self) -> None:
+        process = self._start()
+        with self._lock:
+            self._process = process
+            self._reader_error = None
+        self._reader = threading.Thread(
+            target=self._read_responses, args=(process,), name="benchcat-bus-reader", daemon=True,
+        )
+        self._reader.start()
+
+    def _read_responses(self, process: subprocess.Popen[bytes]) -> None:
+        assert process.stdout is not None
         try:
-            write_frame(process.stdin, {"id": self._request_id, "method": method, "params": params}, MAX_FRAME_BYTES)
-            response = read_frame(process.stdout, MAX_FRAME_BYTES)
-        except (EOFError, OSError, FrameError, ValueError) as exc:
-            raise PassiveDiscoveryError(f"benchcat-bus 通信失败：{exc}") from exc
-        if response.get("id") != self._request_id:
-            raise PassiveDiscoveryError("benchcat-bus 响应编号不符")
+            with process.stdout:
+                while True:
+                    message = read_frame(process.stdout, MAX_FRAME_BYTES)
+                    with self._lock:
+                        if "event" in message:
+                            kind, data = message["event"], message["data"]
+                            if kind == "process_data":
+                                self._latest_cycle = data
+                            else:
+                                if kind == "cycle_fault":
+                                    self._latest_cycle = None
+                                self._events.append((kind, data))
+                        else:
+                            future = self._pending.pop(message["id"], None)
+                            if future is None:
+                                raise FrameError("benchcat-bus 响应编号不符")
+                            future.set_result(message)
+        except (EOFError, OSError, FrameError, ValueError, KeyError, TypeError) as exc:
+            error = PassiveDiscoveryError(f"benchcat-bus 通信失败：{exc}")
+            with self._lock:
+                self._reader_error = error
+                for future in self._pending.values():
+                    future.set_exception(error)
+                self._pending.clear()
+
+    def _request(self, method: str, **params: Any) -> Any:
+        future: Future[dict[str, Any]] = Future()
+        with self._lock:
+            if self._reader_error is not None:
+                raise self._reader_error
+            process = self._process
+            if process is None or process.stdin is None:
+                raise PassiveDiscoveryError("benchcat-bus 通信失败：transport closed")
+            self._request_id += 1
+            request_id = self._request_id
+            self._pending[request_id] = future
+            try:
+                write_frame(process.stdin, {"id": request_id, "method": method, "params": params}, MAX_FRAME_BYTES)
+            except (OSError, FrameError, ValueError) as exc:
+                del self._pending[request_id]
+                raise PassiveDiscoveryError(f"benchcat-bus 通信失败：{exc}") from exc
+        response = future.result()
         if not response["ok"]:
             error = response["error"]
             raise ERROR_TYPES.get(error["kind"], PassiveDiscoveryError)(error["message"])
@@ -70,30 +136,52 @@ class RustBusTransport:
     @classmethod
     def list_adapters(cls) -> list[AdapterInfo]:
         channel = cls("")
-        channel._process = cls._start()
+        channel._start_reader()
         try:
             return [AdapterInfo(**item) for item in channel._request("list_adapters")]
         finally:
             channel.close()
 
     def open(self) -> None:
-        if self._process is not None:
-            return
-        self._process = self._start()
-        try:
-            self._request("open", adapter=self.adapter_name)
-        except Exception:
-            self.close()
-            raise
+        with self._lifecycle:
+            if self._process is not None:
+                return
+            self._start_reader()
+            try:
+                self._request("open", adapter=self.adapter_name)
+            except Exception:
+                self.close()
+                raise
 
     def close(self) -> None:
-        process, self._process = self._process, None
-        if process is not None:
-            # Closing stdin lets the service release its Npcap handle before exiting.
-            assert process.stdin is not None and process.stdout is not None
-            process.stdin.close()
-            process.stdout.close()
-            process.wait()
+        with self._lifecycle:
+            with self._lock:
+                process, self._process = self._process, None
+            if process is not None:
+                # Keep draining stdout while EOF stops the Rust cycle and releases the NIC.
+                assert process.stdin is not None and self._reader is not None
+                process.stdin.close()
+                self._reader.join()
+                process.wait()
+                self._reader = None
+            with self._lock:
+                self._events.clear()
+                self._latest_cycle = None
+
+    def cycle_start(self, period_ms: float) -> None:
+        self.open()
+        self._request("cycle_start", period_ms=period_ms)
+
+    def cycle_stop(self) -> None:
+        self._request("cycle_stop")
+
+    def poll_events(self, limit: int = 100) -> list[tuple[str, dict[str, Any]]]:
+        with self._lock:
+            events = [self._events.popleft() for _ in range(min(limit, len(self._events)))]
+            if len(events) < limit and self._latest_cycle is not None:
+                events.append(("process_data", self._latest_cycle))
+                self._latest_cycle = None
+            return events
 
     def brd(self, address: int, length: int, timeout_us: int | None = None) -> tuple[bytes, int]:
         self.open()
