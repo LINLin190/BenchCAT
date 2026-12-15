@@ -2,6 +2,9 @@ use crate::mailbox::{
     Mailbox, MailboxBus, MailboxConfig, MailboxError, MailboxMessage, RECEIVE_TIMEOUT,
 };
 use serde::Serialize;
+use crate::runtime::FrameExchange;
+use crate::transport::{StationBus, TransportError};
+use std::collections::HashMap;
 use std::fmt;
 use std::time::Instant;
 
@@ -76,6 +79,56 @@ pub struct ObjectDictionaryEntry {
 pub struct Coe {
     mailbox: Mailbox,
     emergencies: Vec<Emergency>,
+}
+
+pub type CoeSessions = HashMap<i64, ([u8; 16], Coe)>;
+
+pub fn coe_session<'a, T: FrameExchange>(
+    sessions: &'a mut CoeSessions,
+    position: i64,
+    bus: &mut StationBus<'_, T>,
+) -> Result<&'a mut Coe, TransportError> {
+    let reply = bus.read_config()?;
+    if reply.wkc != 1 {
+        return Err(TransportError::failed(format!(
+            "从站 {position} 邮箱配置读取 WKC 无效"
+        )));
+    }
+    let mut sm: [u8; 16] = reply
+        .data
+        .try_into()
+        .map_err(|_| TransportError::failed("SM0/SM1 配置长度无效"))?;
+    let config = MailboxConfig {
+        sm0_address: u16::from_le_bytes([sm[0], sm[1]]),
+        sm0_length: u16::from_le_bytes([sm[2], sm[3]]),
+        sm1_address: u16::from_le_bytes([sm[8], sm[9]]),
+        sm1_length: u16::from_le_bytes([sm[10], sm[11]]),
+    };
+    if sm[6] & 1 == 0
+        || sm[14] & 1 == 0
+        || config.sm0_address == 0
+        || config.sm1_address == 0
+        || config.sm0_length == 0
+        || config.sm1_length == 0
+    {
+        sessions.remove(&position);
+        return Err(TransportError::failed(format!(
+            "从站 {position} 邮箱未就绪"
+        )));
+    }
+    // Status, repeat request and repeat acknowledgement are live state.
+    for offset in [0, 8] {
+        sm[offset + 5] = 0;
+        sm[offset + 6] &= !2;
+        sm[offset + 7] &= !2;
+    }
+    if sessions.get(&position).map(|(previous, _)| previous) != Some(&sm) {
+        sessions.remove(&position);
+        let coe = Coe::new(position, config)
+            .map_err(|error| TransportError::failed(error.to_string()))?;
+        sessions.insert(position, (sm, coe));
+    }
+    Ok(&mut sessions.get_mut(&position).unwrap().1)
 }
 
 impl Coe {

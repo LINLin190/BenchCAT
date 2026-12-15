@@ -1,0 +1,690 @@
+use crate::coe::{coe_session, CoeError, CoeSessions};
+use crate::pdo::{
+    self, CoeAssignment, CoePdo, CoeSlaveData, DirectionLayout, FmmuConfig, LayoutSource,
+    LogicalAddressAllocator, LogicalSegment, SlaveLayout, SmRegister, FMMU_TYPE_READ,
+    FMMU_TYPE_WRITE, SM_TYPE_INPUT, SM_TYPE_OUTPUT,
+};
+use crate::runtime::cycle::{
+    transition_timeout, CycleStation, Station, AL_CODE, AL_STATUS, MAX_STATION_DATA,
+};
+use crate::runtime::BusClient;
+use crate::sii::SiiData;
+use crate::transport::{StateError, Transport, TransportError};
+use serde::Serialize;
+use std::collections::BTreeMap;
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+const INIT: u16 = 1;
+const PRE_OP: u16 = 2;
+const SAFE_OP: u16 = 4;
+const OP: u16 = 8;
+const ERROR_IND: u16 = 0x10;
+const AL_CONTROL: u16 = 0x0120;
+const SM_BASE: u16 = 0x0800;
+const FMMU_BASE: u16 = 0x0600;
+const FMMU_SIZE: u16 = 16;
+const OBJECT_NOT_FOUND: u32 = 0x06020000;
+
+#[derive(Clone, Copy, Serialize)]
+pub struct AlStatus {
+    al_status: u16,
+    al_code: u16,
+}
+
+impl AlStatus {
+    fn state(self) -> u16 {
+        self.al_status & 0x0F
+    }
+
+    fn is_clean(self, state: u16) -> bool {
+        self.al_status & 0x1F == state
+    }
+}
+
+#[derive(Serialize)]
+pub struct ProcessLayout<'a> {
+    revision: u64,
+    source: &'static str,
+    expected_wkc: u16,
+    outputs: LayoutEntries<'a>,
+    inputs: LayoutEntries<'a>,
+}
+
+#[derive(Serialize)]
+struct LayoutEntries<'a> {
+    bytes: u16,
+    entries: &'a [pdo::PdoEntry],
+}
+
+fn entries(direction: Option<&DirectionLayout>) -> LayoutEntries<'_> {
+    LayoutEntries {
+        bytes: direction.map_or(0, |layout| layout.byte_length),
+        entries: direction.map_or(&[], |layout| layout.entries.as_slice()),
+    }
+}
+
+struct Configured {
+    address: u16,
+    revision: u64,
+    layout: SlaveLayout,
+    source: &'static str,
+    segment: LogicalSegment,
+    fmmus: Vec<(u8, FmmuConfig)>,
+    ready: bool,
+}
+
+#[derive(Default)]
+pub struct ProcessDataSession {
+    stations: BTreeMap<i64, Configured>,
+    next_revision: u64,
+}
+
+pub struct StateRequest {
+    pub position: i64,
+    pub state: u16,
+    pub period_ms: u64,
+    pub timeout_us: u64,
+}
+
+impl ProcessDataSession {
+    pub fn invalidate(&mut self) {
+        self.stations.clear();
+    }
+
+    pub fn layout(&self, position: i64) -> Result<ProcessLayout<'_>, TransportError> {
+        let configured = self
+            .stations
+            .get(&position)
+            .filter(|entry| entry.ready)
+            .ok_or_else(|| {
+                TransportError::new(
+                    "not_configured",
+                    format!("从站 {position} 尚未配置过程数据。"),
+                )
+                .at_position(position)
+            })?;
+        Ok(ProcessLayout {
+            revision: configured.revision,
+            source: configured.source,
+            expected_wkc: configured.layout.expected_wkc(),
+            outputs: entries(configured.layout.output.as_ref()),
+            inputs: entries(configured.layout.input.as_ref()),
+        })
+    }
+
+    pub fn request_state(
+        &mut self,
+        channel: &mut Transport,
+        sessions: &mut CoeSessions,
+        bus: &BusClient,
+        request: StateRequest,
+        arrival: Instant,
+        epoch: u64,
+    ) -> Result<AlStatus, TransportError> {
+        let position = request.position;
+        let target = request.state;
+        let mut details = StateError {
+            position,
+            from_state: None,
+            to_state: Some(target),
+            al_status: None,
+            al_code: None,
+        };
+        let result = (|| {
+            if !(1..=i64::from(u16::MAX)).contains(&position) {
+                return Err(TransportError::failed("从站位置无效"));
+            }
+            if !matches!(target, INIT | PRE_OP | SAFE_OP | OP) {
+                return Err(TransportError::failed("目标从站状态无效"));
+            }
+            if !matches!(request.period_ms, 4 | 10 | 20 | 50) {
+                return Err(TransportError::failed("不支持该周期时长"));
+            }
+            let deadline = arrival
+                .checked_add(Duration::from_micros(request.timeout_us))
+                .ok_or_else(|| TransportError::failed("状态切换超时时间无效"))?;
+            channel.begin_request(arrival, Some(deadline));
+            channel.guard_cycle_epoch(epoch);
+            let member = bus.cycle_transition(position, true, epoch)?;
+            let result = (|| {
+                let address = channel.confirm_process_address(position)?;
+                let mut transition = Transition {
+                    channel,
+                    details: &mut details,
+                    deadline,
+                };
+                let status = transition.read_status()?;
+                transition.details.from_state = Some(status.state());
+                let station = Station { position, address };
+                let prepared = self
+                    .stations
+                    .get(&position)
+                    .is_some_and(|entry| entry.ready && entry.address == address);
+
+                if matches!(target, PRE_OP | INIT) {
+                    if status.state() == OP {
+                        transition.change(status, SAFE_OP)?;
+                    }
+                    bus.cycle_leave(position)?;
+                    let status = transition.current();
+                    let final_status = transition.change(status, target)?;
+                    self.close_fmmus(transition.channel, station)?;
+                    return Ok(final_status);
+                }
+
+                if target == OP && prepared && status.is_clean(OP) && member {
+                    return Ok(status);
+                }
+                if prepared && matches!(status.state(), SAFE_OP | OP) {
+                    transition.change(status, SAFE_OP)?;
+                    bus.cycle_leave(position)?;
+                } else {
+                    if status.state() == INIT {
+                        return Err(TransportError::failed(format!(
+                            "请先将从站 {position} 切换到 PRE-OP。"
+                        )));
+                    }
+                    transition.change(status, PRE_OP)?;
+                    bus.cycle_leave(position)?;
+                    self.close_fmmus(transition.channel, station)?;
+                    self.configure(transition.channel, sessions, station)?;
+                    let current = transition.read_status()?;
+                    transition.change(current, SAFE_OP)?;
+                    let configured = self.stations.get_mut(&position).unwrap();
+                    configured.ready = true;
+                    self.next_revision += 1;
+                    configured.revision = self.next_revision;
+                }
+
+                if target == SAFE_OP {
+                    return Ok(transition.current());
+                }
+                let configured = &self.stations[&position];
+                let config = CycleStation {
+                    station,
+                    segment: configured.segment,
+                    expected_wkc: configured.layout.expected_wkc(),
+                    revision: configured.revision,
+                };
+                let op = bus
+                    .cycle_join(
+                        config,
+                        Duration::from_millis(request.period_ms),
+                        epoch,
+                        deadline,
+                    )
+                    .and_then(|()| {
+                        let status = transition.read_status()?;
+                        if status.state() != SAFE_OP {
+                            return Err(TransportError::failed(format!(
+                                "从站 {position} 未保持 SAFE-OP。"
+                            )));
+                        }
+                        transition.change(status, OP)
+                    })
+                    .and_then(|status| {
+                        if bus.cycle_transition(position, false, epoch)? {
+                            Ok(status)
+                        } else {
+                            Err(TransportError::new(
+                                "not_in_cycle",
+                                format!("从站 {position} 的周期通信已停止。"),
+                            ))
+                        }
+                    });
+                if op.is_err() {
+                    bus.cycle_leave(position)?;
+                }
+                op
+            })();
+            let _ = bus.cycle_transition(position, false, epoch);
+            result
+        })();
+        result.map_err(|mut error| {
+            error.state = Some(details);
+            error
+        })
+    }
+
+    fn configure(
+        &mut self,
+        channel: &mut Transport,
+        sessions: &mut CoeSessions,
+        station: Station,
+    ) -> Result<(), TransportError> {
+        let position = station.position;
+        let sii = channel
+            .read_process_sii(position)
+            .map_err(|error| layout_error(position, error))?;
+        let coe = if sii.coe_details.is_some_and(|details| details.supported) {
+            Some(
+                read_coe_mapping(channel, sessions, position, &sii)
+                    .map_err(|error| layout_error(position, error))?,
+            )
+        } else {
+            None
+        };
+        let layout = pdo::build_layout(&sii, coe.as_ref()).map_err(|error| match error {
+            pdo::PdoError::ByteLengthOverflow => unsupported_layout(position),
+            _ => layout_error(position, TransportError::failed(error.to_string())),
+        })?;
+        let output = entries(layout.output.as_ref()).bytes;
+        let input = entries(layout.input.as_ref()).bytes;
+        if usize::from(output) + usize::from(input) > MAX_STATION_DATA {
+            return Err(unsupported_layout(position));
+        }
+        let directions = [layout.output.as_ref(), layout.input.as_ref()];
+        let has_coe_entries = directions
+            .iter()
+            .flatten()
+            .any(|layout| layout.source == LayoutSource::Coe);
+        let coe_empty = output == 0
+            && input == 0
+            && coe.as_ref().is_some_and(|mapped| {
+                mapped
+                    .assignments
+                    .values()
+                    .any(|value| matches!(value, CoeAssignment::Present(_)))
+            });
+        let source = if has_coe_entries || coe_empty {
+            "coe"
+        } else {
+            "sii"
+        };
+        let features = channel.fp_rd(position, 0x0004, 2)?;
+        let (fmmu_count, sm_count) = (features[0], features[1]);
+        if fmmu_count > 16 {
+            return Err(unsupported_layout(position));
+        }
+        let sm_registers: Vec<_> = process_sms(&sii)
+            .zip([output, input])
+            .filter_map(|(sm, length)| {
+                let (index, sm) = sm?;
+                Some((
+                    index,
+                    SmRegister {
+                        start_address: sm.start_address,
+                        length,
+                        control: sm.control,
+                        activate: length != 0,
+                    },
+                ))
+            })
+            .collect();
+        if sm_registers.iter().any(|(index, sm)| {
+            *index >= usize::from(sm_count)
+                || sm.activate
+                    && (sm.start_address == 0
+                        || u32::from(sm.start_address) + u32::from(sm.length) > 0x10000)
+        }) {
+            return Err(unsupported_layout(position));
+        }
+        for (index, sm) in sm_registers {
+            let register = SM_BASE + index as u16 * 8;
+            let expected = sm.encode();
+            (|| {
+                channel.fp_wr(position, register + 6, &[0])?;
+                channel.fp_wr(position, register, &expected[..5])?;
+                if sm.activate {
+                    channel.fp_wr(position, register + 6, &expected[6..7])?;
+                }
+                let actual = channel.fp_rd(position, register, 8)?;
+                if actual[..5] != expected[..5] || actual[6] & 1 != expected[6] {
+                    return Err(TransportError::failed(format!("SM{index} 配置回读不符")));
+                }
+                Ok(())
+            })()
+            .map_err(|error| layout_error(position, error))?;
+        }
+
+        let active = channel
+            .inventory_fmmus()
+            .map_err(|error| layout_error(position, error))?;
+        let mut occupied: Vec<_> = active
+            .iter()
+            .filter_map(|(position, index, fmmu)| {
+                let own = self
+                    .stations
+                    .get(position)
+                    .is_some_and(|config| config.fmmus.contains(&(*index, *fmmu)));
+                (!own).then_some((fmmu.logical_start, u32::from(fmmu.length)))
+            })
+            .collect();
+        occupied.extend(
+            self.stations
+                .values()
+                .map(|entry| (entry.segment.start, entry.segment.length())),
+        );
+        let segment = if output != 0 || input != 0 {
+            LogicalAddressAllocator::new(&occupied)
+                .allocate(position as usize, output, input)
+                .map_err(|_| unsupported_layout(position))?
+        } else {
+            LogicalSegment {
+                start: 0,
+                output_length: 0,
+                input_length: 0,
+            }
+        };
+        let mut fmmus = Vec::new();
+        for (direction, logical_start, kind) in [
+            (
+                layout.output.as_ref(),
+                segment.output_start(),
+                FMMU_TYPE_WRITE,
+            ),
+            (layout.input.as_ref(), segment.input_start(), FMMU_TYPE_READ),
+        ] {
+            let (Some(direction), Some(logical_start)) = (direction, logical_start) else {
+                continue;
+            };
+            // SII function numbers are distinct from the ESC R/W bits.
+            let usage = if kind == FMMU_TYPE_WRITE { 1 } else { 2 };
+            let index = (0..fmmu_count)
+                .filter(|index| {
+                    !active
+                        .iter()
+                        .any(|(owner, occupied, _)| *owner == position && *occupied == *index)
+                        && !fmmus.iter().any(|(chosen, _)| chosen == index)
+                })
+                .min_by_key(
+                    |index| match sii.fmmu_usage.get(usize::from(*index)).copied() {
+                        Some(function) if function == usage => 0,
+                        None | Some(0 | 0xFF) => 1,
+                        Some(FMMU_TYPE_READ | FMMU_TYPE_WRITE) => 2,
+                        _ => 3,
+                    },
+                )
+                .ok_or_else(|| unsupported_layout(position))?;
+            fmmus.push((
+                index,
+                FmmuConfig {
+                    logical_start,
+                    length: direction.byte_length,
+                    logical_start_bit: 0,
+                    logical_stop_bit: 7,
+                    physical_start: direction.sm_start_address,
+                    physical_start_bit: 0,
+                    fmmu_type: kind,
+                    active: true,
+                },
+            ));
+        }
+        self.stations.insert(
+            position,
+            Configured {
+                address: station.address,
+                revision: 0,
+                layout,
+                source,
+                segment,
+                fmmus: Vec::new(),
+                ready: false,
+            },
+        );
+        let configured = self.stations.get_mut(&position).unwrap();
+        for (index, expected) in fmmus {
+            let register = fmmu_register(index);
+            // Keep the mapping accountable even if its write response is lost.
+            configured.fmmus.push((index, expected));
+            channel
+                .fp_wr(position, register, &expected.encode())
+                .map_err(|error| layout_error(position, error))?;
+            if read_fmmu(channel, position, register)? != expected {
+                return Err(layout_error(
+                    position,
+                    TransportError::failed(format!("FMMU{index} 配置回读不符")),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn close_fmmus(
+        &mut self,
+        channel: &mut Transport,
+        station: Station,
+    ) -> Result<(), TransportError> {
+        let position = station.position;
+        if let Some(configured) = self.stations.get_mut(&position) {
+            configured.ready = false;
+            if configured.address == station.address {
+                for &(index, owned) in &configured.fmmus {
+                    let register = fmmu_register(index);
+                    let current = read_fmmu(channel, position, register)?;
+                    if current == owned {
+                        channel.fp_wr(position, register + 12, &[0])?;
+                        if read_fmmu(channel, position, register)?.active {
+                            return Err(layout_error(
+                                position,
+                                TransportError::failed(format!("FMMU{index} 停用回读不符")),
+                            ));
+                        }
+                    }
+                }
+            }
+            self.stations.remove(&position);
+        }
+        Ok(())
+    }
+}
+
+fn process_sms(sii: &SiiData) -> impl Iterator<Item = Option<(usize, &crate::sii::SmEntry)>> {
+    [SM_TYPE_OUTPUT, SM_TYPE_INPUT].into_iter().map(|kind| {
+        sii.sync_managers
+            .iter()
+            .enumerate()
+            .find(|(_, sm)| sm.sm_type == kind)
+    })
+}
+
+fn read_coe_mapping(
+    channel: &mut Transport,
+    sessions: &mut CoeSessions,
+    position: i64,
+    sii: &SiiData,
+) -> Result<CoeSlaveData, TransportError> {
+    let mut bus = channel.mailbox_bus(position, true)?;
+    let coe = coe_session(sessions, position, &mut bus)?;
+    let mut data = CoeSlaveData::default();
+    for (sm, _) in process_sms(sii).flatten() {
+        let sm =
+            u8::try_from(sm).map_err(|_| TransportError::failed("过程数据 SM 编号超出范围"))?;
+        let assignment = pdo::pdo_assignment_index(sm);
+        let mapping = match coe.sdo_read(&mut bus, assignment, 0, 1) {
+            Ok(count) => {
+                let [count]: [u8; 1] = exact_sdo(assignment, 0, count)?;
+                let mut pdos = Vec::new();
+                for subindex in 1..=count {
+                    let index = u16::from_le_bytes(exact_sdo(
+                        assignment,
+                        subindex,
+                        coe.sdo_read(&mut bus, assignment, subindex, 2)
+                            .map_err(coe_error)?,
+                    )?);
+                    let [count]: [u8; 1] = exact_sdo(
+                        index,
+                        0,
+                        coe.sdo_read(&mut bus, index, 0, 1).map_err(coe_error)?,
+                    )?;
+                    let mut entries = Vec::new();
+                    for subindex in 1..=count {
+                        entries.push(u32::from_le_bytes(exact_sdo(
+                            index,
+                            subindex,
+                            coe.sdo_read(&mut bus, index, subindex, 4)
+                                .map_err(coe_error)?,
+                        )?));
+                    }
+                    pdos.push(CoePdo { index, entries });
+                }
+                CoeAssignment::Present(pdos)
+            }
+            Err(CoeError::Abort(OBJECT_NOT_FOUND)) => CoeAssignment::Absent,
+            Err(error) => return Err(coe_error(error)),
+        };
+        data.assignments.insert(sm, mapping);
+    }
+    Ok(data)
+}
+
+fn exact_sdo<const N: usize>(
+    index: u16,
+    subindex: u8,
+    data: Vec<u8>,
+) -> Result<[u8; N], TransportError> {
+    data.try_into().map_err(|_| {
+        TransportError::failed(format!(
+            "SDO 0x{index:04X}:{subindex:02X} 读取长度不符，期望 {N} 字节"
+        ))
+    })
+}
+
+fn coe_error(error: CoeError) -> TransportError {
+    use crate::mailbox::{BusError, MailboxError};
+    match error {
+        CoeError::Mailbox(MailboxError::Bus(BusError::Failed { kind, message }))
+            if matches!(
+                kind,
+                "station_address" | "not_sent" | "media_disconnected" | "pcap"
+            ) =>
+        {
+            TransportError::new(kind, message)
+        }
+        error => TransportError::failed(error.to_string()),
+    }
+}
+
+fn fmmu_register(index: u8) -> u16 {
+    FMMU_BASE + u16::from(index) * FMMU_SIZE
+}
+
+fn read_fmmu(
+    channel: &mut Transport,
+    position: i64,
+    register: u16,
+) -> Result<FmmuConfig, TransportError> {
+    let bytes = channel
+        .fp_rd(position, register, usize::from(FMMU_SIZE))
+        .map_err(|error| layout_error(position, error))?;
+    FmmuConfig::decode(&bytes)
+        .map_err(|error| layout_error(position, TransportError::failed(error.to_string())))
+}
+
+fn layout_error(position: i64, error: TransportError) -> TransportError {
+    match error.kind {
+        "station_address" | "unconfirmed" | "not_sent" | "media_disconnected" | "pcap" => error,
+        _ => {
+            eprintln!("从站 {position} 过程数据配置：{}", error.message);
+            TransportError::new(
+                "layout",
+                format!("从站 {position}：无法确认输入和输出配置，未能切换到 SAFE-OP。"),
+            )
+        }
+    }
+}
+
+fn unsupported_layout(position: i64) -> TransportError {
+    TransportError::new(
+        "unsupported_layout",
+        format!("从站 {position} 的过程数据配置暂不受支持。"),
+    )
+}
+
+struct Transition<'a> {
+    channel: &'a mut Transport,
+    details: &'a mut StateError,
+    deadline: Instant,
+}
+
+impl Transition<'_> {
+    fn current(&self) -> AlStatus {
+        AlStatus {
+            al_status: self.details.al_status.unwrap(),
+            al_code: self.details.al_code.unwrap(),
+        }
+    }
+
+    fn read_status(&mut self) -> Result<AlStatus, TransportError> {
+        let position = self.details.position;
+        let replies = self.channel.station_read_many(
+            position,
+            &[(AL_STATUS.into(), 2), (AL_CODE.into(), 2)],
+            60_000,
+        )?;
+        if replies.iter().any(|reply| reply.wkc != 1) {
+            return Err(TransportError::new(
+                "no_response",
+                format!("从站 {position} 的 AL 状态未返回有效 WKC。"),
+            ));
+        }
+        let word = |i: usize| u16::from_le_bytes([replies[i].data[0], replies[i].data[1]]);
+        self.details.al_status = Some(word(0));
+        self.details.al_code = Some(word(1));
+        Ok(self.current())
+    }
+
+    fn change(&mut self, current: AlStatus, target: u16) -> Result<AlStatus, TransportError> {
+        if current.is_clean(target) {
+            return Ok(current);
+        }
+        if current.al_status & ERROR_IND != 0 {
+            self.write_control(current.state() | ERROR_IND)?;
+            loop {
+                let status = self.read_status()?;
+                if status.al_status & ERROR_IND == 0 {
+                    break;
+                }
+                if self.wait_for_status().is_err() {
+                    return Err(self.al_error(status));
+                }
+            }
+        }
+        self.write_control(target)?;
+        loop {
+            let status = self.read_status()?;
+            if status.is_clean(target) {
+                return Ok(status);
+            }
+            if status.al_status & ERROR_IND != 0 {
+                return Err(self.al_error(status));
+            }
+            self.wait_for_status()?;
+        }
+    }
+
+    fn al_error(&self, status: AlStatus) -> TransportError {
+        TransportError::new(
+            "al_error",
+            format!(
+                "从站 {} 拒绝状态切换，AL 状态码 0x{:04X}。",
+                self.details.position, status.al_code
+            ),
+        )
+    }
+
+    fn write_control(&mut self, control: u16) -> Result<(), TransportError> {
+        let position = self.details.position;
+        let emulated = self.channel.fp_rd(position, 0x0141, 1)?[0] & 1 != 0;
+        if !emulated {
+            // AL Control is a PDI mailbox until the previous request is consumed.
+            while self.channel.fp_rd(position, 0x0220, 2)?[0] & 1 != 0 {
+                self.wait_for_status()?;
+            }
+        }
+        self.channel
+            .fp_wr(position, AL_CONTROL, &control.to_le_bytes())
+    }
+
+    fn wait_for_status(&self) -> Result<(), TransportError> {
+        let remaining = self.deadline.saturating_duration_since(Instant::now());
+        if !remaining.is_zero() {
+            sleep(remaining.min(Duration::from_millis(1)));
+        }
+        if Instant::now() >= self.deadline {
+            return Err(transition_timeout(self.details.position));
+        }
+        Ok(())
+    }
+}

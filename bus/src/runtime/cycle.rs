@@ -1,0 +1,454 @@
+use super::{ResultSender, TransportError};
+use crate::frame::{self, Datagram, Reply};
+use crate::pdo::LogicalSegment;
+use serde::Serialize;
+use std::collections::BTreeMap;
+use std::fmt::Write;
+use std::time::{Duration, Instant};
+
+pub(crate) const AL_STATUS: u16 = 0x0130;
+pub(crate) const AL_CODE: u16 = 0x0134;
+pub(crate) const FPRD: u8 = 0x04;
+const LRW: u8 = 0x0C;
+const STATION_OVERHEAD: usize = 12 + 12 + 2;
+pub(crate) const MAX_STATION_DATA: usize = frame::MAX_PAYLOAD - STATION_OVERHEAD;
+pub(super) const REPORT_INTERVAL: Duration = Duration::from_millis(100);
+const FAULT_ROUNDS: u64 = 5;
+
+#[derive(Clone, Copy)]
+pub(crate) struct Station {
+    pub position: i64,
+    pub address: u16,
+}
+
+pub(crate) struct CycleStation {
+    pub station: Station,
+    pub segment: LogicalSegment,
+    pub expected_wkc: u16,
+    pub revision: u64,
+}
+
+#[derive(Clone, Copy, Default, Serialize)]
+pub struct CycleStats {
+    cycle_count: u64,
+    timeout_count: u64,
+    wkc_error_count: u64,
+    consecutive_errors: u64,
+    last_interval_us: u64,
+    max_interval_us: u64,
+}
+
+#[derive(Default, Serialize)]
+pub struct ProcessData {
+    #[serde(flatten)]
+    stats: CycleStats,
+    slaves: Vec<SlaveSnapshot>,
+}
+
+#[derive(Serialize)]
+struct SlaveSnapshot {
+    position: i64,
+    inputs: String,
+    outputs: String,
+    actual_wkc: u16,
+    expected_wkc: u16,
+    input_valid: bool,
+    layout_revision: u64,
+}
+
+#[derive(Serialize)]
+pub struct SlaveStatus {
+    pub position: i64,
+    pub al_status: u16,
+    pub al_code: u16,
+}
+
+pub enum CycleEvent {
+    Snapshot(ProcessData),
+    Members {
+        period_ms: Option<u64>,
+        positions: Vec<i64>,
+    },
+    Fault {
+        reason: &'static str,
+        positions: Vec<i64>,
+    },
+    SlavesChanged(Vec<SlaveStatus>),
+}
+
+pub(super) enum Boundary {
+    Join(CycleStation, Instant, ResultSender<()>),
+    Leave(i64, ResultSender<()>),
+    Output(i64, Vec<u8>, ResultSender<u64>),
+}
+
+struct Member {
+    config: CycleStation,
+    transitioning: bool,
+    first_wkc: Option<(Instant, ResultSender<()>)>,
+    output_wkc: Option<ResultSender<u64>>,
+    outputs: Vec<u8>,
+    inputs: Vec<u8>,
+    actual_wkc: u16,
+    input_valid: bool,
+    bad_rounds: u64,
+}
+
+impl Member {
+    fn new(config: CycleStation, deadline: Instant, done: ResultSender<()>) -> Self {
+        let outputs = vec![0; usize::from(config.segment.output_length)];
+        let inputs = vec![0; usize::from(config.segment.input_length)];
+        Self {
+            config,
+            transitioning: true,
+            first_wkc: Some((deadline, done)),
+            output_wkc: None,
+            outputs,
+            inputs,
+            actual_wkc: 0,
+            input_valid: false,
+            bad_rounds: 0,
+        }
+    }
+
+    fn datagrams(&self) -> [Datagram; 2] {
+        let mut data = self.outputs.clone();
+        data.resize(self.config.segment.length() as usize, 0);
+        let logical = self.config.segment.start;
+        [
+            Datagram {
+                cmd: LRW,
+                adp: logical as u16,
+                ado: (logical >> 16) as u16,
+                data,
+            },
+            status_datagram(self.config.station.address, AL_STATUS),
+        ]
+    }
+
+    fn stopped(self) {
+        let position = self.config.station.position;
+        if let Some((_, done)) = self.first_wkc {
+            let _ = done.send(Err(not_in_cycle(position)));
+        }
+        if let Some(done) = self.output_wkc {
+            let _ = done.send(Err(not_in_cycle(position)));
+        }
+    }
+}
+
+pub(super) fn status_datagram(address: u16, ado: u16) -> Datagram {
+    Datagram {
+        cmd: FPRD,
+        adp: address,
+        ado,
+        data: vec![0; 2],
+    }
+}
+
+pub(super) fn not_in_cycle(position: i64) -> TransportError {
+    TransportError::new("not_in_cycle", format!("从站 {position} 未加入周期通信。"))
+        .at_position(position)
+}
+
+pub(crate) fn transition_timeout(position: i64) -> TransportError {
+    TransportError::new(
+        "transition_timeout",
+        format!("从站 {position} 状态切换超时。"),
+    )
+}
+
+pub(super) struct CycleFrame {
+    pub positions: Vec<i64>,
+    pub datagrams: Vec<Datagram>,
+}
+
+pub(super) struct RoundResult {
+    pub stop: bool,
+    pub faults: BTreeMap<&'static str, Vec<i64>>,
+}
+
+pub(super) struct Cycle {
+    pub period: Duration,
+    pub next_tick: Instant,
+    pub next_report: Instant,
+    stats: CycleStats,
+    last_send: Option<Instant>,
+    missed_rounds: u64,
+    members: BTreeMap<i64, Member>,
+    pub pending: Option<Boundary>,
+}
+
+impl Cycle {
+    pub fn new(period: Duration) -> Self {
+        let now = Instant::now();
+        Self {
+            period,
+            next_tick: now,
+            next_report: now + REPORT_INTERVAL,
+            stats: CycleStats::default(),
+            last_send: None,
+            missed_rounds: 0,
+            members: BTreeMap::new(),
+            pending: None,
+        }
+    }
+
+    pub fn stations(&self) -> impl Iterator<Item = Station> + '_ {
+        self.members.values().map(|member| member.config.station)
+    }
+
+    pub fn members_event(&self) -> CycleEvent {
+        let positions: Vec<_> = self.members.keys().copied().collect();
+        CycleEvent::Members {
+            period_ms: (!positions.is_empty()).then_some(self.period.as_millis() as u64),
+            positions,
+        }
+    }
+
+    pub fn set_transition(&mut self, position: i64, active: bool) -> bool {
+        if let Some(member) = self.members.get_mut(&position) {
+            member.transitioning = active;
+            member.bad_rounds = 0;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn contains(&self, position: i64) -> bool {
+        self.members.contains_key(&position)
+    }
+
+    pub fn queue_output(&mut self, position: i64, data: Vec<u8>, done: ResultSender<u64>) {
+        match self.members.get(&position) {
+            None => {
+                let _ = done.send(Err(not_in_cycle(position)));
+            }
+            Some(member) if member.outputs.len() != data.len() => {
+                let _ = done.send(Err(TransportError::new(
+                    "output_length",
+                    format!(
+                        "从站 {position} 需要 {} 字节的输出数据。",
+                        member.outputs.len()
+                    ),
+                )
+                .at_position(position)));
+            }
+            Some(_) => self.pending = Some(Boundary::Output(position, data, done)),
+        }
+    }
+
+    pub fn boundary(&mut self) -> (bool, Option<ResultSender<()>>) {
+        match self.pending.take() {
+            Some(Boundary::Join(config, deadline, done)) => {
+                let position = config.station.position;
+                if Instant::now() >= deadline {
+                    let _ = done.send(Err(transition_timeout(position)));
+                    return (false, None);
+                }
+                (
+                    self.members
+                        .insert(position, Member::new(config, deadline, done))
+                        .is_none(),
+                    None,
+                )
+            }
+            Some(Boundary::Leave(position, done)) => (self.remove(position), Some(done)),
+            Some(Boundary::Output(position, data, done)) => {
+                if let Some(member) = self.members.get_mut(&position) {
+                    member.outputs = data;
+                    member.output_wkc = Some(done);
+                } else {
+                    let _ = done.send(Err(not_in_cycle(position)));
+                }
+                (false, None)
+            }
+            None => (false, None),
+        }
+    }
+
+    pub fn remove(&mut self, position: i64) -> bool {
+        if let Some(member) = self.members.remove(&position) {
+            member.stopped();
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn stop(mut self) {
+        if let Some(pending) = self.pending.take() {
+            match pending {
+                Boundary::Join(_, _, done) => {
+                    let _ = done.send(Err(TransportError::not_sent()));
+                }
+                Boundary::Output(position, _, done) => {
+                    let _ = done.send(Err(not_in_cycle(position)));
+                }
+                Boundary::Leave(_, done) => {
+                    let _ = done.send(Ok(()));
+                }
+            }
+        }
+        for member in self.members.into_values() {
+            member.stopped();
+        }
+    }
+
+    pub fn frames(&self) -> Vec<CycleFrame> {
+        let mut frames = Vec::new();
+        let mut frame = CycleFrame {
+            positions: Vec::new(),
+            datagrams: Vec::new(),
+        };
+        let mut payload = 0;
+        for (&position, member) in &self.members {
+            let size = member.config.segment.length() as usize + STATION_OVERHEAD;
+            if frame.datagrams.len() + 2 > frame::MAX_DATAGRAMS
+                || payload + size > frame::MAX_PAYLOAD
+            {
+                frames.push(frame);
+                frame = CycleFrame {
+                    positions: Vec::new(),
+                    datagrams: Vec::new(),
+                };
+                payload = 0;
+            }
+            frame.positions.push(position);
+            frame.datagrams.extend(member.datagrams());
+            payload += size;
+        }
+        frames.push(frame);
+        frames
+    }
+
+    pub fn sent(&mut self, now: Instant) {
+        let candidate = self.next_tick + self.period;
+        self.next_tick = if candidate > now {
+            candidate
+        } else {
+            now + self.period
+        };
+        self.stats.cycle_count += 1;
+        if let Some(last) = self.last_send.replace(now) {
+            self.stats.last_interval_us = (now - last).as_micros() as u64;
+            self.stats.max_interval_us =
+                self.stats.max_interval_us.max(self.stats.last_interval_us);
+        }
+    }
+
+    pub fn record(
+        &mut self,
+        frames: impl IntoIterator<Item = (Vec<i64>, Option<Vec<Reply>>)>,
+    ) -> RoundResult {
+        let mut faults = BTreeMap::<_, Vec<_>>::new();
+        let mut all_missing = true;
+        let mut bad_round = false;
+        for (positions, replies) in frames {
+            let replies = replies.as_deref();
+            all_missing &= replies.is_none();
+            for (index, position) in positions.into_iter().enumerate() {
+                let member = self.members.get_mut(&position).unwrap();
+                let expected = member.config.expected_wkc;
+                member.actual_wkc = replies.map_or(0, |r| r[index * 2].wkc);
+                let mut reason = None;
+                let wkc_ok = replies.is_some() && member.actual_wkc == expected;
+                let mut valid = wkc_ok;
+                if let Some(replies) = replies {
+                    let lrw = &replies[index * 2];
+                    let status = &replies[index * 2 + 1];
+                    let al = u16::from_le_bytes([status.data[0], status.data[1]]);
+                    if !wkc_ok {
+                        self.stats.wkc_error_count += 1;
+                    }
+                    if member.actual_wkc > expected {
+                        reason = Some("wkc_mismatch");
+                    } else if status.wkc != 1 {
+                        reason = Some("station_address");
+                    } else if al & 0x1F != 8 && !member.transitioning {
+                        reason = Some("al_state");
+                    }
+                    valid &= reason.is_none();
+                    if valid {
+                        member
+                            .inputs
+                            .copy_from_slice(&lrw.data[member.outputs.len()..]);
+                    }
+                } else {
+                    self.stats.timeout_count += 2;
+                }
+                member.input_valid = valid;
+                bad_round |= !valid;
+                member.bad_rounds = if valid { 0 } else { member.bad_rounds + 1 };
+                if member.bad_rounds >= FAULT_ROUNDS && reason.is_none() {
+                    reason = Some(if replies.is_none() {
+                        "timeout"
+                    } else {
+                        "wkc_mismatch"
+                    });
+                }
+                if member.first_wkc.as_ref().is_some_and(|(deadline, _)| {
+                    valid || Instant::now() >= *deadline || member.actual_wkc > expected
+                }) {
+                    let (deadline, done) = member.first_wkc.take().unwrap();
+                    let result = if valid && Instant::now() < deadline {
+                        Ok(())
+                    } else {
+                        Err(transition_timeout(position))
+                    };
+                    let _ = done.send(result);
+                }
+                if valid {
+                    if let Some(done) = member.output_wkc.take() {
+                        let _ = done.send(Ok(self.stats.cycle_count));
+                    }
+                }
+                if let Some(reason) = reason.filter(|_| !member.transitioning) {
+                    faults.entry(reason).or_default().push(position);
+                }
+            }
+        }
+        self.stats.consecutive_errors = if bad_round {
+            self.stats.consecutive_errors + 1
+        } else {
+            0
+        };
+        self.missed_rounds = if all_missing {
+            self.missed_rounds + 1
+        } else {
+            0
+        };
+        RoundResult {
+            stop: self.missed_rounds >= FAULT_ROUNDS,
+            faults,
+        }
+    }
+
+    pub fn snapshot(&self) -> ProcessData {
+        ProcessData {
+            stats: self.stats,
+            slaves: self
+                .members
+                .values()
+                .map(|member| SlaveSnapshot {
+                    position: member.config.station.position,
+                    inputs: hex(&member.inputs),
+                    outputs: hex(&member.outputs),
+                    actual_wkc: member.actual_wkc,
+                    expected_wkc: member.config.expected_wkc,
+                    input_valid: member.input_valid,
+                    layout_revision: member.config.revision,
+                })
+                .collect(),
+        }
+    }
+}
+
+fn hex(data: &[u8]) -> String {
+    let mut result = String::with_capacity(data.len() * 2);
+    for byte in data {
+        write!(result, "{byte:02x}").unwrap();
+    }
+    result
+}

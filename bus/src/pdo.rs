@@ -2,6 +2,7 @@
 //! logical address allocation.
 
 use crate::sii::{SiiData, SiiPdo};
+use serde::Serialize;
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -22,8 +23,9 @@ pub enum LayoutSource {
     Sii,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct PdoEntry {
+    pub pdo_index: u16,
     pub index: u16,
     pub subindex: u8,
     pub bit_length: u16,
@@ -133,20 +135,20 @@ fn decode_coe_entry(raw: u32) -> (u16, u8, u16) {
     )
 }
 
-fn sii_entries(pdos: &[&SiiPdo]) -> Vec<(u16, u8, u16)> {
+fn sii_entries(pdos: &[&SiiPdo]) -> Vec<(u16, (u16, u8, u16))> {
     let mut entries = Vec::new();
     for pdo in pdos {
         for entry in &pdo.entries {
-            entries.push((entry.index, entry.subindex, u16::from(entry.bit_length)));
+            entries.push((pdo.index, (entry.index, entry.subindex, u16::from(entry.bit_length))));
         }
     }
     entries
 }
 
-fn coe_entries(pdos: &[CoePdo]) -> Vec<(u16, u8, u16)> {
+fn coe_entries(pdos: &[CoePdo]) -> Vec<(u16, (u16, u8, u16))> {
     let mut entries = Vec::new();
     for pdo in pdos {
-        entries.extend(pdo.entries.iter().map(|&raw| decode_coe_entry(raw)));
+        entries.extend(pdo.entries.iter().map(|&raw| (pdo.index, decode_coe_entry(raw))));
     }
     entries
 }
@@ -174,12 +176,13 @@ fn pdo_signature_coe(pdos: &[CoePdo]) -> Vec<(u16, Vec<(u16, u8, u16)>)> {
 }
 
 fn with_bit_offsets(
-    raw_entries: &[(u16, u8, u16)],
+    raw_entries: &[(u16, (u16, u8, u16))],
 ) -> Result<(Vec<PdoEntry>, u32), PdoError> {
     let mut entries = Vec::with_capacity(raw_entries.len());
     let mut offset = 0u32;
-    for &(index, subindex, bit_length) in raw_entries {
+    for &(pdo_index, (index, subindex, bit_length)) in raw_entries {
         entries.push(PdoEntry {
+            pdo_index,
             index,
             subindex,
             bit_length,

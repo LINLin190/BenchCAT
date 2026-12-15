@@ -2,6 +2,7 @@ use crate::frame::{self, Datagram, Reply};
 use crate::mailbox::{BusError, MailboxBus};
 use crate::npcap::NpcapError;
 use crate::runtime::{BusClient, Exchange, FrameExchange};
+use crate::sii::{self, SiiData};
 use serde::Serialize;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
@@ -52,37 +53,51 @@ impl Address {
 pub struct TransportError {
     pub kind: &'static str,
     pub message: String,
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    pub(crate) state: Option<StateError>,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct StateError {
+    pub position: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from_state: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub to_state: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub al_status: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub al_code: Option<u16>,
 }
 
 impl TransportError {
+    pub(crate) fn new(kind: &'static str, message: impl Into<String>) -> Self {
+        Self { kind, message: message.into(), state: None }
+    }
+
+    pub(crate) fn at_position(mut self, position: i64) -> Self {
+        self.state = Some(StateError {
+            position, from_state: None, to_state: None, al_status: None, al_code: None,
+        });
+        self
+    }
+
     pub fn failed(message: impl Into<String>) -> Self {
-        Self {
-            kind: "failed",
-            message: message.into(),
-        }
+        Self::new("failed", message)
     }
 
     // Argument errors; the Python client raises ValueError like the old channel.
     fn invalid(message: impl Into<String>) -> Self {
-        Self {
-            kind: "invalid",
-            message: message.into(),
-        }
+        Self::new("invalid", message)
     }
 
     pub fn not_sent() -> Self {
-        Self {
-            kind: "not_sent",
-            message: "EtherCAT request expired before transmission".into(),
-        }
+        Self::new("not_sent", "EtherCAT 请求在发出前已到期")
     }
 
     pub(crate) fn pcap(error: NpcapError, context: &str) -> Self {
         match error {
-            NpcapError::MediaDisconnected => Self {
-                kind: "media_disconnected",
-                message: "网卡链路未连接".into(),
-            },
+            NpcapError::MediaDisconnected => Self::new("media_disconnected", "网卡链路未连接"),
             NpcapError::Library(_) => Self::failed("未检测到 Npcap/wpcap.dll"),
             NpcapError::ImmediateReceive(detail) => Self::failed(format!(
                 "无法设置 EtherCAT 即时接收：{}",
@@ -115,18 +130,24 @@ pub struct Transport<T = BusClient> {
     exchange: T,
     arrival: Option<Instant>,
     operation_deadline: Option<Instant>,
+    cycle_epoch: Option<u64>,
     cleanup: bool,
     topology: Option<Topology>,
 }
 
 impl<T: FrameExchange> Transport<T> {
     pub fn new(exchange: T) -> Self {
-        Self { exchange, arrival: None, operation_deadline: None, cleanup: false, topology: None }
+        Self { exchange, arrival: None, operation_deadline: None, cycle_epoch: None, cleanup: false, topology: None }
     }
 
     pub fn begin_request(&mut self, arrival: Instant, deadline: Option<Instant>) {
         self.arrival = Some(arrival);
         self.operation_deadline = deadline;
+        self.cycle_epoch = None;
+    }
+
+    pub(crate) fn guard_cycle_epoch(&mut self, epoch: u64) {
+        self.cycle_epoch = Some(epoch);
     }
 
     fn exchange(
@@ -146,6 +167,7 @@ impl<T: FrameExchange> Transport<T> {
         let result = self.exchange.exchange(Exchange {
             datagrams, timeout, deadline, many, cleanup: self.cleanup,
             send_by: deadline.min(admission),
+            cycle_epoch: self.cycle_epoch.filter(|_| !self.cleanup),
         });
         if let Some(model) = &self.topology {
             let changed = match &result {
@@ -500,14 +522,12 @@ impl<T: FrameExchange> Transport<T> {
         self.cleanup = false;
         match (operation, restoration) {
             (operation, Ok(())) => operation,
-            (Ok(_), Err(restore_error)) => Err(TransportError {
-                kind: restore_error.kind,
-                message: format!("EEPROM 控制权归还失败：{}", restore_error.message),
-            }),
-            (Err(operation_error), Err(restore_error)) => Err(TransportError {
-                kind: operation_error.kind,
-                message: format!("{}；EEPROM 控制权归还失败：{}", operation_error.message, restore_error.message),
-            }),
+            (Ok(_), Err(restore_error)) => Err(TransportError::new(
+                restore_error.kind, format!("EEPROM 控制权归还失败：{}", restore_error.message),
+            )),
+            (Err(operation_error), Err(restore_error)) => Err(TransportError::new(
+                operation_error.kind, format!("{}；EEPROM 控制权归还失败：{}", operation_error.message, restore_error.message),
+            )),
         }
     }
 
@@ -577,6 +597,50 @@ impl<T: FrameExchange> Transport<T> {
         })
     }
 
+    fn eeprom_capacity_words(&mut self, address: Address) -> Result<i64, TransportError> {
+        let size = self.eeprom_read_words(address, 0x3E, 1)?;
+        let words = (i64::from(u16::from_le_bytes([size[0], size[1]])) + 1) * 64;
+        if words > 0x10000 {
+            return Err(TransportError::failed("EEPROM 操作超出当前支持的 128 KiB 地址范围"));
+        }
+        Ok(words)
+    }
+
+    pub(crate) fn read_process_sii(&mut self, position: i64) -> Result<SiiData, TransportError> {
+        let address = self.write_address(position)?;
+        self.eeprom_access(address, |this| {
+            let capacity_words = this.eeprom_capacity_words(address)?;
+            let mut word = 0x40;
+            let mut data = Vec::new();
+            while word < capacity_words {
+                let header = this.eeprom_read_words(address, word, 2.min(capacity_words - word))?;
+                let kind = u16::from_le_bytes([header[0], header[1]]);
+                if kind == 0xFFFF {
+                    data.extend([0xFF, 0xFF, 0, 0]);
+                    return sii::parse_sii(&data).map_err(|error| TransportError::failed(error.to_string()));
+                }
+                if header.len() != 4 {
+                    break;
+                }
+                let length = i64::from(u16::from_le_bytes([header[2], header[3]]));
+                word += 2;
+                if word + length > capacity_words {
+                    break;
+                }
+                if matches!(kind, sii::CATEGORY_GENERAL | sii::CATEGORY_FMMU | sii::CATEGORY_SM
+                    | sii::CATEGORY_TX_PDO | sii::CATEGORY_RX_PDO)
+                {
+                    data.extend(header);
+                    if length != 0 {
+                        data.extend(this.eeprom_read_words(address, word, length)?);
+                    }
+                }
+                word += length;
+            }
+            Err(TransportError::failed("SII Category 超出声明容量或缺少结束标记"))
+        })
+    }
+
     pub fn read_mailbox_sm_config(
         &mut self,
         position: i64,
@@ -588,13 +652,7 @@ impl<T: FrameExchange> Transport<T> {
             if protocols.as_slice() == [0, 0] {
                 return Ok(Vec::new());
             }
-            let size = this.eeprom_read_words(address, 0x3E, 1)?;
-            let capacity_words = (u16::from_le_bytes([size[0], size[1]]) as i64 + 1) * 64;
-            if capacity_words * 2 > 0x20000 {
-                return Err(TransportError::failed(
-                    "EEPROM 操作超出当前支持的 128 KiB 地址范围",
-                ));
-            }
+            let capacity_words = this.eeprom_capacity_words(address)?;
             let mut word = 0x40;
             while word < capacity_words {
                 if Instant::now() >= deadline {

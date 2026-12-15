@@ -52,13 +52,16 @@ impl Topology {
 }
 
 pub(super) fn address_error(position: i64) -> TransportError {
-    TransportError {
-        kind: "station_address",
-        message: format!("无法确认从站 {position} 的通信地址，请重新扫描。"),
-    }
+    TransportError::new("station_address", format!("无法确认从站 {position} 的通信地址，请重新扫描。"))
 }
 
 impl<T: FrameExchange> Transport<T> {
+    pub(crate) fn confirm_process_address(&mut self, position: i64) -> Result<u16, TransportError> {
+        match self.write_address(position)? {
+            Address::Station { adp, .. } => Ok(adp),
+            Address::Position(_) => unreachable!(),
+        }
+    }
     pub fn invalidate_topology(&mut self) {
         self.topology = None;
     }

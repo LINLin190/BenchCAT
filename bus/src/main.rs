@@ -1,12 +1,13 @@
-use benchcat_bus::coe::{Coe, CoeError};
+use benchcat_bus::coe::{coe_session, Coe, CoeError, CoeSessions};
 use benchcat_bus::frame::Reply;
-use benchcat_bus::mailbox::{BusError, MailboxConfig, MailboxError};
+use benchcat_bus::mailbox::{BusError, MailboxError};
 use benchcat_bus::npcap;
-use benchcat_bus::runtime::{BusClient, CycleEvent, CycleStats};
+use benchcat_bus::process::{ProcessDataSession, StateRequest};
+use benchcat_bus::runtime::{BusClient, CycleEvent, ProcessData};
 use benchcat_bus::transport::{StationBus, Transport, TransportError};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::io::{self, Read, Write};
 use std::sync::{mpsc, Condvar, Mutex};
@@ -22,7 +23,14 @@ enum Request {
         adapter: String,
     },
     Close {},
-    CycleStart { period_ms: f64 },
+    RequestState {
+        position: i64,
+        state: u16,
+        period_ms: u64,
+        timeout_us: u64,
+    },
+    SetOutput { position: i64, data: String },
+    ProcessLayout { position: i64 },
     CycleStop {},
     InvalidateTopology {},
     BuildTopology { fingerprints: Vec<Vec<(u16, String)>> },
@@ -138,8 +146,6 @@ fn unhex(text: &str) -> Result<Vec<u8>, TransportError> {
     Ok(result)
 }
 
-type CoeSessions = HashMap<i64, ([u8; 16], Coe)>;
-
 fn coe_request(
     channel: &mut Transport,
     sessions: &mut CoeSessions,
@@ -151,47 +157,7 @@ fn coe_request(
         return Err(TransportError::failed("从站位置无效"));
     }
     let mut bus = channel.mailbox_bus(position, write)?;
-    let reply = bus.read_config()?;
-    if reply.wkc != 1 {
-        return Err(TransportError::failed(format!(
-            "从站 {position} 邮箱配置读取 WKC 无效"
-        )));
-    }
-    let mut sm: [u8; 16] = reply
-        .data
-        .try_into()
-        .map_err(|_| TransportError::failed("SM0/SM1 配置长度无效"))?;
-    let config = MailboxConfig {
-        sm0_address: u16::from_le_bytes([sm[0], sm[1]]),
-        sm0_length: u16::from_le_bytes([sm[2], sm[3]]),
-        sm1_address: u16::from_le_bytes([sm[8], sm[9]]),
-        sm1_length: u16::from_le_bytes([sm[10], sm[11]]),
-    };
-    if sm[6] & 1 == 0
-        || sm[14] & 1 == 0
-        || config.sm0_address == 0
-        || config.sm1_address == 0
-        || config.sm0_length == 0
-        || config.sm1_length == 0
-    {
-        sessions.remove(&position);
-        return Err(TransportError::failed(format!(
-            "从站 {position} 邮箱未就绪"
-        )));
-    }
-    // Status, repeat request and repeat acknowledgement are live state.
-    for offset in [0, 8] {
-        sm[offset + 5] = 0;
-        sm[offset + 6] &= !2;
-        sm[offset + 7] &= !2;
-    }
-    if sessions.get(&position).map(|(previous, _)| previous) != Some(&sm) {
-        sessions.remove(&position);
-        let coe = Coe::new(position, config)
-            .map_err(|error| TransportError::failed(error.to_string()))?;
-        sessions.insert(position, (sm, coe));
-    }
-    let (_, coe) = sessions.get_mut(&position).unwrap();
+    let coe = coe_session(sessions, position, &mut bus)?;
     let result = run(coe, &mut bus);
     let emergencies = coe.take_emergencies();
     Ok(match result {
@@ -220,6 +186,7 @@ fn dispatch(
     bus: &BusClient,
     channel: &mut Option<Transport>,
     sessions: &mut CoeSessions,
+    process: &mut ProcessDataSession,
     arrival: Instant,
     epoch: u64,
 ) -> Result<Value, TransportError> {
@@ -240,6 +207,7 @@ fn dispatch(
         Request::Open { adapter } => {
             *channel = None;
             sessions.clear();
+            process.invalidate();
             bus.open(adapter)?;
             *channel = Some(Transport::new(bus.clone()));
             return Ok(Value::Null);
@@ -247,14 +215,8 @@ fn dispatch(
         Request::Close {} => {
             *channel = None;
             sessions.clear();
+            process.invalidate();
             bus.close()?;
-            return Ok(Value::Null);
-        }
-        Request::CycleStart { period_ms } => {
-            if ![4.0, 10.0, 20.0, 50.0].contains(&period_ms) {
-                return Err(TransportError::failed("Unsupported cycle period"));
-            }
-            bus.cycle_start(Duration::from_secs_f64(period_ms / 1000.0), epoch)?;
             return Ok(Value::Null);
         }
         request => request,
@@ -271,16 +233,25 @@ fn dispatch(
     channel.begin_request(arrival, deadline);
     match request {
         Request::InvalidateTopology {} => {
+            bus.cycle_stop(epoch)?;
             channel.invalidate_topology();
             sessions.clear();
+            process.invalidate();
             Ok(Value::Null)
         }
         Request::BuildTopology { fingerprints } => {
             let fingerprints = fingerprints.into_iter().map(|station| {
                 station.into_iter().map(|(ado, data)| Ok((ado, unhex(&data)?))).collect()
             }).collect::<Result<_, TransportError>>()?;
+            process.invalidate();
             channel.build_topology(fingerprints).map(|()| Value::Null)
         }
+        Request::RequestState { position, state, period_ms, timeout_us } => process.request_state(
+            channel, sessions, bus, StateRequest { position, state, period_ms, timeout_us }, arrival, epoch,
+        ).map(|status| json!(status)),
+        Request::SetOutput { position, data } => bus.set_output(position, unhex(&data)?, epoch)
+            .map(|cycle_count| json!({"cycle_count": cycle_count})),
+        Request::ProcessLayout { position } => process.layout(position).map(|layout| json!(layout)),
         Request::CheckWriteTopology { position } =>
             channel.check_write_topology(position).map(|()| Value::Null),
         Request::Brd {
@@ -403,14 +374,9 @@ struct Job {
 
 #[derive(Default)]
 struct Messages {
-    ordered: VecDeque<OrderedMessage>,
-    latest_cycle: Option<CycleStats>,
+    ordered: VecDeque<Value>,
+    latest_cycle: Option<ProcessData>,
     closed: bool,
-}
-
-enum OrderedMessage {
-    Response(Value),
-    Fault(&'static str),
 }
 
 #[derive(Default)]
@@ -425,7 +391,7 @@ impl Outbox {
             Ok(result) => json!({"id": id, "ok": true, "result": result}),
             Err(error) => json!({"id": id, "ok": false, "error": error}),
         };
-        self.messages.lock().unwrap().ordered.push_back(OrderedMessage::Response(message));
+        self.messages.lock().unwrap().ordered.push_back(message);
         self.ready.notify_one();
     }
 
@@ -433,11 +399,23 @@ impl Outbox {
         let mut messages = self.messages.lock().unwrap();
         match event {
             CycleEvent::Snapshot(stats) => messages.latest_cycle = Some(stats),
-            CycleEvent::Fault(reason) => {
+            CycleEvent::Fault { reason, positions } => {
                 messages.latest_cycle = None;
-                messages.ordered.push_back(OrderedMessage::Fault(reason));
+                messages.ordered.push_back(json!({
+                    "event": "cycle_fault", "data": {"reason": reason, "positions": positions}
+                }));
             }
-            CycleEvent::Clear => messages.latest_cycle = None,
+            CycleEvent::Members { period_ms, positions } => {
+                messages.latest_cycle = None;
+                messages.ordered.push_back(json!({
+                    "event": "cycle_members", "data": {"period_ms": period_ms, "positions": positions}
+                }));
+            }
+            CycleEvent::SlavesChanged(slaves) => {
+                messages.ordered.push_back(json!({
+                    "event": "slaves_changed", "data": {"slaves": slaves}
+                }));
+            }
         }
         self.ready.notify_one();
     }
@@ -457,10 +435,7 @@ impl Outbox {
             let latest = if ordered.is_none() { messages.latest_cycle.take() } else { None };
             drop(messages);
             let message = match (ordered, latest) {
-                (Some(OrderedMessage::Response(message)), _) => message,
-                (Some(OrderedMessage::Fault(reason)), _) => json!({
-                    "event": "cycle_fault", "data": {"reason": reason, "positions": []}
-                }),
+                (Some(message), _) => message,
                 (_, Some(stats)) => json!({"event": "process_data", "data": stats}),
                 _ => return Ok(()),
             };
@@ -519,11 +494,12 @@ fn serve(input: impl Read, output: impl Write + Send) -> Result<(), Box<dyn std:
         let operations = scope.spawn(move || {
             let mut channel = None;
             let mut sessions = CoeSessions::new();
+            let mut process = ProcessDataSession::default();
             while let Ok(Job { id, request, arrival, epoch }) = incoming.recv() {
                 let result = if op_bus.is_closing() {
                     Err(TransportError::not_sent())
                 } else {
-                    dispatch(request, op_bus, &mut channel, &mut sessions, arrival, epoch)
+                    dispatch(request, op_bus, &mut channel, &mut sessions, &mut process, arrival, epoch)
                 };
                 op_outbox.response(id, result);
             }
@@ -558,8 +534,8 @@ mod tests {
     #[test]
     fn fault_discards_snapshot_waiting_to_be_written() {
         let outbox = Outbox::default();
-        outbox.event(CycleEvent::Snapshot(CycleStats::default()));
-        outbox.event(CycleEvent::Fault("timeout"));
+        outbox.event(CycleEvent::Snapshot(ProcessData::default()));
+        outbox.event(CycleEvent::Fault { reason: "timeout", positions: Vec::new() });
         outbox.close();
         let mut output = Vec::new();
         outbox.write(&mut output).unwrap();
@@ -596,9 +572,7 @@ mod tests {
                 Ok(())
             }, &outbox).unwrap();
             let messages = outbox.messages.lock().unwrap();
-            let Some(OrderedMessage::Response(stop)) = messages.ordered.front() else {
-                panic!("missing stop response");
-            };
+            let stop = messages.ordered.front().unwrap();
             assert_eq!(stop["id"], 3);
             assert_eq!(messages.ordered.len(), 1);
             drop(messages);
