@@ -1599,7 +1599,7 @@ def test_rust_bridge_repairs_other_station_while_cycle_member_runs(monkeypatch) 
     ("error_type", "expected"),
     [
         (RustLayoutError, "从站 1：无法确认输入和输出配置，未能切换到 SAFE-OP。"),
-        (RustUnsupportedLayoutError, "从站 1：过程数据配置暂不受支持。"),
+        (RustUnsupportedLayoutError, "从站 1 的过程数据配置暂不受支持。"),
     ],
 )
 def test_rust_bridge_state_failure_maps_runtime_layout_texts(monkeypatch, error_type, expected) -> None:

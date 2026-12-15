@@ -106,8 +106,7 @@ def _rust_layout_message(exc: BaseException, position: int | None = None) -> str
     if position is None:
         position = getattr(exc, "position", None)
     if position is None:
-        message = str(exc)
-        return message if message else "无法确认输入和输出配置，未能切换到 SAFE-OP。"
+        return str(exc)
     return f"从站 {position}：无法确认输入和输出配置，未能切换到 SAFE-OP。"
 
 
@@ -115,9 +114,8 @@ def _rust_unsupported_layout_message(exc: BaseException, position: int | None = 
     if position is None:
         position = getattr(exc, "position", None)
     if position is None:
-        message = str(exc)
-        return message if message else "过程数据配置暂不受支持。"
-    return f"从站 {position}：过程数据配置暂不受支持。"
+        return str(exc)
+    return f"从站 {position} 的过程数据配置暂不受支持。"
 
 
 def _rust_cycle_fault_message(payload: Any) -> str:
