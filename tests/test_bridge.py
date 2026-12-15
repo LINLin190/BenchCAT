@@ -1497,6 +1497,44 @@ def test_rust_bridge_request_state_routes_with_period_without_stopping_other_mem
         runtime.shutdown()
 
 
+def test_rust_bridge_all_states_continues_and_reports_each_failed_station(monkeypatch) -> None:
+    slaves = _rust_test_slaves(3, state=EtherCatState.SAFE_OP)
+    runtime = _rust_test_runtime(monkeypatch, RecordingWriter(), slaves)
+    requested = []
+
+    def fake_submit(operation, *args, **kwargs):
+        if callable(operation):
+            assert kwargs["write_position"] == 0
+            return None
+        if operation == "read_states":
+            return list(slaves)
+        assert operation == "request_state"
+        position, state, timeout_us = args
+        assert kwargs["write_position"] == position
+        assert timeout_us == 2_000_000
+        requested.append(position)
+        if position != 2:
+            request = _StateRequest(timeout_us, time.monotonic() + 2, state)
+            request.begin("transition", state, (position,))
+            request.observed = {position: (4, 0)}
+            raise StateRequestFailure(request, StateTransitionTimeoutError("timeout"))
+        slaves[position - 1] = replace(slaves[position - 1], state=state, raw_state=int(state))
+        return list(slaves)
+
+    monkeypatch.setattr(runtime, "_submit", fake_submit)
+    try:
+        with pytest.raises(StateRequestDisplayError) as caught:
+            runtime.dispatch("request_state", {"position": 0, "state": 8})
+        assert requested == [1, 2, 3]
+        assert str(caught.value) == (
+            "从站 1：SAFE-OP → OP 超时，从站未响应；从站 3：SAFE-OP → OP 超时，从站未响应"
+        )
+        assert caught.value.details["positions"] == [1, 3]
+        assert runtime.slaves[1].state is EtherCatState.OP
+    finally:
+        runtime.shutdown()
+
+
 def test_rust_bridge_stop_cycle_stops_only_cycle_members(monkeypatch) -> None:
     writer = RecordingWriter()
     runtime = _rust_test_runtime(monkeypatch, writer, _rust_test_slaves(3))

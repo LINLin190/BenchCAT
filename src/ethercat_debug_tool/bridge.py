@@ -1393,6 +1393,36 @@ class BridgeRuntime:
                 rust_cycle_period_ms = int(params.get("cycle_period_ms", 10))
                 if rust_cycle_period_ms not in {4, 10, 20, 50}:
                     raise ValueError("cycle_period_ms must be one of 4, 10, 20, or 50")
+                if position is None and self.slaves:
+                    self._submit(lambda _backend: None, write_position=0)
+                    failures: list[StateRequestDisplayError] = []
+                    for slave in self.slaves:
+                        try:
+                            self._dispatch_serial(method, {**params, "position": slave.position})
+                        except StateRequestDisplayError as exc:
+                            failures.append(exc)
+                        except RustNotSent as exc:
+                            failures.append(StateRequestDisplayError(
+                                f"从站 {slave.position}：{exc}",
+                                {"positions": [slave.position], "cause": str(exc)},
+                            ))
+                    if len(failures) == 1:
+                        raise failures[0]
+                    if failures:
+                        details = [failure.details or {} for failure in failures]
+                        raise StateRequestDisplayError(
+                            "；".join(map(str, failures)),
+                            {
+                                "target": int(state),
+                                "positions": [position for item in details for position in item.get("positions", [])],
+                                "initial_states": {key: value for item in details
+                                                   for key, value in item.get("initial_states", {}).items()},
+                                "observations": [row for item in details for row in item.get("observations", [])],
+                                "failures": details,
+                            },
+                            "unknown" if any(failure.operation_result == "unknown" for failure in failures) else "failed",
+                        )
+                    return list(self.slaves)
             write_position: int | None = position or 0
             if not self._rust_session and self.cycle_running and state is not EtherCatState.OP:
                 self._submit(lambda backend: None, write_position=write_position)

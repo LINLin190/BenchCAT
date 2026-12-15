@@ -7,7 +7,7 @@ use crate::pdo::{
 use crate::runtime::cycle::{
     transition_timeout, CycleStation, Station, AL_CODE, AL_STATUS, MAX_STATION_DATA,
 };
-use crate::runtime::BusClient;
+use crate::runtime::{BusClient, FrameExchange};
 use crate::sii::SiiData;
 use crate::transport::{StateError, Transport, TransportError};
 use serde::Serialize;
@@ -167,10 +167,7 @@ impl ProcessDataSession {
                         transition.change(status, SAFE_OP)?;
                     }
                     bus.cycle_leave(position)?;
-                    let status = transition.current();
-                    let final_status = transition.change(status, target)?;
-                    self.close_fmmus(transition.channel, station)?;
-                    return Ok(final_status);
+                    return self.leave_safe_op(&mut transition, station, target);
                 }
 
                 if target == OP && prepared && status.is_clean(OP) && member {
@@ -453,9 +450,19 @@ impl ProcessDataSession {
         Ok(())
     }
 
-    fn close_fmmus(
+    fn leave_safe_op<T: FrameExchange>(
         &mut self,
-        channel: &mut Transport,
+        transition: &mut Transition<'_, T>,
+        station: Station,
+        target: u16,
+    ) -> Result<AlStatus, TransportError> {
+        self.close_fmmus(transition.channel, station)?;
+        transition.change(transition.current(), target)
+    }
+
+    fn close_fmmus<T: FrameExchange>(
+        &mut self,
+        channel: &mut Transport<T>,
         station: Station,
     ) -> Result<(), TransportError> {
         let position = station.position;
@@ -565,7 +572,11 @@ fn fmmu_register(index: u8) -> u16 {
     FMMU_BASE + u16::from(index) * FMMU_SIZE
 }
 
-fn disable_fmmu(channel: &mut Transport, position: i64, index: u8) -> Result<(), TransportError> {
+fn disable_fmmu<T: FrameExchange>(
+    channel: &mut Transport<T>,
+    position: i64,
+    index: u8,
+) -> Result<(), TransportError> {
     let register = fmmu_register(index);
     channel
         .fp_wr(position, register + 12, &[0])
@@ -579,8 +590,8 @@ fn disable_fmmu(channel: &mut Transport, position: i64, index: u8) -> Result<(),
     Ok(())
 }
 
-fn read_fmmu(
-    channel: &mut Transport,
+fn read_fmmu<T: FrameExchange>(
+    channel: &mut Transport<T>,
     position: i64,
     register: u16,
 ) -> Result<FmmuConfig, TransportError> {
@@ -611,13 +622,13 @@ fn unsupported_layout(position: i64) -> TransportError {
     )
 }
 
-struct Transition<'a> {
-    channel: &'a mut Transport,
+struct Transition<'a, T> {
+    channel: &'a mut Transport<T>,
     details: &'a mut StateError,
     deadline: Instant,
 }
 
-impl Transition<'_> {
+impl<T: FrameExchange> Transition<'_, T> {
     fn current(&self) -> AlStatus {
         AlStatus {
             al_status: self.details.al_status.unwrap(),
@@ -705,5 +716,93 @@ impl Transition<'_> {
             return Err(transition_timeout(self.details.position));
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::frame::Reply;
+    use crate::runtime::Exchange;
+
+    struct StuckSafeOp {
+        fmmu: [u8; 16],
+        disable_read_back: bool,
+    }
+
+    impl FrameExchange for StuckSafeOp {
+        fn exchange(&mut self, request: Exchange) -> Result<Vec<Reply>, TransportError> {
+            let mut replies = Vec::new();
+            for datagram in request.datagrams {
+                let mut data = datagram.data;
+                match (datagram.cmd, datagram.ado) {
+                    (0x01 | 0x04, 0x0010) => data[..2].copy_from_slice(&0x1001u16.to_le_bytes()),
+                    (0x04, FMMU_BASE) => {
+                        self.disable_read_back = self.fmmu[12] == 0;
+                        data.copy_from_slice(&self.fmmu);
+                    }
+                    (0x05, 0x060c) => {
+                        assert_eq!(data, [0]);
+                        self.fmmu[12] = 0;
+                    }
+                    (0x05, AL_CONTROL) => {
+                        assert_eq!(data, INIT.to_le_bytes());
+                        assert!(self.disable_read_back);
+                    }
+                    (0x04, AL_STATUS) => data.copy_from_slice(&SAFE_OP.to_le_bytes()),
+                    (0x01 | 0x04, 0 | 0x0004 | 0x0103 | 0x0141 | 0x0220 | AL_CODE) | (0x07, 0) => {}
+                    _ => panic!("unexpected datagram {:02X}:{:04X}", datagram.cmd, datagram.ado),
+                }
+                let adp = if matches!(datagram.cmd, 0x01 | 0x07) {
+                    datagram.adp.wrapping_add(1)
+                } else {
+                    datagram.adp
+                };
+                replies.push(Reply { adp, data, wkc: 1 });
+            }
+            Ok(replies)
+        }
+    }
+
+    #[test]
+    fn init_timeout_leaves_owned_fmmu_disabled() {
+        let fmmu = FmmuConfig {
+            logical_start: 0,
+            length: 2,
+            logical_start_bit: 0,
+            logical_stop_bit: 7,
+            physical_start: 0x1100,
+            physical_start_bit: 0,
+            fmmu_type: FMMU_TYPE_WRITE,
+            active: true,
+        };
+        let mut channel = Transport::new(StuckSafeOp { fmmu: fmmu.encode(), disable_read_back: false });
+        channel.build_topology(vec![vec![(0, vec![0, 0])]]).unwrap();
+        let mut session = ProcessDataSession::default();
+        session.stations.insert(1, Configured {
+            address: 0x1001,
+            revision: 1,
+            layout: SlaveLayout { output: None, input: None, diagnostics: vec![] },
+            source: "sii",
+            segment: LogicalSegment { start: 0, output_length: 2, input_length: 0 },
+            fmmus: vec![(0, fmmu)],
+            ready: true,
+        });
+        let mut details = StateError {
+            position: 1,
+            from_state: Some(SAFE_OP),
+            to_state: Some(INIT),
+            al_status: Some(SAFE_OP),
+            al_code: Some(0),
+        };
+        let mut transition = Transition {
+            channel: &mut channel,
+            details: &mut details,
+            deadline: Instant::now(),
+        };
+        let error = session.leave_safe_op(&mut transition, Station { position: 1, address: 0x1001 }, INIT).err().unwrap();
+        assert_eq!(error.kind, "transition_timeout");
+        assert!(!read_fmmu(&mut channel, 1, FMMU_BASE).unwrap().active);
+        assert!(session.stations.is_empty());
     }
 }

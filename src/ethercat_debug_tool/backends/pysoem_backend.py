@@ -1247,7 +1247,7 @@ class PysoemBackend:
             except RustTransitionTimeout as exc:
                 self._apply_rust_error_observation(_request, target_position, exc)
                 raise StateTransitionTimeoutError(str(exc)) from exc
-            except RustAlError as exc:
+            except PassiveDiscoveryError as exc:
                 self._apply_rust_error_observation(_request, target_position, exc)
                 raise
             self._apply_rust_state_result(target_position, result, _request)

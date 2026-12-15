@@ -1119,6 +1119,15 @@ def test_rust_request_state_maps_transition_and_al_errors():
     assert isinstance(caught.value.cause, RustAlError)
     assert caught.value.observed[1] == (0x14, 0x001B)
 
+    no_response = PassiveNoResponse("AL status read did not return")
+    no_response.al_status = 4
+    no_response.al_code = 0
+    backend, _channel = device(no_response)
+    with pytest.raises(pysoem_backend.StateRequestFailure) as caught:
+        backend.request_state(1, EtherCatState.OP, 2_000_000, process_data=False)
+    assert isinstance(caught.value.cause, PassiveNoResponse)
+    assert caught.value.observed[1] == (4, 0)
+
     not_sent = RustNotSent("EtherCAT request expired before transmission")
     backend, _channel = device(not_sent)
     with pytest.raises(RustNotSent, match="expired before transmission"):
