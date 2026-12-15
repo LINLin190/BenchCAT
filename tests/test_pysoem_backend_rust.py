@@ -11,8 +11,14 @@ from ethercat_debug_tool.backends.passive_discovery import (
     PassiveMediaDisconnected,
     PassiveNoResponse,
 )
-from ethercat_debug_tool.backends.base import CommunicationError
-from ethercat_debug_tool.backends.rust_bus import MAX_FRAME_BYTES, RustBusTransport, RustNotSent, RustUnconfirmed
+from ethercat_debug_tool.backends.base import CommunicationError, TopologyChangedError
+from ethercat_debug_tool.backends.rust_bus import (
+    MAX_FRAME_BYTES,
+    RustBusTransport,
+    RustNotSent,
+    RustStationAddressError,
+    RustUnconfirmed,
+)
 from ethercat_debug_tool.bridge import BridgeRuntime, RustSessionError, _json_value, _structured_error
 from ethercat_debug_tool.framing import read_frame, write_frame
 from ethercat_debug_tool.models import (
@@ -59,6 +65,23 @@ class FramedProcess:
         assert self.stdin.closed and self.stdout.closed
 
 
+class FakeRustBus(RustBusTransport):
+    def invalidate_topology(self):
+        pass
+
+    def build_topology(self, fingerprints):
+        pass
+
+    def check_write_topology(self, position):
+        pass
+
+    def station_read(self, position, address, length, timeout_us=None):
+        return self.aprd(position, address, length, timeout_us)
+
+    def station_read_many(self, position, requests, timeout_us):
+        return self.read_many(0x01, 1 - position, requests, timeout_us)
+
+
 @pytest.mark.parametrize(
     ("kind", "exception"),
     [
@@ -66,6 +89,7 @@ class FramedProcess:
         ("not_sent", RustNotSent),
         ("unconfirmed", RustUnconfirmed),
         ("media_disconnected", PassiveMediaDisconnected),
+        ("station_address", RustStationAddressError),
         ("failed", PassiveDiscoveryError),
     ],
 )
@@ -104,6 +128,32 @@ def test_rust_bus_forwards_brd_timeout(monkeypatch):
             "id": 2, "method": "brd",
             "params": {"ado": 0, "length": 2, "timeout_us": 60_000},
         }
+    finally:
+        channel.close()
+
+
+def test_rust_bus_routes_topology_and_positional_reads_over_ipc(monkeypatch):
+    process = FramedProcess.scripted(
+        *({"ok": True, "result": None} for _ in range(3)),
+        {"ok": True, "result": ["0200", 1]},
+        {"ok": True, "result": [["0200", 1]]},
+        {"ok": True, "result": None},
+    )
+    monkeypatch.setattr(RustBusTransport, "_start", staticmethod(lambda: process))
+    channel = RustBusTransport("adapter")
+    try:
+        channel.invalidate_topology()
+        channel.build_topology([{0: b"\x11\0", 0x0010: b"\x03\x10"}])
+        assert channel.station_read(1, 0x0130, 2, 2000) == (b"\x02\0", 1)
+        assert channel.station_read_many(1, [(0x0130, 2)], 3000) == [(b"\x02\0", 1)]
+        channel.check_write_topology(1)
+        assert [(entry["method"], entry["params"]) for entry in process.seen[1:]] == [
+            ("invalidate_topology", {}),
+            ("build_topology", {"fingerprints": [[[0, "1100"], [0x0010, "0310"]]]}),
+            ("station_read", {"position": 1, "ado": 0x0130, "length": 2, "timeout_us": 2000}),
+            ("station_read_many", {"position": 1, "requests": [[0x0130, 2]], "timeout_us": 3000}),
+            ("check_write_topology", {"position": 1}),
+        ]
     finally:
         channel.close()
 
@@ -149,7 +199,7 @@ def test_rust_session_reads_through_one_engine_and_rejects_other_hardware_comman
 ):
     calls = []
 
-    class FakeRust(RustBusTransport):
+    class FakeRust(FakeRustBus):
         @classmethod
         def list_adapters(cls):
             calls.append("list_adapters")
@@ -164,6 +214,14 @@ def test_rust_session_reads_through_one_engine_and_rejects_other_hardware_comman
         def brd(self, address, length, timeout_us=None):
             calls.append("brd")
             return bytes(length), 1
+
+        def invalidate_topology(self):
+            calls.append("invalidate_topology")
+
+        def build_topology(self, fingerprints):
+            assert calls[-1] == "aprd"
+            assert fingerprints == [{0: b"\x11\0", 0x0010: b"\0\0", 0x0140: b"\0"}]
+            calls.append("build_topology")
 
         @staticmethod
         def value(address, length):
@@ -200,6 +258,7 @@ def test_rust_session_reads_through_one_engine_and_rejects_other_hardware_comman
         monkeypatch.delenv("BENCHCAT_BUS_ENGINE")
         assert runtime.dispatch("enumerate_adapters", {})[0].name == "adapter"
         assert len(runtime.dispatch("scan", {})) == 1
+        assert calls.index("invalidate_topology") < calls.index("brd") < calls.index("build_topology")
         assert int(runtime.dispatch("read_states", {})[0].state) == 2
         params = {"position": 1, "address": 0x0130, "size": 2}
         assert runtime.dispatch("register_read", params).data == b"\x02\x00"
@@ -244,7 +303,7 @@ def test_rust_session_routes_allowed_write_commands_through_raw_channel(monkeypa
     write_calls = []
     mailbox = bytes([0, 0, 0x80, 0, 0, 0, 1, 0, 0, 0, 0x80, 0, 0, 0, 1, 0])
 
-    class FakeRust(RustBusTransport):
+    class FakeRust(FakeRustBus):
         @classmethod
         def list_adapters(cls):
             calls.append("list_adapters")
@@ -510,7 +569,7 @@ def test_rust_dictionary_keeps_subindex_zero_and_full_name(monkeypatch):
 def test_rust_preop_only_configures_init_mailbox_and_skips_emulated():
     mailbox = bytes.fromhex("00108000260001008010800022000100")
 
-    class FakeRust(RustBusTransport):
+    class FakeRust(FakeRustBus):
         def __init__(self):
             super().__init__("adapter")
             self.state = EtherCatState.INIT
@@ -595,8 +654,8 @@ def test_rust_preop_only_configures_init_mailbox_and_skips_emulated():
         assert channel.writes == [(0x0120, b"\x02\0")]
 
 
-def test_rust_coe_value_error_is_normalized_and_topology_only_checked_on_write():
-    class FakeRust(RustBusTransport):
+def test_rust_coe_normalizes_errors_and_leaves_topology_checks_to_rust():
+    class FakeRust(FakeRustBus):
         def __init__(self):
             super().__init__("adapter")
             self.topology_calls: list[str] = []
@@ -623,7 +682,7 @@ def test_rust_coe_value_error_is_normalized_and_topology_only_checked_on_write()
             raise ValueError("bad argument")
 
         def sdo_write(self, position, index, subindex, data):
-            raise ValueError("bad argument")
+            raise RustStationAddressError(f"无法确认从站 {position} 的通信地址，请重新扫描。")
 
         def read_object_dictionary(self, position):
             raise ValueError("bad argument")
@@ -644,6 +703,6 @@ def test_rust_coe_value_error_is_normalized_and_topology_only_checked_on_write()
         device.read_object_dictionary(1)
     assert channel.topology_calls == []
 
-    with pytest.raises(CommunicationError, match="^SDO write 0x1000:00 failed: bad argument$"):
+    with pytest.raises(TopologyChangedError, match="^无法确认从站 1 的通信地址，请重新扫描。$"):
         device.sdo_write(1, 0x1000, 0, b"\x01")
-    assert channel.topology_calls == ["brd", "read_many"]
+    assert channel.topology_calls == []

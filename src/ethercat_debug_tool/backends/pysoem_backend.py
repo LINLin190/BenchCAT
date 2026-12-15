@@ -21,7 +21,13 @@ from ..models import (
     SlaveInfo,
 )
 from ..sii.parser import SiiParser, validate_eeprom_range
-from .base import DEFAULT_STATE_TRANSITION_TIMEOUT_US, CommunicationError, EepromReadback, EnvironmentError
+from .base import (
+    DEFAULT_STATE_TRANSITION_TIMEOUT_US,
+    CommunicationError,
+    EepromReadback,
+    EnvironmentError,
+    TopologyChangedError,
+)
 from .passive_discovery import (
     NpcapEthercatTransport,
     PassiveDiscoveryError,
@@ -32,7 +38,7 @@ from .passive_discovery import (
     decode_native_text,
 )
 from .passive_discovery import discover as passive_discover
-from .rust_bus import RustBusTransport, RustNotSent, rust_bus_enabled
+from .rust_bus import RustBusTransport, RustNotSent, RustStationAddressError, rust_bus_enabled
 
 # Discovery must remain bounded when a slave does not implement an optional
 # ESC register.  EtherCAT round trips are normally below 1 ms; 2 ms leaves
@@ -56,10 +62,6 @@ class ReconfigResult:
     succeeded: bool
     target: EtherCatState
     notice: str | None = None
-
-
-class TopologyChangedError(CommunicationError):
-    """The physical target could not be matched to the scan."""
 
 
 class StateTransitionTimeoutError(CommunicationError):
@@ -368,6 +370,9 @@ class PysoemBackend:
         return master.slaves[position - 1]
 
     def check_write_topology(self, position: int | None) -> None:
+        if isinstance(self._passive, RustBusTransport):
+            self._passive.check_write_topology(position)
+            return
         error = "总线拓扑已变化，请重新扫描"
         if self._passive is None or not self._write_fingerprints:
             raise TopologyChangedError(error)
@@ -783,6 +788,9 @@ class PysoemBackend:
             if master is not None:
                 master.slaves = []
             stage = "discovery"
+            rust_channel = self._passive if isinstance(self._passive, RustBusTransport) else None
+            if rust_channel is not None:
+                rust_channel.invalidate_topology()
             try:
                 discovered = passive_discover(self._adapter_name, transport=self._passive)
             except PassiveMediaDisconnected:
@@ -791,8 +799,9 @@ class PysoemBackend:
             except (PassiveDiscoveryError, OSError) as exc:
                 raise CommunicationError(f"扫描从站失败：{exc}") from exc
             stage = "slave_info"
-            self._slaves = [self._passive_info(item) for item in discovered]
-            for item, info in zip(discovered, self._slaves, strict=True):
+            slaves = [self._passive_info(item) for item in discovered]
+            fingerprints = {}
+            for item, info in zip(discovered, slaves, strict=True):
                 fingerprint = {0x0000: item.esc_type}
                 if item.configured_address is not None:
                     fingerprint[0x0010] = item.configured_address.to_bytes(2, "little")
@@ -800,7 +809,13 @@ class PysoemBackend:
                     fingerprint[0x0140] = bytes([item.pdi_type])
                 if item.esc_hardware and info.register_family in {"LAN9252_COMPATIBLE", "LAN9253_COMPATIBLE"}:
                     fingerprint[0x0E00] = item.esc_hardware
-                self._write_fingerprints[item.position] = fingerprint
+                fingerprints[item.position] = fingerprint
+            if rust_channel is not None and fingerprints:
+                stage = "build_topology"
+                rust_channel.build_topology(list(fingerprints.values()))
+            elif rust_channel is None:
+                self._write_fingerprints = fingerprints
+            self._slaves = slaves
             for item in discovered:
                 logger.info("Passive scan slave: position=%d, raw_state=0x%04X, al_code=0x%04X, "
                             "configured_address=%s, sii_status=%s, scan_errors=%s, sii_error=%s",
@@ -896,7 +911,7 @@ class PysoemBackend:
                     refreshed = []
                     for info in self._slaves:
                         try:
-                            status = self._read_passive_register(info.position, 0x0502, 2)
+                            status = self._read_passive_register(info.position, 0x0502, 2, traversal=True)
                         except CommunicationError as exc:
                             refreshed.append(replace(info, eeprom_status=None, eeprom_status_error=str(exc)))
                         else:
@@ -954,11 +969,17 @@ class PysoemBackend:
 
     def _read_passive_register(
         self, position: int, address: int, size: int, *, deadline: float | None = None,
+        traversal: bool = False,
     ) -> int:
         if self._passive is None:
             raise CommunicationError("被动状态控制通道不可用")
         try:
-            data, wkc = self._passive.aprd(position, address, size, _remaining_timeout_us(deadline))
+            read = (
+                self._passive.station_read
+                if isinstance(self._passive, RustBusTransport) and not traversal
+                else self._passive.aprd
+            )
+            data, wkc = read(position, address, size, _remaining_timeout_us(deadline))
         except PassiveDiscoveryError as exc:
             _remaining_timeout_us(deadline)
             raise StateRegisterReadError(f"从站 {position} 寄存器 0x{address:04X} 读取失败：{exc}") from exc
@@ -968,8 +989,8 @@ class PysoemBackend:
 
     def _sm_info(self, info: SlaveInfo, *, deadline: float | None = None) -> SlaveInfo:
         try:
-            count = min(self._read_passive_register(info.position, 0x0005, 1, deadline=deadline), 16)
-            data = (self._read_passive_register(info.position, 0x0800, count * 8, deadline=deadline)
+            count = min(self._read_passive_register(info.position, 0x0005, 1, deadline=deadline, traversal=True), 16)
+            data = (self._read_passive_register(info.position, 0x0800, count * 8, deadline=deadline, traversal=True)
                     .to_bytes(count * 8, "little")) if count else b""
             inputs, outputs = _sm_sizes(data) if count else (0, 0)
         except StateTransitionTimeoutError:
@@ -1002,8 +1023,8 @@ class PysoemBackend:
         if request is not None:
             request.position = position
             deadline = request.deadline
-        raw = self._read_passive_register(position, 0x0130, 2, deadline=deadline)
-        code = self._read_passive_register(position, 0x0134, 2, deadline=deadline)
+        raw = self._read_passive_register(position, 0x0130, 2, deadline=deadline, traversal=True)
+        code = self._read_passive_register(position, 0x0134, 2, deadline=deadline, traversal=True)
         if request is not None:
             request.observed[position] = (raw, code)
         if (raw & 0x0F) not in {1, 2, 3, 4, 8}:
@@ -1046,6 +1067,8 @@ class PysoemBackend:
             return
         try:
             self._passive.apwr(position, 0x0120, control.to_bytes(2, "little"), _remaining_timeout_us(deadline))
+        except RustStationAddressError:
+            raise
         except PassiveDiscoveryError as exc:
             _remaining_timeout_us(deadline)
             raise AlControlWriteError(f"从站 {position} AL Control 写入失败：{exc}") from exc
@@ -1078,7 +1101,7 @@ class PysoemBackend:
             request = _StateRequest(timeout_us, time.monotonic() + timeout_us / 1_000_000, state)
             try:
                 return self.request_state(position, state, timeout_us, process_data=False, _request=request)
-            except BusInitializationRequired:
+            except (BusInitializationRequired, RustStationAddressError):
                 raise
             except Exception as exc:
                 raise StateRequestFailure(request, exc) from exc
@@ -1428,6 +1451,8 @@ class PysoemBackend:
 
     @staticmethod
     def _normalize_error(exc: Exception, operation: str) -> CommunicationError:
+        if isinstance(exc, RustStationAddressError):
+            return exc
         abort = getattr(exc, "abort_code", None)
         desc = getattr(exc, "desc", None) or getattr(exc, "message", None) or str(exc)
         suffix = f" (0x{abort:08X})" if abort is not None else ""
@@ -1459,8 +1484,6 @@ class PysoemBackend:
 
     def sdo_write(self, position: int, index: int, subindex: int, data: bytes) -> None:
         rust_channel = self._rust_coe_channel(position) if self.rust_engine else None
-        if rust_channel is not None:
-            self.check_write_topology(position)
         slave = self._slave(position) if rust_channel is None else None
         if 0x1600 <= index <= 0x1BFF or index in (0x1C12, 0x1C13):
             self._invalidate_mapping()
@@ -1643,6 +1666,8 @@ class PysoemBackend:
                     raise CommunicationError("EEPROM 数据读取不完整")
                 status = self._read_passive_register(position, 0x0502, 2)
                 return EepromReadback(data, 1, status)
+            except RustStationAddressError:
+                raise
             except (PassiveDiscoveryError, CommunicationError) as exc:
                 try:
                     status = self._read_passive_register(position, 0x0502, 2)
@@ -1757,7 +1782,8 @@ class PysoemBackend:
             if not 1 <= position <= len(self._slaves):
                 raise CommunicationError(f"从站 {position} 不可用")
             try:
-                data, wkc = self._passive.aprd(position, address, size, timeout_us)
+                read = self._passive.station_read if isinstance(self._passive, RustBusTransport) else self._passive.aprd
+                data, wkc = read(position, address, size, timeout_us)
             except PassiveDiscoveryError as exc:
                 raise self._normalize_error(exc, f"APRD 0x{address:04X}") from exc
             if wkc != 1 or len(data) != size:
@@ -1776,7 +1802,10 @@ class PysoemBackend:
             raise CommunicationError(f"从站 {position} 的寄存器通道不可用")
         started = time.perf_counter()
         try:
-            replies = self._passive.read_many(0x01, 1 - position, requests, timeout_us)
+            if isinstance(self._passive, RustBusTransport):
+                replies = self._passive.station_read_many(position, requests, timeout_us)
+            else:
+                replies = self._passive.read_many(0x01, 1 - position, requests, timeout_us)
         except PassiveDiscoveryError as exc:
             raise self._normalize_error(exc, "APRD register frame") from exc
         elapsed = (time.perf_counter() - started) * 1000

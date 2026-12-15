@@ -30,6 +30,10 @@ class CommunicationError(BackendError):
     pass
 
 
+class TopologyChangedError(CommunicationError):
+    """The physical target could not be matched to the scan."""
+
+
 @dataclass(frozen=True, slots=True)
 class EepromReadback:
     data: bytes

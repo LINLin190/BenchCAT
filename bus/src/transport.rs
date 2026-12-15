@@ -6,6 +6,9 @@ use serde::Serialize;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+mod topology;
+use topology::Topology;
+
 const SINGLE_TIMEOUT: Duration = Duration::from_millis(60);
 const EEPROM_TIMEOUT: Duration = Duration::from_millis(100);
 const EEPROM_POLL_INTERVAL: Duration = Duration::from_micros(200);
@@ -18,6 +21,32 @@ const APWR: u8 = 0x02;
 const FPRD: u8 = 0x04;
 const FPWR: u8 = 0x05;
 const BRD: u8 = 0x07;
+
+#[derive(Clone, Copy)]
+enum Address {
+    Position(i64),
+    Station { position: i64, adp: u16 },
+}
+
+impl Address {
+    fn read(self) -> (u8, u16) {
+        match self {
+            Self::Position(position) => (APRD, position_adp(position)),
+            Self::Station { adp, .. } => (FPRD, adp),
+        }
+    }
+
+    fn write(self) -> (u8, u16) {
+        let (cmd, adp) = self.read();
+        (cmd + 1, adp)
+    }
+
+    fn position(self) -> i64 {
+        match self {
+            Self::Position(position) | Self::Station { position, .. } => position,
+        }
+    }
+}
 
 #[derive(Debug, Serialize)]
 pub struct TransportError {
@@ -87,11 +116,12 @@ pub struct Transport<T = BusClient> {
     arrival: Option<Instant>,
     operation_deadline: Option<Instant>,
     cleanup: bool,
+    topology: Option<Topology>,
 }
 
 impl<T: FrameExchange> Transport<T> {
     pub fn new(exchange: T) -> Self {
-        Self { exchange, arrival: None, operation_deadline: None, cleanup: false }
+        Self { exchange, arrival: None, operation_deadline: None, cleanup: false, topology: None }
     }
 
     pub fn begin_request(&mut self, arrival: Instant, deadline: Option<Instant>) {
@@ -111,10 +141,27 @@ impl<T: FrameExchange> Transport<T> {
         let admission = queued + SINGLE_TIMEOUT;
         let limit = if self.cleanup { None } else { self.operation_deadline };
         let deadline = limit.into_iter().chain(deadline).min().unwrap_or(admission + timeout);
-        self.exchange.exchange(Exchange {
+        let cmd = datagrams[0].cmd;
+        let adp = datagrams[0].adp;
+        let result = self.exchange.exchange(Exchange {
             datagrams, timeout, deadline, many, cleanup: self.cleanup,
             send_by: deadline.min(admission),
-        })
+        });
+        if let Some(model) = &self.topology {
+            let changed = match &result {
+                Ok(replies) => replies.iter().any(|reply| match cmd {
+                    APRD | APWR => reply.adp.wrapping_sub(adp) != model.count(),
+                    BRD => reply.wkc != model.count(),
+                    FPRD | FPWR => reply.wkc > 1,
+                    _ => false,
+                }),
+                Err(error) => error.kind == "media_disconnected",
+            };
+            if changed {
+                self.invalidate_topology();
+            }
+        }
+        result
     }
 
     fn single(
@@ -202,7 +249,7 @@ impl<T: FrameExchange> Transport<T> {
         self.exchange(datagrams, read_timeout(timeout_us), true, None)
     }
 
-    pub fn write(
+    fn write(
         &mut self,
         cmd: u8,
         adp: u16,
@@ -214,17 +261,70 @@ impl<T: FrameExchange> Transport<T> {
         Ok(self.single(cmd, adp, ado, data.to_vec(), timeout)?.wkc)
     }
 
-    pub fn apwr(
+    pub fn station_read(
+        &mut self,
+        position: i64,
+        ado: u16,
+        length: usize,
+        timeout_us: Option<i64>,
+    ) -> Result<Reply, TransportError> {
+        let (cmd, adp) = self.read_address(position).read();
+        let timeout = timeout_us.map_or(SINGLE_TIMEOUT, read_timeout);
+        let reply = self.single_read(cmd, adp, ado, length, timeout)?;
+        if cmd == FPRD && reply.wkc != 1 {
+            self.invalidate_topology();
+        }
+        Ok(reply)
+    }
+
+    pub fn station_read_many(
+        &mut self,
+        position: i64,
+        requests: &[(i64, i64)],
+        timeout_us: i64,
+    ) -> Result<Vec<Reply>, TransportError> {
+        let (cmd, adp) = self.read_address(position).read();
+        let replies = self.read_many(cmd, adp, requests, timeout_us)?;
+        if cmd == FPRD && replies.iter().any(|reply| reply.wkc != 1) {
+            self.invalidate_topology();
+        }
+        Ok(replies)
+    }
+
+    pub fn station_write_raw(
+        &mut self,
+        position: i64,
+        ado: u16,
+        data: &[u8],
+        timeout_us: Option<i64>,
+    ) -> Result<u16, TransportError> {
+        let (cmd, adp) = self.write_address(position)?.write();
+        let byte_at = |offset: u16| offset.checked_sub(ado).and_then(|i| data.get(usize::from(i)));
+        let end = usize::from(ado) + data.len();
+        let changes_topology = (ado < 0x0014 && end > 0x0010)
+            || (ado < 0x0104 && end > 0x0100)
+            || [0x0040, 0x0041].iter().any(|&offset| byte_at(offset) == Some(&b'S'));
+        if changes_topology {
+            self.invalidate_topology();
+        }
+        let result = self.write(cmd, adp, ado, data, timeout_us);
+        if matches!(&result, Ok(wkc) if *wkc != 1) {
+            self.invalidate_topology();
+        }
+        result
+    }
+
+    pub fn station_write(
         &mut self,
         position: i64,
         ado: u16,
         data: &[u8],
         timeout_us: Option<i64>,
     ) -> Result<(), TransportError> {
-        let wkc = self.write(APWR, position_adp(position), ado, data, timeout_us)?;
+        let wkc = self.station_write_raw(position, ado, data, timeout_us)?;
         if wkc != 1 {
             return Err(TransportError::failed(format!(
-                "APWR 0x{ado:04X} 写入失败，WKC={wkc}"
+                "FPWR 0x{ado:04X} 写入失败，WKC={wkc}"
             )));
         }
         Ok(())
@@ -236,8 +336,7 @@ impl<T: FrameExchange> Transport<T> {
         ado: u16,
         length: usize,
     ) -> Result<Vec<u8>, TransportError> {
-        let Reply { data, wkc, .. } =
-            self.single_read(FPRD, position as u16, ado, length, SINGLE_TIMEOUT)?;
+        let Reply { data, wkc, .. } = self.station_read(position, ado, length, None)?;
         if wkc != 1 || data.len() != length {
             return Err(TransportError::failed(format!(
                 "FPRD 0x{ado:04X} 读取失败，WKC={wkc}"
@@ -247,35 +346,57 @@ impl<T: FrameExchange> Transport<T> {
     }
 
     pub fn fp_wr(&mut self, position: i64, ado: u16, data: &[u8]) -> Result<(), TransportError> {
-        let wkc = self.write(FPWR, position as u16, ado, data, None)?;
+        self.station_write(position, ado, data, None)
+    }
+
+    fn write_checked(
+        &mut self,
+        address: Address,
+        ado: u16,
+        data: &[u8],
+        timeout_us: Option<i64>,
+    ) -> Result<(), TransportError> {
+        let (cmd, adp) = address.write();
+        let modeled = self.topology.is_some();
+        let wkc = self.write(cmd, adp, ado, data, timeout_us)?;
+        if modeled && self.topology.is_none() {
+            return Err(topology::address_error(address.position()));
+        }
         if wkc != 1 {
+            let name = if cmd == APWR { "APWR" } else { "FPWR" };
             return Err(TransportError::failed(format!(
-                "FPWR 0x{ado:04X} 写入失败，WKC={wkc}"
+                "{name} 0x{ado:04X} 写入失败，WKC={wkc}"
             )));
         }
         Ok(())
     }
 
-    fn aprd_checked(
+    fn read_checked(
         &mut self,
-        position: i64,
+        address: Address,
         ado: u16,
         length: usize,
     ) -> Result<Vec<u8>, TransportError> {
-        let Reply { data, wkc, .. } = self.aprd(position, ado, length, None)?;
+        let (cmd, adp) = address.read();
+        let modeled = self.topology.is_some();
+        let Reply { data, wkc, .. } = self.single_read(cmd, adp, ado, length, SINGLE_TIMEOUT)?;
+        if modeled && self.topology.is_none() {
+            return Err(topology::address_error(address.position()));
+        }
         if wkc != 1 || data.len() != length {
+            let name = if cmd == APRD { "APRD" } else { "FPRD" };
             return Err(TransportError::failed(format!(
-                "APRD 0x{ado:04X} WKC={wkc}，读取长度 {}/{length}",
+                "{name} 0x{ado:04X} WKC={wkc}，读取长度 {}/{length}",
                 data.len()
             )));
         }
         Ok(data)
     }
 
-    fn eeprom_idle(&mut self, position: i64) -> Result<u16, TransportError> {
+    fn eeprom_idle(&mut self, address: Address) -> Result<u16, TransportError> {
         let deadline = Instant::now() + EEPROM_TIMEOUT;
         loop {
-            let bytes = self.aprd_checked(position, EEPROM_STATUS, 2)?;
+            let bytes = self.read_checked(address, EEPROM_STATUS, 2)?;
             let status = u16::from_le_bytes([bytes[0], bytes[1]]);
             if status & 0x8000 == 0 {
                 return Ok(status);
@@ -291,23 +412,23 @@ impl<T: FrameExchange> Transport<T> {
 
     fn eeprom_command(
         &mut self,
-        position: i64,
+        address: Address,
         word: u16,
         data: Option<&[u8]>,
     ) -> Result<u16, TransportError> {
         for attempt in 0..3 {
-            if self.eeprom_idle(position)? & 0x7800 != 0 {
-                self.apwr(position, EEPROM_STATUS, &[0, 0], None)?;
-                self.eeprom_idle(position)?;
+            if self.eeprom_idle(address)? & 0x7800 != 0 {
+                self.write_checked(address, EEPROM_STATUS, &[0, 0], None)?;
+                self.eeprom_idle(address)?;
             }
             if let Some(data) = data {
-                self.apwr(position, EEPROM_DATA, data, None)?;
+                self.write_checked(address, EEPROM_DATA, data, None)?;
             }
             let command = if data.is_some() { 0x0201u16 } else { 0x0100u16 };
             let [cmd_low, cmd_high] = command.to_le_bytes();
             let [low, high] = word.to_le_bytes();
-            self.apwr(
-                position,
+            self.write_checked(
+                address,
                 EEPROM_STATUS,
                 &[cmd_low, cmd_high, low, high, 0, 0],
                 None,
@@ -317,7 +438,7 @@ impl<T: FrameExchange> Transport<T> {
             } else {
                 EEPROM_POLL_INTERVAL
             });
-            let status = self.eeprom_idle(position)?;
+            let status = self.eeprom_idle(address)?;
             // Loading/CRC flags describe the old SII; they must not prohibit repair.
             if status & 0x6000 == 0 {
                 return Ok(status);
@@ -333,12 +454,12 @@ impl<T: FrameExchange> Transport<T> {
         unreachable!()
     }
 
-    fn eeprom_take(&mut self, position: i64) -> Result<(), TransportError> {
-        self.apwr(position, EEPROM_ACCESS, &[2], None)?;
-        self.apwr(position, EEPROM_ACCESS, &[0], None)?;
+    fn eeprom_take(&mut self, address: Address) -> Result<(), TransportError> {
+        self.write_checked(address, EEPROM_ACCESS, &[2], None)?;
+        self.write_checked(address, EEPROM_ACCESS, &[0], None)?;
         let deadline = Instant::now() + EEPROM_TIMEOUT;
         loop {
-            let access = self.aprd_checked(position, EEPROM_ACCESS, 2)?;
+            let access = self.read_checked(address, EEPROM_ACCESS, 2)?;
             if (access[0] | access[1]) & 1 == 0 {
                 return Ok(());
             }
@@ -351,20 +472,24 @@ impl<T: FrameExchange> Transport<T> {
 
     fn eeprom_access<R>(
         &mut self,
-        position: i64,
+        address: Address,
         run: impl FnOnce(&mut Self) -> Result<R, TransportError>,
     ) -> Result<R, TransportError> {
-        let original = self.aprd_checked(position, EEPROM_ACCESS, 2)?;
+        let original = self.read_checked(address, EEPROM_ACCESS, 2)?;
         let mut restore = original[0] & 3;
         if original[1] & 1 != 0 {
             restore = 1;
         }
-        self.eeprom_idle(position)?;
-        let operation = self.eeprom_take(position).and_then(|()| run(self));
+        self.eeprom_idle(address)?;
+        let modeled = self.topology.is_some();
+        let operation = self.eeprom_take(address).and_then(|()| run(self));
+        if modeled && self.topology.is_none() {
+            return operation;
+        }
         self.cleanup = true;
         let restoration = (|| {
-            self.apwr(position, EEPROM_ACCESS, &[restore], None)?;
-            if self.aprd_checked(position, EEPROM_ACCESS, 1)?[0] & 3 != restore {
+            self.write_checked(address, EEPROM_ACCESS, &[restore], None)?;
+            if self.read_checked(address, EEPROM_ACCESS, 1)?[0] & 3 != restore {
                 return Err(TransportError::failed("EEPROM 控制权归还后读数不符"));
             }
             Ok(())
@@ -385,15 +510,15 @@ impl<T: FrameExchange> Transport<T> {
 
     fn eeprom_read_words(
         &mut self,
-        position: i64,
+        address: Address,
         start_word: i64,
         word_count: i64,
     ) -> Result<Vec<u8>, TransportError> {
         let first_word = start_word & !1;
         let mut data = Vec::new();
         for word in (first_word..start_word + word_count).step_by(2) {
-            self.eeprom_command(position, word as u16, None)?;
-            data.extend(self.aprd_checked(position, EEPROM_DATA, 4)?);
+            self.eeprom_command(address, word as u16, None)?;
+            data.extend(self.read_checked(address, EEPROM_DATA, 4)?);
         }
         let offset = ((start_word - first_word) * 2) as usize;
         Ok(data[offset..offset + word_count as usize * 2].to_vec())
@@ -415,8 +540,9 @@ impl<T: FrameExchange> Transport<T> {
                 "EEPROM 操作超出当前支持的 128 KiB 地址范围",
             ));
         }
-        self.eeprom_access(position, |this| {
-            this.eeprom_read_words(position, start_word, word_count)
+        let address = self.protocol_read_address(position)?;
+        self.eeprom_access(address, |this| {
+            this.eeprom_read_words(address, start_word, word_count)
         })
     }
 
@@ -441,8 +567,9 @@ impl<T: FrameExchange> Transport<T> {
                 "EEPROM 操作超出当前支持的 128 KiB 地址范围",
             ));
         }
-        self.eeprom_access(position, |this| {
-            this.eeprom_command(position, word_address as u16, Some(data))?;
+        let address = self.write_address(position)?;
+        self.eeprom_access(address, |this| {
+            this.eeprom_command(address, word_address as u16, Some(data))?;
             Ok(())
         })
     }
@@ -452,12 +579,13 @@ impl<T: FrameExchange> Transport<T> {
         position: i64,
         deadline: Instant,
     ) -> Result<Vec<u8>, TransportError> {
-        self.eeprom_access(position, |this| {
-            let protocols = this.eeprom_read_words(position, 0x1C, 1)?;
+        let address = self.protocol_read_address(position)?;
+        self.eeprom_access(address, |this| {
+            let protocols = this.eeprom_read_words(address, 0x1C, 1)?;
             if protocols.as_slice() == [0, 0] {
                 return Ok(Vec::new());
             }
-            let size = this.eeprom_read_words(position, 0x3E, 1)?;
+            let size = this.eeprom_read_words(address, 0x3E, 1)?;
             let capacity_words = (u16::from_le_bytes([size[0], size[1]]) as i64 + 1) * 64;
             if capacity_words * 2 > 0x20000 {
                 return Err(TransportError::failed(
@@ -470,7 +598,7 @@ impl<T: FrameExchange> Transport<T> {
                     return Err(TransportError::failed("读取 SII 邮箱配置超时"));
                 }
                 let count = 2.min(capacity_words - word);
-                let header = this.eeprom_read_words(position, word, count)?;
+                let header = this.eeprom_read_words(address, word, count)?;
                 let kind = u16::from_le_bytes([header[0], header[1]]);
                 if kind == 0xFFFF {
                     break;
@@ -488,7 +616,7 @@ impl<T: FrameExchange> Transport<T> {
                     if length < 8 || length % 4 != 0 {
                         return Err(TransportError::failed("SII SyncManager 类别长度无效"));
                     }
-                    let entries = this.eeprom_read_words(position, word, 8)?;
+                    let entries = this.eeprom_read_words(address, word, 8)?;
                     let mut mailbox = Vec::with_capacity(16);
                     for (index, sm_type) in [1u8, 2u8].into_iter().enumerate() {
                         let sm = &entries[index * 8..index * 8 + 8];
@@ -527,36 +655,69 @@ impl From<TransportError> for BusError {
     }
 }
 
-impl<T: FrameExchange> MailboxBus for Transport<T> {
+pub struct StationBus<'a, T> {
+    transport: &'a mut Transport<T>,
+    address: Address,
+    modeled: bool,
+}
+
+impl<T: FrameExchange> Transport<T> {
+    pub fn mailbox_bus(&mut self, position: i64, write: bool) -> Result<StationBus<'_, T>, TransportError> {
+        let address = if write { self.write_address(position)? } else { self.protocol_read_address(position)? };
+        let modeled = self.topology.is_some();
+        Ok(StationBus { transport: self, address, modeled })
+    }
+}
+
+impl<T: FrameExchange> StationBus<'_, T> {
+    fn read_until(
+        &mut self, ado: u16, len: usize, timeout: Duration, deadline: Option<Instant>,
+    ) -> Result<Reply, TransportError> {
+        let (cmd, adp) = self.address.read();
+        self.exchange(Datagram { cmd, adp, ado, data: vec![0; len] }, timeout, deadline)
+    }
+
+    pub fn read_config(&mut self) -> Result<Reply, TransportError> {
+        self.read_until(0x0800, 16, SINGLE_TIMEOUT, None)
+    }
+
+    fn exchange(
+        &mut self, datagram: Datagram, timeout: Duration, deadline: Option<Instant>,
+    ) -> Result<Reply, TransportError> {
+        if self.modeled && self.transport.topology.is_none() {
+            return Err(topology::address_error(self.address.position()));
+        }
+        let result = self.transport.single_until(datagram, timeout, deadline);
+        if self.modeled && self.transport.topology.is_none() {
+            return Err(topology::address_error(self.address.position()));
+        }
+        result
+    }
+}
+
+impl<T: FrameExchange> MailboxBus for StationBus<'_, T> {
     fn read(
         &mut self,
-        position: i64,
+        _position: i64,
         ado: u16,
         len: usize,
         timeout: Duration,
         deadline: Instant,
     ) -> Result<(Vec<u8>, u16), BusError> {
-        let reply = self.single_until(
-            Datagram { cmd: APRD, adp: position_adp(position), ado, data: vec![0; len] },
-            timeout, Some(deadline),
-        )?;
+        let reply = self.read_until(ado, len, timeout, Some(deadline))?;
         Ok((reply.data, reply.wkc))
     }
 
     fn write(
         &mut self,
-        position: i64,
+        _position: i64,
         ado: u16,
         data: &[u8],
         timeout: Duration,
         deadline: Instant,
     ) -> Result<u16, BusError> {
-        Ok(self
-            .single_until(
-                Datagram { cmd: APWR, adp: position_adp(position), ado, data: data.to_vec() },
-                timeout, Some(deadline),
-            )?
-            .wkc)
+        let (cmd, adp) = self.address.write();
+        Ok(self.exchange(Datagram { cmd, adp, ado, data: data.to_vec() }, timeout, Some(deadline))?.wkc)
     }
 }
 
@@ -580,6 +741,7 @@ mod tests {
         ado: u16,
         request: Vec<u8>,
         response: Vec<u8>,
+        wkc: u16,
     }
 
     fn read(ado: u16, response: &[u8]) -> Step {
@@ -589,6 +751,7 @@ mod tests {
             ado,
             request: vec![0; response.len()],
             response: response.to_vec(),
+            wkc: 1,
         }
     }
 
@@ -599,27 +762,16 @@ mod tests {
             ado,
             request: bytes.to_vec(),
             response: bytes.to_vec(),
+            wkc: 1,
         }
     }
 
-    fn fp_read(position: u16, ado: u16, response: &[u8]) -> Step {
-        Step {
-            cmd: FPRD,
-            adp: position,
-            ado,
-            request: vec![0; response.len()],
-            response: response.to_vec(),
-        }
+    fn fp_read(adp: u16, ado: u16, response: &[u8]) -> Step {
+        Step { cmd: FPRD, adp, ..read(ado, response) }
     }
 
-    fn fp_write(position: u16, ado: u16, bytes: &[u8]) -> Step {
-        Step {
-            cmd: FPWR,
-            adp: position,
-            ado,
-            request: bytes.to_vec(),
-            response: bytes.to_vec(),
-        }
+    fn fp_write(adp: u16, ado: u16, bytes: &[u8]) -> Step {
+        Step { cmd: FPWR, adp, ..write(ado, bytes) }
     }
 
     fn status(value: u16) -> Step {
@@ -634,30 +786,43 @@ mod tests {
         sent: Vec<([u8; 6], u8)>,
         packet: Vec<u8>,
         ready: bool,
+        traversed: u16,
     }
 
     impl PacketIo for ScriptIo {
         fn send(&mut self, frame: &[u8]) -> Result<(), NpcapError> {
             let source = frame[6..12].try_into().unwrap();
             self.sent.push((source, frame[17]));
-            let length = u16::from_le_bytes([frame[22], frame[23]]) as usize;
-            let end = 26 + length;
             self.packet = frame.to_vec();
             self.ready = true;
             if self.echo {
                 return Ok(());
             }
-            let step = self
-                .script
-                .pop_front()
-                .or_else(|| self.repeat_busy.then(|| status(0x8000)))
-                .expect("unexpected send");
-            assert_eq!(frame[16], step.cmd);
-            assert_eq!(frame[18..20], step.adp.to_le_bytes());
-            assert_eq!(frame[20..22], step.ado.to_le_bytes());
-            assert_eq!(frame[26..end], step.request);
-            self.packet[26..end].copy_from_slice(&step.response);
-            self.packet[end..end + 2].copy_from_slice(&[1, 0]);
+            let mut offset = 16;
+            loop {
+                let step = self
+                    .script
+                    .pop_front()
+                    .or_else(|| self.repeat_busy.then(|| status(0x8000)))
+                    .expect("unexpected send");
+                let flags = u16::from_le_bytes(frame[offset + 6..offset + 8].try_into().unwrap());
+                let data = offset + 10;
+                let end = data + usize::from(flags & 0x07ff);
+                assert_eq!(frame[offset], step.cmd);
+                assert_eq!(frame[offset + 2..offset + 4], step.adp.to_le_bytes());
+                assert_eq!(frame[offset + 4..offset + 6], step.ado.to_le_bytes());
+                assert_eq!(frame[data..end], step.request);
+                self.packet[data..end].copy_from_slice(&step.response);
+                self.packet[end..end + 2].copy_from_slice(&step.wkc.to_le_bytes());
+                if matches!(step.cmd, APRD | APWR | BRD) {
+                    self.packet[offset + 2..offset + 4]
+                        .copy_from_slice(&step.adp.wrapping_add(self.traversed).to_le_bytes());
+                }
+                if flags & 0x8000 == 0 {
+                    break;
+                }
+                offset = end + 2;
+            }
             Ok(())
         }
 
@@ -822,32 +987,180 @@ mod tests {
         }
     }
 
-    #[test]
-    fn write_apwr_fp_rd_and_fp_wr_use_expected_addressing() {
-        let script = vec![
-            fp_read(1, 0x0130, &[2, 0]),
-            fp_write(1, 0x0120, &[1, 0]),
-            write(0x0120, &[2, 0]),
-            Step {
-                cmd: 0x03,
-                adp: 0x0010,
-                ado: 0x0010,
-                request: vec![0xAA],
-                response: vec![0xAA],
-            },
-        ];
+    fn brd_count(count: u16) -> Step {
+        Step { cmd: BRD, adp: 0, wkc: count, ..read(0, &[0x11, 0]) }
+    }
+
+    fn position_read(position: i64, ado: u16, bytes: &[u8]) -> Step {
+        Step { adp: position_adp(position), ..read(ado, bytes) }
+    }
+
+    fn modeled(stations: &[(u16, u16, bool)]) -> Transport<Link<ScriptIo>> {
+        let count = stations.len() as u16;
+        let mut script = vec![brd_count(count)];
+        let mut expected = Vec::new();
+        for (index, &(address, alias, enabled)) in stations.iter().enumerate() {
+            let position = index as i64 + 1;
+            let id = [0x11, position as u8];
+            let addresses = [address.to_le_bytes(), alias.to_le_bytes()].concat();
+            expected.push(vec![(0, id.to_vec()), (0x0010, address.to_le_bytes().to_vec())]);
+            script.extend([
+                position_read(position, 0x0004, &[2, 4, 0, 0, 4, 0]),
+                position_read(position, 0x0010, &addresses),
+                position_read(position, 0x0103, &[u8::from(enabled)]),
+                position_read(position, 0, &id),
+            ]);
+        }
         let mut channel = transport(ScriptIo {
             script: script.into(),
+            traversed: count,
             ..ScriptIo::default()
         });
-        assert_eq!(channel.fp_rd(1, 0x0130, 2).unwrap(), [2, 0]);
-        channel.fp_wr(1, 0x0120, &[1, 0]).unwrap();
-        channel.apwr(2, 0x0120, &[2, 0], None).unwrap();
-        assert_eq!(
-            channel.write(0x03, 0x0010, 0x0010, &[0xAA], None).unwrap(),
-            1
-        );
+        channel.build_topology(expected).unwrap();
         assert!(channel.exchange.io.script.is_empty());
+        channel
+    }
+
+    fn write_check(count: u16, position: i64, address: u16) -> [Step; 3] {
+        [
+            brd_count(count),
+            position_read(position, 0x0010, &address.to_le_bytes()),
+            position_read(position, 0, &[0x11, position as u8]),
+        ]
+    }
+
+    fn fixed_check(address: u16, position: i64) -> [Step; 2] {
+        [
+            fp_read(address, 0x0010, &address.to_le_bytes()),
+            fp_read(address, 0, &[0x11, position as u8]),
+        ]
+    }
+
+    #[test]
+    fn targeted_register_and_mailbox_operations_use_station_address_after_scan() {
+        let mut channel = modeled(&[(0, 0, false), (0x4321, 0, false)]);
+        channel.exchange.io.script.extend([
+            read(0x0130, &[2, 0]),
+            fp_read(0x4321, 0x0130, &[2, 0]),
+            fp_read(0x4321, 0x0130, &[2, 0]),
+            fp_read(0x4321, 0x0134, &[0, 0]),
+            position_read(1, 0x0130, &[2, 0]),
+        ]);
+        assert_eq!(channel.aprd(2, 0x0130, 2, None).unwrap().data, [2, 0]);
+        assert_eq!(channel.fp_rd(2, 0x0130, 2).unwrap(), [2, 0]);
+        assert_eq!(channel.station_read_many(2, &[(0x0130, 2), (0x0134, 2)], 2000).unwrap().len(), 2);
+        assert_eq!(channel.station_read(1, 0x0130, 2, None).unwrap().data, [2, 0]);
+        channel.exchange.io.script.extend(write_check(2, 2, 0x4321));
+        channel.exchange.io.script.extend(fixed_check(0x4321, 2));
+        channel.exchange.io.script.extend([
+            fp_read(0x4321, 0x0800, &[0; 16]),
+            fp_write(0x4321, 0x1000, &[1, 2]),
+        ]);
+        let mut mailbox = channel.mailbox_bus(2, false).unwrap();
+        mailbox.read_config().unwrap();
+        let timeout = Duration::from_millis(20);
+        assert_eq!(mailbox.write(2, 0x1000, &[1, 2], timeout, Instant::now() + timeout).unwrap(), 1);
+        assert!(channel.exchange.io.script.is_empty());
+    }
+
+    #[test]
+    fn write_allocates_only_the_target_and_skips_addresses_and_enabled_aliases() {
+        for (old, occupied, alias, enabled, address) in [
+            (0, 0, 0, false, 0x1002u16),
+            (0x1337, 0x1337, 0x1002, true, 0x1003),
+            (0, 0x1002, 0x1003, true, 0x1004),
+            (0, 0, 0x1002, false, 0x1002),
+            (0x1002, 0, 0x1002, true, 0x1003),
+        ] {
+            let mut channel = modeled(&[(occupied, 0, false), (old, 0, false), (0, alias, enabled)]);
+            let bytes = address.to_le_bytes();
+            channel.exchange.io.script.extend(write_check(3, 2, old));
+            channel.exchange.io.script.extend([write(0x0010, &bytes), read(0x0010, &bytes)]);
+            channel.exchange.io.script.extend(fixed_check(address, 2));
+            channel.exchange.io.script.extend([
+                fp_write(address, 0x0120, &[2, 0]),
+                fp_read(address, 0x0130, &[2, 0]),
+            ]);
+            channel.fp_wr(2, 0x0120, &[2, 0]).unwrap();
+            assert_eq!(channel.fp_rd(2, 0x0130, 2).unwrap(), [2, 0]);
+            assert!(channel.exchange.io.script.is_empty());
+        }
+    }
+
+    #[test]
+    fn failed_allocation_invalidates_without_sending_the_requested_write() {
+        for stage in 0..4 {
+            let mut channel = modeled(&[(0, 0, false), (0, 0, false)]);
+            channel.exchange.io.script.extend(write_check(2, 2, 0));
+            let bytes = 0x1002u16.to_le_bytes();
+            let wkc = if stage == 0 { 0 } else { 1 };
+            channel.exchange.io.script.push_back(Step { wkc, ..write(0x0010, &bytes) });
+            if stage > 0 {
+                let actual = if stage == 1 { [0, 0] } else { bytes };
+                channel.exchange.io.script.push_back(read(0x0010, &actual));
+            }
+            if stage > 1 {
+                let [mut address, mut id] = fixed_check(0x1002, 2);
+                if stage == 2 {
+                    address.wkc = 2;
+                } else {
+                    id.response = vec![0x11, 3];
+                }
+                channel.exchange.io.script.extend([address, id]);
+            }
+            let error = channel.station_write(2, 0x0120, &[2, 0], None).unwrap_err();
+            assert_eq!(error.message, "无法确认从站 2 的通信地址，请重新扫描。");
+            assert_eq!(channel.station_write(2, 0x0120, &[2, 0], None).unwrap_err().kind, "station_address");
+            channel.exchange.io.script.push_back(read(0x0130, &[1, 0]));
+            assert_eq!(channel.fp_rd(2, 0x0130, 2).unwrap(), [1, 0]);
+            assert!(channel.exchange.io.script.is_empty());
+        }
+    }
+
+    #[test]
+    fn reset_and_detected_count_change_invalidate_the_model() {
+        let mut channel = modeled(&[(0, 0, false), (0x4321, 0, false)]);
+        channel.exchange.io.script.extend(write_check(2, 2, 0x4321));
+        channel.exchange.io.script.extend(fixed_check(0x4321, 2));
+        channel.exchange.io.script.extend([fp_write(0x4321, 0x0040, b"S"), read(0x0130, &[1, 0])]);
+        channel.station_write_raw(2, 0x0040, b"S", None).unwrap();
+        channel.station_read(2, 0x0130, 2, None).unwrap();
+        let mut channel = modeled(&[(0, 0, false), (0x4321, 0, false)]);
+        channel.exchange.io.traversed = 3;
+        channel.exchange.io.script.extend([read(0x0130, &[1, 0]), read(0x0130, &[1, 0])]);
+        channel.aprd(2, 0x0130, 2, None).unwrap();
+        channel.station_read(2, 0x0130, 2, None).unwrap();
+        assert!(channel.exchange.io.script.is_empty());
+    }
+
+    #[test]
+    fn fmmu_inventory_reads_current_counts_and_returns_only_active_mappings_with_indexes() {
+        let mut channel = modeled(&[(0, 0, false), (0x4321, 0, false)]);
+        let mut block = [0u8; 32];
+        block[16..20].copy_from_slice(&0x1234u32.to_le_bytes());
+        block[20..22].copy_from_slice(&4u16.to_le_bytes());
+        block[23] = 7;
+        block[27] = 1;
+        block[28] = 1;
+        channel.exchange.io.script.extend([
+            brd_count(2), position_read(1, 4, &[0]), read(4, &[2]), read(0x0600, &block),
+        ]);
+        let active = channel.inventory_fmmus().unwrap();
+        assert_eq!(active.len(), 1);
+        let (position, index, fmmu) = &active[0];
+        assert_eq!((*position, *index, fmmu.logical_start, fmmu.length), (2, 1, 0x1234, 4));
+        assert!(channel.exchange.io.script.is_empty());
+    }
+
+    fn eeprom_write_transport(script: Vec<Step>) -> Transport<Link<ScriptIo>> {
+        let address = 0x4321;
+        let mut channel = modeled(&[(0, 0, false), (address, 0, false)]);
+        channel.exchange.io.script.extend(write_check(2, 2, address));
+        channel.exchange.io.script.extend(fixed_check(address, 2));
+        channel.exchange.io.script.extend(script.into_iter().map(|step| Step {
+            cmd: step.cmd + 3, adp: address, ..step
+        }));
+        channel
     }
 
     #[test]
@@ -860,10 +1173,7 @@ mod tests {
             status(0),
         ]);
         script.extend(finish_read(1));
-        let mut channel = transport(ScriptIo {
-            script: script.into(),
-            ..ScriptIo::default()
-        });
+        let mut channel = eeprom_write_transport(script);
         channel.eeprom_write(2, 0x0010, &[0x34, 0x12]).unwrap();
         assert!(channel.exchange.io.script.is_empty());
     }
@@ -884,10 +1194,7 @@ mod tests {
             status(0),
         ]);
         script.extend(finish_read(1));
-        let mut channel = transport(ScriptIo {
-            script: script.into(),
-            ..ScriptIo::default()
-        });
+        let mut channel = eeprom_write_transport(script);
         channel.eeprom_write(2, 0x0010, &[0x34, 0x12]).unwrap();
         assert!(channel.exchange.io.script.is_empty());
     }
@@ -910,10 +1217,7 @@ mod tests {
                 status(0x4000),
             ]);
             script.extend(finish_read(restore_value));
-            let mut channel = transport(ScriptIo {
-                script: script.into(),
-                ..ScriptIo::default()
-            });
+            let mut channel = eeprom_write_transport(script);
             let error = channel.eeprom_write(2, 0x0010, &[0x34, 0x12]).unwrap_err();
             assert_eq!(error.kind, "failed");
             assert_eq!(error.message, expected);

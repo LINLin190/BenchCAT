@@ -4,7 +4,7 @@ import time
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from ..backends.base import CommunicationError, EtherCatBackend
+from ..backends.base import CommunicationError, EtherCatBackend, TopologyChangedError
 from ..backends.passive_discovery import REGISTER_FRAME_DATAGRAMS, REGISTER_FRAME_PAYLOAD
 from ..models import AccessSemantics, RegisterRead
 
@@ -211,6 +211,8 @@ class ResetService:
         # corrupted. 'S' only has to be sent; rediscovery confirms the reset.
         try:
             self.backend.register_write_raw(position, 0x0040, b"S", timeout_us)
+        except TopologyChangedError:
+            raise
         except CommunicationError:
             pass
         return (True, True, True)

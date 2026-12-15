@@ -3,7 +3,7 @@ use benchcat_bus::frame::Reply;
 use benchcat_bus::mailbox::{BusError, MailboxConfig, MailboxError};
 use benchcat_bus::npcap;
 use benchcat_bus::runtime::{BusClient, CycleEvent, CycleStats};
-use benchcat_bus::transport::{Transport, TransportError};
+use benchcat_bus::transport::{StationBus, Transport, TransportError};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
@@ -24,6 +24,9 @@ enum Request {
     Close {},
     CycleStart { period_ms: f64 },
     CycleStop {},
+    InvalidateTopology {},
+    BuildTopology { fingerprints: Vec<Vec<(u16, String)>> },
+    CheckWriteTopology { position: Option<i64> },
     Brd {
         ado: i64,
         length: usize,
@@ -34,6 +37,17 @@ enum Request {
         ado: i64,
         length: usize,
         timeout_us: Option<i64>,
+    },
+    StationRead {
+        position: i64,
+        ado: i64,
+        length: usize,
+        timeout_us: Option<i64>,
+    },
+    StationReadMany {
+        position: i64,
+        requests: Vec<(i64, i64)>,
+        timeout_us: i64,
     },
     ReadMany {
         cmd: u8,
@@ -130,12 +144,14 @@ fn coe_request(
     channel: &mut Transport,
     sessions: &mut CoeSessions,
     position: i64,
-    run: impl FnOnce(&mut Coe, &mut Transport) -> Result<Value, CoeError>,
+    write: bool,
+    run: impl FnOnce(&mut Coe, &mut StationBus<'_, BusClient>) -> Result<Value, CoeError>,
 ) -> Result<Value, TransportError> {
     if !(1..=i64::from(u16::MAX)).contains(&position) {
         return Err(TransportError::failed("从站位置无效"));
     }
-    let reply = channel.aprd(position, 0x0800, 16, None)?;
+    let mut bus = channel.mailbox_bus(position, write)?;
+    let reply = bus.read_config()?;
     if reply.wkc != 1 {
         return Err(TransportError::failed(format!(
             "从站 {position} 邮箱配置读取 WKC 无效"
@@ -176,7 +192,7 @@ fn coe_request(
         sessions.insert(position, (sm, coe));
     }
     let (_, coe) = sessions.get_mut(&position).unwrap();
-    let result = run(coe, channel);
+    let result = run(coe, &mut bus);
     let emergencies = coe.take_emergencies();
     Ok(match result {
         Ok(data) => json!({"data": data, "emergencies": emergencies}),
@@ -254,6 +270,19 @@ fn dispatch(
     };
     channel.begin_request(arrival, deadline);
     match request {
+        Request::InvalidateTopology {} => {
+            channel.invalidate_topology();
+            sessions.clear();
+            Ok(Value::Null)
+        }
+        Request::BuildTopology { fingerprints } => {
+            let fingerprints = fingerprints.into_iter().map(|station| {
+                station.into_iter().map(|(ado, data)| Ok((ado, unhex(&data)?))).collect()
+            }).collect::<Result<_, TransportError>>()?;
+            channel.build_topology(fingerprints).map(|()| Value::Null)
+        }
+        Request::CheckWriteTopology { position } =>
+            channel.check_write_topology(position).map(|()| Value::Null),
         Request::Brd {
             ado,
             length,
@@ -267,6 +296,12 @@ fn dispatch(
         } => channel
             .aprd(position, ado as u16, length, timeout_us)
             .map(read_result),
+        Request::StationRead { position, ado, length, timeout_us } => channel
+            .station_read(position, ado as u16, length, timeout_us)
+            .map(read_result),
+        Request::StationReadMany { position, requests, timeout_us } => channel
+            .station_read_many(position, &requests, timeout_us)
+            .map(|replies| Value::Array(replies.into_iter().map(read_result).collect())),
         Request::ReadMany {
             cmd,
             adp,
@@ -288,16 +323,21 @@ fn dispatch(
             ado,
             data,
             timeout_us,
-        } => channel
-            .write(cmd, adp as u16, ado as u16, &unhex(&data)?, timeout_us)
-            .map(|wkc| json!(wkc)),
+        } => {
+            if cmd != 0x02 {
+                return Err(TransportError::failed("Expected a positional register write"));
+            }
+            let position = i64::from(1u16.wrapping_sub(adp as u16));
+            channel.station_write_raw(position, ado as u16, &unhex(&data)?, timeout_us)
+                .map(|wkc| json!(wkc))
+        }
         Request::Apwr {
             position,
             ado,
             data,
             timeout_us,
         } => channel
-            .apwr(position, ado as u16, &unhex(&data)?, timeout_us)
+            .station_write(position, ado as u16, &unhex(&data)?, timeout_us)
             .map(|()| Value::Null),
         Request::FpRd {
             position,
@@ -328,7 +368,7 @@ fn dispatch(
             index,
             subindex,
             size,
-        } => coe_request(channel, sessions, position, |coe, bus| {
+        } => coe_request(channel, sessions, position, false, |coe, bus| {
             coe.sdo_read(bus, index, subindex, size)
                 .map(|data| json!(hex(&data)))
         }),
@@ -339,13 +379,13 @@ fn dispatch(
             data,
         } => {
             let data = unhex(&data)?;
-            coe_request(channel, sessions, position, |coe, bus| {
+            coe_request(channel, sessions, position, true, |coe, bus| {
                 coe.sdo_write(bus, index, subindex, &data)
                     .map(|()| Value::Null)
             })
         }
         Request::ObjectDictionary { position } => {
-            coe_request(channel, sessions, position, |coe, bus| {
+            coe_request(channel, sessions, position, false, |coe, bus| {
                 coe.read_object_dictionary(bus)
                     .map(|entries| json!(entries))
             })

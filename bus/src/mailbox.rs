@@ -21,7 +21,7 @@ pub enum BusError {
     Failed { kind: &'static str, message: String },
 }
 
-/// Perform one AP datagram per call, with ADP = 1 - position and no retries.
+/// Perform one datagram for the selected slave per call, without retries.
 pub trait MailboxBus {
     fn read(
         &mut self,

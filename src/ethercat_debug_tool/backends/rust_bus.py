@@ -13,6 +13,7 @@ from typing import Any
 from ..framing import FrameError, read_frame, write_frame
 from ..models import AdapterInfo, ObjectDictionaryEntry
 from ..sii.parser import validate_eeprom_range
+from .base import TopologyChangedError
 from .passive_discovery import PassiveDiscoveryError, PassiveMediaDisconnected, PassiveNoResponse
 
 MAX_FRAME_BYTES = 8 * 1024 * 1024
@@ -27,11 +28,16 @@ class RustUnconfirmed(PassiveDiscoveryError):
     pass
 
 
+class RustStationAddressError(PassiveDiscoveryError, TopologyChangedError):
+    pass
+
+
 ERROR_TYPES = {
     "no_response": PassiveNoResponse,
     "not_sent": RustNotSent,
     "unconfirmed": RustUnconfirmed,
     "media_disconnected": PassiveMediaDisconnected,
+    "station_address": RustStationAddressError,
     "failed": PassiveDiscoveryError,
     "invalid": ValueError,
 }
@@ -188,6 +194,17 @@ class RustBusTransport:
         data, wkc = self._request("brd", ado=address, length=length, timeout_us=timeout_us)
         return bytes.fromhex(data), wkc
 
+    def invalidate_topology(self) -> None:
+        self.open()
+        self._request("invalidate_topology")
+
+    def build_topology(self, fingerprints: list[dict[int, bytes]]) -> None:
+        serialized = [[(address, data.hex()) for address, data in station.items()] for station in fingerprints]
+        self._request("build_topology", fingerprints=serialized)
+
+    def check_write_topology(self, position: int | None) -> None:
+        self._request("check_write_topology", position=position)
+
     def aprd(
         self, position: int, address: int, length: int, timeout_us: int | None = None,
     ) -> tuple[bytes, int]:
@@ -200,6 +217,19 @@ class RustBusTransport:
     ) -> list[tuple[bytes, int]]:
         self.open()
         results = self._request("read_many", cmd=command, adp=adp, requests=requests, timeout_us=timeout_us)
+        return [(bytes.fromhex(data), wkc) for data, wkc in results]
+
+    def station_read(
+        self, position: int, address: int, length: int, timeout_us: int | None = None,
+    ) -> tuple[bytes, int]:
+        data, wkc = self._request("station_read", position=position, ado=address, length=length,
+                                  timeout_us=timeout_us)
+        return bytes.fromhex(data), wkc
+
+    def station_read_many(
+        self, position: int, requests: list[tuple[int, int]], timeout_us: int,
+    ) -> list[tuple[bytes, int]]:
+        results = self._request("station_read_many", position=position, requests=requests, timeout_us=timeout_us)
         return [(bytes.fromhex(data), wkc) for data, wkc in results]
 
     def eeprom_read(self, position: int, start_word: int, word_count: int) -> bytes:
