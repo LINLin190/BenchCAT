@@ -5,13 +5,13 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from ethercat_debug_tool.backends import pysoem_backend
+from ethercat_debug_tool.backends import ethercat_backend
+from ethercat_debug_tool.backends.base import CommunicationError, TopologyChangedError
 from ethercat_debug_tool.backends.passive_discovery import (
     PassiveDiscoveryError,
     PassiveMediaDisconnected,
     PassiveNoResponse,
 )
-from ethercat_debug_tool.backends.base import CommunicationError, TopologyChangedError
 from ethercat_debug_tool.backends.rust_bus import (
     MAX_FRAME_BYTES,
     RustAlError,
@@ -264,7 +264,7 @@ def test_rust_session_reads_through_one_engine_and_rejects_other_hardware_comman
         def event(self, *_args, **_kwargs):
             pass
 
-    monkeypatch.setattr(pysoem_backend, "RustBusTransport", FakeRust)
+    monkeypatch.setattr(ethercat_backend, "RustBusTransport", FakeRust)
     monkeypatch.setattr(BridgeRuntime, "_idle_monitor_loop", lambda self: None)
     runtime = BridgeRuntime(Writer(), BackendMode.REAL, audit_path=tmp_path / "audit.jsonl")
     try:
@@ -439,7 +439,7 @@ def test_rust_session_routes_allowed_write_commands_through_raw_channel(monkeypa
         def event(self, *_args, **_kwargs):
             pass
 
-    monkeypatch.setattr(pysoem_backend, "RustBusTransport", FakeRust)
+    monkeypatch.setattr(ethercat_backend, "RustBusTransport", FakeRust)
     monkeypatch.setattr(BridgeRuntime, "_idle_monitor_loop", lambda self: None)
     runtime = BridgeRuntime(Writer(), BackendMode.REAL, audit_path=tmp_path / "audit.jsonl")
     try:
@@ -555,7 +555,7 @@ def test_rust_coe_rpc_logs_emergency_and_preserves_abort(monkeypatch, caplog):
         assert channel.sdo_read(2, 0x1000, 0, 4) == b"\x34\0"
         with pytest.raises(PassiveDiscoveryError) as caught:
             channel.sdo_write(2, 0x1000, 0, b"\x34\0")
-        assert str(pysoem_backend.PysoemBackend._normalize_error(
+        assert str(ethercat_backend.EthercatBackend._normalize_error(
             caught.value, "SDO write 0x1000:00",
         )) == "SDO write 0x1000:00 failed (0x06010002): 对象只读"
         assert "slave=2 code=0x1234 register=0x07 data=01 02 03 04 05" in caplog.text
@@ -645,7 +645,7 @@ def test_rust_preop_only_configures_init_mailbox_and_skips_emulated():
         channel.state = state
         channel.config = config
         channel.mailbox_ready = mailbox_ready
-        device = pysoem_backend.PysoemBackend()
+        device = ethercat_backend.EthercatBackend()
         device._passive = channel
         device._connected = True
         device._slaves = [SlaveInfo(
@@ -718,7 +718,7 @@ def test_rust_coe_normalizes_errors_and_leaves_topology_checks_to_rust():
             raise ValueError("bad argument")
 
     channel = FakeRust()
-    device = pysoem_backend.PysoemBackend()
+    device = ethercat_backend.EthercatBackend()
     device._passive = channel
     device._connected = True
     device._slaves = [SlaveInfo(
@@ -873,7 +873,7 @@ def test_rust_request_state_routes_by_target_and_station_state():
             return {"al_status": state, "al_code": 0}
 
     channel = FakeRust()
-    device = pysoem_backend.PysoemBackend()
+    device = ethercat_backend.EthercatBackend()
     device._passive = channel
     device._connected = True
     device._slaves = [
@@ -917,7 +917,7 @@ def test_rust_all_station_request_stops_on_first_failure():
             raise error
 
     channel = FakeRust()
-    device = pysoem_backend.PysoemBackend()
+    device = ethercat_backend.EthercatBackend()
     device._passive = channel
     device._connected = True
     device._slaves = [
@@ -925,7 +925,7 @@ def test_rust_all_station_request_stops_on_first_failure():
                   EtherCatState.PRE_OP, 0, None, None)
         for position in (1, 2, 3)
     ]
-    with pytest.raises(pysoem_backend.StateRequestFailure) as caught:
+    with pytest.raises(ethercat_backend.StateRequestFailure) as caught:
         device.request_state(None, EtherCatState.SAFE_OP, 2_000_000, process_data=False, cycle_period_ms=10)
     assert caught.value.position == 1
     assert isinstance(caught.value.__cause__, RustLayoutError)
@@ -964,7 +964,7 @@ def test_rust_pdo_layout_output_and_process_data_routes():
             return {"cycle_count": 5}
 
     channel = FakeRust()
-    device = pysoem_backend.PysoemBackend()
+    device = ethercat_backend.EthercatBackend()
     device._passive = channel
     device._connected = True
     device._slaves = [
@@ -972,13 +972,13 @@ def test_rust_pdo_layout_output_and_process_data_routes():
     ]
     device._sync_rust_slaves()
 
-    rx = device.read_pdo_mapping(1, pysoem_backend.PdoDirection.RX)
-    tx = device.read_pdo_mapping(1, pysoem_backend.PdoDirection.TX)
+    rx = device.read_pdo_mapping(1, ethercat_backend.PdoDirection.RX)
+    tx = device.read_pdo_mapping(1, ethercat_backend.PdoDirection.TX)
     assert channel.layout_calls == [1, 1]
     assert [(entry.direction, entry.pdo_index, entry.index, entry.subindex, entry.bit_offset, entry.bit_length)
-            for entry in rx] == [(pysoem_backend.PdoDirection.RX, 0x1600, 0x6040, 0, 0, 16)]
+            for entry in rx] == [(ethercat_backend.PdoDirection.RX, 0x1600, 0x6040, 0, 0, 16)]
     assert [(entry.direction, entry.pdo_index, entry.index, entry.subindex, entry.bit_offset, entry.bit_length)
-            for entry in tx] == [(pysoem_backend.PdoDirection.TX, 0x1A00, 0x6041, 0, 0, 16)]
+            for entry in tx] == [(ethercat_backend.PdoDirection.TX, 0x1A00, 0x6041, 0, 0, 16)]
 
     device.set_output(1, b"\x01\x02")
     assert channel.outputs == [(1, b"\x01\x02")]
@@ -1035,7 +1035,7 @@ def test_rust_reconfig_restores_safe_op_and_recover_checks_topology():
             self.topology_checks.append(position)
 
     channel = FakeRust()
-    device = pysoem_backend.PysoemBackend()
+    device = ethercat_backend.EthercatBackend()
     device._passive = channel
     device._connected = True
     device._slaves = [
@@ -1075,7 +1075,7 @@ def test_rust_request_state_maps_transition_and_al_errors():
 
     def device(error):
         channel = FakeRust(error)
-        backend = pysoem_backend.PysoemBackend()
+        backend = ethercat_backend.EthercatBackend()
         backend._passive = channel
         backend._connected = True
         backend._slaves = [
@@ -1088,19 +1088,19 @@ def test_rust_request_state_maps_transition_and_al_errors():
     timeout.al_status = 0x12
     timeout.al_code = 0x001B
     backend, _channel = device(timeout)
-    with pytest.raises(pysoem_backend.StateRequestFailure) as caught:
+    with pytest.raises(ethercat_backend.StateRequestFailure) as caught:
         backend.request_state(1, EtherCatState.SAFE_OP, 2_000_000, process_data=False)
     assert caught.value.timed_out is True
     assert caught.value.position == 1
     assert caught.value.phase == "transition"
-    assert isinstance(caught.value.cause, pysoem_backend.StateTransitionTimeoutError)
+    assert isinstance(caught.value.cause, ethercat_backend.StateTransitionTimeoutError)
 
     al_error = RustAlError("slave rejected state")
     al_error.position = 1
     al_error.al_status = 0x14
     al_error.al_code = 0x001B
     backend, _channel = device(al_error)
-    with pytest.raises(pysoem_backend.StateRequestFailure) as caught:
+    with pytest.raises(ethercat_backend.StateRequestFailure) as caught:
         backend.request_state(1, EtherCatState.SAFE_OP, 2_000_000, process_data=False)
     assert isinstance(caught.value.cause, RustAlError)
     assert caught.value.observed[1] == (0x14, 0x001B)
@@ -1109,7 +1109,7 @@ def test_rust_request_state_maps_transition_and_al_errors():
     no_response.al_status = 4
     no_response.al_code = 0
     backend, _channel = device(no_response)
-    with pytest.raises(pysoem_backend.StateRequestFailure) as caught:
+    with pytest.raises(ethercat_backend.StateRequestFailure) as caught:
         backend.request_state(1, EtherCatState.OP, 2_000_000, process_data=False)
     assert isinstance(caught.value.cause, PassiveNoResponse)
     assert caught.value.observed[1] == (4, 0)

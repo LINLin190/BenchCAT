@@ -2,7 +2,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from ethercat_debug_tool.backends.pysoem_backend import PysoemBackend
+from ethercat_debug_tool.backends.ethercat_backend import EthercatBackend
 from ethercat_debug_tool.models import AccessSemantics, RegisterRead
 from ethercat_debug_tool.services.register_service import RegisterService
 
@@ -60,7 +60,7 @@ def test_raw_read_preserves_zero_counter():
 # The real raw transport must expose APWR WKC without the ordinary write guard.
 @pytest.mark.parametrize("write_wkc", [0, 2])
 def test_raw_backend_exposes_non_unit_counter(write_wkc):
-    backend = PysoemBackend()
+    backend = EthercatBackend()
     backend._master, backend._connected = object(), True
     backend._slaves = [Mock()]
     backend._passive = Mock()
@@ -70,7 +70,7 @@ def test_raw_backend_exposes_non_unit_counter(write_wkc):
 
 
 def test_backend_forwards_single_register_read_and_write_timeouts():
-    backend = PysoemBackend()
+    backend = EthercatBackend()
     backend._master, backend._connected = object(), True
     backend._slaves = [Mock()]
     backend._passive = Mock()

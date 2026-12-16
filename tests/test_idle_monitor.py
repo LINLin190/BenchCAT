@@ -6,9 +6,9 @@ from types import SimpleNamespace
 
 import pytest
 
+from ethercat_debug_tool.backends.ethercat_backend import EthercatBackend
 from ethercat_debug_tool.backends.mock import MockBackend
 from ethercat_debug_tool.backends.passive_discovery import PassiveNoResponse
-from ethercat_debug_tool.backends.pysoem_backend import PysoemBackend
 from ethercat_debug_tool.bridge import BridgeRuntime
 from ethercat_debug_tool.models import BackendMode, EtherCatState
 from ethercat_debug_tool.worker.ethercat_worker import EtherCatWorker
@@ -27,7 +27,7 @@ class ProbeTransport:
 
 
 def test_probe_is_read_only_and_continues_after_one_slave_times_out():
-    backend = PysoemBackend()
+    backend = EthercatBackend()
     backend._master = SimpleNamespace()
     backend._connected = True
     backend._slaves = MockBackend()._slaves[:2]
@@ -59,7 +59,7 @@ def test_probe_is_read_only_and_continues_after_one_slave_times_out():
     ([(b"\x00\x16", 1), (b"\x00\x16", 1)], "invalid_state"),
 ])
 def test_probe_never_presents_invalid_responses_as_online(values, kind):
-    backend = PysoemBackend()
+    backend = EthercatBackend()
     backend._master = SimpleNamespace()
     backend._connected = True
     backend._slaves = MockBackend()._slaves[:1]
@@ -73,7 +73,7 @@ def test_probe_never_presents_invalid_responses_as_online(values, kind):
 
 
 def test_invalid_state_keeps_last_confirmation_across_probes_and_clears_on_recovery():
-    backend = PysoemBackend()
+    backend = EthercatBackend()
     backend._master = SimpleNamespace()
     backend._connected = True
     initial = replace(MockBackend()._slaves[0], state=EtherCatState.PRE_OP, raw_state=2, al_status=0)

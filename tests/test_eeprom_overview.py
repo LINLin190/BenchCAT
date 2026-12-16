@@ -1,7 +1,7 @@
 from dataclasses import replace
 
+from ethercat_debug_tool.backends.ethercat_backend import EthercatBackend
 from ethercat_debug_tool.backends.passive_discovery import PassiveSlave
-from ethercat_debug_tool.backends.pysoem_backend import PysoemBackend
 
 
 class EepromSlave:
@@ -18,7 +18,7 @@ class EepromSlave:
 
 def test_scan_keeps_pre_read_status_and_refresh_does_not_read_eeprom(monkeypatch):
     slave = EepromSlave()
-    backend = PysoemBackend()
+    backend = EthercatBackend()
     backend._connected = True
     backend._adapter_name = "mock"
 
@@ -30,7 +30,7 @@ def test_scan_keeps_pre_read_status_and_refresh_does_not_read_eeprom(monkeypatch
 
     backend._passive = Passive()
     monkeypatch.setattr(
-        "ethercat_debug_tool.backends.pysoem_backend.passive_discover",
+        "ethercat_debug_tool.backends.ethercat_backend.passive_discover",
         lambda *_args, **_kwargs: [
             PassiveSlave(
                 1, 2, 0, (1, 2, 3, 0), 0x1001, 0x80, b"\x00", b"\x52\x92",

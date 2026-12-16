@@ -5,8 +5,8 @@ from pathlib import Path
 import pytest
 
 from ethercat_debug_tool.backends.base import CommunicationError, EepromReadback
+from ethercat_debug_tool.backends.ethercat_backend import _chip_from_identification_registers
 from ethercat_debug_tool.backends.mock import MockBackend
-from ethercat_debug_tool.backends.pysoem_backend import _chip_from_identification_registers
 from ethercat_debug_tool.esc_profiles.profiles import ProfileRegistry, RegisterFamily
 from ethercat_debug_tool.models import AccessSemantics
 from ethercat_debug_tool.services.eeprom_service import EepromService, compare_images

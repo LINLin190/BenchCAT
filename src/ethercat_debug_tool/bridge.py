@@ -22,10 +22,9 @@ from typing import Any
 
 from .al_status import al_status_info
 from .backends.base import DEFAULT_STATE_TRANSITION_TIMEOUT_US, CommunicationError
-from .backends.mock import MockBackend
-from .backends.pysoem_backend import (
+from .backends.ethercat_backend import (
     AlControlWriteError,
-    PysoemBackend,
+    EthercatBackend,
     ReconfigResult,
     StateReadFailure,
     StateRequestFailure,
@@ -33,6 +32,7 @@ from .backends.pysoem_backend import (
     TopologyChangedError,
     al_state_reached,
 )
+from .backends.mock import MockBackend
 from .backends.rust_bus import (
     RustAlError,
     RustLayoutError,
@@ -522,7 +522,7 @@ class BridgeRuntime:
 
     def _new_worker(self, mode: BackendMode) -> EtherCatWorker:
         worker = EtherCatWorker(
-            MockBackend if mode is BackendMode.DEMO else PysoemBackend,
+            MockBackend if mode is BackendMode.DEMO else EthercatBackend,
             queue_limit=load_command_registry().hardware_queue,
             trace_dir=self._trace_directory if mode is BackendMode.REAL else None,
         )
@@ -773,7 +773,7 @@ class BridgeRuntime:
             def checked_write(backend: Any, *args: Any, **kwargs: Any) -> Any:
                 if write_session != self.session_id:
                     raise StaleMasterSession("拓扑已更新，请重新操作")
-                if write_position is not None and isinstance(backend, PysoemBackend):
+                if write_position is not None and isinstance(backend, EthercatBackend):
                     backend.check_write_topology(write_position or None)
                 if callable(action):
                     return action(backend, *args, **kwargs)

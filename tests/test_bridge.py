@@ -10,9 +10,8 @@ from typing import Any
 import pytest
 
 from ethercat_debug_tool import bridge
-from ethercat_debug_tool.backends.mock import MockBackend
 from ethercat_debug_tool.backends.base import CommunicationError
-from ethercat_debug_tool.backends.pysoem_backend import (
+from ethercat_debug_tool.backends.ethercat_backend import (
     AlControlWriteError,
     ReconfigResult,
     StateReadFailure,
@@ -22,6 +21,7 @@ from ethercat_debug_tool.backends.pysoem_backend import (
     TopologyChangedError,
     _StateRequest,
 )
+from ethercat_debug_tool.backends.mock import MockBackend
 from ethercat_debug_tool.backends.rust_bus import (
     RustLayoutError,
     RustNotSent,
@@ -713,7 +713,7 @@ def test_blank_eeprom_raw_read_and_bound_flash_do_not_require_init(tmp_path, wor
         if reject_target:
             raise TopologyChangedError("总线拓扑已变化，请重新扫描")
 
-    monkeypatch.setattr(bridge, "PysoemBackend", MockBackend)
+    monkeypatch.setattr(bridge, "EthercatBackend", MockBackend)
     monkeypatch.setattr(MockBackend, "check_write_topology", check_write_topology, raising=False)
     runtime = BridgeRuntime(
         RecordingWriter(), BackendMode.DEMO, audit_path=tmp_path / "audit.jsonl",

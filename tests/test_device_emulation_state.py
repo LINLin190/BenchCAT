@@ -2,11 +2,11 @@ from __future__ import annotations
 
 import pytest
 
-from ethercat_debug_tool.backends.passive_discovery import PassiveDiscoveryError
-from ethercat_debug_tool.backends.pysoem_backend import (
-    PysoemBackend,
+from ethercat_debug_tool.backends.ethercat_backend import (
+    EthercatBackend,
     StateRequestFailure,
 )
+from ethercat_debug_tool.backends.passive_discovery import PassiveDiscoveryError
 from ethercat_debug_tool.models import EtherCatState, SlaveIdentity, SlaveInfo
 from ethercat_debug_tool.services.register_service import ResetService
 
@@ -121,10 +121,10 @@ class AlMaster:
 
 def backend(
     configuration: int, state: int, code: int = 0, *, mailbox_ready: bool = True
-) -> tuple[PysoemBackend, AlTransport, AlMaster]:
+) -> tuple[EthercatBackend, AlTransport, AlMaster]:
     transport = AlTransport(configuration, state, code, mailbox_ready=mailbox_ready)
     master = AlMaster(transport)
-    result = PysoemBackend()
+    result = EthercatBackend()
     result._connected = True
     result._passive = transport
     result._master = master
@@ -200,7 +200,7 @@ def test_standard_state_request_reports_rejected_al_write() -> None:
 
 @pytest.fixture
 def state_clock(monkeypatch):
-    from ethercat_debug_tool.backends import pysoem_backend
+    from ethercat_debug_tool.backends import ethercat_backend
 
     class Clock:
         now = 0.0
@@ -211,8 +211,8 @@ def state_clock(monkeypatch):
             self.on_sleep()
 
     clock = Clock()
-    monkeypatch.setattr(pysoem_backend.time, "monotonic", lambda: clock.now)
-    monkeypatch.setattr(pysoem_backend.time, "sleep", clock.sleep)
+    monkeypatch.setattr(ethercat_backend.time, "monotonic", lambda: clock.now)
+    monkeypatch.setattr(ethercat_backend.time, "sleep", clock.sleep)
     return clock
 
 

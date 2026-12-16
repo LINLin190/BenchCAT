@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from ..backends.base import EtherCatBackend
-from ..backends.pysoem_backend import PysoemBackend
+from ..backends.ethercat_backend import EthercatBackend
 from ..infrastructure.frame_capture import FrameCapture
 
 logger = logging.getLogger(__name__)
@@ -127,7 +127,7 @@ class EtherCatWorker:
             except queue.Empty:
                 break
         backend = self._backend
-        if len(result) < limit and isinstance(backend, PysoemBackend):
+        if len(result) < limit and isinstance(backend, EthercatBackend):
             remaining = limit - len(result)
             result.extend(WorkerEvent(kind, payload, session_id)
                           for kind, payload, session_id in backend.poll_events_with_session(remaining))
@@ -135,7 +135,7 @@ class EtherCatWorker:
 
     def clear_backend_events(self) -> None:
         backend = self._backend
-        if isinstance(backend, PysoemBackend):
+        if isinstance(backend, EthercatBackend):
             backend.clear_pending_events()
 
     def shutdown(self, timeout: float = 5.0) -> bool:
@@ -176,7 +176,7 @@ class EtherCatWorker:
     def _execute(self, task: _Task) -> None:
         if self._backend is None or not task.future.set_running_or_notify_cancel():
             return
-        if isinstance(self._backend, PysoemBackend):
+        if isinstance(self._backend, EthercatBackend):
             self._backend.set_event_session(task.event_session_id)
         if self._trace_dir is not None:
             operation_id, method = task.trace_operation or (
@@ -205,7 +205,7 @@ class EtherCatWorker:
     def _run(self) -> None:
         try:
             self._backend = self._backend_factory()
-            if self._trace_dir is not None and isinstance(self._backend, PysoemBackend):
+            if self._trace_dir is not None and isinstance(self._backend, EthercatBackend):
                 self._backend.on_trace_connect = self._trace_connect
         except BaseException as exc:
             self._state = WorkerState.EXITED

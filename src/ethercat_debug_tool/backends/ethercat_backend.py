@@ -192,7 +192,7 @@ def _chip_from_identification_registers(
     return "Generic ESC", "GENERIC"
 
 
-class PysoemBackend:
+class EthercatBackend:
     """EtherCAT backend over the Rust bus process. Every method runs in EtherCatWorker."""
 
     def __init__(self) -> None:
