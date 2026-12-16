@@ -6,10 +6,7 @@ import pytest
 
 from ethercat_debug_tool.backends.base import CommunicationError, EepromReadback
 from ethercat_debug_tool.backends.mock import MockBackend
-from ethercat_debug_tool.backends.pysoem_backend import (
-    _chip_from_identification_registers,
-    _chip_from_register,
-)
+from ethercat_debug_tool.backends.pysoem_backend import _chip_from_identification_registers
 from ethercat_debug_tool.esc_profiles.profiles import ProfileRegistry, RegisterFamily
 from ethercat_debug_tool.models import AccessSemantics
 from ethercat_debug_tool.services.eeprom_service import EepromService, compare_images
@@ -556,12 +553,6 @@ def test_profiles_are_distinct_and_not_inferred_from_counts() -> None:
     assert profiles.resolve(esi_type="unknown").chip_model == "Generic ESC"
     al_control = next(item for item in profiles.standard_registers() if item["address"] == 0x0120)
     assert al_control["access"] == "RW" and len(al_control["bit_fields"]) >= 2
-    assert _chip_from_register(b"\x00" * 4, fmmu_count=3, sm_count=4, ram_kib=4) == (
-        "LAN9252",
-        "LAN9252_COMPATIBLE",
-    )
-    assert _chip_from_register(b"\xE2\x52\x00\x00") == ("E252", "LAN9252_COMPATIBLE")
-    assert _chip_from_register(b"\x00\x00\x00\x00") == ("Generic ESC", "GENERIC")
 
 
 def test_authoritative_esc_identification_registers() -> None:

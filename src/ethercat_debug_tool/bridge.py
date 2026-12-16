@@ -25,7 +25,6 @@ from .backends.base import DEFAULT_STATE_TRANSITION_TIMEOUT_US, CommunicationErr
 from .backends.mock import MockBackend
 from .backends.pysoem_backend import (
     AlControlWriteError,
-    BusInitializationRequired,
     PysoemBackend,
     ReconfigResult,
     StateReadFailure,
@@ -63,7 +62,7 @@ from .sii.generator import SiiGenerationReport, SiiGenerator
 from .sii.layout import image_layout
 from .sii.parser import SiiParser, crc8, inspect_sii_header, validate_eeprom_range
 from .worker import EtherCatWorker
-from .worker.ethercat_worker import Priority, WorkerState
+from .worker.ethercat_worker import Priority, WorkerEvent, WorkerState
 
 AUTO_SCAN_ADAPTER_TIMEOUT_S = 4.0
 MAX_STORED_ESI_DOCUMENTS = 64
@@ -330,7 +329,6 @@ _OPERATION_LABELS = {
     "clear_error": "清除状态错误",
     "reconfig": "重配置从站",
     "recover": "恢复从站",
-    "start_cycle": "启动周期通信",
     "stop_cycle": "停止周期通信",
     "set_output": "写入输出数据",
     "object_dictionary": "读取对象字典",
@@ -351,7 +349,7 @@ def _user_error_message(exc: BaseException, code: str, method: str, mutating: bo
             f"无法确认从站 {position} 的通信地址，请重新扫描。"
             if position is not None else str(exc)
         )
-    if isinstance(exc, (BusInitializationRequired, StateRequestDisplayError, TopologyChangedError)):
+    if isinstance(exc, (StateRequestDisplayError, TopologyChangedError)):
         return str(exc)
     layout_error = _find_exception(exc, RustLayoutError)
     if layout_error is not None:
@@ -656,27 +654,22 @@ class BridgeRuntime:
                 # Start/stop results are committed by the command lane. A delayed
                 # event must not overwrite a subsequent requested slave state.
                 if event.kind == "cycle_fault":
-                    if self._rust_session:
-                        positions = self._event_positions(event)
-                        message = _rust_cycle_fault_message(payload)
-                        if positions:
-                            self.master_state.cycle_error(message, expected_session=event.session_id)
-                            payload = {"message": message, "positions": sorted(positions)}
-                        else:
-                            self._cycle_positions.clear()
-                            self.master_state.cycle_faulted(message, expected_session=event.session_id)
-                            payload = message
+                    positions = self._event_positions(event)
+                    message = _rust_cycle_fault_message(payload)
+                    if positions:
+                        self.master_state.cycle_error(message, expected_session=event.session_id)
+                        payload = {"message": message, "positions": sorted(positions)}
                     else:
-                        self.master_state.cycle_faulted(
-                            str(event.payload), expected_session=event.session_id
-                        )
+                        self._cycle_positions.clear()
+                        self.master_state.cycle_faulted(message, expected_session=event.session_id)
+                        payload = message
                 elif event.kind == "slaves_changed":
                     if self.master_state.states_updated(
                         event.payload or (), expected_session=event.session_id,
                         preserve_error=self._rust_session,
                     ):
                         self.write_plans.clear()
-                elif self._rust_session and event.kind in {"cycle_started", "cycle_stopped", "cycle_members"}:
+                elif event.kind in {"cycle_started", "cycle_stopped", "cycle_members"}:
                     positions = set() if event.kind == "cycle_stopped" else self._event_positions(event)
                     self._apply_cycle_members(positions, event.session_id)
                 elif event.kind == "worker_fatal":
@@ -804,8 +797,8 @@ class BridgeRuntime:
             return future.result(timeout=timeout)
         except FutureTimeoutError as exc:
             # A queued task can be cancelled safely. If it is already running,
-            # pySOEM may still be blocked in native code; fail subsequent requests
-            # immediately instead of building a minutes-long queue behind it.
+            # the backend may still be blocked in a native call; fail subsequent
+            # requests immediately instead of building a minutes-long queue.
             if not future.cancel() and fault_on_timeout:
                 self._fault_worker(f"EtherCAT Worker 操作超时（{timeout:g} 秒）")
             raise TimeoutError(f"EtherCAT Worker 操作超时（{timeout:g} 秒）") from exc
@@ -1225,16 +1218,6 @@ class BridgeRuntime:
             self.master_state.cycle_stopped(self.slaves)
         return self.slaves
 
-    def _start_pdo_cycle(
-        self, period_ms: float, position: int | None, *, write_position: int | None = None,
-    ) -> list[SlaveInfo]:
-        self._submit(lambda _backend: None, bind_write=True, write_position=write_position, priority=Priority.CONTROL)
-        _, _, _, slaves, _ = self._submit(
-            "__start_cycle__", period_ms, 2000, 5, position=position, priority=Priority.CONTROL, timeout=60,
-        )
-        self.master_state.cycle_started(slaves)
-        return slaves
-
     def _dispatch_serial(self, method: str, params: dict[str, Any]) -> Any:
         if method == "switch_mode":
             mode = BackendMode(params["mode"])
@@ -1282,16 +1265,9 @@ class BridgeRuntime:
             return {"connected": True}
         if method == "disconnect":
             failure: BaseException | None = None
-            if self._rust_session:
-                if self._cycle_positions:
-                    try:
-                        self._stop_rust_cycle()
-                    except BaseException as exc:
-                        self._fault_worker(f"断开前无法安全停止周期通信：{exc}")
-                        raise
-            elif self.cycle_running:
+            if self._rust_session and self._cycle_positions:
                 try:
-                    self._submit("__stop_cycle__", priority=Priority.CONTROL, timeout=20)
+                    self._stop_rust_cycle()
                 except BaseException as exc:
                     self._fault_worker(f"断开前无法安全停止周期通信：{exc}")
                     raise
@@ -1308,11 +1284,8 @@ class BridgeRuntime:
                 raise failure
             return {"connected": False}
         if method == "scan":
-            if self._rust_session:
-                if self._cycle_positions or self.cycle_running:
-                    raise RuntimeError("请先将处于 OP 的从站切换到 SAFE-OP，再重新扫描。")
-            elif self.cycle_running:
-                raise RuntimeError("周期通信运行时不能重新扫描，请先停止周期通信")
+            if self._rust_session and (self._cycle_positions or self.cycle_running):
+                raise RuntimeError("请先将处于 OP 的从站切换到 SAFE-OP，再重新扫描。")
             if not self.connected:
                 raise RuntimeError("Master 未连接，无法扫描从站")
             try:
@@ -1359,8 +1332,6 @@ class BridgeRuntime:
             self._publish_snapshot()
             return slaves
         if method == "clear_error":
-            if not self._rust_session and self.cycle_running:
-                raise RuntimeError("周期通信运行时不能清除从站状态错误，请先请求 SAFE-OP")
             position = int(params["position"])
             try:
                 slaves = list(self._submit(
@@ -1419,10 +1390,6 @@ class BridgeRuntime:
                         )
                     return list(self.slaves)
             write_position: int | None = position or 0
-            if not self._rust_session and self.cycle_running and state is not EtherCatState.OP:
-                self._submit(lambda backend: None, write_position=write_position)
-                write_position = None
-                self._dispatch_serial("stop_cycle", {})
             starting_states = {slave.position: slave.state for slave in self.slaves
                                if not slave.state_error and slave.state is not EtherCatState.NONE}
             current: list[SlaveInfo] | None = None
@@ -1433,18 +1400,12 @@ class BridgeRuntime:
                         timeout=60, process_data=False, cycle_period_ms=rust_cycle_period_ms,
                         write_position=write_position,
                     ))
-                elif state is EtherCatState.OP and self.cycle_running:
-                    self._submit(lambda _backend: None, write_position=write_position, priority=Priority.CONTROL)
-                    slaves = self._submit("__request_op__", position, priority=Priority.CONTROL, timeout=60)
-                elif state is EtherCatState.OP:
-                    slaves = self._start_pdo_cycle(float(params.get("cycle_period_ms", 10)), position,
-                                                   write_position=write_position)
                 else:
                     slaves = list(self._submit(
                         "request_state", position, state, MANUAL_STATE_REQUEST_TIMEOUT_US,
                         timeout=60, process_data=False, write_position=write_position,
                     ))
-            except (BusInitializationRequired, StaleMasterSession, TopologyChangedError, RustNotSent):
+            except (StaleMasterSession, TopologyChangedError, RustNotSent):
                 raise
             except BaseException as exc:
                 if self._worker_stalled:
@@ -1551,15 +1512,12 @@ class BridgeRuntime:
             return slaves
         if method in {"reconfig", "recover"}:
             position = int(params["position"])
-            if self._rust_session:
-                if position in self._cycle_positions:
-                    message = (
-                        "请先将该从站切换到 SAFE-OP，再执行故障恢复。"
-                        if method == "recover" else "请先将该从站切换到 SAFE-OP，再切换 ESC 型号。"
-                    )
-                    raise RuntimeError(message)
-            elif self.cycle_running:
-                raise RuntimeError("周期通信运行时不能重配置或恢复从站，请先停止周期通信")
+            if self._rust_session and position in self._cycle_positions:
+                message = (
+                    "请先将该从站切换到 SAFE-OP，再执行故障恢复。"
+                    if method == "recover" else "请先将该从站切换到 SAFE-OP，再切换 ESC 型号。"
+                )
+                raise RuntimeError(message)
             try:
                 operation = "reconfig_with_result" if method == "reconfig" and self.mode is BackendMode.REAL else method
                 result = self._submit(operation, position, 2_000_000, write_position=position)
@@ -1581,7 +1539,7 @@ class BridgeRuntime:
                         f"从站 {position} {method} 返回成功，但状态复核未通过："
                         f"{recovered.state.name}，AL 状态码 0x{int(recovered.al_status):04X}"
                     )
-            except (BusInitializationRequired, StaleMasterSession, TopologyChangedError):
+            except (StaleMasterSession, TopologyChangedError):
                 raise
             except BaseException as exc:
                 if self._rust_session:
@@ -1633,41 +1591,24 @@ class BridgeRuntime:
             data = bytes.fromhex(str(params["data"]))
             self._submit("set_output", int(params["position"]), data, bind_write=True)
             return {"applied": True, "data": data}
-        if method == "start_cycle":
-            if self.cycle_running:
-                raise RuntimeError("周期通信已经运行")
-            try:
-                self._start_pdo_cycle(float(params["period_ms"]), params.get("position") or None)
-            except (BusInitializationRequired, StaleMasterSession, TopologyChangedError):
-                raise
-            except BaseException as exc:
-                if self._worker_stalled:
-                    raise
-                try:
-                    slaves = list(self._submit("read_states"))
-                except BaseException as refresh_error:
-                    self._record_state_read_failure(refresh_error)
-                else:
-                    self.master_state.cycle_faulted(str(exc), slaves)
-                self._publish_snapshot()
-                raise
-            self._publish_snapshot()
-            return {"running": True}
         if method == "stop_cycle":
-            if self._rust_session:
-                try:
-                    self._stop_rust_cycle()
-                except BaseException as exc:
-                    self._fault_worker(f"周期通信无法安全停止：{exc}")
-                    raise
-                self._publish_snapshot()
-                return {"running": False, "slaves": self.slaves}
             try:
-                result = self._submit("__stop_cycle__", priority=Priority.CONTROL, timeout=20)
+                if self._rust_session:
+                    self._stop_rust_cycle()
+                else:
+                    for slave in self.slaves:
+                        if slave.state is EtherCatState.SAFE_OP and (slave.raw_state or 0) & 0x10:
+                            continue
+                        self._submit(
+                            "request_state", slave.position, EtherCatState.SAFE_OP,
+                            DEFAULT_STATE_TRANSITION_TIMEOUT_US, timeout=60, process_data=False,
+                            priority=Priority.CONTROL,
+                        )
+                    result = list(self._submit("read_states"))
+                    self.master_state.cycle_stopped(result or self.slaves)
             except BaseException as exc:
                 self._fault_worker(f"周期通信无法安全停止：{exc}")
                 raise
-            self.master_state.cycle_stopped(result or self.slaves)
             self._publish_snapshot()
             return {"running": False, "slaves": self.slaves}
         if method == "register_catalog":
@@ -1854,8 +1795,6 @@ class BridgeRuntime:
             position = int(params["position"])
             if self._rust_session:
                 self._require_rust_station_out_of_cycle(position)
-            elif self.cycle_running:
-                raise RuntimeError("完整读取 EEPROM 前必须先安全停止周期通信")
             self.cancel.clear()
             raw = self._submit(
                 lambda backend: EepromService(backend).read_full(
@@ -1904,16 +1843,12 @@ class BridgeRuntime:
             position = int(params["position"])
             if self._rust_session:
                 self._require_rust_station_out_of_cycle(position)
-            elif self.cycle_running:
-                raise RuntimeError("读取 EEPROM 前必须先停止周期通信")
             size = self._submit(lambda backend: EepromService(backend).read_capacity(position))
             return {"size": size}
         if method == "eeprom_header":
             position = int(params["position"])
             if self._rust_session:
                 self._require_rust_station_out_of_cycle(position)
-            elif self.cycle_running:
-                raise RuntimeError("读取 EEPROM 前必须先停止周期通信")
             fixed = self._submit(lambda backend: backend.eeprom_read_block(position, 0, 128).data)
             description = inspect_sii_header(fixed)
             header = fixed[:16]
@@ -1929,8 +1864,6 @@ class BridgeRuntime:
             position = int(params["position"])
             if self._rust_session:
                 self._require_rust_station_out_of_cycle(position)
-            elif self.cycle_running:
-                raise RuntimeError("导出 BIN 文件前必须先安全停止周期通信")
             self.cancel.clear()
             return self._submit(
                 lambda backend: EepromService(backend).backup(
@@ -2102,8 +2035,6 @@ class BridgeRuntime:
             slave = self._slave(position)
             if self._rust_session:
                 self._require_rust_station_out_of_cycle(position)
-            elif self.cycle_running:
-                raise RuntimeError("必须先安全停止周期通信")
             target, device, target_session, target_position, _ = self._get_asset(self.targets, str(params["target_id"]))
             if target_session != self.session_id or target_position not in (None, position):
                 raise RuntimeError("烧录失败：目标从站或连接已变化，请重新操作。")
@@ -2158,8 +2089,6 @@ class BridgeRuntime:
             slave = self._slave(position)
             if self._rust_session:
                 self._require_rust_station_out_of_cycle(position)
-            elif self.cycle_running:
-                raise RuntimeError("必须先安全停止周期通信")
             self.cancel.clear()
             path = Path(params["path"])
             details = {"position": position, "path": str(path), "initial_state": slave.state.name}

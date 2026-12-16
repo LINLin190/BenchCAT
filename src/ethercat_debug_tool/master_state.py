@@ -16,7 +16,7 @@ class StaleMasterSession(RuntimeError):
 
 
 class MasterStateMachine:
-    """Authoritative logical state for the single pySOEM Master generation."""
+    """Authoritative logical state for the single EtherCAT master generation."""
 
     def __init__(self, mode: BackendMode) -> None:
         self._lock = threading.RLock()

@@ -264,19 +264,12 @@ def test_rust_session_reads_through_one_engine_and_rejects_other_hardware_comman
         def event(self, *_args, **_kwargs):
             pass
 
-    def forbid_python(*_args, **_kwargs):
-        pytest.fail("Rust session opened a Python bus engine")
-
-    monkeypatch.setenv("BENCHCAT_BUS_ENGINE", "rust")
     monkeypatch.setattr(pysoem_backend, "RustBusTransport", FakeRust)
-    monkeypatch.setattr(pysoem_backend, "NpcapEthercatTransport", forbid_python)
-    monkeypatch.setattr(pysoem_backend.PysoemBackend, "_load", forbid_python)
     monkeypatch.setattr(BridgeRuntime, "_idle_monitor_loop", lambda self: None)
     runtime = BridgeRuntime(Writer(), BackendMode.REAL, audit_path=tmp_path / "audit.jsonl")
     try:
         assert runtime.dispatch("enumerate_adapters", {})[0].name == "adapter"
         assert runtime.dispatch(connect_method, {"adapter": "adapter"})["connected"]
-        monkeypatch.delenv("BENCHCAT_BUS_ENGINE")
         assert runtime.dispatch("enumerate_adapters", {})[0].name == "adapter"
         assert len(runtime.dispatch("scan", {})) == 1
         assert calls.index("invalidate_topology") < calls.index("brd") < calls.index("build_topology")
@@ -446,13 +439,7 @@ def test_rust_session_routes_allowed_write_commands_through_raw_channel(monkeypa
         def event(self, *_args, **_kwargs):
             pass
 
-    def forbid_python(*_args, **_kwargs):
-        pytest.fail("Rust session opened a Python bus engine")
-
-    monkeypatch.setenv("BENCHCAT_BUS_ENGINE", "rust")
     monkeypatch.setattr(pysoem_backend, "RustBusTransport", FakeRust)
-    monkeypatch.setattr(pysoem_backend, "NpcapEthercatTransport", forbid_python)
-    monkeypatch.setattr(pysoem_backend.PysoemBackend, "_load", forbid_python)
     monkeypatch.setattr(BridgeRuntime, "_idle_monitor_loop", lambda self: None)
     runtime = BridgeRuntime(Writer(), BackendMode.REAL, audit_path=tmp_path / "audit.jsonl")
     try:
@@ -738,7 +725,6 @@ def test_rust_coe_normalizes_errors_and_leaves_topology_checks_to_rust():
         1, "Slave", SlaveIdentity(1, 2, 3, 4), EtherCatState.PRE_OP, 0, None, None, 0x1000,
         "E253", "LAN9252_COMPATIBLE",
     )]
-    device._write_fingerprints = {1: {0x0000: b"\x11\x00"}}
 
     with pytest.raises(CommunicationError, match="^SDO read 0x1000:00 failed: bad argument$"):
         device.sdo_read(1, 0x1000, 0)

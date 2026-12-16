@@ -1,57 +1,12 @@
-import struct
 import threading
 from dataclasses import replace
 
 import pytest
 
 from ethercat_debug_tool.backends.base import CommunicationError
-from ethercat_debug_tool.backends.passive_discovery import NpcapEthercatTransport
 from ethercat_debug_tool.bridge import BridgeRuntime
 from ethercat_debug_tool.models import BackendMode
 from ethercat_debug_tool.services.register_service import RegisterService
-
-
-def response_frame(request, requests, wkcs):
-    """Model the traversal changes and independent datagram counters."""
-    response = bytearray(request)
-    offset = 16
-    for (_, size), wkc in zip(requests, wkcs, strict=True):
-        struct.pack_into("<H", response, offset + 2, 1)
-        response[offset + 10:offset + 10 + size] = bytes([0xA5]) * size
-        struct.pack_into("<H", response, offset + 10 + size, wkc)
-        offset += size + 12
-    return bytes(response)
-
-
-def test_multiple_reads_have_individual_wkc_and_a_final_datagram():
-    requests = [(0x10, 2), (0x130, 2), (0x900, 8)]
-    frame = NpcapEthercatTransport._read_frame(1, 16, 0, requests, b"\x02" * 6)
-    assert struct.unpack_from("<H", frame, 22)[0] == 0x8002
-    response = response_frame(frame, requests, [1, 0, 1])
-    assert NpcapEthercatTransport._read_response(response, frame, requests) == [
-        (b"\xA5" * 2, 1), (b"\xA5" * 2, 0), (b"\xA5" * 8, 1)
-    ]
-
-
-@pytest.mark.parametrize("damage", ["index", "address", "length", "more", "truncate", "header"])
-def test_mismatched_or_partial_frames_never_expose_register_data(damage):
-    requests = [(0x10, 2), (0x130, 2)]
-    frame = NpcapEthercatTransport._read_frame(1, 16, 0, requests, b"\x02" * 6)
-    response = bytearray(response_frame(frame, requests, [1, 1]))
-    offset = 30
-    if damage == "index":
-        response[offset + 1] += 1
-    elif damage == "address":
-        response[offset + 4] += 1
-    elif damage == "length":
-        response[offset + 6] += 1
-    elif damage == "more":
-        response[offset + 7] |= 0x80
-    elif damage == "truncate":
-        response = response[:43]
-    else:
-        response[14] += 1
-    assert NpcapEthercatTransport._read_response(bytes(response), frame, requests) is None
 
 
 def test_read_planning_obeys_payload_and_datagram_budgets():

@@ -98,10 +98,6 @@ class RustSdoAbort(PassiveDiscoveryError):
         self.desc = desc
 
 
-def rust_bus_enabled() -> bool:
-    return os.environ.get("BENCHCAT_BUS_ENGINE") == "rust"
-
-
 def _build_error(error: dict[str, Any]) -> Exception:
     kind = str(error.get("kind", "failed"))
     exception_type = ERROR_TYPES.get(kind, PassiveDiscoveryError)
