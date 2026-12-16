@@ -271,6 +271,7 @@ class RustBusTransport:
             if positions:
                 self._events.append(("cycle_started", self._member_slaves(positions), session))
             else:
+                self._latest_snapshot = None
                 self._events.append(("cycle_stopped", [], session))
         elif kind == "slaves_changed":
             self._events.append(("slaves_changed", self._apply_slave_changes(data.get("slaves", [])), session))

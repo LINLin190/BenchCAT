@@ -766,8 +766,12 @@ def test_rust_bus_converts_events_to_worker_payloads():
     assert [(event_kind, [item.position for item in payload], event_session)
             for event_kind, payload, event_session in events] == [("cycle_started", [2, 3], 9)]
 
+    channel._record_event({"event": "process_data", "data": {**data, "cycle_count": 7}})
     channel._record_event({"event": "cycle_members", "data": {"period_ms": None, "positions": []}})
-    assert channel.poll_events_with_session() == [("cycle_stopped", [], 9)]
+    channel._record_event({"event": "cycle_members", "data": {"period_ms": 2, "positions": [2]}})
+    stopped, restarted = channel.poll_events_with_session()
+    assert stopped == ("cycle_stopped", [], 9)
+    assert (restarted[0], [item.position for item in restarted[1]], restarted[2]) == ("cycle_started", [2], 9)
 
     channel._record_event({"event": "slaves_changed", "data": {
         "slaves": [{"position": 2, "al_status": 0x14, "al_code": 0x001B}],

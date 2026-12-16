@@ -91,6 +91,7 @@ class MasterSnapshot:
     slaves: tuple[SlaveInfo, ...]
     session_id: int
     revision: int
+    cycle_run_id: int | None
     last_error: str | None = None
 
 
@@ -143,6 +144,7 @@ class ProcessDataSnapshot:
     max_interval_us: int = 0
     max_jitter_us: int = 0
     missed_ticks: int = 0
+    cycle_run_id: int | None = None
 
 
 @dataclass(frozen=True, slots=True)

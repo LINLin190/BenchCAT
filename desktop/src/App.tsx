@@ -456,7 +456,7 @@ function PdoPage({ slave, run }: { slave?: SlaveInfo; run: Run }) {
     </Card></>;
 }
 
-interface Snapshot { inputs: string[]; outputs: string[]; input_valid?: boolean[]; actual_wkc: number; expected_wkc: number; cycle_count: number; timeout_count: number; wkc_error_count: number; consecutive_errors: number; period_us?: number; late_count?: number; max_interval_us?: number; max_jitter_us?: number; missed_ticks?: number }
+interface Snapshot { cycle_run_id: number; inputs: string[]; outputs: string[]; input_valid?: boolean[]; actual_wkc: number; expected_wkc: number; cycle_count: number; timeout_count: number; wkc_error_count: number; consecutive_errors: number; period_us?: number; late_count?: number; max_interval_us?: number; max_jitter_us?: number; missed_ticks?: number }
 function IoPage({ slave, status, snapshot, run, refresh }: { slave?: SlaveInfo; status: WorkbenchStatus; snapshot?: Snapshot; run: Run; refresh: () => void }) {
   const [output, setOutput] = useState("");
   useEffect(() => { setOutput(""); }, [slave?.position]);
@@ -540,7 +540,7 @@ export default function App() {
   const [eepromReadCache, setEepromReadCache] = useState<Record<string, EepromReadResult>>({});
   const [progress, setProgress] = useState<EepromProgressState>();
   const [registerProfileOverrides, setRegisterProfileOverrides] = useState<Record<string, string>>({});
-  const appliedClockRef = useRef<{ hostGeneration: number; sessionId: number } | undefined>(undefined);
+  const appliedClockRef = useRef<{ hostGeneration: number; sessionId: number; cycleRunId: number | null } | undefined>(undefined);
   const slave = status.slaves.find((item) => item.position === selectedPosition);
   const selectedSlaveKey = slaveIdentityKey(slave);
   const eepromReadCacheKey = `${status.host_generation}:${status.session_id}:${selectedSlaveKey}`;
@@ -621,6 +621,7 @@ export default function App() {
 
   useEffect(() => subscribeBusSnapshot((next) => {
     const previousClock = appliedClockRef.current;
+    const cycleRunId = next.cycle_running ? next.cycle_run_id ?? null : null;
     const sessionChanged = previousClock !== undefined && (
       previousClock.hostGeneration !== next.host_generation
       || previousClock.sessionId !== next.session_id
@@ -628,13 +629,14 @@ export default function App() {
     appliedClockRef.current = {
       hostGeneration: next.host_generation,
       sessionId: next.session_id,
+      cycleRunId,
     };
     setStatus(next);
     setSelectedPosition((current) => current !== undefined && next.slaves.some((item) => item.position === current)
       ? current
       : next.slaves[0]?.position);
+    if (sessionChanged || previousClock?.cycleRunId !== cycleRunId) setSnapshot(undefined);
     if (sessionChanged) {
-      setSnapshot(undefined);
       setRegisterProfileOverrides({});
       setEepromReadCache({});
       setStateFailures({});
@@ -773,7 +775,11 @@ export default function App() {
         setRegisterProfileOverrides({});
         setProgress((previous) => previous && previous.percent < 100 ? { ...previous, completed: previous.total, percent: 100, stage: "通信服务已停止", detail: text, tone: "error", cancellable: false } : previous);
       }
-      if (event.kind === "process_data") setSnapshot(event.data as Snapshot);
+      if (event.kind === "process_data") {
+        const data = event.data as Snapshot;
+        const cycleRunId = appliedClockRef.current?.cycleRunId;
+        if (cycleRunId != null && data.cycle_run_id === cycleRunId) setSnapshot(data);
+      }
       if (event.kind === "scan_discovered") {
         const data = event.data as { adapter?: string; slaves?: SlaveInfo[] };
         const discovered = data.slaves ?? [];

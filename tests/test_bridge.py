@@ -44,6 +44,7 @@ from ethercat_debug_tool.infrastructure.audit import AuditLogger
 from ethercat_debug_tool.models import (
     AdapterInfo,
     EtherCatState,
+    ProcessDataSnapshot,
     SlaveIdentity,
     SlaveInfo,
 )
@@ -261,6 +262,10 @@ def test_command_response_atomically_carries_new_session_and_snapshot(tmp_path) 
     runtime = BridgeRuntime(writer, backend_factory=MockBackend, audit_path=tmp_path / "audit.jsonl")
     protocol = load_command_registry().protocol_version
     try:
+        assert protocol == 4
+        _handle_request(runtime, writer, {"protocol": 3, "id": 0, "method": "status"})
+        assert writer.messages[-1]["ok"] is False
+
         _handle_request(
             runtime,
             writer,  # type: ignore[arg-type]
@@ -1302,9 +1307,45 @@ def test_rust_bridge_stop_cycle_stops_only_cycle_members(monkeypatch) -> None:
     try:
         result = runtime.dispatch("stop_cycle", {})
         assert result["running"] is False
+        assert runtime.snapshot()["cycle_run_id"] is None
         assert [(call[1][0], call[1][1]) for call in calls if call[0] == "request_state"] == [
             (2, EtherCatState.SAFE_OP), (3, EtherCatState.SAFE_OP),
         ]
+    finally:
+        runtime.shutdown()
+
+
+def test_rust_bridge_tags_process_data_with_each_cycle_run(monkeypatch) -> None:
+    writer = RecordingWriter()
+    runtime = _rust_test_runtime(monkeypatch, writer, _rust_test_slaves(2))
+    session = runtime.session_id
+    data = ProcessDataSnapshot((), (), 0, 0, 1, 0, 0, 0, 0.0)
+    process_data = WorkerEvent("process_data", data, session)
+    try:
+        runtime._apply_worker_events([
+            WorkerEvent("cycle_members", {"positions": [1, 2]}, session),
+            process_data,
+        ])
+        first_run = runtime.snapshot()["cycle_run_id"]
+        assert first_run is not None
+        assert writer.events[-1][1].cycle_run_id == first_run
+
+        runtime._apply_worker_events([WorkerEvent("cycle_members", {"positions": [2]}, session)])
+        assert runtime.snapshot()["cycle_run_id"] == first_run
+
+        runtime._apply_worker_events([WorkerEvent("cycle_stopped", [], session), process_data])
+        assert runtime.snapshot()["cycle_run_id"] is None
+        assert writer.events[-1][0] == "cycle_stopped"
+
+        runtime._apply_worker_events([
+            WorkerEvent("cycle_members", {"positions": [2]}, session),
+            process_data,
+        ])
+        second_run = runtime.snapshot()["cycle_run_id"]
+        assert runtime.session_id == session
+        assert second_run != first_run
+        assert writer.events[-1][0] == "process_data"
+        assert writer.events[-1][1].cycle_run_id == second_run
     finally:
         runtime.shutdown()
 

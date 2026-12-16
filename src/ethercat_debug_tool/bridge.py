@@ -527,12 +527,14 @@ class BridgeRuntime:
 
     def snapshot(self) -> dict[str, Any]:
         snapshot = self.master_state.snapshot()
+        cycle_positions = sorted(self._cycle_positions)
         return {
             "phase": snapshot.phase.value,
             "adapter": snapshot.adapter,
             "connected": snapshot.connected,
-            "cycle_running": bool(self._cycle_positions),
-            "cycle_positions": sorted(self._cycle_positions),
+            "cycle_running": bool(cycle_positions),
+            "cycle_positions": cycle_positions,
+            "cycle_run_id": snapshot.cycle_run_id if cycle_positions else None,
             "slaves": list(snapshot.slaves),
             "session_id": snapshot.session_id,
             "revision": snapshot.revision,
@@ -606,6 +608,7 @@ class BridgeRuntime:
         if positions:
             if not running and self.slaves:
                 self.master_state.cycle_started(self.slaves, expected_session=session_id)
+                self._next_process_data_at = 0.0
         elif running:
             self.master_state.cycle_stopped(self.slaves, expected_session=session_id)
 
@@ -616,11 +619,15 @@ class BridgeRuntime:
                     continue
                 payload = event.payload
                 if event.kind == "process_data":
+                    cycle_run_id = self.master_state.snapshot().cycle_run_id
+                    if cycle_run_id is None or not self._cycle_positions:
+                        continue
                     # Keep bus exchange timing independent of display updates.
                     now = time.monotonic()
                     if now < self._next_process_data_at:
                         continue
                     self._next_process_data_at = now + PROCESS_DATA_UI_INTERVAL_S
+                    payload = dataclasses.replace(payload, cycle_run_id=cycle_run_id)
                 # Start/stop results are committed by the command lane. A delayed
                 # event must not overwrite a subsequent requested slave state.
                 if event.kind == "cycle_fault":

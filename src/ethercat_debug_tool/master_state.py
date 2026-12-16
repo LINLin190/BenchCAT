@@ -25,6 +25,7 @@ class MasterStateMachine:
         self._slaves: tuple[SlaveInfo, ...] = ()
         self._session_id = 0
         self._revision = 0
+        self._cycle_run_id: int | None = None
         self._last_error: str | None = None
 
     @property
@@ -48,6 +49,7 @@ class MasterStateMachine:
                 slaves=self._slaves,
                 session_id=self._session_id,
                 revision=self._revision,
+                cycle_run_id=self._cycle_run_id if self._phase is MasterPhase.CYCLIC else None,
                 last_error=self._last_error,
             )
 
@@ -282,12 +284,15 @@ class MasterStateMachine:
             values = tuple(slaves)
             if not values:
                 raise InvalidMasterTransition("cycle_started requires at least one slave")
+            new_run = self._phase is not MasterPhase.CYCLIC
             self._replace(
                 phase=MasterPhase.CYCLIC,
                 adapter=self._adapter,
                 slaves=values,
                 last_error=None,
             )
+            if new_run:
+                self._cycle_run_id = self._revision
 
     def cycle_stopped(
         self, slaves: Iterable[SlaveInfo], *, expected_session: int | None = None

@@ -1,5 +1,5 @@
 {
-  "protocol_version": 3,
+  "protocol_version": 4,
   "limits": { "max_frame_bytes": 8388608, "metadata_queue": 8, "hardware_queue": 32 },
   "commands": {
     "status": { "lane": "control", "timeout_ms": 2000, "mutating": false },

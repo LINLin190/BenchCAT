@@ -54,6 +54,7 @@ export interface WorkbenchStatus {
   adapter?: string | null;
   connected: boolean;
   cycle_running: boolean;
+  cycle_run_id?: number | null;
   /** Cycle members of the active cycle. */
   cycle_positions?: number[] | null;
   slaves: SlaveInfo[];
