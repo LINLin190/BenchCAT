@@ -30,7 +30,6 @@ from ethercat_debug_tool.bridge import BridgeRuntime, _json_value, _structured_e
 from ethercat_debug_tool.framing import read_frame, write_frame
 from ethercat_debug_tool.models import (
     AdapterInfo,
-    BackendMode,
     EtherCatState,
     ObjectDictionaryEntry,
     SlaveIdentity,
@@ -215,7 +214,7 @@ def test_rust_bus_dispatches_out_of_order_responses_and_clears_faulted_cycle(mon
 
 
 @pytest.mark.parametrize("connect_method", ["connect", "auto_scan"])
-def test_rust_session_reads_through_one_engine_and_checks_mode_and_state(
+def test_rust_session_reads_through_one_engine_and_checks_state(
     monkeypatch, tmp_path, connect_method,
 ):
     calls = []
@@ -266,7 +265,7 @@ def test_rust_session_reads_through_one_engine_and_checks_mode_and_state(
 
     monkeypatch.setattr(ethercat_backend, "RustBusTransport", FakeRust)
     monkeypatch.setattr(BridgeRuntime, "_idle_monitor_loop", lambda self: None)
-    runtime = BridgeRuntime(Writer(), BackendMode.REAL, audit_path=tmp_path / "audit.jsonl")
+    runtime = BridgeRuntime(Writer(), audit_path=tmp_path / "audit.jsonl")
     try:
         assert runtime.dispatch("enumerate_adapters", {})[0].name == "adapter"
         assert runtime.dispatch(connect_method, {"adapter": "adapter"})["connected"]
@@ -286,8 +285,6 @@ def test_rust_session_reads_through_one_engine_and_checks_mode_and_state(
         assert calls[-1] == "read_many"
 
         before = list(calls)
-        with pytest.raises(RuntimeError, match="切换模式前必须停止周期通信并断开网卡"):
-            runtime.dispatch("switch_mode", {"mode": "demo"})
         method = "request_state"
         with pytest.raises(ValueError) as caught:
             runtime.dispatch(method, {"position": 1, "state": int(EtherCatState.BOOT)})
@@ -301,7 +298,6 @@ def test_rust_session_reads_through_one_engine_and_checks_mode_and_state(
         assert calls == before
         assert runtime.dispatch("disconnect", {}) == {"connected": False}
         assert calls[-1] == "close"
-        assert runtime.dispatch("switch_mode", {"mode": "demo"}) == {"mode": "demo"}
     finally:
         runtime.shutdown()
 
@@ -436,7 +432,7 @@ def test_rust_session_routes_allowed_write_commands_through_raw_channel(monkeypa
 
     monkeypatch.setattr(ethercat_backend, "RustBusTransport", FakeRust)
     monkeypatch.setattr(BridgeRuntime, "_idle_monitor_loop", lambda self: None)
-    runtime = BridgeRuntime(Writer(), BackendMode.REAL, audit_path=tmp_path / "audit.jsonl")
+    runtime = BridgeRuntime(Writer(), audit_path=tmp_path / "audit.jsonl")
     try:
         assert runtime.dispatch("connect", {"adapter": "adapter"})["connected"]
         sdo = {"position": 1, "index": 0x1000, "subindex": 0}

@@ -205,10 +205,6 @@ class EthercatBackend:
     def connected(self) -> bool:
         return self._connected
 
-    @property
-    def rust_engine(self) -> bool:
-        return isinstance(self._passive, RustBusTransport)
-
     def poll_events_with_session(self, limit: int) -> list[tuple[str, Any, int | None]]:
         channel = self._passive
         if not isinstance(channel, RustBusTransport):

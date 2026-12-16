@@ -6,14 +6,13 @@ from typing import Any
 import pytest
 
 from ethercat_debug_tool import web_bridge
-from ethercat_debug_tool.models import BackendMode
 
 
 class _FakeRegistry:
     max_frame_bytes = 1024
     commands = {
         "status": SimpleNamespace(lane="control", timeout_ms=2000),
-        "switch_mode": SimpleNamespace(lane="hardware", timeout_ms=2000),
+        "read_states": SimpleNamespace(lane="hardware", timeout_ms=2000),
     }
 
     def require(self, method: str) -> Any:
@@ -21,19 +20,14 @@ class _FakeRegistry:
 
 
 class _FakeRuntime:
-    created_mode: BackendMode | None = None
-
-    def __init__(self, writer: Any, mode: BackendMode, *, audit_path: Any, library_index_path: Any) -> None:
+    def __init__(self, writer: Any, *, audit_path: Any, library_index_path: Any) -> None:
         self.writer = writer
         self.registry = _FakeRegistry()
         self.session_id = 7
-        self.created_mode = mode
-        type(self).created_mode = mode
         self.stopped = False
 
     def snapshot(self) -> dict[str, Any]:
         return {
-            "mode": "real",
             "phase": "disconnected",
             "adapter": None,
             "connected": False,
@@ -54,18 +48,15 @@ class _FakeRuntime:
         self.stopped = True
 
 
-def test_web_service_is_real_only(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
+def test_web_service_forwards_hardware_session(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
     monkeypatch.setattr(web_bridge, "BridgeRuntime", _FakeRuntime)
     service = web_bridge.WebBridgeService(web_bridge.EventHub(), audit_path=tmp_path / "audit.jsonl")
     try:
-        envelope = service.request("status", {}, None)
-        assert _FakeRuntime.created_mode is BackendMode.REAL
-        assert envelope["snapshot"]["mode"] == "real"
+        envelope = service.request("status", {}, 7)
         assert envelope["snapshot"]["host_generation"] == web_bridge.HOST_GENERATION
-        service.request("switch_mode", {"mode": "real"}, 7)
+        assert service.runtime.admitted_session is None
+        service.request("read_states", {}, 7)
         assert service.runtime.admitted_session == 7
-        with pytest.raises(PermissionError, match="仅支持实际设备模式"):
-            service.request("switch_mode", {"mode": "demo"}, envelope["session_id"])
     finally:
         service.shutdown()
 

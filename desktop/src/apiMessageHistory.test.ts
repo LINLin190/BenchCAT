@@ -4,7 +4,7 @@ import type { SlaveInfo, WorkbenchStatus } from "./types";
 const native = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: native.invoke }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
-const initial: WorkbenchStatus = { host_generation: 1, session_id: 1, revision: 1, mode: "real", phase: "bus_scanned", connected: true, cycle_running: false,
+const initial: WorkbenchStatus = { host_generation: 1, session_id: 1, revision: 1, phase: "bus_scanned", connected: true, cycle_running: false,
   adapter: "n0", last_error: null, slaves: [{ position: 1, name: "PDM", state: 8, raw_state: 8, al_status: 0 } as SlaveInfo] };
 const envelope = (result: unknown, snapshot = initial) => ({ result, snapshot, host_generation: snapshot.host_generation, session_id: snapshot.session_id });
 beforeEach(() => {

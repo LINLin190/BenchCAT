@@ -1,7 +1,7 @@
 import io
 
+from ethercat_debug_tool.backends.mock import MockBackend
 from ethercat_debug_tool.bridge import BridgeRuntime, JsonWriter
-from ethercat_debug_tool.models import BackendMode
 from ethercat_debug_tool.sii.generator import SiiGenerator
 from ethercat_debug_tool.sii.layout import image_layout
 from ethercat_debug_tool.sii.parser import SiiParser
@@ -37,7 +37,7 @@ def test_target_snapshot_does_not_reopen_source_or_access_worker(tmp_path):
     source = tmp_path / "target.bin"
     original = bytes(range(255))
     source.write_bytes(original)
-    runtime = BridgeRuntime(JsonWriter(io.BytesIO()), BackendMode.DEMO, audit_path=tmp_path / "audit.jsonl")
+    runtime = BridgeRuntime(JsonWriter(io.BytesIO()), backend_factory=MockBackend, audit_path=tmp_path / "audit.jsonl")
     try:
         target = runtime.dispatch("eeprom_bin_load", {"path": str(source)})
         source.write_bytes(b"changed")

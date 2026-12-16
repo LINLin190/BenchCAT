@@ -9,9 +9,9 @@ from urllib.request import urlopen
 
 import pytest
 
+from ethercat_debug_tool.backends.mock import MockBackend
 from ethercat_debug_tool.bridge import BridgeRuntime
 from ethercat_debug_tool.esc_profiles.profiles import ProfileRegistry
-from ethercat_debug_tool.models import BackendMode
 from ethercat_debug_tool.services.manual_service import manual_index, manual_references, read_manual
 from ethercat_debug_tool.web_bridge import WebBridgeServer
 
@@ -63,7 +63,7 @@ def test_read_allowlist(filename):
 
 # Metadata navigation must not wait for the hardware command lock.
 def test_register_detail_contains_local_navigation_metadata():
-    runtime = BridgeRuntime(SimpleNamespace(event=lambda *args: None), BackendMode.DEMO)
+    runtime = BridgeRuntime(SimpleNamespace(event=lambda *args: None), backend_factory=MockBackend)
     definition = runtime.profiles.find("E252", "esc_core", 0x0130)
     try:
         with runtime._command_lock:

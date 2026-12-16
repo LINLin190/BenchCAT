@@ -10,7 +10,7 @@ from ethercat_debug_tool.backends.mock import MockBackend
 from ethercat_debug_tool.backends.passive_discovery import PassiveNoResponse
 from ethercat_debug_tool.backends.rust_bus import RustBusTransport
 from ethercat_debug_tool.bridge import BridgeRuntime
-from ethercat_debug_tool.models import BackendMode, EtherCatState
+from ethercat_debug_tool.models import EtherCatState
 from ethercat_debug_tool.worker.ethercat_worker import EtherCatWorker
 
 
@@ -115,11 +115,11 @@ def make_runtime(monkeypatch, tmp_path, *, background=False):
     backend = SwitchableBackend()
     worker = EtherCatWorker(lambda: backend)
     worker.start()
-    monkeypatch.setattr(BridgeRuntime, "_new_worker", staticmethod(lambda mode: worker))
+    monkeypatch.setattr(BridgeRuntime, "_new_worker", staticmethod(lambda: worker))
     if not background:
         monkeypatch.setattr(BridgeRuntime, "_idle_monitor_loop", lambda self: None)
     writer = Writer()
-    runtime = BridgeRuntime(writer, BackendMode.DEMO, audit_path=tmp_path / "audit.jsonl")
+    runtime = BridgeRuntime(writer, audit_path=tmp_path / "audit.jsonl")
     runtime.dispatch("connect", {"adapter": "demo0"})
     runtime.dispatch("scan", {})
     return runtime, backend, writer

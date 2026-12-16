@@ -7,7 +7,7 @@ vi.mock("@tauri-apps/api/event", () => ({ listen: native.listen }));
 const adapters = [{ name: "npcap0", description: "EtherCAT adapter" }];
 const scan: AutoScanResult = { adapters, selected_adapter: "npcap0", connected: false, slaves: [], attempts: [] };
 function snapshot(generation = 1, connected = false): WorkbenchStatus {
-  return { host_generation: generation, mode: "real", phase: connected ? "adapter_open" : "disconnected",
+  return { host_generation: generation, phase: connected ? "adapter_open" : "disconnected",
     adapter: connected ? "npcap0" : null, connected, cycle_running: false, slaves: [],
     session_id: 0, revision: 0, last_error: null };
 }

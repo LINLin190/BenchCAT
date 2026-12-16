@@ -3,7 +3,7 @@ import { reconcileBusSnapshot } from "./busSnapshot";
 import type { SlaveInfo, WorkbenchStatus } from "./types";
 
 const slave: SlaveInfo = { position: 1, name: "Device", identity: { vendor_id: 2, product_code: 1, revision: 1, serial_number: 0 }, state: 2, al_status: 0, input_size: 0, output_size: 0, chip_model: "LAN9252", register_family: "LAN9252", scan_errors: [] };
-const snapshot = (): WorkbenchStatus => ({ host_generation: 1, session_id: 2, revision: 3, mode: "real", phase: "bus_scanned", connected: true, cycle_running: false, slaves: [structuredClone(slave)], worker_healthy: true, queue_depth: 0 });
+const snapshot = (): WorkbenchStatus => ({ host_generation: 1, session_id: 2, revision: 3, phase: "bus_scanned", connected: true, cycle_running: false, slaves: [structuredClone(slave)], worker_healthy: true, queue_depth: 0 });
 
 describe("bus snapshot reconciliation", () => {
   it("reuses an identical snapshot and its slave references", () => {

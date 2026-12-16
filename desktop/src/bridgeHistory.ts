@@ -26,7 +26,7 @@ const operations: Record<string, string> = {
   sdo_read: "SDO 读取", sdo_write: "SDO 写入", object_dictionary: "读取对象字典", pdo_mapping: "读取 PDO 映射",
   register_read: "寄存器读取", register_raw_read: "寄存器读取", register_raw_write: "寄存器写入",
   register_prepare_write: "寄存器写入", register_execute_write: "寄存器写入", register_snapshot: "寄存器读取",
-  register_reset: "设备复位", stop_cycle: "周期通信", set_output: "设置输出", switch_mode: "切换模式",
+  register_reset: "设备复位", stop_cycle: "周期通信", set_output: "设置输出",
 };
 const hex = (value: number, width = 4) => `0x${value.toString(16).toUpperCase().padStart(width, "0")}`;
 const fileName = (path: string) => path.split(/[\\/]/).at(-1) ?? path;

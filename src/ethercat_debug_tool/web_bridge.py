@@ -16,7 +16,6 @@ from typing import Any
 from .bridge import BridgeRuntime, _json_value, _structured_error
 from .infrastructure import default_audit_path
 from .infrastructure.library_index import default_library_index_path
-from .models import BackendMode
 from .services.manual_service import read_manual
 
 HOST_GENERATION = 1
@@ -78,11 +77,8 @@ class WebBridgeService:
     def __init__(self, events: EventHub, *, audit_path: Path | None = None) -> None:
         self.events = events
         self.writer = WebEventWriter(events)
-        # The standalone browser host is intentionally real-only. Demo remains a
-        # desktop-only opt-in mode and cannot be selected through this transport.
         self.runtime = BridgeRuntime(
             self.writer,  # type: ignore[arg-type]
-            BackendMode.REAL,
             audit_path=audit_path or default_audit_path(),
             library_index_path=default_library_index_path(),
         )
@@ -96,8 +92,6 @@ class WebBridgeService:
         self, method: str, params: dict[str, Any], session_id: int | None
     ) -> dict[str, Any]:
         spec = self.runtime.registry.require(method)
-        if method == "switch_mode" and params.get("mode") != BackendMode.REAL.value:
-            raise PermissionError("独立浏览器仅支持实际设备模式")
         deadline_at_ms = int(time.time_ns() // 1_000_000) + spec.timeout_ms
         result = self.runtime.dispatch(
             method, params, deadline_at_ms=deadline_at_ms,
@@ -165,7 +159,7 @@ class WebBridgeHandler(BaseHTTPRequestHandler):
         if self.path == "/api/health":
             self._send_json(
                 HTTPStatus.OK,
-                {"ready": True, "mode": BackendMode.REAL.value, "host_generation": HOST_GENERATION},
+                {"ready": True, "host_generation": HOST_GENERATION},
             )
             return
         if self.path != "/api/events":

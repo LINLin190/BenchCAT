@@ -1,4 +1,3 @@
-export type Mode = "real" | "demo";
 export type MasterPhase = "disconnected" | "adapter_open" | "bus_scanned" | "pdo_configured" | "cyclic" | "faulted";
 
 export interface AdapterInfo {
@@ -51,12 +50,11 @@ export interface SlaveInfo {
 
 export interface WorkbenchStatus {
   host_generation: number;
-  mode: Mode;
   phase: MasterPhase;
   adapter?: string | null;
   connected: boolean;
   cycle_running: boolean;
-  /** Cycle members of a Rust session; absent for the original engine. */
+  /** Cycle members of the active cycle. */
   cycle_positions?: number[] | null;
   slaves: SlaveInfo[];
   worker_healthy?: boolean;

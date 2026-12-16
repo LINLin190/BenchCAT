@@ -3,8 +3,9 @@ import time
 
 import pytest
 
+from ethercat_debug_tool.backends.mock import MockBackend
 from ethercat_debug_tool.esc_profiles.profiles import ProfileRegistry
-from ethercat_debug_tool.models import BackendMode, RegisterRead
+from ethercat_debug_tool.models import RegisterRead
 
 
 def test_each_profile_has_its_investigated_register_set_and_domestic_isomorphic() -> None:
@@ -119,7 +120,7 @@ def test_bridge_can_use_a_manually_selected_register_profile() -> None:
         def event(self, *_args: object) -> None:
             pass
 
-    runtime = BridgeRuntime(Writer(), BackendMode.DEMO)
+    runtime = BridgeRuntime(Writer(), backend_factory=MockBackend)
     try:
         runtime.dispatch("auto_scan", {"preferred_adapter": "demo0"})
         catalog = runtime.dispatch("register_catalog", {"position": 1, "profile": "LAN9252"})
@@ -143,7 +144,7 @@ def test_lan_catalogs_do_not_wait_for_hardware_command_lock() -> None:
         def event(self, *_args: object) -> None:
             pass
 
-    runtime = BridgeRuntime(Writer(), BackendMode.DEMO)
+    runtime = BridgeRuntime(Writer(), backend_factory=MockBackend)
     lock_acquired = threading.Event()
     release = threading.Event()
 
@@ -175,7 +176,7 @@ def test_known_local_register_write_is_rejected_before_backend_access() -> None:
         def event(self, *_args: object) -> None:
             pass
 
-    runtime = BridgeRuntime(Writer(), BackendMode.DEMO)
+    runtime = BridgeRuntime(Writer(), backend_factory=MockBackend)
     try:
         runtime.dispatch("auto_scan", {"preferred_adapter": "demo0"})
         definition = next(
@@ -233,7 +234,7 @@ def test_bridge_writes_conditional_registers_and_ram_without_pre_read(monkeypatc
         def event(self, *_args: object) -> None:
             pass
 
-    runtime = BridgeRuntime(Writer(), BackendMode.DEMO)
+    runtime = BridgeRuntime(Writer(), backend_factory=MockBackend)
     try:
         runtime.dispatch("auto_scan", {"preferred_adapter": "demo0"})
         backend = runtime.worker._backend

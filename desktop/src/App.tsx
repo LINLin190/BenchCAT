@@ -483,7 +483,7 @@ export default function App() {
   const reloadAdaptersRef = useRef<() => void>(() => undefined);
   const requestedPage = new URLSearchParams(window.location.search).get("page") as PageKey | null;
   const [page, setPage] = useState<PageKey>(pages.some((item) => item.key === requestedPage) ? requestedPage! : "overview");
-  const [status, setStatus] = useState<WorkbenchStatus>({ host_generation: 0, mode: "real", phase: "disconnected", connected: false, cycle_running: false, slaves: [], session_id: 0, revision: 0 });
+  const [status, setStatus] = useState<WorkbenchStatus>({ host_generation: 0, phase: "disconnected", connected: false, cycle_running: false, slaves: [], session_id: 0, revision: 0 });
   const startupEepromPath = initialEepromPath();
   const [adapters, setAdapters] = useState<AdapterInfo[]>([]);
   const [adapter, setAdapter] = useState("");
@@ -1061,7 +1061,6 @@ export default function App() {
           <Stack sx={{ width: 170, minWidth: 0, flexShrink: 0 }} spacing={0.15}>
             <Stack direction="row" gap={0.6} alignItems="center" flexWrap="wrap">
               <Chip size="small" color={!bridgeAvailable ? bridgeStarting ? "default" : "error" : status.connected ? "success" : "default"} variant={status.connected ? "filled" : "outlined"} label={!bridgeAvailable ? bridgeStarting ? "正在启动" : "连接暂不可用" : status.connected ? "网卡已连接" : "网卡未连接"} />
-              {status.mode === "demo" && <Chip size="small" color="warning" label="Demo" />}
               {previewMode && <Chip size="small" variant="outlined" label="预览" />}
             </Stack>
             <Typography variant="caption" color="text.secondary" noWrap>{!bridgeAvailable ? bridgeStarting ? "正在准备连接，请稍候" : "请重启软件后重试" : status.connected ? status.slaves.length ? `已发现 ${status.slaves.length} 个从站` : "暂无从站" : "检测网卡并自动扫描 EtherCAT 从站"}</Typography>

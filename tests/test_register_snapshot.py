@@ -4,8 +4,8 @@ from dataclasses import replace
 import pytest
 
 from ethercat_debug_tool.backends.base import CommunicationError
+from ethercat_debug_tool.backends.mock import MockBackend
 from ethercat_debug_tool.bridge import BridgeRuntime
-from ethercat_debug_tool.models import BackendMode
 from ethercat_debug_tool.services.register_service import RegisterService
 
 
@@ -24,7 +24,7 @@ class Writer:
 
 @pytest.fixture
 def runtime():
-    core = BridgeRuntime(Writer(), BackendMode.DEMO)
+    core = BridgeRuntime(Writer(), backend_factory=MockBackend)
     core.dispatch("auto_scan", {"preferred_adapter": "demo0"})
     yield core
     core.shutdown()

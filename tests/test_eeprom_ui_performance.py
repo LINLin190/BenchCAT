@@ -2,9 +2,10 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
+from ethercat_debug_tool.backends.mock import MockBackend
 from ethercat_debug_tool.bridge import BridgeRuntime
 from ethercat_debug_tool.esi import EsiParser
-from ethercat_debug_tool.models import BackendMode, OperationProgress
+from ethercat_debug_tool.models import OperationProgress
 
 
 # Record telemetry without creating a transport or touching physical devices.
@@ -16,10 +17,10 @@ class ProgressWriter:
         self.events.append((kind, payload, session_id))
 
 
-# Every case owns a short-lived demo runtime and its local audit output.
+# Every case owns a short-lived mock runtime and its local audit output.
 @pytest.fixture
 def runtime(tmp_path):
-    value = BridgeRuntime(ProgressWriter(), BackendMode.DEMO, audit_path=tmp_path / "audit.jsonl")
+    value = BridgeRuntime(ProgressWriter(), backend_factory=MockBackend, audit_path=tmp_path / "audit.jsonl")
     try:
         yield value
     finally:
@@ -131,7 +132,7 @@ def test_library_index_reuses_xml_across_restarts_but_selection_is_fresh(tmp_pat
 
     monkeypatch.setattr(EsiParser, "parse", counted)
     for launch in range(2):
-        runtime = BridgeRuntime(ProgressWriter(), BackendMode.DEMO, library_index_path=index)
+        runtime = BridgeRuntime(ProgressWriter(), backend_factory=MockBackend, library_index_path=index)
         try:
             result = runtime.dispatch("esi_library_list", {"directory": str(tmp_path)})
             assert result["entries"][0]["config_data"] == b"\x05\x0e"
@@ -157,7 +158,7 @@ def test_library_index_prunes_deleted_files_and_ignores_corrupt_cache(tmp_path):
     source = tmp_path / "source.bin"
     source.write_bytes(b"\x01\x02")
     for launch in range(3):
-        runtime = BridgeRuntime(ProgressWriter(), BackendMode.DEMO, library_index_path=index)
+        runtime = BridgeRuntime(ProgressWriter(), backend_factory=MockBackend, library_index_path=index)
         try:
             result = runtime.dispatch("esi_library_list", {"directory": str(tmp_path)})
             assert len(result["entries"]) == (0 if launch == 1 else 1)

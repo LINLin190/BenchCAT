@@ -17,6 +17,7 @@ from ..models import (
 )
 from ..sii.parser import inspect_sii_header
 from .base import CommunicationError, EepromReadback
+from .ethercat_backend import ReconfigResult
 
 
 def _demo_eeprom(identity: SlaveIdentity, size: int = 2048) -> bytearray:
@@ -37,7 +38,7 @@ def _demo_eeprom(identity: SlaveIdentity, size: int = 2048) -> bytearray:
 
 
 class MockBackend:
-    """Stateful deterministic backend used for demos and safe automated tests."""
+    """Stateful deterministic backend used for automated tests."""
 
     def __init__(self) -> None:
         self._connected = False
@@ -152,7 +153,7 @@ class MockBackend:
         return self.read_states()
 
     def request_state(
-        self, position: int | None, state: EtherCatState, timeout_us: int,
+        self, position: int | None, state: EtherCatState, timeout_us: int, *, cycle_period_ms: int = 10,
     ) -> list[SlaveInfo]:
         self._check(position)
         targets = range(len(self._slaves)) if position is None else (position - 1,)
@@ -172,8 +173,11 @@ class MockBackend:
         return list(self._slaves)
 
     def reconfig(self, position: int, timeout_us: int) -> bool:
+        return self.reconfig_with_result(position, timeout_us).succeeded
+
+    def reconfig_with_result(self, position: int, timeout_us: int) -> ReconfigResult:
         self._check(position)
-        return True
+        return ReconfigResult(True, EtherCatState.SAFE_OP)
 
     def recover(self, position: int, timeout_us: int) -> bool:
         self._check(position)
@@ -254,7 +258,7 @@ class MockBackend:
         return bytes(self._registers[position - 1][address : address + size])
 
     def register_read_many(self, position: int, requests: list[tuple[int, int]], timeout_us: int) -> list[RegisterRead]:
-        """Keep individual WKC and one acquisition time for a demo frame."""
+        """Keep individual WKC and one acquisition time for a mock frame."""
         timestamp = time.time()
         return [RegisterRead(position, address, self.register_read(position, address, size, timeout_us),
                              1, 0.0, timestamp) for address, size in requests]

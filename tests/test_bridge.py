@@ -43,7 +43,6 @@ from ethercat_debug_tool.framing import FrameError, read_frame, write_frame
 from ethercat_debug_tool.infrastructure.audit import AuditLogger
 from ethercat_debug_tool.models import (
     AdapterInfo,
-    BackendMode,
     EtherCatState,
     SlaveIdentity,
     SlaveInfo,
@@ -161,7 +160,7 @@ def test_auto_scan_restores_preferred_selection_and_disconnects_when_empty() -> 
 
 def test_auto_scan_records_adapter_timeout_before_faulting_worker(monkeypatch, tmp_path) -> None:
     writer = RecordingWriter()
-    runtime = BridgeRuntime(writer, BackendMode.DEMO, audit_path=tmp_path / "audit.jsonl")
+    runtime = BridgeRuntime(writer, backend_factory=MockBackend, audit_path=tmp_path / "audit.jsonl")
 
     def submit(operation, *args, **kwargs):
         if operation == "enumerate_adapters":
@@ -180,10 +179,10 @@ def test_auto_scan_records_adapter_timeout_before_faulting_worker(monkeypatch, t
         runtime.shutdown()
 
 
-def test_bridge_demo_core_commands(tmp_path) -> None:
+def test_bridge_mock_core_commands(tmp_path) -> None:
     writer = RecordingWriter()
     audit_path = tmp_path / "audit.jsonl"
-    runtime = BridgeRuntime(writer, BackendMode.DEMO, audit_path=audit_path)  # type: ignore[arg-type]
+    runtime = BridgeRuntime(writer, backend_factory=MockBackend, audit_path=audit_path)  # type: ignore[arg-type]
     try:
         automatic = runtime.dispatch("auto_scan", {"preferred_adapter": "demo0"})
         assert automatic["adapters"][0].name == "demo0"
@@ -248,7 +247,6 @@ def test_bridge_demo_core_commands(tmp_path) -> None:
         assert list(tmp_path.glob("*.json")) == []
 
         serializable = _json_value(runtime.dispatch("status", {}))
-        assert serializable["mode"] == "demo"
         assert serializable["slaves"][0]["state"] == 1
         audit = [json.loads(line) for line in audit_path.read_text(encoding="utf-8").splitlines()]
         assert audit[-1]["level"] == "AUDIT"
@@ -260,7 +258,7 @@ def test_bridge_demo_core_commands(tmp_path) -> None:
 
 def test_command_response_atomically_carries_new_session_and_snapshot(tmp_path) -> None:
     writer = RecordingWriter()
-    runtime = BridgeRuntime(writer, BackendMode.DEMO, audit_path=tmp_path / "audit.jsonl")
+    runtime = BridgeRuntime(writer, backend_factory=MockBackend, audit_path=tmp_path / "audit.jsonl")
     protocol = load_command_registry().protocol_version
     try:
         _handle_request(
@@ -306,7 +304,7 @@ def test_command_response_atomically_carries_new_session_and_snapshot(tmp_path) 
 
 def test_disconnect_failure_still_converges_to_disconnected_snapshot(tmp_path) -> None:
     runtime = BridgeRuntime(
-        RecordingWriter(), BackendMode.DEMO, audit_path=tmp_path / "audit.jsonl"
+        RecordingWriter(), backend_factory=MockBackend, audit_path=tmp_path / "audit.jsonl"
     )  # type: ignore[arg-type]
     try:
         runtime.dispatch("connect", {"adapter": "demo0"})
@@ -333,7 +331,7 @@ def test_disconnect_failure_still_converges_to_disconnected_snapshot(tmp_path) -
 
 def test_failed_rescan_invalidates_old_slave_snapshot(tmp_path) -> None:
     runtime = BridgeRuntime(
-        RecordingWriter(), BackendMode.DEMO, audit_path=tmp_path / "audit.jsonl"
+        RecordingWriter(), backend_factory=MockBackend, audit_path=tmp_path / "audit.jsonl"
     )  # type: ignore[arg-type]
     try:
         runtime.dispatch("connect", {"adapter": "demo0"})
@@ -360,7 +358,7 @@ def test_failed_rescan_invalidates_old_slave_snapshot(tmp_path) -> None:
 
 def test_worker_event_from_expired_session_is_not_forwarded_or_applied(tmp_path) -> None:
     writer = RecordingWriter()
-    runtime = BridgeRuntime(writer, BackendMode.DEMO, audit_path=tmp_path / "audit.jsonl")
+    runtime = BridgeRuntime(writer, backend_factory=MockBackend, audit_path=tmp_path / "audit.jsonl")
     try:
         runtime.dispatch("connect", {"adapter": "demo0"})
         stale_session = runtime.session_id
@@ -387,7 +385,7 @@ def test_exception_event_payload_is_json_serializable() -> None:
 
 def test_register_write_plan_is_invalidated_by_rescan(tmp_path) -> None:
     runtime = BridgeRuntime(
-        RecordingWriter(), BackendMode.DEMO, audit_path=tmp_path / "audit.jsonl"
+        RecordingWriter(), backend_factory=MockBackend, audit_path=tmp_path / "audit.jsonl"
     )  # type: ignore[arg-type]
     try:
         runtime.dispatch("auto_scan", {"preferred_adapter": "demo0"})
@@ -422,7 +420,7 @@ def test_audit_log_rotates_without_losing_new_record(tmp_path) -> None:
 
 def test_running_worker_timeout_marks_bridge_stalled_and_fails_fast(tmp_path) -> None:
     writer = RecordingWriter()
-    runtime = BridgeRuntime(writer, BackendMode.DEMO, audit_path=tmp_path / "audit.jsonl")  # type: ignore[arg-type]
+    runtime = BridgeRuntime(writer, backend_factory=MockBackend, audit_path=tmp_path / "audit.jsonl")  # type: ignore[arg-type]
     started = threading.Event()
     release = threading.Event()
 
@@ -447,7 +445,7 @@ def test_running_worker_timeout_marks_bridge_stalled_and_fails_fast(tmp_path) ->
 def test_framed_protocol_survives_profile_payloads() -> None:
     registry = load_command_registry()
     writer = RecordingWriter()
-    runtime = BridgeRuntime(writer, BackendMode.DEMO)  # type: ignore[arg-type]
+    runtime = BridgeRuntime(writer, backend_factory=MockBackend)  # type: ignore[arg-type]
     try:
         runtime.dispatch("auto_scan", {"preferred_adapter": "demo0"})
         for profile, expected in [("ET1100", 216), ("LAN9252", 212), ("LAN9253", 296)]:
@@ -497,7 +495,7 @@ def test_eeprom_exclusive_error_is_busy_and_not_unknown() -> None:
 
 def test_metadata_lane_remains_available_during_native_stall() -> None:
     writer = RecordingWriter()
-    runtime = BridgeRuntime(writer, BackendMode.DEMO)  # type: ignore[arg-type]
+    runtime = BridgeRuntime(writer, backend_factory=MockBackend)  # type: ignore[arg-type]
     started = threading.Event()
     release = threading.Event()
 
@@ -519,7 +517,7 @@ def test_metadata_lane_remains_available_during_native_stall() -> None:
 
 
 def test_eeprom_exclusive_rejects_other_hardware_without_waiting(monkeypatch) -> None:
-    runtime = BridgeRuntime(RecordingWriter(), BackendMode.DEMO)  # type: ignore[arg-type]
+    runtime = BridgeRuntime(RecordingWriter(), backend_factory=MockBackend)  # type: ignore[arg-type]
     started = threading.Event()
     release = threading.Event()
 
@@ -545,7 +543,7 @@ def test_eeprom_exclusive_rejects_other_hardware_without_waiting(monkeypatch) ->
 
 
 def test_recover_bool_success_requires_clean_actual_state(monkeypatch) -> None:
-    runtime = BridgeRuntime(RecordingWriter(), BackendMode.DEMO)  # type: ignore[arg-type]
+    runtime = BridgeRuntime(RecordingWriter(), backend_factory=MockBackend)  # type: ignore[arg-type]
     try:
         runtime.dispatch("auto_scan", {"preferred_adapter": "demo0"})
         broken = replace(runtime.slaves[0], state=EtherCatState.INIT, al_status=0x0050)
@@ -566,7 +564,7 @@ def test_recover_bool_success_requires_clean_actual_state(monkeypatch) -> None:
 
 
 def test_expired_hardware_request_never_reaches_worker() -> None:
-    runtime = BridgeRuntime(RecordingWriter(), BackendMode.DEMO)  # type: ignore[arg-type]
+    runtime = BridgeRuntime(RecordingWriter(), backend_factory=MockBackend)  # type: ignore[arg-type]
     try:
         with pytest.raises(TimeoutError, match="expired before execution"):
             runtime.dispatch("enumerate_adapters", {}, deadline_at_ms=0)
@@ -580,7 +578,7 @@ def test_esi_full_flash_flow_uses_scan_init_and_config_override(tmp_path, worksp
     audit_path = tmp_path / "audit.jsonl"
     runtime = BridgeRuntime(
         writer,
-        BackendMode.DEMO,
+        backend_factory=MockBackend,
         audit_path=audit_path,
         rediscovery_timeout_s=0,
     )  # type: ignore[arg-type]
@@ -654,7 +652,7 @@ def test_esi_full_flash_flow_uses_scan_init_and_config_override(tmp_path, worksp
 
 # A partial override must retain the extended XML configuration and leave the source intact.
 def test_sii_generate_preserves_extended_config_after_short_edit(tmp_path, workspace) -> None:
-    runtime = BridgeRuntime(RecordingWriter(), BackendMode.DEMO, audit_path=tmp_path / "audit.jsonl")
+    runtime = BridgeRuntime(RecordingWriter(), backend_factory=MockBackend, audit_path=tmp_path / "audit.jsonl")
     try:
         source = workspace / "ESI示例" / "SlaveCTT_900e80.xml"
         loaded = runtime.dispatch("esi_load", {"path": str(source)})
@@ -679,7 +677,7 @@ def test_sii_generate_preserves_extended_config_after_short_edit(tmp_path, works
 def test_sii_generate_keeps_xml_capacity_when_connected_eeprom_size_differs(tmp_path, workspace) -> None:
     runtime = BridgeRuntime(
         RecordingWriter(),
-        BackendMode.DEMO,
+        backend_factory=MockBackend,
         audit_path=tmp_path / "audit.jsonl",
         rediscovery_timeout_s=0,
     )  # type: ignore[arg-type]
@@ -716,7 +714,7 @@ def test_blank_eeprom_raw_read_and_bound_flash_do_not_require_init(tmp_path, wor
     monkeypatch.setattr(bridge, "EthercatBackend", MockBackend)
     monkeypatch.setattr(MockBackend, "check_write_topology", check_write_topology, raising=False)
     runtime = BridgeRuntime(
-        RecordingWriter(), BackendMode.DEMO, audit_path=tmp_path / "audit.jsonl",
+        RecordingWriter(), backend_factory=MockBackend, audit_path=tmp_path / "audit.jsonl",
     )
     try:
         runtime.dispatch("auto_scan", {"preferred_adapter": "demo0"})
@@ -754,7 +752,7 @@ def test_blank_eeprom_raw_read_and_bound_flash_do_not_require_init(tmp_path, wor
 
 @pytest.mark.parametrize(("raw", "success"), [(2, False), (0x14, False), (0x64, True)])
 def test_reconfig_bridge_requires_safe_op_without_error_indication(monkeypatch, raw, success):
-    runtime = BridgeRuntime(RecordingWriter(), BackendMode.DEMO)
+    runtime = BridgeRuntime(RecordingWriter(), backend_factory=MockBackend)
     try:
         runtime.dispatch("auto_scan", {"preferred_adapter": "demo0"})
         submit = runtime._submit
@@ -779,14 +777,14 @@ def test_reconfig_bridge_requires_safe_op_without_error_indication(monkeypatch, 
 
 @pytest.mark.parametrize("raw", [0x02, 0x12, 0x04])
 def test_reconfig_bridge_checks_raw_target_and_returns_notice(monkeypatch, raw):
-    runtime = BridgeRuntime(RecordingWriter(), BackendMode.DEMO)
+    runtime = BridgeRuntime(RecordingWriter(), backend_factory=MockBackend)
     try:
         runtime.dispatch("auto_scan", {"preferred_adapter": "demo0"})
         notice = "恢复 OP 需要全总线 PDO 映射，已停在 PRE-OP"
         slave = replace(runtime.slaves[0], raw_state=raw, state=EtherCatState(raw & 0x0F))
 
         def submit(operation, *args, **kwargs):
-            if operation == "reconfig":
+            if operation == "reconfig_with_result":
                 return ReconfigResult(True, EtherCatState.PRE_OP, notice)
             assert operation == "read_states"
             return [slave, *runtime.slaves[1:]]
@@ -804,7 +802,7 @@ def test_reconfig_bridge_checks_raw_target_and_returns_notice(monkeypatch, raw):
 @pytest.mark.parametrize("include_session", [False, True])
 def test_queued_sdo_write_is_rejected_after_rescan(monkeypatch, include_session):
     writer = RecordingWriter()
-    runtime = BridgeRuntime(writer, BackendMode.DEMO)
+    runtime = BridgeRuntime(writer, backend_factory=MockBackend)
     queued = threading.Event()
     lock = runtime._command_lock
     writes = []
@@ -845,7 +843,7 @@ def test_queued_sdo_write_is_rejected_after_rescan(monkeypatch, include_session)
 
 
 def test_esi_library_list_returns_all_devices(workspace) -> None:
-    runtime = BridgeRuntime(RecordingWriter(), BackendMode.DEMO)  # type: ignore[arg-type]
+    runtime = BridgeRuntime(RecordingWriter(), backend_factory=MockBackend)  # type: ignore[arg-type]
     try:
         result = runtime.dispatch("esi_library_list", {"directory": str(workspace / "xml列表")})
         assert result["directory"] == str((workspace / "xml列表").resolve())
@@ -860,14 +858,14 @@ def test_overview_op_timeout_reports_the_slave_that_failed_before_cleanup(monkey
     request_state = MockBackend.request_state
 
     def fail_op(backend, position, state, timeout_us, **kwargs):
-        if state is EtherCatState.OP:
+        if state is EtherCatState.OP and position == 2:
             request = _StateRequest(timeout_us, time.monotonic(), state, observed={1: (8, 0), 2: (4, 0), 3: (8, 0)})
             request.begin("transition", state, (2,))
             raise StateRequestFailure(request, StateTransitionTimeoutError("native OP timeout"))
         return request_state(backend, position, state, timeout_us, **kwargs)
 
     monkeypatch.setattr(MockBackend, "request_state", fail_op)
-    runtime = BridgeRuntime(RecordingWriter(), BackendMode.DEMO)
+    runtime = BridgeRuntime(RecordingWriter(), backend_factory=MockBackend)
     try:
         runtime.dispatch("auto_scan", {"preferred_adapter": "demo0"})
         with pytest.raises(StateRequestDisplayError) as caught:
@@ -880,7 +878,7 @@ def test_overview_op_timeout_reports_the_slave_that_failed_before_cleanup(monkey
 
 @pytest.mark.parametrize("al_code", [0, 0x0011])
 def test_state_request_failure_reports_al_error_without_raw_transport_detail(monkeypatch, al_code):
-    runtime = BridgeRuntime(RecordingWriter(), BackendMode.DEMO)
+    runtime = BridgeRuntime(RecordingWriter(), backend_factory=MockBackend)
     try:
         runtime.dispatch("auto_scan", {"preferred_adapter": "demo0"})
         submit = runtime._submit
@@ -911,7 +909,7 @@ def test_state_request_failure_reports_al_error_without_raw_transport_detail(mon
 
 
 def test_state_request_timeout_uses_actual_wait_and_transition(monkeypatch):
-    runtime = BridgeRuntime(RecordingWriter(), BackendMode.DEMO)
+    runtime = BridgeRuntime(RecordingWriter(), backend_factory=MockBackend)
     try:
         runtime.dispatch("auto_scan", {"preferred_adapter": "demo0"})
         runtime.dispatch("request_state", {"position": 1, "state": int(EtherCatState.INIT)})
@@ -952,7 +950,7 @@ def test_state_request_timeout_uses_actual_wait_and_transition(monkeypatch):
      "从站 1：PRE-OP 请求未完成；当前为 PRE-OP"),
 ])
 def test_manual_state_failure_reports_actual_stage(monkeypatch, phase, cause, requested, step, current, expected):
-    runtime = BridgeRuntime(RecordingWriter(), BackendMode.DEMO)
+    runtime = BridgeRuntime(RecordingWriter(), backend_factory=MockBackend)
     try:
         runtime.dispatch("auto_scan", {"preferred_adapter": "demo0"})
         submit = runtime._submit
@@ -980,7 +978,7 @@ def test_manual_state_failure_reports_actual_stage(monkeypatch, phase, cause, re
 
 @pytest.mark.parametrize("refresh_fails", [False, True])
 def test_manual_state_failure_keeps_al_code_when_later_refresh_clears_or_fails(monkeypatch, refresh_fails):
-    runtime = BridgeRuntime(RecordingWriter(), BackendMode.DEMO)
+    runtime = BridgeRuntime(RecordingWriter(), backend_factory=MockBackend)
     try:
         runtime.dispatch("auto_scan", {"preferred_adapter": "demo0"})
         submit = runtime._submit
@@ -1012,7 +1010,7 @@ def test_manual_state_failure_keeps_al_code_when_later_refresh_clears_or_fails(m
 
 
 def test_manual_state_request_keeps_worker_failure_as_service_error(monkeypatch):
-    runtime = BridgeRuntime(RecordingWriter(), BackendMode.DEMO)
+    runtime = BridgeRuntime(RecordingWriter(), backend_factory=MockBackend)
     try:
         runtime.dispatch("auto_scan", {"preferred_adapter": "demo0"})
 
@@ -1036,7 +1034,7 @@ def test_manual_state_request_keeps_worker_failure_as_service_error(monkeypatch)
 
 @pytest.mark.parametrize("raw_state,state_nibble,al_code", [(0x1600, "0x00", 0x1600), (0x1606, "0x06", 0x1600), (0x1606, "0x06", 0)])
 def test_pdo_failure_with_invalid_refresh_keeps_stage_and_per_slave_observations(monkeypatch, raw_state, state_nibble, al_code):
-    runtime = BridgeRuntime(RecordingWriter(), BackendMode.DEMO)
+    runtime = BridgeRuntime(RecordingWriter(), backend_factory=MockBackend)
     try:
         runtime.dispatch("auto_scan", {"preferred_adapter": "demo0"})
         initial = list(runtime.slaves)
@@ -1078,7 +1076,7 @@ def test_pdo_failure_with_invalid_refresh_keeps_stage_and_per_slave_observations
 @pytest.mark.parametrize("method", ["eeprom_flash", "eeprom_restore"])
 def test_eeprom_auto_reset_requires_rescan(tmp_path, method):
     runtime = BridgeRuntime(
-        RecordingWriter(), BackendMode.DEMO, audit_path=tmp_path / "audit.jsonl",
+        RecordingWriter(), backend_factory=MockBackend, audit_path=tmp_path / "audit.jsonl",
         rediscovery_timeout_s=0,
     )  # type: ignore[arg-type]
     try:
@@ -1102,31 +1100,39 @@ def test_eeprom_auto_reset_requires_rescan(tmp_path, method):
         runtime.shutdown()
 
 
-def test_register_reset_failure_still_invalidates_topology(tmp_path, monkeypatch):
+def test_register_reset_failure_refreshes_states_without_invalidating_topology(tmp_path, monkeypatch):
     runtime = BridgeRuntime(
-        RecordingWriter(), BackendMode.DEMO, audit_path=tmp_path / "audit.jsonl",
+        RecordingWriter(), backend_factory=MockBackend, audit_path=tmp_path / "audit.jsonl",
     )  # type: ignore[arg-type]
     try:
         runtime.dispatch("auto_scan", {"preferred_adapter": "demo0"})
         session_before = runtime.session_id
+        original_submit = runtime._submit
+        calls = []
+
+        def submit(operation, *args, **kwargs):
+            calls.append(operation)
+            return original_submit(operation, *args, **kwargs)
 
         def fail_reset(*_args, **_kwargs):
             raise RuntimeError("RES write failed")
 
+        monkeypatch.setattr(runtime, "_submit", submit)
         monkeypatch.setattr(ResetService, "reset_ecat", fail_reset)
         with pytest.raises(RuntimeError, match="RES write failed"):
             runtime.dispatch("register_reset", {"position": 1})
+        assert calls[-1] == "read_states"
         snapshot = runtime.snapshot()
-        assert snapshot["session_id"] != session_before
-        assert snapshot["phase"] == "adapter_open"
-        assert snapshot["slaves"] == []
-        assert snapshot["last_error"] == "ESC 已复位，需要重新扫描总线"
+        assert snapshot["session_id"] == session_before
+        assert snapshot["phase"] == "bus_scanned"
+        assert len(snapshot["slaves"]) == 3
+        assert snapshot["last_error"] is None
     finally:
         runtime.shutdown()
 
 
 def test_bin_target_is_frozen_and_writes_over_changed_old_sii(tmp_path):
-    runtime = BridgeRuntime(RecordingWriter(), BackendMode.DEMO, audit_path=tmp_path / "audit.jsonl")
+    runtime = BridgeRuntime(RecordingWriter(), backend_factory=MockBackend, audit_path=tmp_path / "audit.jsonl")
     try:
         runtime.dispatch("auto_scan", {"preferred_adapter": "demo0"})
         raw = b"\x10\x20\x30"
@@ -1156,7 +1162,7 @@ def test_bin_target_is_frozen_and_writes_over_changed_old_sii(tmp_path):
 
 
 def test_bin_library_accepts_raw_images_and_rejects_empty_files(tmp_path):
-    runtime = BridgeRuntime(RecordingWriter(), BackendMode.DEMO, audit_path=tmp_path / "audit.jsonl")
+    runtime = BridgeRuntime(RecordingWriter(), backend_factory=MockBackend, audit_path=tmp_path / "audit.jsonl")
     try:
         (tmp_path / "raw.BIN").write_bytes(b"\xff")
         (tmp_path / "empty.bin").write_bytes(b"")
@@ -1195,10 +1201,9 @@ def _rust_test_slaves(count: int = 2, state: EtherCatState = EtherCatState.PRE_O
 
 def _rust_test_runtime(monkeypatch, writer: RecordingWriter, slaves: list[SlaveInfo]) -> BridgeRuntime:
     monkeypatch.setattr(BridgeRuntime, "_idle_monitor_loop", lambda self: None)
-    runtime = BridgeRuntime(writer, BackendMode.REAL, audit_path=None)
+    runtime = BridgeRuntime(writer, audit_path=None)
     runtime.master_state.connect_succeeded("adapter")
     runtime.master_state.scan_succeeded(slaves)
-    runtime._rust_session = True
     return runtime
 
 

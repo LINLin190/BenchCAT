@@ -5,11 +5,6 @@ from enum import IntEnum, StrEnum
 from pathlib import Path
 
 
-class BackendMode(StrEnum):
-    DEMO = "demo"
-    REAL = "real"
-
-
 class MasterPhase(StrEnum):
     DISCONNECTED = "disconnected"
     ADAPTER_OPEN = "adapter_open"
@@ -89,7 +84,6 @@ class SlaveInfo:
 
 @dataclass(frozen=True, slots=True)
 class MasterSnapshot:
-    mode: BackendMode
     phase: MasterPhase
     adapter: str | None
     connected: bool

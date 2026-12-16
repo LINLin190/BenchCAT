@@ -71,9 +71,7 @@ fn bridge_error(code: &str, message: String, method: Option<&str>, unknown: bool
 }
 
 fn validate_bridge_ready(payload: &Value, protocol_version: u64) -> Result<(), String> {
-    if payload.pointer("/data/protocol_version").and_then(Value::as_u64) != Some(protocol_version)
-        || !matches!(payload.pointer("/data/mode").and_then(Value::as_str), Some("real" | "demo"))
-    {
+    if payload.pointer("/data/protocol_version").and_then(Value::as_u64) != Some(protocol_version) {
         return Err("通信核心就绪消息与宿主协议不匹配".into());
     }
     Ok(())
@@ -124,8 +122,7 @@ fn snapshot_with_generation(
             false,
         ));
     }
-    let complete = snapshot.get("mode").is_some_and(Value::is_string)
-        && snapshot.get("phase").is_some_and(Value::is_string)
+    let complete = snapshot.get("phase").is_some_and(Value::is_string)
         && snapshot
             .get("adapter")
             .is_some_and(|value| value.is_null() || value.is_string())
@@ -1813,9 +1810,9 @@ mod tests {
     use super::*;
     #[test]
     fn startup_handshake_requires_matching_protocol_and_complete_core_readiness() {
-        assert!(validate_bridge_ready(&json!({"data": {"mode": "real", "protocol_version": 1}}), 1).is_ok());
+        assert!(validate_bridge_ready(&json!({"data": {"protocol_version": 1}}), 1).is_ok());
         assert!(validate_bridge_ready(&json!({"data": null}), 1).is_err());
-        assert!(validate_bridge_ready(&json!({"data": {"mode": "real", "protocol_version": 2}}), 1).is_err());
+        assert!(validate_bridge_ready(&json!({"data": {"protocol_version": 2}}), 1).is_err());
         let (sender, receiver) = mpsc::sync_channel(1);
         assert!(wait_bridge_ready(&receiver, Instant::now()).is_err());
         sender.send(Ok(())).unwrap();
@@ -1924,7 +1921,6 @@ mod tests {
             "result": {"connected": true},
             "session_id": 4,
             "snapshot": {
-                "mode": "real",
                 "phase": "adapter_open",
                 "adapter": "npcap0",
                 "connected": true,
@@ -1953,7 +1949,6 @@ mod tests {
             "result": {},
             "session_id": 4,
             "snapshot": {
-                "mode": "real",
                 "phase": "adapter_open",
                 "adapter": "npcap0",
                 "connected": true,

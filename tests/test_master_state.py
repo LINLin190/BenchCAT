@@ -8,7 +8,6 @@ from ethercat_debug_tool.master_state import (
     StaleMasterSession,
 )
 from ethercat_debug_tool.models import (
-    BackendMode,
     EtherCatState,
     MasterPhase,
     SlaveIdentity,
@@ -30,7 +29,7 @@ def _slave(state: EtherCatState = EtherCatState.PRE_OP) -> SlaveInfo:
 
 
 def test_cycle_cannot_start_from_disconnected() -> None:
-    machine = MasterStateMachine(BackendMode.DEMO)
+    machine = MasterStateMachine()
 
     with pytest.raises(InvalidMasterTransition, match="cycle_started is invalid from disconnected"):
         machine.cycle_started((_slave(),))
@@ -39,7 +38,7 @@ def test_cycle_cannot_start_from_disconnected() -> None:
 
 
 def test_state_read_failure_does_not_claim_a_running_cycle_stopped() -> None:
-    machine = MasterStateMachine(BackendMode.DEMO)
+    machine = MasterStateMachine()
     machine.connect_succeeded("demo0")
     machine.scan_succeeded((_slave(),))
     machine.cycle_started((_slave(EtherCatState.OP),))
@@ -58,7 +57,7 @@ def test_state_read_failure_does_not_claim_a_running_cycle_stopped() -> None:
 
 
 def test_stale_worker_event_cannot_change_current_session() -> None:
-    machine = MasterStateMachine(BackendMode.DEMO)
+    machine = MasterStateMachine()
     machine.connect_succeeded("demo0")
     stale_session = machine.session_id
     machine.scan_succeeded((_slave(),))
@@ -73,7 +72,7 @@ def test_stale_worker_event_cannot_change_current_session() -> None:
 
 
 def test_topology_change_during_state_update_advances_session() -> None:
-    machine = MasterStateMachine(BackendMode.DEMO)
+    machine = MasterStateMachine()
     machine.connect_succeeded("demo0")
     machine.scan_succeeded((_slave(),))
     previous_session = machine.session_id
@@ -87,7 +86,7 @@ def test_topology_change_during_state_update_advances_session() -> None:
 
 
 def test_preop_leaves_pdo_configured_phase_without_changing_session():
-    machine = MasterStateMachine(BackendMode.DEMO)
+    machine = MasterStateMachine()
     machine.connect_succeeded("demo0")
     machine.scan_succeeded((_slave(),))
     machine.pdo_configured((_slave(EtherCatState.SAFE_OP),))

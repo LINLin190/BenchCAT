@@ -4,7 +4,7 @@ import threading
 from collections.abc import Iterable
 from dataclasses import replace
 
-from .models import BackendMode, EtherCatState, MasterPhase, MasterSnapshot, SlaveInfo
+from .models import EtherCatState, MasterPhase, MasterSnapshot, SlaveInfo
 
 
 class InvalidMasterTransition(RuntimeError):
@@ -18,20 +18,14 @@ class StaleMasterSession(RuntimeError):
 class MasterStateMachine:
     """Authoritative logical state for the single EtherCAT master generation."""
 
-    def __init__(self, mode: BackendMode) -> None:
+    def __init__(self) -> None:
         self._lock = threading.RLock()
-        self._mode = mode
         self._phase = MasterPhase.DISCONNECTED
         self._adapter: str | None = None
         self._slaves: tuple[SlaveInfo, ...] = ()
         self._session_id = 0
         self._revision = 0
         self._last_error: str | None = None
-
-    @property
-    def mode(self) -> BackendMode:
-        with self._lock:
-            return self._mode
 
     @property
     def session_id(self) -> int:
@@ -41,7 +35,6 @@ class MasterStateMachine:
     def snapshot(self) -> MasterSnapshot:
         with self._lock:
             return MasterSnapshot(
-                mode=self._mode,
                 phase=self._phase,
                 adapter=self._adapter,
                 connected=self._phase
@@ -56,18 +49,6 @@ class MasterStateMachine:
                 session_id=self._session_id,
                 revision=self._revision,
                 last_error=self._last_error,
-            )
-
-    def switch_mode(self, mode: BackendMode) -> None:
-        with self._lock:
-            self._require_phase("switch_mode", {MasterPhase.DISCONNECTED, MasterPhase.FAULTED})
-            self._mode = mode
-            self._replace(
-                phase=MasterPhase.DISCONNECTED,
-                adapter=None,
-                slaves=(),
-                last_error=None,
-                advance_session=True,
             )
 
     def connect_succeeded(self, adapter: str) -> None:

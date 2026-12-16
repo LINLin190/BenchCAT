@@ -56,7 +56,7 @@ function statusSnapshot(envelope: BridgeEnvelope<unknown>): WorkbenchStatus {
   const validClock = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
   if (!snapshot || !validClock(snapshot.host_generation) || !validClock(snapshot.session_id)
     || !validClock(snapshot.revision) || snapshot.host_generation !== envelope.host_generation
-    || snapshot.session_id !== envelope.session_id || !["real", "demo"].includes(snapshot.mode)
+    || snapshot.session_id !== envelope.session_id
     || typeof snapshot.phase !== "string" || typeof snapshot.connected !== "boolean"
     || typeof snapshot.cycle_running !== "boolean" || !Array.isArray(snapshot.slaves)
     || !(snapshot.adapter === null || typeof snapshot.adapter === "string")
@@ -86,7 +86,6 @@ function publishHostFault(message: string, hostGeneration?: number) {
   const previous = latestSnapshot;
   publishSnapshot({
     host_generation: hostGeneration ?? previous?.host_generation ?? 0,
-    mode: previous?.mode ?? "real",
     phase: "faulted",
     adapter: null,
     connected: false,
