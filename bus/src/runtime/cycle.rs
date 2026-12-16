@@ -32,6 +32,7 @@ pub(crate) struct CycleStation {
 pub struct CycleStats {
     cycle_count: u64,
     timeout_count: u64,
+    late_count: u64,
     wkc_error_count: u64,
     consecutive_errors: u64,
     last_interval_us: u64,
@@ -161,6 +162,11 @@ pub(crate) fn transition_timeout(position: i64) -> TransportError {
 pub(super) struct CycleFrame {
     pub positions: Vec<i64>,
     pub datagrams: Vec<Datagram>,
+}
+
+pub(super) struct CycleReply {
+    pub datagrams: Vec<Reply>,
+    pub late: bool,
 }
 
 pub(super) struct RoundResult {
@@ -340,15 +346,20 @@ impl Cycle {
 
     pub fn record(
         &mut self,
-        frames: impl IntoIterator<Item = (Vec<i64>, Option<Vec<Reply>>)>,
+        frames: impl IntoIterator<Item = (Vec<i64>, Option<CycleReply>)>,
     ) -> RoundResult {
         let mut faults = BTreeMap::<_, Vec<_>>::new();
         let mut all_missing = true;
         let mut bad_round = false;
-        for (positions, replies) in frames {
-            let replies = replies.as_deref();
+        for (positions, reply) in frames {
+            // Track each station's LRW; the paired FPRD supplies AL status.
+            match &reply {
+                None => self.stats.timeout_count += positions.len() as u64,
+                Some(reply) if reply.late => self.stats.late_count += positions.len() as u64,
+                Some(_) => {}
+            }
+            let replies = reply.as_ref().map(|reply| reply.datagrams.as_slice());
             all_missing &= replies.is_none();
-            self.stats.timeout_count += u64::from(replies.is_none());
             for (index, position) in positions.into_iter().enumerate() {
                 let member = self.members.get_mut(&position).unwrap();
                 let expected = member.config.expected_wkc;

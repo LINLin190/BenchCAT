@@ -19,12 +19,14 @@ use windows_sys::Win32::System::Threading::{
 };
 
 const FIRST_INDEX: u8 = 16;
-const CYCLE_TIMEOUT: Duration = Duration::from_millis(2);
+const CYCLE_LATE_AFTER: Duration = Duration::from_millis(2);
+const CYCLE_REPLY_MARGIN: Duration = Duration::from_micros(100);
+const READBACK_TIMEOUT: Duration = Duration::from_millis(2);
 pub(crate) mod cycle;
 pub use cycle::{CycleEvent, ProcessData, SlaveStatus};
 use cycle::{
-    not_in_cycle, status_datagram, transition_timeout, Boundary, Cycle, CycleStation, Station,
-    AL_CODE, AL_STATUS, REPORT_INTERVAL,
+    not_in_cycle, status_datagram, transition_timeout, Boundary, Cycle, CycleReply, CycleStation,
+    Station, AL_CODE, AL_STATUS, REPORT_INTERVAL,
 };
 
 pub(crate) trait PacketIo {
@@ -392,7 +394,8 @@ enum AcyclicDone {
 struct Cyclic {
     wire: Option<InFlight>,
     positions: Vec<i64>,
-    replies: Option<Vec<Reply>>,
+    late_after: Instant,
+    reply: Option<CycleReply>,
 }
 
 struct Readback {
@@ -474,7 +477,7 @@ impl<T: PacketIo> Link<T> {
         if self.cyclic.is_empty() || self.cyclic.iter().any(|frame| frame.wire.is_some()) {
             return;
         }
-        let frames = self.cyclic.drain(..).map(|frame| (frame.positions, frame.replies));
+        let frames = self.cyclic.drain(..).map(|frame| (frame.positions, frame.reply));
         let cycle = self.cycle.as_mut().unwrap();
         let result = cycle.record(frames);
         if result.stop {
@@ -570,8 +573,8 @@ impl<T: PacketIo> Link<T> {
                     status_datagram(station.address, AL_CODE),
                 ]).collect();
                 let request = Exchange {
-                    datagrams, timeout: CYCLE_TIMEOUT, send_by: now + CYCLE_TIMEOUT,
-                    deadline: now + CYCLE_TIMEOUT, many: true, cleanup: true, cycle_epoch: None,
+                    datagrams, timeout: READBACK_TIMEOUT, send_by: now + READBACK_TIMEOUT,
+                    deadline: now + READBACK_TIMEOUT, many: true, cleanup: true, cycle_epoch: None,
                 };
                 self.send_acyclic(request, AcyclicDone::Readback(stations), events);
             } else if let Some((request, done)) = self.pending.take() {
@@ -600,14 +603,19 @@ impl<T: PacketIo> Link<T> {
         for batch in frames {
             let frame = self.encode(&batch.datagrams).expect("invalid cycle datagrams");
             let sent = Instant::now();
+            let remaining = next_tick.saturating_duration_since(sent);
+            // Reserve time to retire the round without consuming a short remaining window.
+            let margin = CYCLE_REPLY_MARGIN.min(remaining / 2);
+            let deadline = sent + (remaining - margin);
             if let Err(error) = self.io.send(&frame) {
                 self.fault_cycle(link_reason(&error), events);
                 return;
             }
             self.cyclic.push(Cyclic {
-                wire: Some(InFlight { frame, deadline: (sent + CYCLE_TIMEOUT).min(next_tick) }),
+                wire: Some(InFlight { frame, deadline }),
                 positions: batch.positions,
-                replies: None,
+                late_after: sent + CYCLE_LATE_AFTER,
+                reply: None,
             });
         }
     }
@@ -666,6 +674,7 @@ impl<T: PacketIo> Link<T> {
         let Some(packet) = self.io.next_packet()? else {
             return Ok(false);
         };
+        let received = Instant::now();
         // A request still in flight has not been expired by `schedule`, so its
         // reply is accepted; replies to expired requests match `retired`.
         if let Some((flight, replies)) = self.cyclic.iter_mut().find_map(|flight| {
@@ -673,7 +682,10 @@ impl<T: PacketIo> Link<T> {
             Some((flight, replies))
         }) {
             flight.wire = None;
-            flight.replies = Some(replies);
+            flight.reply = Some(CycleReply {
+                datagrams: replies,
+                late: received > flight.late_after,
+            });
             self.finish_round(events);
         } else if let Some(replies) = self
             .acyclic
@@ -944,6 +956,80 @@ mod tests {
     }
 
     #[test]
+    fn late_cycle_replies_keep_inputs_valid_and_do_not_block_acyclic_frames() {
+        let mut link = Link::new(FakeLink::default());
+        let _ = join(&mut link, 1, 2);
+        let sent = tick(&mut link, &mut |_| {});
+        cycle_reply(&mut link, sent, &[(3, 8)], &mut |_| {});
+        let _ = join(&mut link, 2, 2);
+        let sent = tick(&mut link, &mut |_| {});
+        cycle_reply(&mut link, sent, &[(3, 8), (3, 8)], &mut |_| {});
+        for position in [1, 2] {
+            link.cycle.as_mut().unwrap().set_transition(position, false);
+        }
+        let initial = json!(link.cycle.as_ref().unwrap().snapshot());
+
+        for _ in 0..6 {
+            let sent = tick(&mut link, &mut |_| {});
+            let flight = &mut link.cyclic[0];
+            assert!(flight.wire.as_ref().unwrap().deadline > flight.late_after);
+            assert_eq!(
+                link.cycle.as_ref().unwrap().next_tick - flight.wire.as_ref().unwrap().deadline,
+                CYCLE_REPLY_MARGIN,
+            );
+            flight.late_after = Instant::now() - Duration::from_millis(1);
+            let request = queue(&mut link, 0x01, Instant::now() + Duration::from_secs(1));
+            link.schedule(false, 0, &mut |_| {});
+            assert_eq!(link.io.sent.len(), sent + 2);
+            assert!(link.cyclic[0].wire.is_some());
+            reply(&mut link, sent + 1, 1);
+            assert_eq!(request.try_recv().unwrap().unwrap()[0].wkc, 1);
+            cycle_reply(&mut link, sent, &[(3, 8), (3, 8)], &mut |_| {});
+        }
+
+        let stats = json!(link.cycle.as_ref().unwrap().snapshot());
+        assert_eq!(stats["late_count"], initial["late_count"].as_u64().unwrap() + 12);
+        assert_eq!(stats["timeout_count"], 0);
+        assert_eq!(stats["wkc_error_count"], 0);
+        assert_eq!(stats["consecutive_errors"], 0);
+        assert_eq!(stats["slaves"][0]["input_valid"], true);
+        assert_eq!(stats["slaves"][1]["input_valid"], true);
+
+        let sent = tick(&mut link, &mut |_| {});
+        link.cyclic[0].late_after = Instant::now() - Duration::from_millis(1);
+        cycle_reply(&mut link, sent, &[(2, 8), (3, 8)], &mut |_| {});
+        let stats = json!(link.cycle.as_ref().unwrap().snapshot());
+        assert_eq!(stats["late_count"], initial["late_count"].as_u64().unwrap() + 14);
+        assert_eq!(stats["wkc_error_count"], 1);
+        assert_eq!(stats["consecutive_errors"], 1);
+        assert_eq!(stats["slaves"][0]["input_valid"], false);
+        assert_eq!(stats["slaves"][1]["input_valid"], true);
+    }
+
+    #[test]
+    fn missing_cycle_reply_counts_only_after_retirement() {
+        let mut link = Link::new(FakeLink::default());
+        let _ = join(&mut link, 1, 2);
+        let sent = tick(&mut link, &mut |_| {});
+        let flight = &mut link.cyclic[0];
+        flight.late_after = Instant::now() - Duration::from_millis(1);
+        link.schedule(false, 0, &mut |_| {});
+        let stats = json!(link.cycle.as_ref().unwrap().snapshot());
+        assert_eq!(stats["timeout_count"], 0);
+        assert_eq!(stats["late_count"], 0);
+
+        link.cyclic[0].wire.as_mut().unwrap().deadline = Instant::now();
+        link.schedule(false, 0, &mut |_| {});
+        cycle_reply(&mut link, sent, &[(3, 8)], &mut |_| {});
+        let stats = json!(link.cycle.as_ref().unwrap().snapshot());
+        assert_eq!(stats["timeout_count"], 1);
+        assert_eq!(stats["late_count"], 0);
+        assert_eq!(stats["consecutive_errors"], 1);
+        assert_eq!(stats["slaves"][0]["input_valid"], false);
+        assert_eq!(link.late_replies, 1);
+    }
+
+    #[test]
     fn expired_queue_and_transmitted_write_are_distinct_and_late_reply_is_retired() {
         let mut link = Link::new(FakeLink::default());
         let expired = queue(&mut link, 0x02, Instant::now());
@@ -1091,7 +1177,7 @@ mod tests {
         assert_eq!(link.cyclic.len(), 1);
         link.cyclic[0].wire.as_mut().unwrap().deadline = Instant::now();
         link.schedule(false, 0, &mut |_| {});
-        assert_eq!(json!(link.cycle.as_ref().unwrap().snapshot())["timeout_count"], 1);
+        assert_eq!(json!(link.cycle.as_ref().unwrap().snapshot())["timeout_count"], 2);
         let sent = tick(&mut link, &mut |_| {});
         cycle_reply(&mut link, sent, &[(3, 8), (3, 8)], &mut |_| {});
         for trial in 0..5 {
