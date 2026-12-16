@@ -1,4 +1,5 @@
 use crate::coe::{coe_session, CoeError, CoeSessions};
+use crate::dc::{self, SyncConfig};
 use crate::pdo::{
     self, CoeAssignment, CoePdo, CoeSlaveData, DirectionLayout, FmmuConfig, LayoutSource,
     LogicalAddressAllocator, LogicalSegment, SlaveLayout, SmRegister, FMMU_TYPE_READ,
@@ -72,6 +73,7 @@ struct Configured {
     segment: LogicalSegment,
     fmmus: Vec<(u8, FmmuConfig)>,
     ready: bool,
+    dc: Option<(SyncConfig, u64)>,
 }
 
 #[derive(Default)]
@@ -85,11 +87,39 @@ pub struct StateRequest {
     pub state: u16,
     pub period_ms: u64,
     pub timeout_us: u64,
+    pub sync: Option<SyncConfig>,
 }
 
 impl ProcessDataSession {
     pub fn invalidate(&mut self) {
         self.stations.clear();
+    }
+
+    pub fn clear_dc(&mut self, channel: &mut Transport, bus: &BusClient) -> Result<(), TransportError> {
+        let positions: Vec<_> = self.stations.iter().filter(|(_, entry)| entry.dc.is_some())
+            .map(|(&position, _)| position).collect();
+        let mut error = None;
+        for position in positions {
+            if let Err(failure) = self.disable_dc(channel, bus, position) {
+                error.get_or_insert(failure);
+            }
+        }
+        error.map_or(Ok(()), Err)
+    }
+
+    pub fn clear_disconnected_dc(&mut self, channel: &mut Transport, bus: &BusClient) {
+        if let Some(error) = channel.dc_cleanup(|channel| self.clear_dc(channel, bus)) {
+            eprintln!("DC cleanup on disconnect: {error}");
+        }
+    }
+
+    fn disable_dc(&mut self, channel: &mut Transport, bus: &BusClient, position: i64) -> Result<(), TransportError> {
+        if let Some(entry) = self.stations.get_mut(&position).filter(|entry| entry.dc.is_some()) {
+            channel.dc_write_checked(position, dc::ACTIVATE, &[0])?;
+            entry.dc = None;
+            bus.dc_detach(position)?;
+        }
+        Ok(())
     }
 
     pub fn layout(&self, position: i64) -> Result<ProcessLayout<'_>, TransportError> {
@@ -138,6 +168,11 @@ impl ProcessDataSession {
             if !matches!(target, INIT | PRE_OP | SAFE_OP | OP) {
                 return Err(TransportError::failed("目标从站状态无效"));
             }
+            if matches!(request.sync, Some(SyncConfig::Dc { .. })) && request.period_ms < 4 {
+                return Err(TransportError::new("dc_period", format!(
+                    "从站 {position}：DC 同步需要 4 ms 或更长的通信周期，请在设置中修改。"
+                )));
+            }
             if !matches!(request.period_ms, 2 | 4 | 10 | 20 | 50) {
                 return Err(TransportError::failed("不支持该周期时长"));
             }
@@ -161,13 +196,30 @@ impl ProcessDataSession {
                     .stations
                     .get(&position)
                     .is_some_and(|entry| entry.ready && entry.address == address);
+                let applied_dc = self.stations.get(&position).and_then(|entry| entry.dc);
 
                 if matches!(target, PRE_OP | INIT) {
                     if status.state() == OP {
                         transition.change(status, SAFE_OP)?;
                     }
                     bus.cycle_leave(position)?;
+                    self.disable_dc(transition.channel, bus, position)?;
                     return self.leave_safe_op(&mut transition, station, target);
+                }
+
+                let sync = request.sync.or_else(|| {
+                    (target == SAFE_OP && matches!(status.state(), OP | SAFE_OP))
+                        .then_some(applied_dc.map(|(sync, _)| sync)).flatten()
+                }).unwrap_or(SyncConfig::Sm);
+                let dc_requested = matches!(sync, SyncConfig::Dc { .. });
+                if prepared && matches!(status.state(), SAFE_OP | OP) {
+                    if applied_dc.map(|(sync, _)| sync).unwrap_or(SyncConfig::Sm) != sync
+                        || applied_dc.is_some_and(|(_, period)| period != request.period_ms && request.sync.is_some()) {
+                        return Err(TransportError::failed("请先将该从站切换到 PRE-OP，再修改同步设置。"));
+                    }
+                    if applied_dc.is_some() && bus.dc_grid(Some(position))?.is_none() {
+                        return Err(transition.dc_error(None));
+                    }
                 }
 
                 if target == OP && prepared && status.is_clean(OP) && member {
@@ -184,10 +236,29 @@ impl ProcessDataSession {
                     }
                     transition.change(status, PRE_OP)?;
                     bus.cycle_leave(position)?;
+                    self.disable_dc(transition.channel, bus, position)?;
                     self.close_fmmus(transition.channel, station)?;
                     self.configure(transition.channel, sessions, station)?;
-                    let current = transition.read_status()?;
-                    transition.change(current, SAFE_OP)?;
+                    let mut result = (|| {
+                        let start = if dc_requested {
+                            Some(self.program_dc(&mut transition, bus, station, sync, request.period_ms, epoch)?)
+                        } else { None };
+                        let current = transition.read_status()?;
+                        transition.change(current, SAFE_OP)?;
+                        if let Some(start) = start {
+                            transition.confirm_sync0(station, start, request.period_ms)?;
+                            bus.dc_confirm(position).map_err(|error| transition.dc_error(Some(error)))?;
+                        }
+                        Ok::<(), TransportError>(())
+                    })();
+                    if let Err(error) = &mut result {
+                        if dc_requested {
+                            if let Some(cleanup) = transition.channel.dc_cleanup(|channel| self.disable_dc(channel, bus, position)) {
+                                error.detail = Some(error.detail.take().map_or(cleanup.clone(), |detail| format!("{detail}；{cleanup}")));
+                            }
+                        }
+                    }
+                    result?;
                     let configured = self.stations.get_mut(&position).unwrap();
                     configured.ready = true;
                     self.next_revision += 1;
@@ -207,7 +278,7 @@ impl ProcessDataSession {
                 let op = bus
                     .cycle_join(
                         config,
-                        Duration::from_millis(request.period_ms),
+                        Duration::from_millis(configured.dc.map_or(request.period_ms, |(_, period)| period)),
                         epoch,
                         deadline,
                     )
@@ -242,6 +313,40 @@ impl ProcessDataSession {
             error.state = Some(details);
             error
         })
+    }
+
+    fn program_dc(
+        &mut self, transition: &mut Transition<'_, BusClient>, bus: &BusClient,
+        station: Station, sync: SyncConfig, period_ms: u64, epoch: u64,
+    ) -> Result<u64, TransportError> {
+        let SyncConfig::Dc { shift_us, assign_activate } = sync else { unreachable!() };
+        let position = station.position;
+        let period = Duration::from_millis(period_ms);
+        let phase = (period_ms as i128) * 700 + i128::from(shift_us);
+        if !(1_000..=i128::from(period_ms) * 1_000 - 1_000).contains(&phase) {
+            return Err(TransportError::failed(format!("从站 {position}：移相必须为输入和输出各保留至少 1 ms。")));
+        }
+        if assign_activate & 0x0701 != 0x0300 || assign_activate & 0x8800 != 0 {
+            return Err(TransportError::failed(format!("从站 {position}：AssignActivate 必须配置显式 SYNC0。")));
+        }
+        let channel = &mut transition.channel;
+        let caps = channel.fp_rd(position, 0x0008, 2)?;
+        if caps[0] & 4 == 0 || channel.fp_rd(position, 0x0980, 1)?[0] & 1 != 0 {
+            return Err(TransportError::failed(format!("从站 {position}：ESC 不支持由主站配置 DC 同步。")));
+        }
+        let base = if bus.dc_prepare(period)?.is_none() {
+            Some(channel.dc_initialize().map_err(|error| transition.dc_error(Some(error)))?)
+        } else { None };
+        let grid = bus.dc_attach(station, period, base, epoch)?;
+        self.stations.get_mut(&position).unwrap().dc = Some((sync, period_ms));
+        let channel = &mut transition.channel;
+        channel.dc_write_checked(position, dc::ACTIVATE, &[0])?;
+        channel.dc_write_checked(position, 0x09a0, &(period.as_nanos() as u32).to_le_bytes())?;
+        let start = grid.start_time(period, shift_us);
+        let width = if caps[0] & 8 != 0 { 8 } else { 4 };
+        channel.fp_wr(position, dc::NEXT_SYNC, &start.to_le_bytes()[..width])?;
+        channel.dc_write_checked(position, 0x0980, &assign_activate.to_le_bytes())?;
+        Ok(start)
     }
 
     fn configure(
@@ -423,6 +528,7 @@ impl ProcessDataSession {
         self.stations.insert(
             position,
             Configured {
+                dc: None,
                 address: station.address,
                 revision: 0,
                 layout,
@@ -629,6 +735,42 @@ struct Transition<'a, T> {
 }
 
 impl<T: FrameExchange> Transition<'_, T> {
+    fn dc_error(&self, cause: Option<TransportError>) -> TransportError {
+        let name = |state| match state {
+            INIT => "INIT", PRE_OP => "PRE-OP", SAFE_OP => "SAFE-OP", OP => "OP", _ => "未知",
+        };
+        let details = &self.details;
+        let mut error = TransportError::new("dc_sync", format!(
+            "从站 {}：{} → {} 未完成，时钟未能同步，当前为 {}。",
+            details.position, name(details.from_state.unwrap_or(0)), name(details.to_state.unwrap_or(0)),
+            name(details.al_status.unwrap_or(0) & 0x0f),
+        ));
+        error.detail = cause.map(|error| error.detail.unwrap_or(error.message));
+        error
+    }
+
+    fn confirm_sync0(&mut self, station: Station, start: u64, period_ms: u64) -> Result<(), TransportError> {
+        let cutoff = self.deadline.min(Instant::now() + Duration::from_millis(400.max(period_ms * 5)));
+        let position = station.position;
+        let caps = self.channel.fp_rd(position, 0x0008, 2)?;
+        let width = if caps[0] & 8 != 0 { 8 } else { 4 };
+        while Instant::now() < cutoff {
+            let status = self.read_status()?;
+            if !status.is_clean(SAFE_OP) {
+                return Err(self.al_error(status));
+            }
+            let mut next = [0; 8];
+            next[..width].copy_from_slice(&self.channel.fp_rd(position, dc::NEXT_SYNC, width)?);
+            let next = u64::from_le_bytes(next);
+            let advance = if width == 8 { next.wrapping_sub(start) }
+                else { u64::from((next as u32).wrapping_sub(start as u32)) };
+            if advance > 0 && advance <= 600_000_000 && advance % (period_ms * 1_000_000) == 0 {
+                return Ok(());
+            }
+            self.wait_for_status()?;
+        }
+        Err(self.dc_error(Some(TransportError::failed(format!("从站 {position} 的 0x0990 未按 SYNC0 周期推进。")))))
+    }
     fn current(&self) -> AlStatus {
         AlStatus {
             al_status: self.details.al_status.unwrap(),
@@ -780,6 +922,7 @@ mod tests {
         channel.build_topology(vec![vec![(0, vec![0, 0])]]).unwrap();
         let mut session = ProcessDataSession::default();
         session.stations.insert(1, Configured {
+            dc: None,
             address: 0x1001,
             revision: 1,
             layout: SlaveLayout { output: None, input: None, diagnostics: vec![] },

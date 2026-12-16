@@ -1,4 +1,5 @@
 use super::{ResultSender, TransportError};
+use crate::dc::{Sample, SyncGrid, Timebase};
 use crate::frame::{self, Datagram, Reply};
 use crate::pdo::LogicalSegment;
 use serde::Serialize;
@@ -47,6 +48,7 @@ pub struct ProcessData {
     #[serde(flatten)]
     stats: CycleStats,
     slaves: Vec<SlaveSnapshot>,
+    dc_reference: Option<i64>,
 }
 
 #[derive(Serialize)]
@@ -58,6 +60,8 @@ struct SlaveSnapshot {
     expected_wkc: u16,
     input_valid: bool,
     layout_revision: u64,
+    dc_state: &'static str,
+    dc_diff_ns: Option<u32>,
 }
 
 #[derive(Serialize)]
@@ -165,6 +169,7 @@ pub(crate) fn transition_timeout(position: i64) -> TransportError {
 pub(super) struct CycleFrame {
     pub positions: Vec<i64>,
     pub datagrams: Vec<Datagram>,
+    pub dc_only: Vec<Station>,
 }
 
 pub(super) struct CycleReply {
@@ -186,6 +191,51 @@ pub(super) struct Cycle {
     missed_rounds: u64,
     members: BTreeMap<i64, Member>,
     pub pending: Option<Boundary>,
+    pub dc: Option<DcCycle>,
+}
+
+pub(super) struct DcMember {
+    pub station: Station,
+    pub confirmed: bool,
+    pub difference: Option<u32>,
+}
+
+pub(super) struct DcCycle {
+    pub base: Timebase,
+    pub phase: u64,
+    pub members: BTreeMap<i64, DcMember>,
+    pub invalid: u8,
+    pub lost: bool,
+    pub next_diff: Instant,
+}
+
+impl DcCycle {
+    pub fn grid(&self) -> SyncGrid { SyncGrid { sample: self.base.sample, phase: self.phase } }
+
+    pub fn record_clock(&mut self, reply: Option<(&Reply, Instant, Instant)>, period: Duration, next_tick: &mut Instant) -> bool {
+        let valid = reply.filter(|(reply, _, _)| reply.wkc == self.base.expected_wkc());
+        if let Some((reply, sent, received)) = valid {
+            let time = self.base.reference_time(&reply.data, sent);
+            if time > self.base.sample.time {
+                self.invalid = 0;
+                if received - sent <= Duration::from_millis(1) {
+                    self.base.sample = Sample { time, sent };
+                    let period_ns = period.as_nanos() as i64;
+                    let at_tick = self.base.sample.time_at(*next_tick);
+                    let error = ((at_tick as i64 - self.phase as i64 + period_ns / 2).rem_euclid(period_ns)) - period_ns / 2;
+                    let correction = error.clamp(-50_000, 50_000);
+                    if correction >= 0 {
+                        *next_tick -= Duration::from_nanos(correction as u64);
+                    } else {
+                        *next_tick += Duration::from_nanos((-correction) as u64);
+                    }
+                }
+                return false;
+            }
+        }
+        self.invalid += 1;
+        self.invalid >= FAULT_ROUNDS as u8
+    }
 }
 
 impl Cycle {
@@ -203,6 +253,7 @@ impl Cycle {
             missed_rounds: 0,
             members: BTreeMap::new(),
             pending: None,
+            dc: None,
         }
     }
 
@@ -230,6 +281,10 @@ impl Cycle {
 
     pub fn contains(&self, position: i64) -> bool {
         self.members.contains_key(&position)
+    }
+
+    pub fn has_traffic(&self) -> bool {
+        !self.members.is_empty() || self.dc.as_ref().is_some_and(|dc| !dc.lost && !dc.members.is_empty())
     }
 
     pub fn queue_output(&mut self, position: i64, data: Vec<u8>, done: ResultSender<u64>) {
@@ -290,7 +345,7 @@ impl Cycle {
         }
     }
 
-    pub fn stop(mut self) {
+    pub fn clear_pdo(&mut self) {
         if let Some(pending) = self.pending.take() {
             match pending {
                 Boundary::Join(_, _, done) => {
@@ -304,7 +359,7 @@ impl Cycle {
                 }
             }
         }
-        for member in self.members.into_values() {
+        for member in std::mem::take(&mut self.members).into_values() {
             member.stopped();
         }
     }
@@ -314,8 +369,14 @@ impl Cycle {
         let mut frame = CycleFrame {
             positions: Vec::new(),
             datagrams: Vec::new(),
+            dc_only: Vec::new(),
         };
         let mut payload = 0;
+        let dc = self.dc.as_ref().filter(|dc| !dc.lost);
+        if let Some(dc) = dc {
+            frame.datagrams.push(dc.base.datagram());
+            payload = 20;
+        }
         for (&position, member) in &self.members {
             let size = member.config.segment.length() as usize + STATION_OVERHEAD;
             if frame.datagrams.len() + 2 > frame::MAX_DATAGRAMS
@@ -325,12 +386,25 @@ impl Cycle {
                 frame = CycleFrame {
                     positions: Vec::new(),
                     datagrams: Vec::new(),
+                    dc_only: Vec::new(),
                 };
                 payload = 0;
             }
             frame.positions.push(position);
             frame.datagrams.extend(member.datagrams());
             payload += size;
+        }
+        if let Some(dc) = dc {
+            for member in dc.members.values().filter(|member| !self.contains(member.station.position)) {
+                if frame.datagrams.len() == frame::MAX_DATAGRAMS || payload + 14 > frame::MAX_PAYLOAD {
+                    frames.push(frame);
+                    frame = CycleFrame { positions: Vec::new(), datagrams: Vec::new(), dc_only: Vec::new() };
+                    payload = 0;
+                }
+                frame.dc_only.push(member.station);
+                frame.datagrams.push(status_datagram(member.station.address, AL_STATUS));
+                payload += 14;
+            }
         }
         frames.push(frame);
         frames
@@ -344,7 +418,11 @@ impl Cycle {
             // Count skipped slots instead of catching up a missed tick.
             let skipped = (now - self.next_tick).as_nanos() / self.period.as_nanos();
             self.stats.missed_ticks += skipped as u64;
-            self.next_tick = now + self.period;
+            if self.dc.as_ref().is_some_and(|dc| !dc.lost) {
+                self.next_tick += Duration::from_nanos(((skipped + 1) * self.period.as_nanos()) as u64);
+            } else {
+                self.next_tick = now + self.period;
+            }
         }
         self.stats.cycle_count += 1;
         if let Some(last) = self.last_send.replace(now) {
@@ -364,6 +442,7 @@ impl Cycle {
         let mut all_missing = true;
         let mut bad_round = false;
         for (positions, reply) in frames {
+            if positions.is_empty() { continue }
             // Track each station's LRW; the paired FPRD supplies AL status.
             match &reply {
                 None => self.stats.timeout_count += positions.len() as u64,
@@ -436,7 +515,7 @@ impl Cycle {
         } else {
             0
         };
-        self.missed_rounds = if all_missing {
+        self.missed_rounds = if all_missing && self.dc.as_ref().is_none_or(|dc| dc.lost) {
             self.missed_rounds + 1
         } else {
             0
@@ -448,21 +527,36 @@ impl Cycle {
     }
 
     pub fn snapshot(&self) -> ProcessData {
+        let mut slaves: Vec<_> = self.members.values().map(|member| SlaveSnapshot {
+            position: member.config.station.position,
+            inputs: hex(&member.inputs),
+            outputs: hex(&member.outputs),
+            actual_wkc: member.actual_wkc,
+            expected_wkc: member.config.expected_wkc,
+            input_valid: member.input_valid,
+            layout_revision: member.config.revision,
+            dc_state: "off",
+            dc_diff_ns: None,
+        }).collect();
+        if let Some(dc) = &self.dc {
+            for (&position, member) in &dc.members {
+                let state = if dc.lost { "lost" } else if member.confirmed { "synced" } else { "syncing" };
+                if let Some(slave) = slaves.iter_mut().find(|slave| slave.position == position) {
+                    slave.dc_state = state;
+                    slave.dc_diff_ns = member.difference;
+                } else {
+                    slaves.push(SlaveSnapshot {
+                        position, inputs: String::new(), outputs: String::new(), actual_wkc: 0,
+                        expected_wkc: 0, input_valid: false, layout_revision: 0,
+                        dc_state: state, dc_diff_ns: member.difference,
+                    });
+                }
+            }
+        }
         ProcessData {
             stats: self.stats,
-            slaves: self
-                .members
-                .values()
-                .map(|member| SlaveSnapshot {
-                    position: member.config.station.position,
-                    inputs: hex(&member.inputs),
-                    outputs: hex(&member.outputs),
-                    actual_wkc: member.actual_wkc,
-                    expected_wkc: member.config.expected_wkc,
-                    input_valid: member.input_valid,
-                    layout_revision: member.config.revision,
-                })
-                .collect(),
+            slaves,
+            dc_reference: self.dc.as_ref().map(|dc| dc.base.reference.position),
         }
     }
 }

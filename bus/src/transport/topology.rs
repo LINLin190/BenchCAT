@@ -64,6 +64,7 @@ impl<T: FrameExchange> Transport<T> {
     }
     pub fn invalidate_topology(&mut self) {
         self.topology = None;
+        self.topology_generation += 1;
     }
 
     pub fn build_topology(&mut self, discovered: Vec<Vec<(u16, Vec<u8>)>>) -> Result<(), TransportError> {

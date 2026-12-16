@@ -1,4 +1,5 @@
 use benchcat_bus::coe::{coe_session, Coe, CoeError, CoeSessions};
+use benchcat_bus::dc::SyncConfig;
 use benchcat_bus::frame::Reply;
 use benchcat_bus::mailbox::{BusError, MailboxError};
 use benchcat_bus::npcap;
@@ -28,6 +29,7 @@ enum Request {
         state: u16,
         period_ms: u64,
         timeout_us: u64,
+        sync: Option<SyncConfig>,
     },
     SetOutput { position: i64, data: String },
     ProcessLayout { position: i64 },
@@ -213,10 +215,15 @@ fn dispatch(
             return Ok(Value::Null);
         }
         Request::Close {} => {
+            let cleanup = channel.as_mut().map_or(Ok(()), |channel| {
+                channel.begin_request(arrival, None);
+                process.clear_dc(channel, bus)
+            });
             *channel = None;
             sessions.clear();
             process.invalidate();
             bus.close()?;
+            cleanup?;
             return Ok(Value::Null);
         }
         request => request,
@@ -233,6 +240,10 @@ fn dispatch(
     channel.begin_request(arrival, deadline);
     match request {
         Request::InvalidateTopology {} => {
+            if let Err(error) = process.clear_dc(channel, bus) {
+                eprintln!("DC cleanup before scan: {}", error.message);
+            }
+            bus.dc_reset()?;
             bus.cycle_stop(epoch)?;
             channel.invalidate_topology();
             sessions.clear();
@@ -240,14 +251,18 @@ fn dispatch(
             Ok(Value::Null)
         }
         Request::BuildTopology { fingerprints } => {
+            if let Err(error) = process.clear_dc(channel, bus) {
+                eprintln!("DC cleanup before topology update: {}", error.message);
+            }
+            bus.dc_reset()?;
             let fingerprints = fingerprints.into_iter().map(|station| {
                 station.into_iter().map(|(ado, data)| Ok((ado, unhex(&data)?))).collect()
             }).collect::<Result<_, TransportError>>()?;
             process.invalidate();
             channel.build_topology(fingerprints).map(|()| Value::Null)
         }
-        Request::RequestState { position, state, period_ms, timeout_us } => process.request_state(
-            channel, sessions, bus, StateRequest { position, state, period_ms, timeout_us }, arrival, epoch,
+        Request::RequestState { position, state, period_ms, timeout_us, sync } => process.request_state(
+            channel, sessions, bus, StateRequest { position, state, period_ms, timeout_us, sync }, arrival, epoch,
         ).map(|status| json!(status)),
         Request::SetOutput { position, data } => bus.set_output(position, unhex(&data)?, epoch)
             .map(|cycle_count| json!({"cycle_count": cycle_count})),
@@ -496,12 +511,20 @@ fn serve(input: impl Read, output: impl Write + Send) -> Result<(), Box<dyn std:
             let mut sessions = CoeSessions::new();
             let mut process = ProcessDataSession::default();
             while let Ok(Job { id, request, arrival, epoch }) = incoming.recv() {
+                let generation = channel.as_ref().map(Transport::topology_generation);
                 let result = if op_bus.is_closing() {
                     Err(TransportError::not_sent())
                 } else {
                     dispatch(request, op_bus, &mut channel, &mut sessions, &mut process, arrival, epoch)
                 };
+                if generation.zip(channel.as_ref().map(Transport::topology_generation))
+                    .is_some_and(|(previous, current)| previous != current) {
+                    let _ = op_bus.dc_invalidate();
+                }
                 op_outbox.response(id, result);
+            }
+            if let Some(channel) = &mut channel {
+                process.clear_disconnected_dc(channel, op_bus);
             }
         });
         let read_result = read_requests(input, &jobs, |epoch| bus.cycle_stop(epoch), &outbox);

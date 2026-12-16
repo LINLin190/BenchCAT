@@ -8,6 +8,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 mod topology;
+mod dc;
 use topology::Topology;
 
 const SINGLE_TIMEOUT: Duration = Duration::from_millis(60);
@@ -53,6 +54,8 @@ impl Address {
 pub struct TransportError {
     pub kind: &'static str,
     pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
     pub(crate) state: Option<StateError>,
 }
@@ -72,7 +75,7 @@ pub(crate) struct StateError {
 
 impl TransportError {
     pub(crate) fn new(kind: &'static str, message: impl Into<String>) -> Self {
-        Self { kind, message: message.into(), state: None }
+        Self { kind, message: message.into(), detail: None, state: None }
     }
 
     pub(crate) fn at_position(mut self, position: i64) -> Self {
@@ -133,12 +136,15 @@ pub struct Transport<T = BusClient> {
     cycle_epoch: Option<u64>,
     cleanup: bool,
     topology: Option<Topology>,
+    topology_generation: u64,
 }
 
 impl<T: FrameExchange> Transport<T> {
     pub fn new(exchange: T) -> Self {
-        Self { exchange, arrival: None, operation_deadline: None, cycle_epoch: None, cleanup: false, topology: None }
+        Self { exchange, arrival: None, operation_deadline: None, cycle_epoch: None, cleanup: false, topology: None, topology_generation: 0 }
     }
+
+    pub fn topology_generation(&self) -> u64 { self.topology_generation }
 
     pub fn begin_request(&mut self, arrival: Instant, deadline: Option<Instant>) {
         self.arrival = Some(arrival);

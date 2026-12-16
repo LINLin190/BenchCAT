@@ -1,4 +1,5 @@
 pub mod coe;
+pub mod dc;
 pub mod frame;
 pub mod mailbox;
 pub mod npcap;

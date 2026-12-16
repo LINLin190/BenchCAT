@@ -1,3 +1,4 @@
+use crate::dc::{self, SyncGrid, Timebase};
 use crate::frame::{self, Datagram, Reply};
 use crate::npcap::{Handle, NpcapError};
 use crate::transport::TransportError;
@@ -26,7 +27,7 @@ pub(crate) mod cycle;
 pub use cycle::{CycleEvent, ProcessData, SlaveStatus};
 use cycle::{
     not_in_cycle, status_datagram, transition_timeout, Boundary, Cycle, CycleReply, CycleStation,
-    Station, AL_CODE, AL_STATUS, REPORT_INTERVAL,
+    DcCycle, DcMember, Station, AL_CODE, AL_STATUS, REPORT_INTERVAL,
 };
 
 pub(crate) trait PacketIo {
@@ -69,6 +70,12 @@ enum Command {
     CycleTransition(i64, bool, u64, ResultSender<bool>),
     CycleOutput(i64, Vec<u8>, u64, ResultSender<u64>),
     CycleStop(u64, ResultSender<()>),
+    DcGrid(Option<i64>, Option<Duration>, ResultSender<Option<SyncGrid>>),
+    DcAttach(Station, Duration, Option<Timebase>, u64, ResultSender<SyncGrid>),
+    DcConfirm(i64, ResultSender<()>),
+    DcDetach(i64, ResultSender<()>),
+    DcInvalidate(ResultSender<()>),
+    DcReset(ResultSender<()>),
     Shutdown,
 }
 
@@ -167,6 +174,30 @@ impl BusClient {
     pub fn cycle_stop(&self, epoch: u64) -> Result<(), TransportError> {
         self.request(|done| Command::CycleStop(epoch, done))
     }
+
+    pub(crate) fn dc_grid(&self, position: Option<i64>) -> Result<Option<SyncGrid>, TransportError> {
+        self.request(|done| Command::DcGrid(position, None, done))
+    }
+
+    pub(crate) fn dc_prepare(&self, period: Duration) -> Result<Option<SyncGrid>, TransportError> {
+        self.request(|done| Command::DcGrid(None, Some(period), done))
+    }
+
+    pub(crate) fn dc_attach(&self, station: Station, period: Duration, base: Option<Timebase>, epoch: u64) -> Result<SyncGrid, TransportError> {
+        self.request(|done| Command::DcAttach(station, period, base, epoch, done))
+    }
+
+    pub(crate) fn dc_confirm(&self, position: i64) -> Result<(), TransportError> {
+        self.request(|done| Command::DcConfirm(position, done))
+    }
+
+    pub(crate) fn dc_detach(&self, position: i64) -> Result<(), TransportError> {
+        self.request(|done| Command::DcDetach(position, done))
+    }
+
+    pub fn dc_invalidate(&self) -> Result<(), TransportError> { self.request(Command::DcInvalidate) }
+
+    pub fn dc_reset(&self) -> Result<(), TransportError> { self.request(Command::DcReset) }
 
     pub fn cancel_operations(&self) {
         self.closing.store(true, Ordering::Release);
@@ -290,7 +321,11 @@ fn run(
                         let _ = done.send(Err(TransportError::not_sent()));
                     } else if let Some((link, _)) = &mut link {
                         let cycle = link.cycle.get_or_insert_with(|| Cycle::new(period));
-                        cycle.pending = Some(Boundary::Join(station, deadline, done));
+                        if cycle.dc.is_some() && cycle.period != period {
+                            let _ = done.send(Err(period_conflict()));
+                        } else {
+                            cycle.pending = Some(Boundary::Join(station, deadline, done));
+                        }
                     } else {
                         let _ = done.send(Err(bus_closed()));
                     }
@@ -325,9 +360,70 @@ fn run(
                 Command::CycleStop(epoch, done) => {
                     cycle_epoch = cycle_epoch.max(epoch);
                     if let Some((link, _)) = &mut link {
-                        link.stop_cycle(&mut events);
+                        if epoch != u64::MAX && link.cycle.as_ref().is_some_and(|cycle| cycle.dc.is_some()) {
+                            let cycle = link.cycle.as_mut().unwrap();
+                            cycle.clear_pdo();
+                            // Retire pending PDO replies before touching their membership.
+                            for wire in std::mem::take(&mut link.cyclic).into_iter().filter_map(|frame| frame.wire) {
+                                link.retire(wire);
+                            }
+                            events(empty_members());
+                        } else {
+                            link.stop_cycle(&mut events);
+                        }
                     } else {
                         events(empty_members());
+                    }
+                    let _ = done.send(Ok(()));
+                }
+                Command::DcGrid(position, period, done) => {
+                    let cycle = link.as_ref().and_then(|(link, _)| link.cycle.as_ref());
+                    let result = if period.is_some_and(|period| cycle.is_some_and(|cycle|
+                        (cycle.has_traffic() && cycle.period != period) || cycle.dc.as_ref().is_some_and(|dc| dc.lost))) {
+                        Err(period_conflict())
+                    } else {
+                        Ok(cycle.and_then(|cycle| cycle.dc.as_ref())
+                            .filter(|dc| !dc.lost && position.is_none_or(|position| dc.members.contains_key(&position)))
+                            .map(DcCycle::grid))
+                    };
+                    let _ = done.send(result);
+                }
+                Command::DcAttach(station, period, base, epoch, done) => {
+                    let result = if epoch != cycle_epoch || client.is_closing() {
+                        Err(TransportError::not_sent())
+                    } else {
+                        link.as_mut().ok_or_else(bus_closed).and_then(|(link, _)| link.attach_dc(station, period, base))
+                    };
+                    let _ = done.send(result);
+                }
+                Command::DcConfirm(position, done) => {
+                    let member = link.as_mut().and_then(|(link, _)| link.cycle.as_mut())
+                        .and_then(|cycle| cycle.dc.as_mut()).filter(|dc| !dc.lost)
+                        .and_then(|dc| dc.members.get_mut(&position));
+                    let _ = done.send(member.map(|member| { member.confirmed = true; }).ok_or_else(|| not_in_cycle(position)));
+                }
+                Command::DcDetach(position, done) => {
+                    if let Some(cycle) = link.as_mut().and_then(|(link, _)| link.cycle.as_mut()) {
+                        if let Some(dc) = &mut cycle.dc {
+                            dc.members.remove(&position);
+                            if dc.members.is_empty() {
+                                cycle.dc = None;
+                                events(CycleEvent::Snapshot(cycle.snapshot()));
+                            }
+                        }
+                    }
+                    let _ = done.send(Ok(()));
+                }
+                Command::DcInvalidate(done) => {
+                    if let Some((link, _)) = &mut link { link.lose_dc(false, &mut events); }
+                    let _ = done.send(Ok(()));
+                }
+                Command::DcReset(done) => {
+                    if let Some((link, _)) = &mut link {
+                        link.lose_dc(false, &mut events);
+                        if let Some(cycle) = &mut link.cycle {
+                            if cycle.dc.take().is_some() { events(CycleEvent::Snapshot(cycle.snapshot())); }
+                        }
                     }
                     let _ = done.send(Ok(()));
                 }
@@ -375,6 +471,10 @@ fn empty_members() -> CycleEvent {
     CycleEvent::Members { period_ms: None, positions: Vec::new() }
 }
 
+fn period_conflict() -> TransportError {
+    TransportError::failed("通信周期已改变，请先停止周期通信，并将 DC 从站切换到 PRE-OP。")
+}
+
 struct InFlight {
     frame: Vec<u8>,
     deadline: Instant,
@@ -389,6 +489,9 @@ struct Acyclic {
 enum AcyclicDone {
     Request(ResultSender<Vec<Reply>>),
     Readback(Vec<Station>),
+    DcDiff(Vec<Station>),
+    DcDown(Station),
+    DcStatus(Station, Instant),
 }
 
 struct Cyclic {
@@ -396,6 +499,10 @@ struct Cyclic {
     positions: Vec<i64>,
     late_after: Instant,
     reply: Option<CycleReply>,
+    dc_only: Vec<Station>,
+    clock: bool,
+    sent: Instant,
+    received: Option<Instant>,
 }
 
 struct Readback {
@@ -412,6 +519,8 @@ pub(crate) struct Link<T> {
     cyclic: Vec<Cyclic>,
     cycle: Option<Cycle>,
     readbacks: VecDeque<Readback>,
+    dc_down: VecDeque<(Station, Option<Instant>)>,
+    dc_diff: VecDeque<Station>,
     retired: VecDeque<Vec<u8>>,
     late_replies: u64,
 }
@@ -427,8 +536,46 @@ impl<T: PacketIo> Link<T> {
             cyclic: Vec::new(),
             cycle: None,
             readbacks: VecDeque::new(),
+            dc_down: VecDeque::new(),
+            dc_diff: VecDeque::new(),
             retired: VecDeque::new(),
             late_replies: 0,
+        }
+    }
+
+    fn attach_dc(&mut self, station: Station, period: Duration, base: Option<Timebase>) -> Result<SyncGrid, TransportError> {
+        let cycle = self.cycle.get_or_insert_with(|| Cycle::new(period));
+        if cycle.period != period { return Err(period_conflict()) }
+        if let Some(base) = base {
+            if cycle.dc.is_some() { return Err(period_conflict()) }
+            let phase = base.sample.time_at(cycle.next_tick) % period.as_nanos() as u64;
+            cycle.dc = Some(DcCycle {
+                base, phase, members: Default::default(), invalid: 0, lost: false, next_diff: Instant::now(),
+            });
+        }
+        let dc = cycle.dc.as_mut().filter(|dc| !dc.lost).ok_or_else(|| not_in_cycle(station.position))?;
+        dc.members.insert(station.position, DcMember { station, confirmed: false, difference: None });
+        Ok(dc.grid())
+    }
+
+    fn lose_dc(&mut self, can_write: bool, events: &mut impl FnMut(CycleEvent)) {
+        let Some(cycle) = &mut self.cycle else { return };
+        let Some(dc) = &mut cycle.dc else { return };
+        let stations: Vec<_> = dc.members.values().map(|member| member.station).collect();
+        if !can_write { self.dc_down.clear(); }
+        self.dc_diff.clear();
+        if dc.lost { return }
+        dc.lost = true;
+        for station in &stations { cycle.remove(station.position); }
+        events(cycle.members_event());
+        if can_write {
+            self.dc_down.extend(stations.into_iter().map(|station| (station, None)));
+        } else {
+            events(CycleEvent::Fault { reason: "dc_lost", positions: stations.iter().map(|station| station.position).collect() });
+        }
+        events(CycleEvent::Snapshot(cycle.snapshot()));
+        for wire in std::mem::take(&mut self.cyclic).into_iter().filter_map(|frame| frame.wire) {
+            self.retire(wire);
         }
     }
 
@@ -452,8 +599,10 @@ impl<T: PacketIo> Link<T> {
 
     fn stop_cycle(&mut self, events: &mut impl FnMut(CycleEvent)) {
         events(empty_members());
-        if let Some(cycle) = self.cycle.take() {
-            cycle.stop();
+        self.dc_down.clear();
+        self.dc_diff.clear();
+        if let Some(mut cycle) = self.cycle.take() {
+            cycle.clear_pdo();
         }
         for wire in std::mem::take(&mut self.cyclic).into_iter().filter_map(|frame| frame.wire) {
             self.retire(wire);
@@ -477,14 +626,46 @@ impl<T: PacketIo> Link<T> {
         if self.cyclic.is_empty() || self.cyclic.iter().any(|frame| frame.wire.is_some()) {
             return;
         }
-        let frames = self.cyclic.drain(..).map(|frame| (frame.positions, frame.reply));
         let cycle = self.cycle.as_mut().unwrap();
+        let mut dc_fault = false;
+        let mut dc_status_faults = Vec::new();
+        let frames = self.cyclic.drain(..).map(|mut frame| {
+            if let Some(dc) = cycle.dc.as_mut().filter(|dc| !dc.lost) {
+                if frame.clock {
+                    let sample = frame.reply.as_mut().map(|reply| {
+                        (reply.datagrams.remove(0), frame.sent, frame.received.unwrap())
+                    });
+                    dc_fault = dc.record_clock(sample.as_ref().map(|(reply, sent, received)| (reply, *sent, *received)),
+                        cycle.period, &mut cycle.next_tick);
+                }
+                if let Some(reply) = &frame.reply {
+                    for (station, status) in frame.dc_only.iter().zip(&reply.datagrams[frame.positions.len() * 2..]) {
+                        let al = u16::from_le_bytes(status.data.as_slice().try_into().unwrap());
+                        if dc.members.get(&station.position).is_some_and(|member| member.confirmed)
+                            && (status.wkc != 1 || al & 0x0F != 4) {
+                            dc_status_faults.push(*station);
+                        }
+                    }
+                }
+            } else if frame.clock {
+                if let Some(reply) = &mut frame.reply { reply.datagrams.remove(0); }
+            }
+            (frame.positions, frame.reply)
+        }).collect::<Vec<_>>();
         let result = cycle.record(frames);
+        if dc_fault {
+            self.lose_dc(true, events);
+        }
+        let cycle = self.cycle.as_mut().unwrap();
         if result.stop {
             self.fault_cycle("timeout", events);
         } else if !result.faults.is_empty() {
             let mut stations = Vec::new();
-            for (reason, positions) in result.faults {
+            for (reason, mut positions) in result.faults {
+                if let Some(dc) = &cycle.dc {
+                    positions.retain(|position| !dc.lost || !dc.members.contains_key(position));
+                }
+                if positions.is_empty() { continue }
                 stations.extend(cycle.stations().filter(|station| positions.contains(&station.position)));
                 events(CycleEvent::Fault { reason, positions: positions.clone() });
                 for position in positions {
@@ -492,10 +673,18 @@ impl<T: PacketIo> Link<T> {
                 }
             }
             events(cycle.members_event());
-            if cycle.stations().next().is_none() {
+            if !cycle.has_traffic() && cycle.dc.is_none() {
                 self.cycle = None;
             }
             self.queue_readback(stations);
+        }
+        if !dc_status_faults.is_empty() {
+            if let Some(dc) = self.cycle.as_mut().and_then(|cycle| cycle.dc.as_mut()) {
+                for station in &dc_status_faults {
+                    if let Some(member) = dc.members.get_mut(&station.position) { member.confirmed = false; }
+                }
+            }
+            self.queue_readback(dc_status_faults);
         }
     }
 
@@ -519,6 +708,33 @@ impl<T: PacketIo> Link<T> {
                 }
                 if readback.waiting.is_empty() {
                     events(CycleEvent::SlavesChanged(self.readbacks.pop_front().unwrap().confirmed));
+                }
+            }
+            AcyclicDone::DcDiff(stations) => {
+                if let Some(dc) = self.cycle.as_mut().and_then(|cycle| cycle.dc.as_mut()).filter(|dc| !dc.lost) {
+                    for (index, station) in stations.into_iter().enumerate() {
+                        if let Some(member) = dc.members.get_mut(&station.position) {
+                            member.difference = result.as_ref().ok().and_then(|replies| replies.get(index))
+                                .filter(|reply| reply.wkc == 1).map(|reply| dc::difference(&reply.data));
+                        }
+                    }
+                }
+            }
+            AcyclicDone::DcDown(station) => {
+                self.dc_down.push_back((station, Some(Instant::now() + Duration::from_millis(500))));
+            }
+            AcyclicDone::DcStatus(station, deadline) => {
+                let status = result.ok().filter(|replies| replies.iter().all(|reply| reply.wkc == 1)).map(|replies| {
+                    let word = |index: usize| u16::from_le_bytes(replies[index].data.as_slice().try_into().unwrap());
+                    SlaveStatus { position: station.position, al_status: word(0), al_code: word(1) }
+                });
+                let safe = status.as_ref().is_some_and(|status| status.al_status & 0x0F == 4);
+                if safe || Instant::now() >= deadline {
+                    events(CycleEvent::Fault { reason: if safe { "dc_safe_op" } else { "dc_lost" }, positions: vec![station.position] });
+                    if let Some(status) = status { events(CycleEvent::SlavesChanged(vec![status])); }
+                    if let Some(cycle) = &self.cycle { events(CycleEvent::Snapshot(cycle.snapshot())); }
+                } else {
+                    self.dc_down.push_back((station, Some(deadline)));
                 }
             }
         }
@@ -545,13 +761,13 @@ impl<T: PacketIo> Link<T> {
         if self
             .cycle
             .as_ref()
-            .is_some_and(|cycle| now >= cycle.next_tick)
+            .is_some_and(|cycle| (cycle.has_traffic() || cycle.pending.is_some()) && now >= cycle.next_tick)
         {
             self.send_cycle(events);
         }
         if self.cyclic.is_empty() {
             if let Some(cycle) = &mut self.cycle {
-                if now >= cycle.next_report {
+                if cycle.has_traffic() && now >= cycle.next_report {
                     events(CycleEvent::Snapshot(cycle.snapshot()));
                     cycle.next_report = now + REPORT_INTERVAL;
                 }
@@ -565,7 +781,18 @@ impl<T: PacketIo> Link<T> {
             let _ = done.send(Err(TransportError::not_sent()));
         }
         if self.acyclic.is_none() {
-            if let Some(readback) = self.readbacks.front_mut() {
+            if let Some((station, stage)) = self.dc_down.pop_front() {
+                let (datagrams, done) = if let Some(deadline) = stage {
+                    (vec![status_datagram(station.address, AL_STATUS), status_datagram(station.address, AL_CODE)], AcyclicDone::DcStatus(station, deadline))
+                } else {
+                    (vec![Datagram { cmd: 5, adp: station.address, ado: 0x0120, data: 4u16.to_le_bytes().to_vec() }], AcyclicDone::DcDown(station))
+                };
+                let request = Exchange {
+                    datagrams, timeout: READBACK_TIMEOUT, send_by: now + READBACK_TIMEOUT,
+                    deadline: now + READBACK_TIMEOUT, many: true, cleanup: true, cycle_epoch: None,
+                };
+                self.send_acyclic(request, done, events);
+            } else if let Some(readback) = self.readbacks.front_mut() {
                 let count = readback.waiting.len().min(frame::MAX_DATAGRAMS / 2);
                 let stations: Vec<_> = readback.waiting.drain(..count).collect();
                 let datagrams = stations.iter().flat_map(|station| [
@@ -578,7 +805,26 @@ impl<T: PacketIo> Link<T> {
                 };
                 self.send_acyclic(request, AcyclicDone::Readback(stations), events);
             } else if let Some((request, done)) = self.pending.take() {
-                self.send_acyclic(request, AcyclicDone::Request(done), events);
+                let latch = request.datagrams[0].cmd == 0x08 && request.datagrams[0].ado == 0x0900;
+                if latch && !self.cyclic.is_empty() {
+                    self.pending = Some((request, done));
+                } else {
+                    self.send_acyclic(request, AcyclicDone::Request(done), events);
+                }
+            } else if let Some(dc) = self.cycle.as_mut().and_then(|cycle| cycle.dc.as_mut()).filter(|dc| !dc.lost && now >= dc.next_diff) {
+                dc.next_diff = now + Duration::from_secs(1);
+                self.dc_diff.extend(dc.base.followers.iter().copied()
+                    .filter(|station| dc.members.contains_key(&station.position)));
+            }
+            if self.acyclic.is_none() && self.pending.is_none() && !self.dc_diff.is_empty() {
+                let count = self.dc_diff.len().min(frame::MAX_DATAGRAMS);
+                let stations: Vec<_> = self.dc_diff.drain(..count).collect();
+                let request = Exchange {
+                    datagrams: stations.iter().map(|station| Datagram { cmd: 4, adp: station.address, ado: dc::TIME_DIFF, data: vec![0; 4] }).collect(),
+                    timeout: READBACK_TIMEOUT, send_by: now + READBACK_TIMEOUT,
+                    deadline: now + READBACK_TIMEOUT, many: true, cleanup: false, cycle_epoch: None,
+                };
+                self.send_acyclic(request, AcyclicDone::DcDiff(stations), events);
             }
         }
     }
@@ -592,8 +838,8 @@ impl<T: PacketIo> Link<T> {
         if let Some(done) = done {
             let _ = done.send(Ok(()));
         }
-        if cycle.stations().next().is_none() {
-            self.cycle = None;
+        if !cycle.has_traffic() {
+            if cycle.dc.is_none() { self.cycle = None; }
             return;
         }
         let frames = cycle.frames();
@@ -602,6 +848,7 @@ impl<T: PacketIo> Link<T> {
         cycle.sent(sent);
         let next_tick = cycle.next_tick;
         for batch in frames {
+            let clock = batch.datagrams[0].cmd == 0x0e;
             let frame = self.encode(&batch.datagrams).expect("invalid cycle datagrams");
             let sent = Instant::now();
             let remaining = next_tick.saturating_duration_since(sent);
@@ -617,6 +864,7 @@ impl<T: PacketIo> Link<T> {
                 positions: batch.positions,
                 late_after: sent + late_after,
                 reply: None,
+                clock, sent, received: None, dc_only: batch.dc_only,
             });
         }
     }
@@ -629,7 +877,7 @@ impl<T: PacketIo> Link<T> {
             if self
                 .cycle
                 .as_ref()
-                .is_some_and(|cycle| sent >= cycle.next_tick)
+                .is_some_and(|cycle| (cycle.has_traffic() || cycle.pending.is_some()) && sent >= cycle.next_tick)
             {
                 return Ok(None);
             }
@@ -663,6 +911,11 @@ impl<T: PacketIo> Link<T> {
                         readback.waiting.push_front(station);
                     }
                 }
+                AcyclicDone::DcDiff(stations) => {
+                    for station in stations.into_iter().rev() { self.dc_diff.push_front(station); }
+                }
+                AcyclicDone::DcDown(station) => self.dc_down.push_front((station, None)),
+                AcyclicDone::DcStatus(station, deadline) => self.dc_down.push_front((station, Some(deadline))),
             },
             Err(error) => self.complete_acyclic(done, Err(error), events),
         }
@@ -683,6 +936,7 @@ impl<T: PacketIo> Link<T> {
             Some((flight, replies))
         }) {
             flight.wire = None;
+            flight.received = Some(received);
             flight.reply = Some(CycleReply {
                 datagrams: replies,
                 late: received > flight.late_after,
@@ -726,6 +980,7 @@ impl<T: PacketIo> Link<T> {
         let cycle = self
             .cycle
             .as_ref()
+            .filter(|cycle| cycle.has_traffic() || cycle.pending.is_some())
             .map(|cycle| {
                 if self.cyclic.is_empty() { cycle.next_tick.min(cycle.next_report) } else { cycle.next_tick }
             });
@@ -735,6 +990,7 @@ impl<T: PacketIo> Link<T> {
             self.acyclic.as_ref().map(|flight| flight.wire.deadline),
             self.pending.as_ref().map(|(request, _)| request.send_by),
             (self.acyclic.is_none() && !self.readbacks.is_empty()).then(Instant::now),
+            (self.acyclic.is_none() && (!self.dc_down.is_empty() || !self.dc_diff.is_empty())).then(Instant::now),
         ]
         .into_iter()
         .flatten()
@@ -907,6 +1163,40 @@ mod tests {
     fn active(link: &Link<FakeLink>) -> Vec<i64> {
         link.cycle.iter().flat_map(|cycle| cycle.stations())
             .map(|station| station.position).collect()
+    }
+
+    #[test]
+    fn dc_only_frames_keep_clock_first_and_fault_after_five_bad_counters() {
+        let mut link = Link::new(FakeLink::default());
+        let station = Station { position: 2, address: 0x1002 };
+        let base = Timebase { reference: station, reference_64: true, followers: vec![], sample: dc::Sample { time: 10, sent: Instant::now() } };
+        link.attach_dc(station, Duration::from_millis(20), Some(base)).unwrap();
+        for bad_round in 1..=5 {
+            let sent = tick(&mut link, &mut |_| {});
+            let packet = link.io.sent[sent].clone();
+            assert_eq!(packet[16], 0x0e);
+            assert_eq!(packet[36], 0x04);
+            link.io.received = Some(packet);
+            assert!(link.receive(&mut |_| {}).unwrap());
+            link.io.received = None;
+            assert_eq!(link.cycle.as_ref().unwrap().dc.as_ref().unwrap().lost, bad_round == 5);
+        }
+        assert_eq!(link.dc_down.len(), 1);
+        assert!(!link.cycle.as_ref().unwrap().has_traffic());
+    }
+
+    #[test]
+    fn dc_overrun_keeps_the_cycle_grid() {
+        let mut link = Link::new(FakeLink::default());
+        let station = Station { position: 1, address: 0x1001 };
+        let period = Duration::from_millis(4);
+        let base = Timebase { reference: station, reference_64: true, followers: vec![], sample: dc::Sample { time: 10, sent: Instant::now() } };
+        link.attach_dc(station, period, Some(base)).unwrap();
+        let cycle = link.cycle.as_mut().unwrap();
+        let origin = cycle.next_tick;
+        cycle.sent(origin + Duration::from_millis(11));
+        assert_eq!(cycle.next_tick, origin + period * 3);
+        assert_eq!(json!(cycle.snapshot())["missed_ticks"], 2);
     }
 
     #[test]
