@@ -161,10 +161,6 @@ class RustBusTransport:
             self._events.clear()
             self._latest_snapshot = None
 
-    def latest_process_data(self) -> ProcessDataSnapshot | None:
-        with self._lock:
-            return self._latest_snapshot[0] if self._latest_snapshot is not None else None
-
     def _process_data_snapshot(self, data: dict[str, Any]) -> ProcessDataSnapshot:
         members = {int(item["position"]): item for item in data.get("slaves", [])}
         positions = self._positions

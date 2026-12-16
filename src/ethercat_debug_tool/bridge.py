@@ -72,15 +72,6 @@ MAX_STORED_LIBRARY_SOURCES = 256
 PROCESS_DATA_UI_INTERVAL_S = 0.1
 EEPROM_PROGRESS_UI_INTERVAL_S = 0.1
 MANUAL_STATE_REQUEST_TIMEOUT_US = 2_000_000
-RUST_HARDWARE_COMMANDS = frozenset({
-    "enumerate_adapters", "auto_scan", "connect", "disconnect", "scan", "read_states",
-    "register_read", "register_raw_read", "register_snapshot", "register_watch",
-    "register_prepare_write", "register_execute_write", "register_raw_write", "register_reset",
-    "eeprom_read", "eeprom_header", "eeprom_capacity", "eeprom_backup", "eeprom_flash", "eeprom_restore",
-    "clear_error", "reconfig", "recover", "request_state", "stop_cycle", "set_output",
-    "sdo_read", "sdo_write", "object_dictionary", "pdo_mapping",
-})
-RUST_SESSION_MESSAGE = "Rust 引擎暂不支持此操作，请断开后用原引擎重新连接"
 RUST_STOP_FOR_SAFE_OP = "请先将该从站切换到 SAFE-OP"
 RUST_WHOLE_CYCLE_FAULT = "周期通信已中断，无法继续交换数据。请刷新从站状态后再操作。"
 logger = logging.getLogger(__name__)
@@ -301,10 +292,6 @@ class EepromExclusiveError(RuntimeError):
     """Raised when a hardware command is rejected during an EEPROM write/restore."""
 
 
-class RustSessionError(PermissionError):
-    pass
-
-
 class RegisterWriteVerificationError(RuntimeError):
     """Readback confirmed a failed write, rather than an uncertain outcome."""
 
@@ -339,7 +326,7 @@ _OPERATION_LABELS = {
 
 # Describe missing XML sources explicitly while preserving other operation errors.
 def _user_error_message(exc: BaseException, code: str, method: str, mutating: bool) -> str:
-    if isinstance(exc, (RegisterWriteVerificationError, RustSessionError)):
+    if isinstance(exc, RegisterWriteVerificationError):
         return str(exc)
     if isinstance(exc, EsiConfigSaveError):
         return str(exc)
@@ -1132,7 +1119,6 @@ class BridgeRuntime:
                     job.set()
             self.shutdown()
             return {"stopped": True}
-        self._check_rust_session(method)
         admitted_session = self.session_id
         if session_id is not None and session_id != admitted_session:
             raise StaleMasterSession("拓扑已更新，请重新操作")
@@ -1154,7 +1140,6 @@ class BridgeRuntime:
                 self._eeprom_exclusive = True
         try:
             with self._command_lock:
-                self._check_rust_session(method)
                 if not exclusive_owner:
                     # Close the race where this request passed admission immediately
                     # before an EEPROM request reserved exclusivity.
@@ -1179,10 +1164,6 @@ class BridgeRuntime:
                 with self._admission_lock:
                     self._eeprom_exclusive = False
 
-    def _check_rust_session(self, method: str) -> None:
-        if self._rust_session and method not in RUST_HARDWARE_COMMANDS:
-            raise RustSessionError(RUST_SESSION_MESSAGE)
-
     def _require_rust_station_out_of_cycle(self, position: int, message: str = RUST_STOP_FOR_SAFE_OP) -> None:
         if self._rust_session and position in self._cycle_positions:
             raise RuntimeError(message)
@@ -1198,7 +1179,7 @@ class BridgeRuntime:
             try:
                 slaves = list(self._submit(
                     "request_state", target_position, EtherCatState.SAFE_OP,
-                    MANUAL_STATE_REQUEST_TIMEOUT_US, timeout=60, process_data=False,
+                    MANUAL_STATE_REQUEST_TIMEOUT_US, timeout=60,
                     cycle_period_ms=10, write_position=target_position,
                 ))
             except StaleMasterSession:
@@ -1355,10 +1336,10 @@ class BridgeRuntime:
             raw_position = params.get("position")
             position = None if raw_position in {None, 0} else int(raw_position)
             state = EtherCatState(int(params["state"]))
-            if self._rust_session and state not in (
+            if state not in (
                 EtherCatState.INIT, EtherCatState.PRE_OP, EtherCatState.SAFE_OP, EtherCatState.OP,
             ):
-                raise RustSessionError(RUST_SESSION_MESSAGE)
+                raise ValueError(state)
             rust_cycle_period_ms = 10
             if self._rust_session:
                 rust_cycle_period_ms = int(params.get("cycle_period_ms", 10))
@@ -1397,13 +1378,13 @@ class BridgeRuntime:
                 if self._rust_session:
                     slaves = list(self._submit(
                         "request_state", position, state, MANUAL_STATE_REQUEST_TIMEOUT_US,
-                        timeout=60, process_data=False, cycle_period_ms=rust_cycle_period_ms,
+                        timeout=60, cycle_period_ms=rust_cycle_period_ms,
                         write_position=write_position,
                     ))
                 else:
                     slaves = list(self._submit(
                         "request_state", position, state, MANUAL_STATE_REQUEST_TIMEOUT_US,
-                        timeout=60, process_data=False, write_position=write_position,
+                        timeout=60, write_position=write_position,
                     ))
             except (StaleMasterSession, TopologyChangedError, RustNotSent):
                 raise
@@ -1592,23 +1573,12 @@ class BridgeRuntime:
             self._submit("set_output", int(params["position"]), data, bind_write=True)
             return {"applied": True, "data": data}
         if method == "stop_cycle":
-            try:
-                if self._rust_session:
+            if self._rust_session:
+                try:
                     self._stop_rust_cycle()
-                else:
-                    for slave in self.slaves:
-                        if slave.state is EtherCatState.SAFE_OP and (slave.raw_state or 0) & 0x10:
-                            continue
-                        self._submit(
-                            "request_state", slave.position, EtherCatState.SAFE_OP,
-                            DEFAULT_STATE_TRANSITION_TIMEOUT_US, timeout=60, process_data=False,
-                            priority=Priority.CONTROL,
-                        )
-                    result = list(self._submit("read_states"))
-                    self.master_state.cycle_stopped(result or self.slaves)
-            except BaseException as exc:
-                self._fault_worker(f"周期通信无法安全停止：{exc}")
-                raise
+                except BaseException as exc:
+                    self._fault_worker(f"周期通信无法安全停止：{exc}")
+                    raise
             self._publish_snapshot()
             return {"running": False, "slaves": self.slaves}
         if method == "register_catalog":

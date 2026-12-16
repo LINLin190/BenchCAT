@@ -45,7 +45,7 @@ class DiscoveryTransport:
 
 def test_discovery_uses_live_sm_and_never_writes_al_or_configuration(sample_esi):
     channel = DiscoveryTransport(SiiGenerator().generate(sample_esi.devices[0]).image)
-    info, = discover("mock", transport=channel)
+    info, = discover(transport=channel)
     assert info.state == 8 and info.configured_address == 0
     assert (info.sm_input_size, info.sm_output_size) == (232, 226)
     assert info.sii_status == "header_valid" and info.identity_valid
@@ -58,7 +58,7 @@ def test_discovery_uses_live_sm_and_never_writes_al_or_configuration(sample_esi)
 @pytest.mark.parametrize("fill", [0, 255])
 def test_blank_eeprom_keeps_esc_and_state_access(fill):
     channel = DiscoveryTransport(bytes([fill]) * 2048)
-    info, = discover("mock", transport=channel)
+    info, = discover(transport=channel)
     assert info.state == 8 and info.sii_status == "blank"
     assert info.eeprom_capacity is None and not info.identity_valid
     assert info.eeprom_prefix == bytes([fill]) * 16
@@ -68,17 +68,17 @@ def test_blank_eeprom_keeps_esc_and_state_access(fill):
 def test_optional_wkc_failure_is_not_a_real_zero(sample_esi):
     channel = DiscoveryTransport(SiiGenerator().generate(sample_esi.devices[0]).image)
     channel.failed_address = 0x0800
-    info, = discover("mock", transport=channel)
+    info, = discover(transport=channel)
     assert info.sm_input_size is None and info.sm_output_size is None
     assert any("0x0800" in error and "WKC=0" in error for error in info.scan_errors)
     channel.failed_address = 0x0000
     with pytest.raises(PassiveDiscoveryError, match="0x0000"):
-        discover("mock", transport=channel)
+        discover(transport=channel)
 
 
 def test_missing_eeprom_does_not_hide_slave():
     channel = DiscoveryTransport(b"")
-    info, = discover("mock", transport=channel)
+    info, = discover(transport=channel)
     assert info.state == 8 and info.sii_status == "unreadable"
     assert info.eeprom_prefix_error and info.eeprom_capacity is None
 
@@ -91,7 +91,7 @@ def test_link_failure_is_not_an_empty_success(monkeypatch):
 
     monkeypatch.setattr(channel, "brd", disconnected)
     with pytest.raises(PassiveMediaDisconnected):
-        discover("mock", transport=channel)
+        discover(transport=channel)
 
 
 @pytest.mark.parametrize("offset,value", [(0, 0xFF), (0x7C, 0xFFFF), (0x7E, 0)])
@@ -118,5 +118,3 @@ def test_sii_category_bounds_and_strings_are_checked():
         _sii_summary(bytes(128), 256)
     # A scan prefix may end in a category whose remainder was intentionally not read.
     assert _sii_summary(struct.pack("<HH", 10, 50), 2048) == (None, None)
-
-

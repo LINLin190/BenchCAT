@@ -13,7 +13,6 @@ from ..models import (
     ObjectDictionaryEntry,
     PdoDirection,
     PdoEntry,
-    ProcessDataSnapshot,
     RegisterRead,
     SlaveIdentity,
     SlaveInfo,
@@ -201,7 +200,6 @@ class EthercatBackend:
         self._adapter_name: str | None = None
         self._connected = False
         self._slaves: list[SlaveInfo] = []
-        self._rust_latest_snapshot: ProcessDataSnapshot | None = None
 
     @property
     def connected(self) -> bool:
@@ -211,18 +209,11 @@ class EthercatBackend:
     def rust_engine(self) -> bool:
         return isinstance(self._passive, RustBusTransport)
 
-    def poll_events(self, limit: int) -> list[tuple[str, Any]]:
-        return [(kind, payload) for kind, payload, _session in self.poll_events_with_session(limit)]
-
     def poll_events_with_session(self, limit: int) -> list[tuple[str, Any, int | None]]:
         channel = self._passive
         if not isinstance(channel, RustBusTransport):
             return []
-        events = channel.poll_events_with_session(limit)
-        for kind, payload, _session in events:
-            if kind == "process_data":
-                self._rust_latest_snapshot = payload
-        return events
+        return channel.poll_events_with_session(limit)
 
     def set_event_session(self, session_id: int | None) -> None:
         channel = self._passive
@@ -233,7 +224,6 @@ class EthercatBackend:
         channel = self._passive
         if isinstance(channel, RustBusTransport):
             channel.clear_events()
-        self._rust_latest_snapshot = None
 
     def _sync_rust_slaves(self) -> None:
         channel = self._passive
@@ -272,7 +262,6 @@ class EthercatBackend:
             self._adapter_name = None
             self._connected = False
             self._slaves = []
-            self._rust_latest_snapshot = None
 
     def _require_connection(self) -> None:
         if not self._connected or self._passive is None:
@@ -295,14 +284,13 @@ class EthercatBackend:
             if self._passive is None or self._adapter_name is None:
                 raise CommunicationError("被动发现通道不可用，请重新连接网卡")
             self._slaves = []
-            self._rust_latest_snapshot = None
             self._sync_rust_slaves()
             stage = "discovery"
             channel = self._passive
             if isinstance(channel, RustBusTransport):
                 channel.invalidate_topology()
             try:
-                discovered = passive_discover(self._adapter_name, transport=self._passive)
+                discovered = passive_discover(transport=self._passive)
             except PassiveMediaDisconnected:
                 logger.info("Passive scan link disconnected: adapter=%s", self._adapter_name)
                 discovered = []
@@ -630,39 +618,51 @@ class EthercatBackend:
         self._sync_rust_slaves()
 
     def _rust_python_state(
-        self, position: int, state: EtherCatState, deadline: float, request: _StateRequest | None,
+        self, position: int, state: EtherCatState, request: _StateRequest,
     ) -> None:
-        self.request_state(
-            position, state, _remaining_timeout_us(deadline), process_data=False,
-            _request=request, _rust_flow=True,
+        deadline = request.deadline
+        positions = (position,)
+        request.begin("read", state, positions)
+        raw, _ = self._read_al(position, request)
+        config = self._read_passive_register(position, 0x0141, 1, deadline=deadline)
+        configure_mailbox = (
+            state is EtherCatState.PRE_OP and not config & 1
+            and (raw & 0x0F) == EtherCatState.INIT and not self._mailbox_ready(position, deadline)
         )
+        if configure_mailbox or not al_state_reached(raw, state):
+            request.begin("transition", state, positions)
+            self._wait_al_control_ready(position, config, deadline, request, expected=state)
+            request.remaining_us()
+            if configure_mailbox or not al_state_reached(request.observed[position][0], state):
+                self._invalidate_mapping()
+                if not config & 1:
+                    raw = self._read_passive_register(position, 0x0130, 2, deadline=deadline)
+                    if raw & 0x10:
+                        self._write_al_control(
+                            position, (raw & 0x0F) | 0x10, EtherCatState(raw & 0x0F),
+                            deadline, config, _request=request,
+                        )
+                if configure_mailbox:
+                    request.begin("initialization", state, positions)
+                    self._configure_passive_mailbox(position, deadline)
+                self._write_al_control(
+                    position, int(state), state, deadline, config, _request=request, always_write=configure_mailbox,
+                )
+        request.begin("refresh", state, tuple(request.observed))
+        self.read_states(_request=request)
 
     def _rust_request_state(
         self,
         position: int | None,
         state: EtherCatState,
-        timeout_us: int,
-        *,
-        process_data: bool,
         cycle_period_ms: int,
-        _request: _StateRequest | None,
+        _request: _StateRequest,
     ) -> list[SlaveInfo]:
-        if _request is None:
-            request = _StateRequest(timeout_us, time.monotonic() + timeout_us / 1_000_000, state)
-            try:
-                return self._rust_request_state(
-                    position, state, timeout_us, process_data=process_data,
-                    cycle_period_ms=cycle_period_ms, _request=request,
-                )
-            except (RustStationAddressError, RustNotSent):
-                raise
-            except Exception as exc:
-                raise StateRequestFailure(request, exc) from exc
         channel = self._passive
+        if channel is None or not self._slaves:
+            raise CommunicationError("未发现可用于状态请求的从站")
         if not isinstance(channel, RustBusTransport):
             raise CommunicationError("当前 Rust 会话无法请求该状态，请确认总线已扫描")
-        if not self._slaves:
-            raise CommunicationError("未发现可用于状态请求的从站")
         if cycle_period_ms not in {4, 10, 20, 50}:
             raise ValueError("cycle_period_ms must be one of 4, 10, 20, or 50")
         deadline = _request.deadline
@@ -680,10 +680,10 @@ class EthercatBackend:
                 EtherCatState.SAFE_OP, EtherCatState.OP,
             )
             if not needs_rust:
-                self._rust_python_state(target_position, state, deadline, _request)
+                self._rust_python_state(target_position, state, _request)
                 continue
             if state in (EtherCatState.SAFE_OP, EtherCatState.OP) and current is EtherCatState.INIT:
-                self._rust_python_state(target_position, EtherCatState.PRE_OP, deadline, _request)
+                self._rust_python_state(target_position, EtherCatState.PRE_OP, _request)
             _request.begin("transition", state, (target_position,))
             _request.position = target_position
             remaining_us = _remaining_timeout_us(deadline)
@@ -706,120 +706,15 @@ class EthercatBackend:
         state: EtherCatState,
         timeout_us: int,
         *,
-        process_data: bool = True,
         cycle_period_ms: int = 10,
-        _request: _StateRequest | None = None,
-        _rust_flow: bool = False,
     ) -> list[SlaveInfo]:
-        if not process_data and _request is None:
-            request = _StateRequest(timeout_us, time.monotonic() + timeout_us / 1_000_000, state)
-            try:
-                return self.request_state(
-                    position, state, timeout_us, process_data=False, cycle_period_ms=cycle_period_ms,
-                    _request=request, _rust_flow=_rust_flow,
-                )
-            except (RustStationAddressError, RustNotSent):
-                raise
-            except Exception as exc:
-                raise StateRequestFailure(request, exc) from exc
-        if self.rust_engine and not _rust_flow:
-            return self._rust_request_state(
-                position, state, timeout_us, process_data=process_data,
-                cycle_period_ms=cycle_period_ms, _request=_request,
-            )
-        deadline = _request.deadline if _request is not None else time.monotonic() + timeout_us / 1_000_000
-        if _request is not None and (self._passive is None or not self._slaves):
-            raise CommunicationError("未发现可用于状态请求的从站")
-        configurations: dict[int, int] = {}
-        rust_preop = state is EtherCatState.PRE_OP
-        if self._passive is not None and self._slaves:
-            positions = range(1, len(self._slaves) + 1) if position is None else (position,)
-            positions = tuple(positions)
-            if _request is not None:
-                _request.begin("read", state, positions)
-            for target_position in positions:
-                if not 1 <= target_position <= len(self._slaves):
-                    raise CommunicationError(f"从站 {target_position} 不可用")
-                if _request is not None:
-                    self._read_al(target_position, _request)
-                configurations[target_position] = self._read_passive_register(target_position, 0x0141, 1, deadline=deadline)
-            configure_mailbox: set[int] = set()
-            if rust_preop:
-                for index in positions:
-                    if configurations[index] & 1:
-                        continue
-                    raw = (
-                        _request.observed[index][0] if _request is not None
-                        else self._read_passive_register(index, 0x0130, 2, deadline=deadline)
-                    )
-                    if (raw & 0x0F) == int(EtherCatState.INIT) and not self._mailbox_ready(index, deadline):
-                        configure_mailbox.add(index)
-            if _request is not None:
-                if not configure_mailbox and all(
-                    al_state_reached(_request.observed[index][0], state) for index in positions
-                ):
-                    return self._state_request_result(state, _request)
-                for index in positions:
-                    step = EtherCatState.PRE_OP if state is EtherCatState.SAFE_OP and (
-                        _request.observed[index][0] & 0x0F
-                    ) == int(EtherCatState.INIT) else state
-                    _request.begin("transition", step, (index,))
-                    self._wait_al_control_ready(
-                        index, configurations[index], _request.deadline, _request, expected=state,
-                    )
-                    _request.remaining_us()
-                if not configure_mailbox and all(
-                    al_state_reached(_request.observed[index][0], state) for index in positions
-                ):
-                    return self._state_request_result(state, _request)
-            emulated = all(config & 1 for config in configurations.values())
-            direct_preop = rust_preop or (
-                not process_data and state is EtherCatState.PRE_OP
-                and all(
-                    config & 1 or self._mailbox_ready(index, deadline)
-                    for index, config in configurations.items()
-                )
-            )
-            direct = rust_preop or (
-                emulated and (not process_data or state in (EtherCatState.INIT, EtherCatState.PRE_OP))
-            ) or (not process_data and (
-                state in (EtherCatState.INIT, EtherCatState.OP) or direct_preop
-                or state is EtherCatState.SAFE_OP and all(
-                    (_request.observed[index][0] & 0x0F) in (4, 8) for index in positions
-                )
-            ))
-            if direct:
-                if state in (EtherCatState.INIT, EtherCatState.PRE_OP):
-                    self._invalidate_mapping()
-                for target_position in positions:
-                    config = configurations[target_position]
-                    if target_position not in configure_mailbox and _request is not None and al_state_reached(
-                        _request.observed[target_position][0], state
-                    ):
-                        continue
-                    if (config & 1) == 0 and state in (EtherCatState.INIT, EtherCatState.PRE_OP):
-                        raw = self._read_passive_register(target_position, 0x0130, 2, deadline=deadline)
-                        if raw & 0x10:
-                            self._write_al_control(
-                                target_position, (raw & 0x0F) | 0x10,
-                                EtherCatState(raw & 0x0F), deadline, config, _request=_request,
-                            )
-                    if target_position in configure_mailbox:
-                        if _request is not None:
-                            _request.begin("initialization", state, (target_position,))
-                        self._configure_passive_mailbox(target_position, deadline)
-                    self._write_al_control(
-                        target_position, int(state), state, deadline, config, _request=_request,
-                        always_write=target_position in configure_mailbox,
-                    )
-                return self._state_request_result(state, _request)
-        raise CommunicationError("当前 Rust 会话无法请求该状态，请确认总线已扫描")
-
-    def _state_request_result(self, state: EtherCatState, request: _StateRequest | None) -> list[SlaveInfo]:
-        if request is not None:
-            request.begin("refresh", state, tuple(request.observed))
-            return self.read_states(_request=request)
-        return self.read_states()
+        request = _StateRequest(timeout_us, time.monotonic() + timeout_us / 1_000_000, state)
+        try:
+            return self._rust_request_state(position, state, cycle_period_ms, request)
+        except (RustStationAddressError, RustNotSent):
+            raise
+        except Exception as exc:
+            raise StateRequestFailure(request, exc) from exc
 
     def clear_error(self, position: int, timeout_us: int) -> list[SlaveInfo]:
         if self._passive is None or not self._slaves:
@@ -992,25 +887,12 @@ class EthercatBackend:
                 bit_offset += bits
         return result
 
-    @property
-    def pdo_mapped(self) -> bool:
-        return bool(self._slaves)
-
     def _invalidate_mapping(self) -> None:
         self._slaves = [
             replace(info, pdo_size_source="cache")
             if info.pdo_size_source == "mapped" else info
             for info in self._slaves
         ]
-
-    def exchange_process_data(self, timeout_us: int) -> ProcessDataSnapshot:
-        snapshot = self._rust_latest_snapshot
-        channel = self._passive
-        if snapshot is None and isinstance(channel, RustBusTransport):
-            snapshot = channel.latest_process_data()
-        if snapshot is None:
-            raise CommunicationError("尚无周期过程数据")
-        return snapshot
 
     def set_output(self, position: int, data: bytes) -> None:
         channel = self._passive

@@ -28,11 +28,12 @@ $cargoPath = if ($cargo) { $cargo.Source } else { Join-Path $env:USERPROFILE '.c
 if (-not (Test-Path -LiteralPath $cargoPath)) {
     throw 'Rust toolchain (cargo) is required to build benchcat-bus.'
 }
-& $cargoPath build --release --manifest-path (Join-Path $busRoot 'Cargo.toml')
+$busTarget = Join-Path $busRoot 'target'
+& $cargoPath build --release --locked --manifest-path (Join-Path $busRoot 'Cargo.toml') --target-dir $busTarget
 if ($LASTEXITCODE -ne 0) {
     throw "Rust bus build failed with exit code $LASTEXITCODE."
 }
-$busExecutable = Join-Path $busRoot 'target\release\benchcat-bus.exe'
+$busExecutable = Join-Path $busTarget 'release\benchcat-bus.exe'
 if (-not (Test-Path -LiteralPath $busExecutable)) {
     throw "Rust bus executable was not produced: $busExecutable"
 }

@@ -1216,7 +1216,6 @@ def test_rust_bridge_request_state_routes_with_period_without_stopping_other_mem
         runtime.dispatch("request_state", {"position": 2, "state": 4, "cycle_period_ms": 20})
         assert calls[-1][0] == "request_state"
         assert calls[-1][1] == (2, EtherCatState.SAFE_OP, 2_000_000)
-        assert calls[-1][2]["process_data"] is False
         assert calls[-1][2]["cycle_period_ms"] == 20
         assert all(call[0] != "stop_cycle" for call in calls)
 

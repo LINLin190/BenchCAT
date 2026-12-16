@@ -11,7 +11,6 @@ from ..models import (
     ObjectDictionaryEntry,
     PdoDirection,
     PdoEntry,
-    ProcessDataSnapshot,
     RegisterRead,
     SlaveIdentity,
     SlaveInfo,
@@ -42,11 +41,6 @@ class MockBackend:
 
     def __init__(self) -> None:
         self._connected = False
-        self._mapped = False
-        self._cycle_count = 0
-        self._wkc_errors = 0
-        self._timeouts = 0
-        self._consecutive = 0
         identities = (
             SlaveIdentity(0x00001234, 0x00000001, 0x00010002, 0x18),
             SlaveIdentity(0x00001234, 0x00000002, 0x00010001, 0x25),
@@ -63,7 +57,6 @@ class MockBackend:
             )
             for i, (identity, (model, family)) in enumerate(zip(identities, models, strict=True))
         ]
-        self._inputs = [bytearray(6) for _ in self._slaves]
         self._outputs = [bytearray(6) for _ in self._slaves]
         self._eeprom = [_demo_eeprom(identity) for identity in identities]
         self._registers = [bytearray(0x10000) for _ in self._slaves]
@@ -119,7 +112,6 @@ class MockBackend:
 
     def disconnect(self) -> None:
         self._connected = False
-        self._mapped = False
 
     def _check(self, position: int | None = None) -> None:
         if not self._connected:
@@ -143,7 +135,6 @@ class MockBackend:
                     state_error=None)
             for i, info in enumerate(self._slaves)
         ]
-        self._mapped = False
         if on_discovered is not None:
             on_discovered(list(self._slaves))
         return list(self._slaves)
@@ -161,14 +152,9 @@ class MockBackend:
         return self.read_states()
 
     def request_state(
-        self, position: int | None, state: EtherCatState, timeout_us: int, *, process_data: bool = True,
-        mapped_only: bool = False,
+        self, position: int | None, state: EtherCatState, timeout_us: int,
     ) -> list[SlaveInfo]:
         self._check(position)
-        if position is None and state is EtherCatState.SAFE_OP and not self._mapped:
-            self.map_process_data()
-        elif state in (EtherCatState.INIT, EtherCatState.PRE_OP):
-            self._mapped = False
         targets = range(len(self._slaves)) if position is None else (position - 1,)
         for idx in targets:
             self._slaves[idx] = replace(self._slaves[idx], state=state, raw_state=int(state), al_status=0)
@@ -231,38 +217,6 @@ class MockBackend:
             PdoEntry(direction, 0x1A00, 0x6041, 0, 16, 0, "Statusword", "UNSIGNED16"),
             PdoEntry(direction, 0x1A00, 0x6064, 0, 32, 16, "Position actual", "INTEGER32"),
         ]
-
-    @property
-    def pdo_mapped(self) -> bool:
-        return self._mapped
-
-    def map_process_data(self) -> int:
-        self._check()
-        self._mapped = True
-        return sum(len(x) for x in self._inputs + self._outputs)
-
-    def exchange_process_data(self, timeout_us: int) -> ProcessDataSnapshot:
-        self._check()
-        if not self._mapped:
-            raise CommunicationError("Process data is not mapped")
-        self._cycle_count += 1
-        for idx, buf in enumerate(self._inputs):
-            buf[0:2] = b"\x37\x12"
-            buf[2:6] = (self._cycle_count * (idx + 1)).to_bytes(4, "little", signed=True)
-        expected = len(self._slaves) * 3
-        actual = expected
-        self._consecutive = 0
-        return ProcessDataSnapshot(
-            tuple(map(bytes, self._inputs)),
-            tuple(map(bytes, self._outputs)),
-            actual,
-            expected,
-            self._cycle_count,
-            self._timeouts,
-            self._wkc_errors,
-            self._consecutive,
-            time.time(),
-        )
 
     def set_output(self, position: int, data: bytes) -> None:
         self._check(position)

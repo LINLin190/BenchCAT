@@ -26,7 +26,7 @@ from ethercat_debug_tool.backends.rust_bus import (
     RustUnconfirmed,
     RustUnsupportedLayoutError,
 )
-from ethercat_debug_tool.bridge import BridgeRuntime, RustSessionError, _json_value, _structured_error
+from ethercat_debug_tool.bridge import BridgeRuntime, _json_value, _structured_error
 from ethercat_debug_tool.framing import read_frame, write_frame
 from ethercat_debug_tool.models import (
     AdapterInfo,
@@ -215,7 +215,7 @@ def test_rust_bus_dispatches_out_of_order_responses_and_clears_faulted_cycle(mon
 
 
 @pytest.mark.parametrize("connect_method", ["connect", "auto_scan"])
-def test_rust_session_reads_through_one_engine_and_rejects_other_hardware_commands(
+def test_rust_session_reads_through_one_engine_and_checks_mode_and_state(
     monkeypatch, tmp_path, connect_method,
 ):
     calls = []
@@ -285,24 +285,19 @@ def test_rust_session_reads_through_one_engine_and_rejects_other_hardware_comman
         runtime._probe_idle_bus()
         assert calls[-1] == "read_many"
 
-        allowed = {
-            "enumerate_adapters", "auto_scan", "connect", "disconnect", "scan", "read_states",
-            "register_read", "register_raw_read", "register_snapshot", "register_watch",
-            "register_prepare_write", "register_execute_write", "register_raw_write", "register_reset",
-            "eeprom_read", "eeprom_header", "eeprom_capacity", "eeprom_backup", "eeprom_flash",
-            "eeprom_restore", "clear_error", "reconfig", "recover", "request_state", "stop_cycle",
-            "set_output", "sdo_read", "sdo_write", "object_dictionary", "pdo_mapping",
-        }
         before = list(calls)
-        for method, spec in runtime.registry.commands.items():
-            if spec.lane == "hardware" and method not in allowed:
-                with pytest.raises(RustSessionError) as caught:
-                    runtime.dispatch(method, {})
-                error = _structured_error(
-                    caught.value, request_id=1, method=method, spec=spec, session_id=runtime.session_id,
-                )
-                assert error["user_message"] == "Rust 引擎暂不支持此操作，请断开后用原引擎重新连接"
-                assert error["operation_result"] == "failed"
+        with pytest.raises(RuntimeError, match="切换模式前必须停止周期通信并断开网卡"):
+            runtime.dispatch("switch_mode", {"mode": "demo"})
+        method = "request_state"
+        with pytest.raises(ValueError) as caught:
+            runtime.dispatch(method, {"position": 1, "state": int(EtherCatState.BOOT)})
+        error = _structured_error(
+            caught.value, request_id=1, method=method, spec=runtime.registry.require(method),
+            session_id=runtime.session_id,
+        )
+        assert error["code"] == "VALIDATION"
+        assert error["user_message"] == "状态请求未完成。请检查输入和当前操作条件。"
+        assert error["operation_result"] == "failed"
         assert calls == before
         assert runtime.dispatch("disconnect", {}) == {"connected": False}
         assert calls[-1] == "close"
@@ -655,7 +650,7 @@ def test_rust_preop_only_configures_init_mailbox_and_skips_emulated():
         return device, channel
 
     device, channel = backend(EtherCatState.INIT)
-    device.request_state(1, EtherCatState.PRE_OP, 2_000_000, process_data=False)
+    device.request_state(1, EtherCatState.PRE_OP, 2_000_000)
     assert channel.sm_reads == 1
     assert channel.writes == [
         (0x0806, b"\0"), (0x080E, b"\0"), (0x0800, mailbox),
@@ -671,9 +666,9 @@ def test_rust_preop_only_configures_init_mailbox_and_skips_emulated():
         channel.reject = reject
         if reject:
             with pytest.raises(CommunicationError, match="请求 PRE-OP 失败"):
-                device.request_state(1, EtherCatState.PRE_OP, 2_000_000, process_data=False)
+                device.request_state(1, EtherCatState.PRE_OP, 2_000_000)
         else:
-            device.request_state(1, EtherCatState.PRE_OP, 2_000_000, process_data=False)
+            device.request_state(1, EtherCatState.PRE_OP, 2_000_000)
         assert channel.sm_reads == 0
         assert 0x0800 not in channel.reads
         if state is EtherCatState.SAFE_OP:
@@ -881,13 +876,13 @@ def test_rust_request_state_routes_by_target_and_station_state():
         SlaveInfo(2, "Two", SlaveIdentity(1, 2, 3, 5), EtherCatState.SAFE_OP, 0, None, None),
     ]
 
-    states = device.request_state(1, EtherCatState.SAFE_OP, 2_000_000, process_data=False, cycle_period_ms=20)
+    states = device.request_state(1, EtherCatState.SAFE_OP, 2_000_000, cycle_period_ms=20)
     assert channel.requests == [(1, 4, 20)]
     assert (1, 0x0120, b"\x02\x00") in channel.writes
     assert states[0].state is EtherCatState.SAFE_OP and states[1].state is EtherCatState.SAFE_OP
 
     writes = list(channel.writes)
-    states = device.request_state(2, EtherCatState.PRE_OP, 2_000_000, process_data=False)
+    states = device.request_state(2, EtherCatState.PRE_OP, 2_000_000)
     assert channel.requests[-1] == (2, 2, 10)
     assert channel.writes == writes
     assert states[1].state is EtherCatState.PRE_OP
@@ -926,7 +921,7 @@ def test_rust_all_station_request_stops_on_first_failure():
         for position in (1, 2, 3)
     ]
     with pytest.raises(ethercat_backend.StateRequestFailure) as caught:
-        device.request_state(None, EtherCatState.SAFE_OP, 2_000_000, process_data=False, cycle_period_ms=10)
+        device.request_state(None, EtherCatState.SAFE_OP, 2_000_000, cycle_period_ms=10)
     assert caught.value.position == 1
     assert isinstance(caught.value.__cause__, RustLayoutError)
     assert channel.requests == [(1, 4, 10)]
@@ -988,7 +983,8 @@ def test_rust_pdo_layout_output_and_process_data_routes():
         "slaves": [{"position": 1, "inputs": "AABB", "outputs": "CCDD",
                     "actual_wkc": 3, "expected_wkc": 3, "input_valid": True, "layout_revision": 3}],
     }})
-    snapshot = device.exchange_process_data(2000)
+    (kind, snapshot, _session), = device.poll_events_with_session(1)
+    assert kind == "process_data"
     assert snapshot.inputs == (b"\xaa\xbb",)
     assert snapshot.outputs == (b"\xcc\xdd",)
     assert (snapshot.actual_wkc, snapshot.expected_wkc, snapshot.cycle_count) == (3, 3, 8)
@@ -1089,7 +1085,7 @@ def test_rust_request_state_maps_transition_and_al_errors():
     timeout.al_code = 0x001B
     backend, _channel = device(timeout)
     with pytest.raises(ethercat_backend.StateRequestFailure) as caught:
-        backend.request_state(1, EtherCatState.SAFE_OP, 2_000_000, process_data=False)
+        backend.request_state(1, EtherCatState.SAFE_OP, 2_000_000)
     assert caught.value.timed_out is True
     assert caught.value.position == 1
     assert caught.value.phase == "transition"
@@ -1101,7 +1097,7 @@ def test_rust_request_state_maps_transition_and_al_errors():
     al_error.al_code = 0x001B
     backend, _channel = device(al_error)
     with pytest.raises(ethercat_backend.StateRequestFailure) as caught:
-        backend.request_state(1, EtherCatState.SAFE_OP, 2_000_000, process_data=False)
+        backend.request_state(1, EtherCatState.SAFE_OP, 2_000_000)
     assert isinstance(caught.value.cause, RustAlError)
     assert caught.value.observed[1] == (0x14, 0x001B)
 
@@ -1110,11 +1106,11 @@ def test_rust_request_state_maps_transition_and_al_errors():
     no_response.al_code = 0
     backend, _channel = device(no_response)
     with pytest.raises(ethercat_backend.StateRequestFailure) as caught:
-        backend.request_state(1, EtherCatState.OP, 2_000_000, process_data=False)
+        backend.request_state(1, EtherCatState.OP, 2_000_000)
     assert isinstance(caught.value.cause, PassiveNoResponse)
     assert caught.value.observed[1] == (4, 0)
 
     not_sent = RustNotSent("EtherCAT request expired before transmission")
     backend, _channel = device(not_sent)
     with pytest.raises(RustNotSent, match="expired before transmission"):
-        backend.request_state(1, EtherCatState.SAFE_OP, 2_000_000, process_data=False)
+        backend.request_state(1, EtherCatState.SAFE_OP, 2_000_000)

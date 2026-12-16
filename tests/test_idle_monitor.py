@@ -2,36 +2,37 @@ from __future__ import annotations
 
 import threading
 from dataclasses import replace
-from types import SimpleNamespace
 
 import pytest
 
 from ethercat_debug_tool.backends.ethercat_backend import EthercatBackend
 from ethercat_debug_tool.backends.mock import MockBackend
 from ethercat_debug_tool.backends.passive_discovery import PassiveNoResponse
+from ethercat_debug_tool.backends.rust_bus import RustBusTransport
 from ethercat_debug_tool.bridge import BridgeRuntime
 from ethercat_debug_tool.models import BackendMode, EtherCatState
 from ethercat_debug_tool.worker.ethercat_worker import EtherCatWorker
 
 
-class ProbeTransport:
-    def __init__(self):
-        self.failed = True
+class ProbeTransport(RustBusTransport):
+    def __init__(self, values=None, *, failed=False):
+        super().__init__("test")
+        self.failed = failed
         self.calls = []
+        self.values = values if values is not None else [(b"\x12\x00", 1), (b"\x11\x00", 1)]
 
     def read_many(self, command, adp, requests, timeout_us):
         self.calls.append((command, adp, requests, timeout_us))
         if adp == 0 and self.failed:
             raise PassiveNoResponse("无响应")
-        return [(b"\x12\x00", 1), (b"\x11\x00", 1)]
+        return self.values
 
 
 def test_probe_is_read_only_and_continues_after_one_slave_times_out():
     backend = EthercatBackend()
-    backend._master = SimpleNamespace()
     backend._connected = True
     backend._slaves = MockBackend()._slaves[:2]
-    backend._passive = ProbeTransport()
+    backend._passive = ProbeTransport(failed=True)
     initial = backend._slaves[0]
     states = backend.probe_states()
     assert states[0].state_error and states[0].state == initial.state
@@ -60,10 +61,9 @@ def test_probe_is_read_only_and_continues_after_one_slave_times_out():
 ])
 def test_probe_never_presents_invalid_responses_as_online(values, kind):
     backend = EthercatBackend()
-    backend._master = SimpleNamespace()
     backend._connected = True
     backend._slaves = MockBackend()._slaves[:1]
-    backend._passive = SimpleNamespace(read_many=lambda *args: values)
+    backend._passive = ProbeTransport(values)
     info = backend.probe_states()[0]
     assert info.state_error
     assert info.state_error_kind == kind
@@ -74,12 +74,11 @@ def test_probe_never_presents_invalid_responses_as_online(values, kind):
 
 def test_invalid_state_keeps_last_confirmation_across_probes_and_clears_on_recovery():
     backend = EthercatBackend()
-    backend._master = SimpleNamespace()
     backend._connected = True
     initial = replace(MockBackend()._slaves[0], state=EtherCatState.PRE_OP, raw_state=2, al_status=0)
     backend._slaves = [initial]
     values = [(b"\x00\x16", 1), (b"\x00\x16", 1)]
-    backend._passive = SimpleNamespace(read_many=lambda *args: values)
+    backend._passive = ProbeTransport(values)
     for _ in range(2):
         info = backend.probe_states()[0]
         assert info.last_confirmed_state is EtherCatState.PRE_OP

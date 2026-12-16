@@ -122,7 +122,7 @@ def _sii_summary(
     return product_type, product_model
 
 
-def discover(adapter_name: str, *, transport: Any) -> list[PassiveSlave]:
+def discover(*, transport: Any) -> list[PassiveSlave]:
     channel = transport
     channel.open()
     try:
