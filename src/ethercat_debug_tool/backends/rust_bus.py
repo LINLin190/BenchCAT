@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import os
 import subprocess
+import sys
 import threading
 import time
 from collections import deque
@@ -25,7 +26,10 @@ from .base import TopologyChangedError
 from .passive_discovery import PassiveDiscoveryError, PassiveMediaDisconnected, PassiveNoResponse
 
 MAX_FRAME_BYTES = 8 * 1024 * 1024
-DEFAULT_EXECUTABLE = Path(__file__).resolve().parents[3] / "bus" / "target" / "release" / "benchcat-bus.exe"
+if getattr(sys, "frozen", False):
+    DEFAULT_EXECUTABLE = Path(sys.executable).resolve().parent / "benchcat-bus.exe"
+else:
+    DEFAULT_EXECUTABLE = Path(__file__).resolve().parents[3] / "bus" / "target" / "release" / "benchcat-bus.exe"
 
 
 class RustNotSent(PassiveDiscoveryError):
