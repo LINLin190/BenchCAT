@@ -235,8 +235,9 @@ impl Cycle {
                 let _ = done.send(Err(TransportError::new(
                     "output_length",
                     format!(
-                        "从站 {position} 需要 {} 字节的输出数据。",
-                        member.outputs.len()
+                        "输出数据长度不符：需要 {} 字节，当前 {} 字节。",
+                        member.outputs.len(),
+                        data.len()
                     ),
                 )
                 .at_position(position)));

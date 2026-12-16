@@ -50,7 +50,7 @@ export function SettingsDialog({ onClose, onOpenGuide, alLanguage, onLanguageCha
           </Box>
           <Typography variant="body2" color="text.secondary">聚焦从站概览、ESC 标准寄存器诊断与 EEPROM 原始读取、BIN 文件导出及 XML/BIN 烧录。硬件通信由独立 Python Bridge 与 Worker 串行执行。</Typography>
           <Box sx={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 1.2 }}>
-            {[["版本", packageInfo.version], ["通信核心", "pySOEM 1.1.13"], ["许可证", "PolyForm NC 1.0"]].map(([label, value]) => <Box key={label} sx={{ p: 1.4, border: 1, borderColor: "divider", borderRadius: 1 }}><Typography variant="caption" color="text.secondary">{label}</Typography><Typography variant="body2" fontWeight={700} sx={{ mt: 0.3 }}>{value}</Typography></Box>)}
+            {[["版本", packageInfo.version], ["通信核心", "Rust（benchcat-bus）"], ["许可证", "PolyForm NC 1.0"]].map(([label, value]) => <Box key={label} sx={{ p: 1.4, border: 1, borderColor: "divider", borderRadius: 1 }}><Typography variant="caption" color="text.secondary">{label}</Typography><Typography variant="body2" fontWeight={700} sx={{ mt: 0.3 }}>{value}</Typography></Box>)}
           </Box>
           <Divider />
           <Stack direction="row" gap={1} flexWrap="wrap">
