@@ -52,6 +52,14 @@ class RustAlError(PassiveDiscoveryError):
     pass
 
 
+class RustDcSyncError(PassiveDiscoveryError):
+    pass
+
+
+def dc_period_message(position: int) -> str:
+    return f"从站 {position}：DC 同步需要 4 ms 或更长的通信周期，请在设置中修改。"
+
+
 class RustLayoutError(PassiveDiscoveryError):
     pass
 
@@ -80,6 +88,7 @@ ERROR_TYPES = {
     "station_address": RustStationAddressError,
     "transition_timeout": RustTransitionTimeout,
     "al_error": RustAlError,
+    "dc_sync": RustDcSyncError,
     "layout": RustLayoutError,
     "unsupported_layout": RustUnsupportedLayoutError,
     "not_in_cycle": RustNotInCycle,
@@ -199,6 +208,9 @@ class RustBusTransport:
             int(data.get("max_interval_us", 0)),
             int(data.get("max_jitter_us", 0)),
             int(data.get("missed_ticks", 0)),
+            dc_state=tuple(str(members.get(position, {}).get("dc_state", "off")) for position in positions),
+            dc_diff_ns=tuple(members.get(position, {}).get("dc_diff_ns") for position in positions),
+            dc_reference=data.get("dc_reference"),
         )
 
     def _slave_info(self, position: int) -> SlaveInfo:
@@ -360,10 +372,15 @@ class RustBusTransport:
     def cycle_stop(self) -> None:
         self._request("cycle_stop")
 
-    def request_state(self, position: int, state: int, period_ms: int, timeout_us: int) -> dict[str, Any]:
+    def request_state(
+        self, position: int, state: int, period_ms: int, timeout_us: int, *, sync: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        if sync is not None and sync.get("mode") == "dc" and period_ms < 4:
+            raise ValueError(dc_period_message(position))
         self.open()
         return self._request(
             "request_state", position=position, state=state, period_ms=period_ms, timeout_us=timeout_us,
+            **({"sync": sync} if sync is not None else {}),
         )
 
     def set_output(self, position: int, data: bytes) -> dict[str, Any]:

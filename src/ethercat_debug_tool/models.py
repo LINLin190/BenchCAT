@@ -145,6 +145,9 @@ class ProcessDataSnapshot:
     max_jitter_us: int = 0
     missed_ticks: int = 0
     cycle_run_id: int | None = None
+    dc_state: tuple[str, ...] = ()
+    dc_diff_ns: tuple[int | None, ...] = ()
+    dc_reference: int | None = None
 
 
 @dataclass(frozen=True, slots=True)

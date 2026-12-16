@@ -33,6 +33,7 @@ from .passive_discovery import (
 )
 from .passive_discovery import discover as passive_discover
 from .rust_bus import (
+    dc_period_message,
     RustAlError,
     RustBusTransport,
     RustLayoutError,
@@ -653,16 +654,19 @@ class EthercatBackend:
         state: EtherCatState,
         cycle_period_ms: int,
         _request: _StateRequest,
+        sync: dict[str, Any] | None = None,
     ) -> list[SlaveInfo]:
         channel = self._passive
         if channel is None or not self._slaves:
             raise CommunicationError("未发现可用于状态请求的从站")
         if not isinstance(channel, RustBusTransport):
             raise CommunicationError("当前 Rust 会话无法请求该状态，请确认总线已扫描")
-        if cycle_period_ms not in {2, 4, 10, 20, 50}:
-            raise ValueError("cycle_period_ms must be one of 2, 4, 10, 20, or 50")
         deadline = _request.deadline
         positions = tuple(range(1, len(self._slaves) + 1)) if position is None else (position,)
+        if sync is not None and sync.get("mode") == "dc" and cycle_period_ms < 4:
+            raise ValueError(dc_period_message(positions[0]))
+        if cycle_period_ms not in {2, 4, 10, 20, 50}:
+            raise ValueError("cycle_period_ms must be one of 2, 4, 10, 20, or 50")
         for target_position in positions:
             if not 1 <= target_position <= len(self._slaves):
                 raise CommunicationError(f"从站 {target_position} 不可用")
@@ -686,6 +690,7 @@ class EthercatBackend:
             try:
                 result = channel.request_state(
                     target_position, int(state), cycle_period_ms, remaining_us,
+                    **({"sync": sync} if sync is not None else {}),
                 )
             except RustTransitionTimeout as exc:
                 self._apply_rust_error_observation(_request, target_position, exc)
@@ -702,11 +707,12 @@ class EthercatBackend:
         state: EtherCatState,
         timeout_us: int,
         *,
-        cycle_period_ms: int = 10,
+        cycle_period_ms: int = 20,
+        sync: dict[str, Any] | None = None,
     ) -> list[SlaveInfo]:
         request = _StateRequest(timeout_us, time.monotonic() + timeout_us / 1_000_000, state)
         try:
-            return self._rust_request_state(position, state, cycle_period_ms, request)
+            return self._rust_request_state(position, state, cycle_period_ms, request, sync)
         except (RustStationAddressError, RustNotSent):
             raise
         except Exception as exc:

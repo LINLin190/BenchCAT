@@ -1239,6 +1239,7 @@ def test_rust_bridge_request_state_routes_with_period_without_stopping_other_mem
         assert [(call[0], call[1][:2]) for call in calls] == [
             ("request_state", (1, EtherCatState.SAFE_OP)),
         ]
+        assert calls[-1][2]["cycle_period_ms"] == 20
         assert all(call[0] != "stop_cycle" for call in calls)
 
         calls.clear()
@@ -1249,6 +1250,13 @@ def test_rust_bridge_request_state_routes_with_period_without_stopping_other_mem
         assert calls[-1][2]["cycle_period_ms"] == 2
         with pytest.raises(ValueError, match="cycle_period_ms"):
             runtime.dispatch("request_state", {"position": 1, "state": 4, "cycle_period_ms": 7})
+        calls.clear()
+        sync = {"mode": "dc", "shift_us": 300, "assign_activate": 0x0300}
+        with pytest.raises(StateRequestDisplayError, match="从站 1：DC 同步需要 4 ms"):
+            runtime.dispatch("request_state", {"position": 1, "state": 4, "cycle_period_ms": 2, "sync": sync})
+        assert not calls
+        runtime.dispatch("request_state", {"position": 1, "state": 4, "cycle_period_ms": 4, "sync": sync})
+        assert calls[-1][2]["sync"] == sync
     finally:
         runtime.shutdown()
 

@@ -4,6 +4,7 @@ import struct
 import time
 from collections.abc import Callable
 from dataclasses import replace
+from typing import Any
 
 from ..models import (
     AdapterInfo,
@@ -153,7 +154,8 @@ class MockBackend:
         return self.read_states()
 
     def request_state(
-        self, position: int | None, state: EtherCatState, timeout_us: int, *, cycle_period_ms: int = 10,
+        self, position: int | None, state: EtherCatState, timeout_us: int, *,
+        cycle_period_ms: int = 20, sync: dict[str, Any] | None = None,
     ) -> list[SlaveInfo]:
         self._check(position)
         targets = range(len(self._slaves)) if position is None else (position - 1,)

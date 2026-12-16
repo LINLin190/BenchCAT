@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Protocol, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 
 from ..models import (
     AdapterInfo,
@@ -54,7 +54,8 @@ class EtherCatBackend(Protocol):
     def read_states(self, refresh_eeprom: bool = False) -> list[SlaveInfo]: ...
     def probe_states(self) -> list[SlaveInfo]: ...
     def request_state(
-        self, position: int | None, state: EtherCatState, timeout_us: int,
+        self, position: int | None, state: EtherCatState, timeout_us: int, *,
+        cycle_period_ms: int = 20, sync: dict[str, Any] | None = None,
     ) -> list[SlaveInfo]: ...
     def clear_error(self, position: int, timeout_us: int) -> list[SlaveInfo]: ...
     def reconfig(self, position: int, timeout_us: int) -> bool: ...

@@ -668,7 +668,7 @@ def test_rust_preop_only_configures_init_mailbox_and_skips_emulated():
         assert channel.sm_reads == 0
         assert 0x0800 not in channel.reads
         if state is EtherCatState.SAFE_OP:
-            assert channel.rust_requests == [(1, 2, 10)]
+            assert channel.rust_requests == [(1, 2, 20)]
             assert channel.writes == []
         else:
             assert channel.rust_requests == []
@@ -888,7 +888,7 @@ def test_rust_request_state_routes_by_target_and_station_state():
 
     writes = list(channel.writes)
     states = device.request_state(2, EtherCatState.PRE_OP, 2_000_000)
-    assert channel.requests[-1] == (2, 2, 10)
+    assert channel.requests[-1] == (2, 2, 20)
     assert channel.writes == writes
     assert states[1].state is EtherCatState.PRE_OP
 

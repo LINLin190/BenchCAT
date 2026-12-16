@@ -34,6 +34,7 @@ from .backends.ethercat_backend import (
 )
 from .backends.rust_bus import (
     RustAlError,
+    RustDcSyncError,
     RustLayoutError,
     RustNotConfigured,
     RustNotInCycle,
@@ -43,6 +44,7 @@ from .backends.rust_bus import (
     RustTransitionTimeout,
     RustUnconfirmed,
     RustUnsupportedLayoutError,
+    dc_period_message,
 )
 from .command_registry import CommandSpec, load_command_registry
 from .esc_profiles.profiles import ProfileRegistry
@@ -110,6 +112,10 @@ def _rust_unsupported_layout_message(exc: BaseException, position: int | None = 
 def _rust_cycle_fault_message(payload: Any) -> str:
     if isinstance(payload, dict):
         positions = payload.get("positions") or []
+        if payload.get("reason") == "dc_safe_op":
+            return " ".join(f"从站 {int(position)}：时钟同步已中断，已切换到 SAFE-OP。" for position in positions)
+        if payload.get("reason") == "dc_lost":
+            return " ".join(f"从站 {int(position)}：时钟同步已中断。请刷新从站状态后再操作。" for position in positions)
         if positions:
             return "；".join(
                 f"从站 {int(position)} 的周期通信已中断，其他从站继续运行。请刷新从站状态后再操作。"
@@ -491,6 +497,7 @@ class BridgeRuntime:
         self._cycle_positions: set[int] = set()
         self._event_apply_lock = threading.RLock()
         self._next_process_data_at = 0.0
+        self._last_dc_reference: int | None = None
         self._worker_lock = threading.Lock()
         self._active_hardware_session: int | None = None
         self._worker_stalled = False
@@ -551,6 +558,7 @@ class BridgeRuntime:
     def _session_changed(self) -> None:
         self.write_plans.clear()
         self._cycle_positions.clear()
+        self._last_dc_reference = None
         with self._worker_lock:
             worker = self.worker
         worker.clear_backend_events()
@@ -620,13 +628,15 @@ class BridgeRuntime:
                 payload = event.payload
                 if event.kind == "process_data":
                     cycle_run_id = self.master_state.snapshot().cycle_run_id
-                    if cycle_run_id is None or not self._cycle_positions:
+                    dc_snapshot = payload.dc_reference is not None or self._last_dc_reference is not None
+                    if (cycle_run_id is None or not self._cycle_positions) and not dc_snapshot:
                         continue
                     # Keep bus exchange timing independent of display updates.
                     now = time.monotonic()
-                    if now < self._next_process_data_at:
+                    if now < self._next_process_data_at and payload.dc_reference == self._last_dc_reference:
                         continue
                     self._next_process_data_at = now + PROCESS_DATA_UI_INTERVAL_S
+                    self._last_dc_reference = payload.dc_reference
                     payload = dataclasses.replace(payload, cycle_run_id=cycle_run_id)
                 # Start/stop results are committed by the command lane. A delayed
                 # event must not overwrite a subsequent requested slave state.
@@ -1168,7 +1178,7 @@ class BridgeRuntime:
                 slaves = list(self._submit(
                     "request_state", target_position, EtherCatState.SAFE_OP,
                     MANUAL_STATE_REQUEST_TIMEOUT_US, timeout=60,
-                    cycle_period_ms=10, write_position=target_position,
+                    cycle_period_ms=20, write_position=target_position,
                 ))
             except StaleMasterSession:
                 raise
@@ -1314,7 +1324,16 @@ class BridgeRuntime:
                 EtherCatState.INIT, EtherCatState.PRE_OP, EtherCatState.SAFE_OP, EtherCatState.OP,
             ):
                 raise ValueError(state)
-            cycle_period_ms = int(params.get("cycle_period_ms", 10))
+            cycle_period_ms = int(params.get("cycle_period_ms", 20))
+            sync = params.get("sync")
+            if sync is not None and (not isinstance(sync, dict) or sync.get("mode") not in ("sm", "dc")):
+                raise ValueError("同步方式必须为 SM 同步或 DC 同步。")
+            if sync is not None and sync["mode"] == "dc" and cycle_period_ms < 4:
+                positions = [position] if position is not None else [slave.position for slave in self.slaves]
+                raise StateRequestDisplayError(
+                    " ".join(dc_period_message(target) for target in positions or [1]),
+                    {"target": int(state), "positions": positions}, "failed",
+                )
             if cycle_period_ms not in {2, 4, 10, 20, 50}:
                 raise ValueError("cycle_period_ms must be one of 2, 4, 10, 20, or 50")
             if position is None and self.slaves:
@@ -1346,11 +1365,13 @@ class BridgeRuntime:
             starting_states = {slave.position: slave.state for slave in self.slaves
                                if not slave.state_error and slave.state is not EtherCatState.NONE}
             current: list[SlaveInfo] | None = None
+            timeout_us = 8_000_000 if sync is not None and sync["mode"] == "dc" else MANUAL_STATE_REQUEST_TIMEOUT_US
             try:
                 slaves = list(self._submit(
-                    "request_state", position, state, MANUAL_STATE_REQUEST_TIMEOUT_US,
+                    "request_state", position, state, timeout_us,
                     timeout=60, cycle_period_ms=cycle_period_ms,
                     write_position=write_position,
+                    **({"sync": sync} if sync is not None else {}),
                 ))
             except (StaleMasterSession, TopologyChangedError, RustNotSent):
                 raise
@@ -1405,6 +1426,10 @@ class BridgeRuntime:
                     raise StateRequestDisplayError(
                         _rust_unsupported_layout_message(rust_unsupported, unsupported_position), details, "failed",
                     ) from exc
+                rust_dc_sync = _find_exception(exc, RustDcSyncError)
+                if rust_dc_sync is not None:
+                    details["dc_detail"] = getattr(rust_dc_sync, "detail", None)
+                    raise StateRequestDisplayError(str(rust_dc_sync), details, "failed") from exc
                 cause = failure.__cause__ if failure is not None and failure.__cause__ is not None else (
                     failure.cause if failure is not None and failure.cause is not None else exc
                 )
