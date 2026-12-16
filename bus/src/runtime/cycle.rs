@@ -37,6 +37,9 @@ pub struct CycleStats {
     consecutive_errors: u64,
     last_interval_us: u64,
     max_interval_us: u64,
+    max_jitter_us: u64,
+    period_us: u64,
+    missed_ticks: u64,
 }
 
 #[derive(Default, Serialize)]
@@ -192,7 +195,10 @@ impl Cycle {
             period,
             next_tick: now,
             next_report: now + REPORT_INTERVAL,
-            stats: CycleStats::default(),
+            stats: CycleStats {
+                period_us: period.as_micros() as u64,
+                ..CycleStats::default()
+            },
             last_send: None,
             missed_rounds: 0,
             members: BTreeMap::new(),
@@ -332,16 +338,21 @@ impl Cycle {
 
     pub fn sent(&mut self, now: Instant) {
         let candidate = self.next_tick + self.period;
-        self.next_tick = if candidate > now {
-            candidate
+        if candidate > now {
+            self.next_tick = candidate;
         } else {
-            now + self.period
-        };
+            // Count skipped slots instead of catching up a missed tick.
+            let skipped = (now - self.next_tick).as_nanos() / self.period.as_nanos();
+            self.stats.missed_ticks += skipped as u64;
+            self.next_tick = now + self.period;
+        }
         self.stats.cycle_count += 1;
         if let Some(last) = self.last_send.replace(now) {
             self.stats.last_interval_us = (now - last).as_micros() as u64;
             self.stats.max_interval_us =
                 self.stats.max_interval_us.max(self.stats.last_interval_us);
+            let jitter = self.stats.last_interval_us.abs_diff(self.stats.period_us);
+            self.stats.max_jitter_us = self.stats.max_jitter_us.max(jitter);
         }
     }
 

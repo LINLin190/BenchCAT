@@ -659,8 +659,8 @@ class EthercatBackend:
             raise CommunicationError("未发现可用于状态请求的从站")
         if not isinstance(channel, RustBusTransport):
             raise CommunicationError("当前 Rust 会话无法请求该状态，请确认总线已扫描")
-        if cycle_period_ms not in {4, 10, 20, 50}:
-            raise ValueError("cycle_period_ms must be one of 4, 10, 20, or 50")
+        if cycle_period_ms not in {2, 4, 10, 20, 50}:
+            raise ValueError("cycle_period_ms must be one of 2, 4, 10, 20, or 50")
         deadline = _request.deadline
         positions = tuple(range(1, len(self._slaves) + 1)) if position is None else (position,)
         for target_position in positions:

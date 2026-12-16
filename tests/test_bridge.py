@@ -1239,6 +1239,9 @@ def test_rust_bridge_request_state_routes_with_period_without_stopping_other_mem
         calls.clear()
         runtime.dispatch("request_state", {"position": 2, "state": 8, "cycle_period_ms": 4})
         assert calls[-1][2]["cycle_period_ms"] == 4
+        calls.clear()
+        runtime.dispatch("request_state", {"position": 2, "state": 8, "cycle_period_ms": 2})
+        assert calls[-1][2]["cycle_period_ms"] == 2
         with pytest.raises(ValueError, match="cycle_period_ms"):
             runtime.dispatch("request_state", {"position": 1, "state": 4, "cycle_period_ms": 7})
     finally:

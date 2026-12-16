@@ -138,6 +138,11 @@ class ProcessDataSnapshot:
     timestamp: float
     # Per position; empty for engines that do not report input validity.
     input_valid: tuple[bool, ...] = ()
+    period_us: int = 0
+    late_count: int = 0
+    max_interval_us: int = 0
+    max_jitter_us: int = 0
+    missed_ticks: int = 0
 
 
 @dataclass(frozen=True, slots=True)

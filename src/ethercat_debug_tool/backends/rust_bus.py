@@ -194,6 +194,11 @@ class RustBusTransport:
             int(data.get("consecutive_errors", 0)),
             time.time(),
             tuple(input_valid),
+            int(data.get("period_us", 0)),
+            int(data.get("late_count", 0)),
+            int(data.get("max_interval_us", 0)),
+            int(data.get("max_jitter_us", 0)),
+            int(data.get("missed_ticks", 0)),
         )
 
     def _slave_info(self, position: int) -> SlaveInfo:

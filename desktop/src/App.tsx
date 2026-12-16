@@ -456,7 +456,7 @@ function PdoPage({ slave, run }: { slave?: SlaveInfo; run: Run }) {
     </Card></>;
 }
 
-interface Snapshot { inputs: string[]; outputs: string[]; input_valid?: boolean[]; actual_wkc: number; expected_wkc: number; cycle_count: number; timeout_count: number; wkc_error_count: number; consecutive_errors: number }
+interface Snapshot { inputs: string[]; outputs: string[]; input_valid?: boolean[]; actual_wkc: number; expected_wkc: number; cycle_count: number; timeout_count: number; wkc_error_count: number; consecutive_errors: number; period_us?: number; late_count?: number; max_interval_us?: number; max_jitter_us?: number; missed_ticks?: number }
 function IoPage({ slave, status, snapshot, run, refresh }: { slave?: SlaveInfo; status: WorkbenchStatus; snapshot?: Snapshot; run: Run; refresh: () => void }) {
   const [output, setOutput] = useState("");
   useEffect(() => { setOutput(""); }, [slave?.position]);

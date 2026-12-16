@@ -138,7 +138,7 @@ impl ProcessDataSession {
             if !matches!(target, INIT | PRE_OP | SAFE_OP | OP) {
                 return Err(TransportError::failed("目标从站状态无效"));
             }
-            if !matches!(request.period_ms, 4 | 10 | 20 | 50) {
+            if !matches!(request.period_ms, 2 | 4 | 10 | 20 | 50) {
                 return Err(TransportError::failed("不支持该周期时长"));
             }
             let deadline = arrival

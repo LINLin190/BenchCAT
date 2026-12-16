@@ -740,6 +740,7 @@ def test_rust_bus_converts_events_to_worker_payloads():
     data = {
         "cycle_count": 5, "timeout_count": 1, "wkc_error_count": 2, "consecutive_errors": 0,
         "last_interval_us": 1000, "max_interval_us": 1200,
+        "period_us": 2000, "late_count": 3, "max_jitter_us": 250, "missed_ticks": 4,
         "slaves": [{
             "position": 2, "inputs": "0102", "outputs": "03",
             "actual_wkc": 3, "expected_wkc": 3, "input_valid": True, "layout_revision": 4,
@@ -755,6 +756,10 @@ def test_rust_bus_converts_events_to_worker_payloads():
     assert snapshot.outputs == (b"", b"\x03", b"")
     assert (snapshot.actual_wkc, snapshot.expected_wkc) == (3, 3)
     assert (snapshot.cycle_count, snapshot.timeout_count, snapshot.wkc_error_count) == (6, 1, 2)
+    assert (snapshot.period_us, snapshot.late_count, snapshot.max_interval_us, snapshot.missed_ticks) == (
+        2000, 3, 1200, 4,
+    )
+    assert snapshot.max_jitter_us == 250
 
     channel._record_event({"event": "cycle_members", "data": {"period_ms": 10, "positions": [2, 3]}})
     events = channel.poll_events_with_session()

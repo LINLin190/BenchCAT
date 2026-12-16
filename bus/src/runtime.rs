@@ -597,6 +597,7 @@ impl<T: PacketIo> Link<T> {
             return;
         }
         let frames = cycle.frames();
+        let late_after = CYCLE_LATE_AFTER.min(cycle.period / 2);
         let sent = Instant::now();
         cycle.sent(sent);
         let next_tick = cycle.next_tick;
@@ -614,7 +615,7 @@ impl<T: PacketIo> Link<T> {
             self.cyclic.push(Cyclic {
                 wire: Some(InFlight { frame, deadline }),
                 positions: batch.positions,
-                late_after: sent + CYCLE_LATE_AFTER,
+                late_after: sent + late_after,
                 reply: None,
             });
         }
@@ -1188,6 +1189,36 @@ mod tests {
         let sent = tick(&mut link, &mut |_| {});
         cycle_reply(&mut link, sent, &[(4, 8)], &mut |_| {});
         assert!(link.cycle.is_none());
+    }
+
+    #[test]
+    fn cycle_stats_report_period_and_skipped_ticks() {
+        let mut cycle = Cycle::new(Duration::from_millis(2));
+        let start = cycle.next_tick;
+        cycle.sent(start);
+        let stats = json!(cycle.snapshot());
+        assert_eq!(stats["period_us"], 2000);
+        assert_eq!(stats["missed_ticks"], 0);
+
+        let late = start + Duration::from_millis(6);
+        cycle.sent(late);
+        let stats = json!(cycle.snapshot());
+        assert_eq!(stats["missed_ticks"], 2);
+        assert_eq!(stats["cycle_count"], 2);
+        assert_eq!(stats["max_jitter_us"], 4000);
+        assert_eq!(cycle.next_tick, late + Duration::from_millis(2));
+    }
+
+    #[test]
+    fn short_cycle_scales_late_threshold_to_half_period() {
+        let mut link = Link::new(FakeLink::default());
+        link.cycle = Some(Cycle::new(Duration::from_millis(2)));
+        let _ = join(&mut link, 1, 2);
+        let before = Instant::now();
+        tick(&mut link, &mut |_| {});
+        let late_after = link.cyclic[0].late_after;
+        assert!(late_after >= before + Duration::from_millis(1));
+        assert!(late_after <= Instant::now() + Duration::from_millis(1));
     }
 
     #[test]

@@ -1308,8 +1308,8 @@ class BridgeRuntime:
             ):
                 raise ValueError(state)
             cycle_period_ms = int(params.get("cycle_period_ms", 10))
-            if cycle_period_ms not in {4, 10, 20, 50}:
-                raise ValueError("cycle_period_ms must be one of 4, 10, 20, or 50")
+            if cycle_period_ms not in {2, 4, 10, 20, 50}:
+                raise ValueError("cycle_period_ms must be one of 2, 4, 10, 20, or 50")
             if position is None and self.slaves:
                 self._submit(lambda _backend: None, write_position=0)
                 failures: list[StateRequestDisplayError] = []
