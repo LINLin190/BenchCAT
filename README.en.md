@@ -4,9 +4,9 @@
 
 [简体中文](README.md) | [English](README.en.md)
 
-An EtherCAT slave debugging and diagnostics workbench for Windows. The desktop application uses **Tauri 2, Rust, React, TypeScript, Material UI, and Emotion**. Python owns the EtherCAT hardware core behind a persistent local JSON bridge; the WebView never accesses pySOEM directly.
+An EtherCAT slave debugging and diagnostics workbench for Windows. The desktop application uses **Tauri 2, Rust, React, TypeScript, Material UI, and Emotion**. EtherCAT master communication runs in the Rust bus process benchcat-bus, scheduled by Python behind a persistent local JSON bridge; the WebView never accesses hardware directly.
 
-This project uses [pySOEM](https://github.com/bnjmnp/pysoem) for EtherCAT master communication. Hardware communication on Windows depends on the official [Npcap](https://npcap.com/) driver; Npcap is not included in this repository or application.
+EtherCAT master communication is implemented by the in-repository Rust bus process benchcat-bus (`bus/`). Hardware communication on Windows depends on the official [Npcap](https://npcap.com/) driver; Npcap is not included in this repository or application.
 
 > [!WARNING]
 > Startup enumerates adapters and attempts connection and bus scanning. Discovery uses EtherCAT read frames and only the EEPROM controller writes required for an EEPROM read; it does not request PRE-OP, map PDOs, enter OP, or start cyclic communication. State transitions, register writes, and EEPROM operations can affect machinery or make a slave temporarily unavailable. Use an isolated, recoverable test setup.
@@ -18,7 +18,7 @@ BenchCAT brings bus discovery, state diagnostics, ESC register inspection, and E
 | Concern | Implementation |
 | --- | --- |
 | Safe first contact | Startup performs passive register/SM discovery; it does not request PRE-OP, map PDOs, enter OP, or start cyclic communication |
-| Responsive UI | The WebView never calls pySOEM; hardware work runs asynchronously in the Python bridge |
+| Responsive UI | The WebView never accesses hardware; hardware work runs asynchronously in the Python bridge and benchcat-bus |
 | Request consistency | One Worker serializes requests for one Master |
 | Write control | Registers use two-stage plans and readback; EEPROM uses capacity, structure, semantic, and full-image verification |
 | Traceability | UI progress, JSONL logs, and `AUDIT` write records retain diagnostic context |
@@ -27,7 +27,7 @@ BenchCAT brings bus discovery, state diagnostics, ESC register inspection, and E
 
 ### Windows and Npcap requirements
 
-Hardware communication uses the official Windows wheel `pysoem==1.1.13`. It requires:
+Hardware communication requires:
 
 - Windows 10/11 x64;
 - Node.js 20 or newer, pnpm/Corepack, Rust MSVC, and WebView2 for source builds;
@@ -40,7 +40,7 @@ The application reports actionable errors when Npcap/wpcap is missing, permissio
 
 ### Install and run
 
-Release builds use the Tauri 2 Windows bundle flow and produce only an NSIS (`.exe`) installer with a Simplified Chinese installer and uninstaller UI; MSI packages are no longer built or published. The installer includes a standalone Python bridge, the Python runtime, and `pysoem==1.1.13`, so target computers do not need a separate Python installation. Npcap is not bundled; hardware communication still requires a separate Npcap installation with WinPcap API-compatible Mode enabled. Run in PowerShell:
+Release builds use the Tauri 2 Windows bundle flow and produce only an NSIS (`.exe`) installer with a Simplified Chinese installer and uninstaller UI; MSI packages are no longer built or published. The installer includes a standalone Python bridge, the Python runtime, and the Rust bus process `benchcat-bus.exe`, so target computers do not need a separate Python installation. Npcap is not bundled; hardware communication still requires a separate Npcap installation with WinPcap API-compatible Mode enabled. Run in PowerShell:
 
 ```powershell
 git clone https://github.com/LINLin190/BenchCAT.git
@@ -118,7 +118,7 @@ Supported: ConfigData/CRC-8, Identity, standard Mailbox, Strings, General, FMMU,
 ### Architecture principles
 
 - React pages handle presentation and interaction; Tauri Rust handles desktop lifecycle and bridging.
-- The Python bridge is the only hardware entry point; the WebView never calls pySOEM directly.
+- The Python bridge is the only hardware entry point; the WebView never accesses hardware directly, and benchcat-bus sends and receives EtherCAT frames.
 - EtherCatWorker is the sole Backend owner and serializes hardware requests for one Master.
 - EEPROM exclusivity, state checks, confirmations, and verification are enforced in the service/backend layers. A successful `recover()` is followed by actual-state and AL-status verification.
 
@@ -135,7 +135,7 @@ pnpm build:bridge
 
 Run `pnpm tauri:build` only after the development application and frozen bridge have been verified. Tauri copies the complete `onedir` output under `desktop/src-tauri/resources/bridge` into the installed resource directory; the Release host does not invoke system Python or a build-machine source path.
 
-Before distributing an application bundle, verify WebView2, the Python bridge, pySOEM, and Npcap deployment boundaries on Windows x64. Npcap is never bundled.
+Before distributing an application bundle, verify WebView2, the Python bridge, benchcat-bus, and Npcap deployment boundaries on Windows x64. Npcap is never bundled.
 
 ### Tests and build checks
 

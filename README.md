@@ -2,7 +2,7 @@
 
 <h1 align="center">BenchCAT</h1>
 
-<p align="center"><strong>面向 Windows 的 pySOEM EtherCAT 从站调试与诊断工作台</strong></p>
+<p align="center"><strong>面向 Windows 的 EtherCAT 从站调试与诊断工作台</strong></p>
 
 <p align="center">从总线发现、状态切换，到 ESC 寄存器与 EEPROM，提供安全、可追踪、可在无硬件环境演示的统一桌面工具。</p>
 
@@ -10,7 +10,6 @@
   <a href="https://www.microsoft.com/windows/"><img alt="Windows 10/11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?logo=windows"></a>
   <a href="https://www.python.org/"><img alt="Python 3.11+" src="https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white"></a>
   <a href="https://v2.tauri.app/"><img alt="Tauri 2" src="https://img.shields.io/badge/Desktop-Tauri%202-24C8DB?logo=tauri&logoColor=white"></a>
-  <a href="https://github.com/bnjmnp/pysoem"><img alt="pySOEM 1.1.13" src="https://img.shields.io/badge/pySOEM-1.1.13-2F6F9F"></a>
   <a href="LICENSE.md"><img alt="PolyForm Noncommercial" src="https://img.shields.io/badge/license-PolyForm%20Noncommercial-orange"></a>
 </p>
 
@@ -30,19 +29,19 @@
 
 ## 为什么使用 BenchCAT
 
-BenchCAT 是一款基于 **Tauri 2、Rust、React、TypeScript、Material UI 和 Emotion** 的桌面 EtherCAT 从站调试工具，支持从站扫描与状态控制、ESC 寄存器、ESI/SII 和 EEPROM 诊断与维护。Python 通过持久 JSON Bridge 承载 pySOEM 硬件核心，WebView 不直接调用 pySOEM。
+BenchCAT 是一款基于 **Tauri 2、Rust、React、TypeScript、Material UI 和 Emotion** 的桌面 EtherCAT 从站调试工具，支持从站扫描与状态控制、ESC 寄存器、ESI/SII 和 EEPROM 诊断与维护。EtherCAT 主站通信由 Rust 总线进程 benchcat-bus 完成，Python 通过持久 JSON Bridge 调度它，WebView 不直接访问硬件。
 
-它将常见的从站调试任务集中在一个明确的操作动线中，并把 pySOEM 请求隔离到唯一的通信 Worker：
+它将常见的从站调试任务集中在一个明确的操作动线中，并把硬件请求隔离到唯一的通信 Worker：
 
 | 关注点 | 实现方式 |
 | --- | --- |
 | 上手安全 | 启动自动扫描只读取总线和 SM 信息；不会请求 PRE-OP、映射 PDO、进入 OP 或启动周期通信 |
-| GUI 响应 | WebView 不调用 pySOEM，硬件工作在 Python Bridge 异步执行 |
+| GUI 响应 | WebView 不直接访问硬件，硬件工作在 Python Bridge 与 benchcat-bus 中异步执行 |
 | 请求一致性 | 同一 Master 的硬件请求由唯一 Worker 串行调度 |
 | 写入控制 | 目录寄存器使用两阶段计划与回读，原始地址直接发送字节；EEPROM 使用容量、结构、语义和完整镜像校验 |
 | 可追踪性 | 状态、AL 状态、超时、错误和写入审计日志始终可见 |
 
-底层 EtherCAT 主站通信使用 [pySOEM](https://github.com/bnjmnp/pysoem)。Windows 硬件通信依赖 [Npcap](https://npcap.com/)；本仓库和应用均不包含或再分发 Npcap。
+底层 EtherCAT 主站通信由仓库内的 Rust 总线进程 benchcat-bus（`bus/`）完成。Windows 硬件通信依赖 [Npcap](https://npcap.com/)；本仓库和应用均不包含或再分发 Npcap。
 
 ## 功能概览
 
@@ -61,7 +60,7 @@ BenchCAT 是一款基于 **Tauri 2、Rust、React、TypeScript、Material UI 和
 
 ### 安装与启动
 
-当前发布版本使用 Tauri 2 Windows bundle 流程，仅生成简体中文界面的 NSIS（`.exe`）安装包，不再生成或发布 MSI。安装包内含独立的 Python Bridge、Python 运行时和 `pysoem==1.1.13`，目标电脑无需另装 Python。Npcap 不随安装包捆绑，硬件通信仍要求单独安装 Npcap 并启用 WinPcap API-compatible Mode。
+当前发布版本使用 Tauri 2 Windows bundle 流程，仅生成简体中文界面的 NSIS（`.exe`）安装包，不再生成或发布 MSI。安装包内含独立的 Python Bridge、Python 运行时和 Rust 总线进程 `benchcat-bus.exe`，目标电脑无需另装 Python。Npcap 不随安装包捆绑，硬件通信仍要求单独安装 Npcap 并启用 WinPcap API-compatible Mode。
 
 在 PowerShell 中执行：
 
@@ -93,7 +92,6 @@ pnpm dev
 | Python | 3.11 或更新版本 |
 | Rust | MSVC 工具链 |
 | WebView | Windows WebView2 |
-| pySOEM | 使用 `pysoem==1.1.13` |
 | Npcap | 1.88 或更新版本，并启用 **WinPcap API-compatible Mode** |
 | 网卡建议 | 使用不承载普通网络业务的独立 EtherCAT 网卡 |
 
@@ -210,15 +208,15 @@ flowchart LR
     UI[React / Material UI] --> T[Tauri 2 / Rust]
     T --> B[持久 JSON Bridge]
     B --> W[EtherCatWorker]
-    W --> R[Backend / pySOEM]
+    W --> R[Backend / benchcat-bus]
     W --> S[Register / EEPROM Services]
     S --> P[ESI / SII Parser 与 ESC Profiles]
 ```
 
 - React 页面负责展示与交互，Tauri Rust 负责桌面生命周期与桥接；
-- Python Bridge 是唯一硬件入口，WebView 不直接调用 pySOEM；
+- Python Bridge 是唯一硬件入口，WebView 不直接访问硬件，EtherCAT 帧由 benchcat-bus 收发；
 - Worker 是 Backend 的唯一所有者，同一 Master 的请求串行执行；
-- EEPROM 独占期间立即拒绝其他硬件请求；周期通信期间请求状态会先停止周期通信，重新配置、恢复和 EEPROM 操作仍禁用或拒绝；
+- EEPROM 独占期间立即拒绝其他硬件请求；处于 OP 的从站不能重新配置、恢复或执行 EEPROM 操作，其他从站不受影响；重新扫描要求没有从站处于 OP；
 - `recover()` 返回成功后仍会校验实际状态和 AL 状态，不能只凭布尔值提示恢复完成。
 
 ### 构建 Windows 应用
@@ -234,7 +232,7 @@ pnpm build:bridge
 
 确认开发版和冻结 Bridge 均通过验证后，才执行 `pnpm tauri:build` 生成简体中文 NSIS Windows 安装器。Tauri 会把 `desktop/src-tauri/resources/bridge` 中的完整 `onedir` 目录复制到安装资源目录，Release 主程序不会调用系统 Python 或开发机源码路径。
 
-正式打包前仍需在 Windows x64 上验证 WebView2、Python Bridge、pySOEM 和 Npcap 的部署边界；Npcap 不会被打入应用包。
+正式打包前仍需在 Windows x64 上验证 WebView2、Python Bridge、benchcat-bus 和 Npcap 的部署边界；Npcap 不会被打入应用包。
 
 ### 日志与数据位置
 
