@@ -60,7 +60,7 @@ export const EepromHexView = memo(function EepromHexView({ data, comparisonData 
       <TextField size="small" label="字节地址（Hex）" value={address} error={Boolean(addressError)} onChange={(event) => { setAddress(event.target.value); setAddressError(""); }} onKeyDown={(event) => { if (event.key === "Enter") jump(); }} inputProps={{ className: "mono" }} sx={{ width: 140 }} />
       <Button size="small" variant="outlined" className="eeprom-hex-jump" onClick={jump}>跳转</Button>
       <Typography variant="caption" color={addressError ? "error" : "text.secondary"} sx={{ flex: 1 }}>{addressError || copyMessage}</Typography>
-      <Button size="small" onClick={() => void copyPage()}>复制当前页</Button>
+      <Button size="small" className="text-action-end" onClick={() => void copyPage()}>复制当前页</Button>
     </Stack>
     <TableContainer ref={tableRef} className="eeprom-hex-table">
       <Table stickyHeader size="small" aria-label="EEPROM 原始字节">
@@ -78,7 +78,7 @@ export const EepromHexView = memo(function EepromHexView({ data, comparisonData 
       <Typography variant="caption" className="mono" color="text.secondary" sx={{ flex: 1 }}>{hex(start, 5)}–{hex(end - 1, 5)} · 共 {bytes.length} B</Typography>
       <Button size="small" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>上一页</Button>
       <Typography variant="caption">{currentPage + 1} / {lastPage + 1}</Typography>
-      <Button size="small" disabled={currentPage === lastPage} onClick={() => setPage(currentPage + 1)}>下一页</Button>
+      <Button size="small" className="text-action-end" disabled={currentPage === lastPage} onClick={() => setPage(currentPage + 1)}>下一页</Button>
     </Stack>
   </Box>;
 });

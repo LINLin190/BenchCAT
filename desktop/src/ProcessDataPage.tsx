@@ -45,35 +45,38 @@ function entryValue(image: Uint8Array, entry: PdoEntry): { text: string; hex?: s
 
 /** PDO Content in TwinCAT's column order, grouped under each PDO, with the live value of every entry. */
 function PdoTable({ entries, image }: { entries: PdoEntry[]; image?: Uint8Array }) {
+  // The SDO mapping carries no names or types; hide those columns instead of filling them with dashes.
+  const described = entries.some((entry) => entry.name || entry.data_type);
   const rows: ReactNode[] = [];
   entries.forEach((entry, i) => {
     if (i === 0 || entries[i - 1].pdo_index !== entry.pdo_index) {
-      rows.push(<TableRow key={`pdo-${i}`} className="pdo-group"><TableCell colSpan={6} className="mono">{hex(entry.pdo_index)}</TableCell></TableRow>);
+      rows.push(<TableRow key={`pdo-${i}`} className="pdo-group"><TableCell colSpan={described ? 6 : 4} className="mono">{hex(entry.pdo_index)}</TableCell></TableRow>);
     }
     // Index 0 marks a gap in the PDO, not an object.
     const gap = entry.index === 0;
     const value = !gap && image ? entryValue(image, entry) : undefined;
     rows.push(<TableRow hover key={i} className={gap ? "pdo-gap" : undefined}>
-      <TableCell className="mono">{gap ? "—" : `${hex(entry.index)}:${entry.subindex.toString(16).toUpperCase().padStart(2, "0")}`}</TableCell>
-      <TableCell className="pdo-name" title={entry.name || undefined}>{gap ? "填充" : entry.name || "—"}</TableCell>
-      <TableCell>{gap ? "" : entry.data_type || "—"}</TableCell>
+      <TableCell className={gap && !described ? undefined : "mono"}>{gap ? described ? "—" : "填充" : `${hex(entry.index)}:${entry.subindex.toString(16).toUpperCase().padStart(2, "0")}`}</TableCell>
+      {described && <TableCell className="pdo-name" title={entry.name || undefined}>{gap ? "填充" : entry.name || "—"}</TableCell>}
+      {described && <TableCell>{gap ? "" : entry.data_type || "—"}</TableCell>}
       <TableCell align="right" className="mono">{byteBits(entry.bit_offset)}</TableCell>
       <TableCell align="right" className="mono">{byteBits(entry.bit_length)}</TableCell>
       <TableCell align="right" className="mono">{gap ? "" : value ? <>{value.text}{value.hex && <span className="pdo-hex">{value.hex}</span>}</> : "—"}</TableCell>
     </TableRow>);
   });
   return <Table size="small" className="pdo-table">
-    <colgroup><col style={{ width: 100 }} /><col /><col style={{ width: 88 }} /><col style={{ width: 60 }} /><col style={{ width: 60 }} /><col style={{ width: 176 }} /></colgroup>
-    <TableHead><TableRow><TableCell>Index</TableCell><TableCell>名称</TableCell><TableCell>类型</TableCell><TableCell align="right">Offs</TableCell><TableCell align="right">Size</TableCell><TableCell align="right">在线值</TableCell></TableRow></TableHead>
+    <colgroup>{described ? <><col style={{ width: 100 }} /><col /><col style={{ width: 88 }} /></> : <col />}<col style={{ width: 60 }} /><col style={{ width: 60 }} /><col style={{ width: 176 }} /></colgroup>
+    <TableHead><TableRow><TableCell>Index</TableCell>{described && <><TableCell>名称</TableCell><TableCell>类型</TableCell></>}<TableCell align="right">Offs</TableCell><TableCell align="right">Size</TableCell><TableCell align="right">在线值</TableCell></TableRow></TableHead>
     <TableBody>{rows}</TableBody>
   </Table>;
 }
 
-export function ProcessDataPage({ slave, status, snapshot, run, refresh, actionsHost }: { slave?: SlaveInfo; status: WorkbenchStatus; snapshot?: CycleSnapshot; run: Run; refresh: () => void; actionsHost: HTMLElement | null }) {
-  const [mapping, setMapping] = useState<{ rx: PdoEntry[]; tx: PdoEntry[] }>();
+export type PdoMapping = { rx: PdoEntry[]; tx: PdoEntry[] };
+
+export function ProcessDataPage({ slave, status, snapshot, run, refresh, actionsHost, mapping, onMapping }: { slave?: SlaveInfo; status: WorkbenchStatus; snapshot?: CycleSnapshot; run: Run; refresh: () => void; actionsHost: HTMLElement | null; mapping?: PdoMapping; onMapping: (position: number, mapping: PdoMapping) => void }) {
   const [output, setOutput] = useState("");
-  useEffect(() => { setMapping(undefined); setOutput(""); }, [slave?.position]);
-  const load = () => slave && run(() => bridgeRequest<{ rx: PdoEntry[]; tx: PdoEntry[] }>("pdo_mapping", { position: slave.position }).then((value) => { setMapping(value); return value; }));
+  useEffect(() => { setOutput(""); }, [slave?.position]);
+  const load = () => slave && run(() => bridgeRequest<PdoMapping>("pdo_mapping", { position: slave.position }).then((value) => { onMapping(slave.position, value); return value; }));
   // Slaves enter OP from the overview page; this page only stops the cycle.
   const stop = () => run(() => bridgeRequest("stop_cycle", {}).then((result) => { refresh(); return result; }), "周期通信已安全停止");
   const actions = actionsHost && createPortal(<>
@@ -87,7 +90,7 @@ export function ProcessDataPage({ slave, status, snapshot, run, refresh, actions
   const rawInput = snapshot?.inputs?.[index];
   // Inputs of a slave outside the cycle, or flagged invalid by the bus, are not current values.
   const inputCurrent = Boolean(rawInput) && inCycle && snapshot?.input_valid?.[index] !== false;
-  const inputText = !rawInput ? "尚无周期数据" : !inputCurrent ? "数据已失效" : rawInput.match(/../g)!.join(" ").toUpperCase();
+  const inputText = !rawInput ? "尚无周期数据" : !inputCurrent ? "数据已失效" : rawInput.match(/[0-9a-f]{2}/gi)!.join(" ").toUpperCase();
   const outputImage = inCycle ? imageBytes(snapshot?.outputs?.[index]) : undefined;
   // Check the byte count before sending; malformed hex is left to the bridge parser.
   const outputDigits = output.replace(/\s+/g, "");

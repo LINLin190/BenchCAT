@@ -66,7 +66,7 @@ import { RegistersPage } from "./RegistersPage";
 import { SettingsDialog } from "./SettingsDialog";
 import { FeatureGuideDialog } from "./FeatureGuideDialog";
 import { EmptyState, EsiIcon, PageTitle, slaveDisplayName, slaveIdentityKey } from "./pageShared";
-import { ProcessDataPage } from "./ProcessDataPage";
+import { ProcessDataPage, type PdoMapping } from "./ProcessDataPage";
 import { CardHeading } from "./OverviewDisclosure";
 import { EscHardwareCard } from "./EscHardwareCard";
 import { alStatusInfo, type AlStatusLanguage } from "./alStatus";
@@ -567,6 +567,10 @@ export default function App() {
   const [settings, setSettings] = useState(false);
   // ESI files in the library folder, used only to show device icons.
   const [esiLibrary, setEsiLibrary] = useState<FixedEsiEntry[]>([]);
+  // PDO mappings outlive the process page so switching to OP elsewhere keeps them; a new scan clears them.
+  const [pdoMappings, setPdoMappings] = useState<Record<number, PdoMapping>>({});
+  useEffect(() => setPdoMappings({}), [status.session_id]);
+  const storePdoMapping = useCallback((position: number, mapping: PdoMapping) => setPdoMappings((current) => ({ ...current, [position]: mapping })), []);
   // Pages render their header actions into this slot through a portal.
   const [actionsHost, setActionsHost] = useState<HTMLElement | null>(null);
   const [featureGuideOpen, setFeatureGuideOpen] = useState(false);
@@ -1108,10 +1112,10 @@ export default function App() {
   const content = useMemo(() => {
     const props = { slave, run };
     if (page === "overview") return <OverviewPage {...props} status={status} busy={busy} stateRequestBusy={stateRequestBusy} refresh={refreshStates} registerProfile={registerProfile} alLanguage={alLanguage} opCyclePeriodMs={opCyclePeriodMs} onRegisterProfileChange={changeRegisterProfile} dc={slave ? dcStatus[slave.position - 1] : undefined} />;
-    if (page === "process") return <ProcessDataPage {...props} status={status} snapshot={snapshot} refresh={refreshStates} actionsHost={actionsHost} />;
+    if (page === "process") return <ProcessDataPage {...props} status={status} snapshot={snapshot} refresh={refreshStates} actionsHost={actionsHost} mapping={slave ? pdoMappings[slave.position] : undefined} onMapping={storePdoMapping} />;
     if (page === "registers") return <RegistersPage key={`${status.host_generation}:${status.session_id}:${selectedSlaveKey}:${registerProfile}`} {...props} onError={reportRegisterError} registerProfile={registerProfile} deviceOperationsBlocked={updating} sessionContext={`${status.host_generation}:${status.session_id}`} />;
     return <EepromPage key={eepromReadCacheKey} {...props} status={status} progress={progress} setProgress={setProgress} readResult={eepromReadCache[eepromReadCacheKey]} setReadResult={setSelectedEepromReadResult} initialSelection={eepromDetailSelection} onInitialSelectionConsumed={consumeEepromDetailSelection} autoResetEsc={eepromAutoReset} onAutoResetChange={changeEepromAutoReset} fileDropEnabled={!quickFlashOpen} deviceOperationsBlocked={updating} />;
-  }, [page, actionsHost, snapshot, dcStatus, changeRegisterProfile, registerProfile, selectedSlaveKey, selectedPosition, slave, status, progress, refreshStates, run, reportRegisterError, busy, stateRequestBusy, updating, alLanguage, opCyclePeriodMs, eepromAutoReset, changeEepromAutoReset, quickFlashOpen, eepromReadCache, eepromReadCacheKey, eepromDetailSelection, setSelectedEepromReadResult, consumeEepromDetailSelection]);
+  }, [page, actionsHost, snapshot, pdoMappings, storePdoMapping, dcStatus, changeRegisterProfile, registerProfile, selectedSlaveKey, selectedPosition, slave, status, progress, refreshStates, run, reportRegisterError, busy, stateRequestBusy, updating, alLanguage, opCyclePeriodMs, eepromAutoReset, changeEepromAutoReset, quickFlashOpen, eepromReadCache, eepromReadCacheKey, eepromDetailSelection, setSelectedEepromReadResult, consumeEepromDetailSelection]);
 
   const railItem = (key: string, label: string, icon: ReactNode, onClick: () => void, options: { tooltip?: string; selected?: boolean; disabled?: boolean } = {}) =>
     <Tooltip key={key} title={options.tooltip ?? label} placement="right"><span><ListItemButton className="app-rail-item" aria-label={options.tooltip ?? label} disabled={options.disabled} selected={options.selected} onClick={onClick}>
@@ -1145,9 +1149,7 @@ export default function App() {
           <Box className="connection-status">
             <span className="led" data-tone={connectionTone} />
             <Typography className="connection-status-label">{!bridgeAvailable ? bridgeStarting ? "正在启动" : "连接暂不可用" : status.connected ? "网卡已连接" : "网卡未连接"}</Typography>
-            {/* While connected the adapter cannot change, so it is shown as text instead of a disabled select. */}
-            {bridgeAvailable && status.connected && <Typography className="connection-status-detail connection-status-adapter" title={adapterName}>{adapterName}</Typography>}
-            <Typography className="connection-status-detail">{!bridgeAvailable ? bridgeStarting ? "正在准备连接，请稍候" : "请重启软件后重试" : status.connected ? status.slaves.length ? `已发现 ${status.slaves.length} 个从站` : "暂无从站" : "检测网卡并自动扫描 EtherCAT 从站"}</Typography>
+            {!(bridgeAvailable && status.connected) && <Typography className="connection-status-detail">{!bridgeAvailable ? bridgeStarting ? "正在准备连接，请稍候" : "请重启软件后重试" : "检测网卡并自动扫描 EtherCAT 从站"}</Typography>}
             {previewMode && <Chip size="small" variant="outlined" label="预览" />}
           </Box>
           {status.connected && status.slaves.length > 0 && status.slaves.length !== 1 && <>
@@ -1160,6 +1162,8 @@ export default function App() {
             </Tooltip>
           </>}
           <Box sx={{ display: "flex", alignItems: "center", justifyContent: "flex-end", flex: "0 1 auto", minWidth: 0, ml: "auto", gap: 1 }}>
+            {/* While connected the adapter cannot change, so its name replaces the select in the same place. */}
+            {status.connected && <Typography className="toolbar-adapter" title={adapterName}>{adapterName}</Typography>}
             {!status.connected && <FormControl size="small" sx={{ width: 230, minWidth: 170 }}><Select displayEmpty inputProps={{ "aria-label": "网卡" }} MenuProps={{ PaperProps: { sx: { width: 230, maxWidth: 230 } } }} value={adapter} disabled={!bridgeAvailable || adaptersLoading || eepromExclusive || status.connected || busy} onChange={(e) => selectAdapter(e.target.value)}>{adapters.map((item) => <MenuItem value={item.name} key={item.name} title={item.description || item.name} sx={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: 12 }}>{item.description || item.name}</MenuItem>)}</Select></FormControl>}
             <Button className={status.connected && status.slaves.length > 0 ? "connection-disconnect" : undefined} size="small" variant={status.connected ? "outlined" : "contained"} color={status.connected ? "error" : "primary"} startIcon={connecting ? <CircularProgress size={18} color="inherit" /> : <LanRounded />} disabled={!bridgeAvailable || eepromExclusive || (status.connected ? disconnectBusy : busy || adaptersLoading) || (!status.connected && !adapter)} onClick={connect} sx={{ flexShrink: 0, whiteSpace: "nowrap", ...(status.connected && status.slaves.length > 0 ? { color: "text.secondary", borderColor: "divider", transition: "color 0s 800ms, border-color 0s 800ms, background-color 150ms", "&.Mui-disabled": { transition: "none" } } : {}) }}>{status.connected ? "断开" : "连接"}</Button>
             <Button size="small" variant="outlined" startIcon={<RefreshRounded className={scanning ? "operation-icon-spinning" : undefined} />} disabled={!bridgeAvailable || adaptersLoading || eepromExclusive || busy || !status.connected || status.cycle_running} onClick={scan} sx={{ flexShrink: 0, whiteSpace: "nowrap" }}>{scanning ? "扫描中…" : "扫描"}</Button>
@@ -1194,7 +1198,7 @@ export default function App() {
               {page !== "overview" && (isSlaveStateUnknown(slave) ? <UnknownStateChip /> : page === "registers" && slave.state === 1 ? null : <StateChip state={slave.state} error={Boolean((slave.raw_state ?? slave.state) & 0x10)} />)}
             </>}
             <Box className="page-header-actions">
-              {page === "overview" && <Button size="small" disabled={busy} startIcon={<RefreshRounded className={busy ? "operation-icon-spinning" : undefined} />} onClick={() => run(refreshStates)}>刷新状态</Button>}
+              {page === "overview" && <Button size="small" className="text-action-end" disabled={busy} startIcon={<RefreshRounded className={busy ? "operation-icon-spinning" : undefined} />} onClick={() => run(refreshStates)}>刷新状态</Button>}
               <Box component="span" ref={setActionsHost} sx={{ display: "contents" }} />
             </Box>
           </Box>

@@ -164,6 +164,9 @@ export const theme = createTheme({
         },
         input: { padding: "8px 12px" },
         inputSizeSmall: { padding: "5.5px 10px" },
+        // Multiline fields pad the root instead of the textarea, so one line is as tall as a single-line field.
+        multiline: { padding: "5.5px 10px" },
+        inputMultiline: { padding: 0 },
       },
     },
     MuiInputLabel: { styleOverrides: { root: { fontSize: 13 }, sizeSmall: { fontSize: 12.5 } } },
@@ -198,7 +201,7 @@ export const theme = createTheme({
         track: { borderRadius: 10, border: `1px solid ${t.ink3}`, background: t.surface, opacity: 1, boxSizing: "border-box" },
         sizeSmall: {
           width: 32, height: 16,
-          "& .MuiSwitch-switchBase": { margin: 3 }, "& .MuiSwitch-switchBase.Mui-checked": { transform: "translateX(16px)" },
+          "& .MuiSwitch-switchBase": { margin: 3, padding: 0 }, "& .MuiSwitch-switchBase.Mui-checked": { transform: "translateX(16px)" },
           "& .MuiSwitch-thumb": { width: 10, height: 10 },
         },
       },

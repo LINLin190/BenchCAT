@@ -61,7 +61,7 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .connection-status-label { font-size: 13px; font-weight: 600; white-space: nowrap; }
 .connection-status-detail { font-size: 12px; color: var(--bc-ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .connection-status-detail::before { content: "·"; margin-right: 8px; color: var(--bc-ink-4); }
-.connection-status-adapter { max-width: 240px; color: var(--bc-ink-2); }
+.toolbar-adapter.MuiTypography-root { max-width: 280px; margin-right: 4px; font-size: 12.5px; color: var(--bc-ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .slave-list { width: 240px; flex-shrink: 0; background: var(--bc-surface); border-right: 1px solid var(--bc-line); overflow: auto; }
 /* Same height and bottom line as .page-header, so the rule runs across the window. */
@@ -87,7 +87,8 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 @keyframes led-breathe { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
 .slave-led { position: relative; width: 10px; height: 10px; flex-shrink: 0; margin-top: 4.5px; }
 .slave-item .esi-icon { margin-top: 2.5px; }
-.slave-led .led { width: 10px; height: 10px; }
+/* Block display keeps the dot off the text baseline, which pushed it about 4px low. */
+.slave-led .led { display: block; width: 10px; height: 10px; }
 .slave-led .led[data-state="8"] { background: var(--bc-ok-led); box-shadow: 0 0 0 3px rgba(31,178,90,.16); }
 .slave-led .led[data-state="2"] { animation: slave-preop-led 400ms steps(1, end) infinite; }
 .slave-led .led[data-state="4"] { animation: slave-safeop-led 1000ms steps(1, end) infinite; }
@@ -233,6 +234,11 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .ov-eeprom-details > section + section { border-top: 1px solid var(--bc-line-soft); padding-top: 14px; }
 .ov-disclosure.MuiButton-root { min-height: 26px; padding: 2px 6px; margin-left: -6px; font-weight: 600; font-size: 12.5px; color: var(--bc-accent); }
 .ov-disclosure.MuiButton-root:hover { background: var(--bc-accent-soft); }
+/* A text button that ends a row lets its padding hang into the gutter so its label meets the 16px content edge. */
+.text-action-end.MuiButton-root { margin-right: -12px; }
+.text-action-start.MuiButton-root { margin-left: -12px; }
+.text-action-end.MuiButton-sizeSmall { margin-right: -10px; }
+.text-action-start.MuiButton-sizeSmall { margin-left: -10px; }
 
 /* ---------- Registers ---------- */
 /* Register segments stay anchored and share a single sliding selection surface. */
@@ -262,7 +268,7 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .eeprom-source-panel .MuiButton-startIcon > * { font-size: 16px; }
 .eeprom-source-panel { width: 560px; height: 480px; max-width: calc(100vw - 32px); max-height: calc(100vh - 32px); display: flex; flex-direction: column; }
 .eeprom-source-panel > :not(.eeprom-source-list) { flex-shrink: 0; }
-.eeprom-source-list { flex: 1; min-height: 0; overflow: auto; padding: 6px !important; }
+.eeprom-source-list { flex: 1; min-height: 0; overflow: auto; padding: 6px 8px !important; }
 .eeprom-source-list .MuiListItemButton-root { margin-bottom: 2px; }
 .eeprom-source-panel .MuiTab-root { min-width: 0; padding: 6px; font-size: 12.5px; }
 .eeprom-source-panel .MuiInputBase-root { font-size: 12.5px; }
@@ -281,7 +287,8 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 /* Stretch matching byte rows so the edit action cannot offset the PDI captions. */
 .eeprom-config-summary { flex: 1; display: flex; flex-direction: column; padding: 10px 16px 12px; background: var(--bc-well); border-top: 1px solid var(--bc-line-soft); border-radius: 0 0 6px 6px; }
 .eeprom-config-row { min-height: 32px; }
-.eeprom-config-bytes { display: flex; flex-wrap: wrap; gap: 2px 4px; min-height: 23px; font-size: 12.5px; }
+/* Pull the byte chips left by their padding so the first byte lines up with the labels above. */
+.eeprom-config-bytes { display: flex; flex-wrap: wrap; gap: 2px 4px; min-height: 23px; margin-left: -3px; font-size: 12.5px; }
 .eeprom-config-bytes > span { padding: 2px 3px; border-radius: 3px; }
 .eeprom-byte-changed { background: #FFE9C2; color: #7A4300; font-weight: 600; }
 /* Reserve the scrollable byte viewport only after a read has returned data. */

@@ -89,7 +89,7 @@ function FileDropScene({ step }: { step: number }) {
     <text x="337" y="86" fontWeight="600" fontSize="18">快速烧录 EEPROM</text><text x="337" y="108" fontSize="12" fill="var(--bc-ink-3)">从站 1 · 示例从站 · LAN9252</text><text x="916" y="86" fill="var(--bc-ink-3)">×</text>
     <path d="M317 124H942M493 124V451M317 451H942" stroke="var(--bc-line)" />
     <rect x="318" y="125" width="174" height="325" fill="var(--bc-well)" />
-    <text x="332" y="152" fontSize="12" fill="var(--bc-ink-3)">最近烧录　 固定列表</text>
+    <text x="332" y="152" fontSize="12" fill="var(--bc-ink-3)">最近烧录　 收藏列表</text>
     {loaded && <g className="guide-appear">
       <rect x="330" y="175" width="150" height="58" rx="5" fill="var(--bc-accent-soft)" />
       <text x="340" y="199" fontSize="11" fontWeight="600">Device-backup.bin</text>
@@ -237,8 +237,8 @@ function DemoScene({ topic, step }: { topic: GuideTopic; step: number }) {
       <rect x="72" y="74" width="816" height="424" rx="12" fill="#fff" stroke="var(--bc-line)" />
       <text x="94" y="104" fontSize="19" fontWeight="600">快速烧录 EEPROM</text><text x="94" y="126" fontSize="12" fill="var(--bc-ink-3)">从站 1 · 示例从站 · LAN9252</text><text x="855" y="104" fill="var(--bc-ink-3)">×</text>
       <path d="M72 139H888M72 450H888M287 139V450" stroke="var(--bc-line)" />
-      <rect x="73" y="140" width="213" height="309" fill="var(--bc-well)" /><text x="89" y="167" fontSize="13" fill="var(--bc-ink-3)">最近烧录　　 固定列表</text>
-      <rect x="86" y="182" width="186" height="29" rx="5" fill="#fff" stroke="var(--bc-line)" /><text x="96" y="202" fontSize="12" fill="var(--bc-ink-4)">搜索 XML/BIN、Device…</text>
+      <rect x="73" y="140" width="213" height="309" fill="var(--bc-well)" /><text x="89" y="167" fontSize="13" fill="var(--bc-ink-3)">最近烧录　　 收藏列表</text>
+      <rect x="86" y="182" width="186" height="29" rx="5" fill="#fff" stroke="var(--bc-line)" /><text x="96" y="202" fontSize="12" fill="var(--bc-ink-4)">搜索文件、Device…</text>
       {fileLoaded && <g><rect x="86" y="224" width="186" height="60" rx="6" fill="var(--bc-accent-soft)" /><text x="98" y="247" fontWeight="600">Device.xml</text><text x="98" y="268" fontSize="12" fill="var(--bc-ink-3)">示例设备 · XML</text></g>}
       <rect x="87" y="407" width="185" height="31" rx="5" fill={fileLoaded ? "#fff" : "var(--bc-accent-soft)"} stroke="var(--bc-accent)" strokeWidth={fileLoaded ? 1 : 2} /><text x="179" y="428" textAnchor="middle" fontSize="13" fontWeight="600" fill="var(--bc-accent)">选择 XML/BIN</text>
       <rect x="305" y="157" width="564" height="119" rx="8" fill="var(--bc-well)" stroke="var(--bc-line)" /><text x="321" y="181" fontWeight="600">当前从站 · 设备实际值</text>
@@ -279,13 +279,13 @@ export function FeatureGuideDialog({ onClose }: { onClose: () => void }) {
   const replay = () => { setStep(0); setPlaying(true); };
 
   return <Dialog open onClose={onClose} fullWidth maxWidth="lg" aria-labelledby="feature-guide-title" PaperProps={{ sx: { width: "calc(100% - 32px)", maxWidth: 1200, height: 940, maxHeight: "calc(100% - 32px)", m: 2, borderRadius: 2 } }}>
-    <DialogTitle id="feature-guide-title" sx={{ px: 3, py: 1 }}>
+    <DialogTitle id="feature-guide-title" sx={{ px: 2.5, py: 1 }}>
       <Stack direction="row" alignItems="center" justifyContent="space-between">
         <Typography component="span" fontSize={15} fontWeight={600}>功能导览</Typography>
         <IconButton aria-label="关闭功能导览" onClick={onClose}><CloseRounded /></IconButton>
       </Stack>
     </DialogTitle>
-    <DialogContent sx={{ display: "flex", flexDirection: "column", minHeight: 0, overflow: "hidden", gap: 1, px: 3, pt: "0 !important", pb: 1 }}>
+    <DialogContent sx={{ display: "flex", flexDirection: "column", minHeight: 0, overflow: "hidden", gap: 1, px: 2.5, pt: "0 !important", pb: 1 }}>
       <Stack direction="row" useFlexGap flexWrap="wrap" spacing={1} sx={{ flexShrink: 0 }}>
         {(["slave", "xml", "drop", "manual"] as const).map(value => <Button key={value} variant={topic === value ? "contained" : "outlined"} aria-pressed={topic === value} onClick={() => selectTopic(value)} startIcon={value === "slave" ? <DeveloperBoardRounded /> : value === "xml" ? <DescriptionOutlined /> : value === "drop" ? <DriveFolderUploadRounded /> : <MenuBookRounded />}>{guides[value].title}</Button>)}
       </Stack>
