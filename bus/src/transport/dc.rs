@@ -124,7 +124,9 @@ impl<T: FrameExchange> Transport<T> {
                 qualified_sample = true;
             }
             count += 1;
-            if count < 256 || Instant::now() < next_check {
+            // A small phase error alone can pass while the slave clocks are still adjusting their speed;
+            // train with separate frames first, as the Beckhoff ESC manual suggests (~15,000).
+            if count < 15_000 || Instant::now() < next_check {
                 continue;
             }
             worst = None;
