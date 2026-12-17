@@ -48,7 +48,7 @@ class LibraryIndex:
             entries = value["entries"]
             if not isinstance(entries, list):
                 return None
-            strings = ("path", "sha256", "vendor_name", "device_name", "type_name", "config_data")
+            strings = ("path", "sha256", "vendor_name", "device_name", "type_name", "config_data", "icon")
             numbers = ("vendor_id", "ordinal", "product_code", "revision", "byte_size")
             if not all(isinstance(entry, dict)
                        and all(isinstance(entry.get(key), str) for key in strings)

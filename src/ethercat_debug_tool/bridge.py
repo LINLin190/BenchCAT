@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import dataclasses
 import hashlib
 import itertools
@@ -47,7 +48,7 @@ from .backends.rust_bus import (
 )
 from .command_registry import CommandSpec, load_command_registry
 from .esc_profiles.profiles import ProfileRegistry
-from .esi import EsiParser
+from .esi import EsiDevice, EsiParser
 from .esi.config_editor import EsiConfigSaveError, save_config_data
 from .framing import FrameError, IncrementalFrameReader, write_frame
 from .infrastructure import AuditLogger, default_audit_path
@@ -144,6 +145,10 @@ def _default_esi_library_path() -> Path | None:
 def _json_value(value: Any) -> Any:
     if isinstance(value, BaseException):
         return str(value)
+    if isinstance(value, EsiDevice):
+        return {field.name: (base64.b64encode(value.icon).decode("ascii") if value.icon else "")
+                if field.name == "icon" else _json_value(getattr(value, field.name))
+                for field in dataclasses.fields(value)}
     if dataclasses.is_dataclass(value):
         return {field.name: _json_value(getattr(value, field.name)) for field in dataclasses.fields(value)}
     if isinstance(value, bytes):
@@ -903,7 +908,7 @@ class BridgeRuntime:
                     "path": str(source), "sha256": hashlib.sha256(raw).hexdigest(),
                     "vendor_id": 0, "vendor_name": "", "ordinal": -1,
                     "device_name": "原始 BIN", "type_name": "原始 BIN",
-                    "product_code": 0, "revision": 0, "byte_size": len(raw), "config_data": b"",
+                    "product_code": 0, "revision": 0, "byte_size": len(raw), "config_data": b"", "icon": "",
                 })
             else:
                 document = EsiParser().parse(source)
@@ -913,6 +918,7 @@ class BridgeRuntime:
                     "ordinal": device.ordinal, "device_name": device.name, "type_name": device.type_name,
                     "product_code": device.product_code, "revision": device.revision,
                     "byte_size": device.byte_size, "config_data": device.config_data,
+                    "icon": base64.b64encode(device.icon).decode("ascii") if device.icon else "",
                 } for device in document.devices]
         except Exception as exc:
             error = str(exc)

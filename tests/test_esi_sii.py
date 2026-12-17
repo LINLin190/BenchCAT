@@ -276,6 +276,21 @@ def test_twincat_group_fallback_with_multiple_groups(tmp_path: Path) -> None:
     assert EsiParser().parse(path).devices[0].group_name == "Second group"
 
 
+def test_device_icons_use_device_then_resolved_group(tmp_path: Path) -> None:
+    _conversion_xml(tmp_path)
+    path = tmp_path / "conversion.xml"
+    xml = path.read_text(encoding="utf-8").replace(
+        "<Name>First group</Name>", "<Name>First group</Name><ImageData16x14>424D</ImageData16x14>"
+    )
+    xml = xml.replace("<Name>Device</Name>", "<Name>Device</Name><ImageData16x14>0102</ImageData16x14>")
+    path.write_text(xml, encoding="utf-8")
+    assert EsiParser().parse(path).devices[0].icon == b"\x01\x02"
+    path.write_text(xml.replace("0102", "invalid"), encoding="utf-8")
+    assert EsiParser().parse(path).devices[0].icon == b"BM"
+    path.write_text(xml.replace("0102", "").replace("424D", ""), encoding="utf-8")
+    assert EsiParser().parse(path).devices[0].icon is None
+
+
 # Explicit mailbox bytes override SM values; incomplete SM pairs remain zero.
 @pytest.mark.parametrize("mailbox,expected", [
     ("<Mailbox>0020800040208000</Mailbox>", bytes.fromhex("0020800040208000")),

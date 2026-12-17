@@ -38,6 +38,13 @@ def _text(element: ET.Element | None, default: str = "") -> str:
     return (element.text or "").strip() if element is not None else default
 
 
+def _icon(element: ET.Element) -> bytes | None:
+    try:
+        return bytes.fromhex(_text(_child(element, "ImageData16x14"))) or None
+    except ValueError:
+        return None
+
+
 def _localized_name(element: ET.Element, fallback: str = "") -> str:
     names = _children(element, "Name")
     for preferred in (1033, 2052, 1031):
@@ -133,6 +140,7 @@ class EsiDevice:
     soe_channels: int = 0
     ebus_current: int = 0
     identification_ado: int = 0
+    icon: bytes | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -164,7 +172,7 @@ class EsiParser:
         # Preserve group declaration order for exact matching and TwinCAT's fallback.
         groups_node = _child(descriptions, "Groups")
         groups = {
-            _text(_child(group, "Type")): _localized_name(group)
+            _text(_child(group, "Type")): (_localized_name(group), _icon(group))
             for group in (_children(groups_node, "Group") if groups_node is not None else [])
         }
         devices = tuple(
@@ -177,7 +185,7 @@ class EsiParser:
 
     # Retain the full ESC configuration and the metadata used by SII General.
     def _parse_device(
-        self, ordinal: int, device: ET.Element, vendor_id: int, groups: dict[str, str]
+        self, ordinal: int, device: ET.Element, vendor_id: int, groups: dict[str, tuple[str, bytes | None]]
     ) -> EsiDevice:
         type_element = _child(device, "Type")
         if type_element is None:
@@ -207,7 +215,7 @@ class EsiParser:
         group_type = _text(_child(device, "GroupType"))
         if group_type not in groups and groups:
             group_type = next(iter(groups))
-        group_name = groups.get(group_type, "")
+        group_name, group_icon = groups.get(group_type, ("", None))
         mailbox_node = _child(eeprom, "Mailbox")
         mailbox_data = self._hex(_text(mailbox_node), "Mailbox", name, allow_empty=True) if mailbox_node is not None else None
         mailbox = _child(device, "Mailbox")
@@ -256,6 +264,7 @@ class EsiParser:
             parse_number(soe.attrib.get("ChannelCount"), default=1) if soe is not None else 0,
             parse_number(_text(_child(electrical, "EBusCurrent") if electrical is not None else None), default=0),
             identification,
+            _icon(device) or group_icon,
         )
 
     # Preserve explicit EEPROM categories ahead of generated categories, as TwinCAT does.

@@ -75,6 +75,7 @@ def test_library_detects_edits_deletions_and_loads_fresh_bin(runtime, tmp_path):
     source = tmp_path / "source.bin"
     source.write_bytes(b"\x01\x02")
     first = runtime.dispatch("esi_library_list", {"directory": str(tmp_path)})["entries"][0]
+    assert first["icon"] == ""
     source.write_bytes(b"\x03\x04\x05")
     second = runtime.dispatch("esi_library_list", {"directory": str(tmp_path)})["entries"][0]
     assert second["byte_size"] == 3 and second["sha256"] != first["sha256"]
@@ -98,6 +99,8 @@ def test_config_save_invalidates_library_cache(runtime, tmp_path):
     runtime.dispatch("esi_library_list", {"directory": str(tmp_path)})
     assert source in runtime._library_cache
     loaded = runtime.dispatch("esi_load", {"path": str(source)})
+    from ethercat_debug_tool.bridge import _json_value
+    assert _json_value(loaded)["devices"][0]["icon"] == ""
     runtime.dispatch("esi_config_save", {"document_id": loaded["document_id"], "ordinal": 0, "config_data": "80 0E"})
     assert source not in runtime._library_cache
     refreshed = runtime.dispatch("esi_library_list", {"directory": str(tmp_path)})
@@ -171,3 +174,44 @@ def test_library_index_prunes_deleted_files_and_ignores_corrupt_cache(tmp_path):
         elif launch == 1:
             index.write_text("{corrupted", encoding="utf-8")
             source.write_bytes(b"\x03\x04")
+
+
+def test_library_icon_cache_and_old_entries(tmp_path, monkeypatch):
+    import json
+
+    from ethercat_debug_tool.bridge import _json_value
+
+    source = tmp_path / "source.xml"
+    source.write_text(
+        '<EtherCATInfo><Vendor><Id>2</Id><ImageData16x14>FFFF</ImageData16x14></Vendor>'
+        '<Descriptions><Devices><Device><Type ProductCode="1" RevisionNo="1">Device</Type>'
+        '<ImageData16x14>424D</ImageData16x14>'
+        '<Eeprom><ByteSize>2048</ByteSize><ConfigData>050E</ConfigData></Eeprom>'
+        '</Device></Devices></Descriptions></EtherCATInfo>', encoding="utf-8",
+    )
+    index = tmp_path / "cache" / "index.json"
+    original = EsiParser.parse
+    calls = []
+
+    def counted(parser, path):
+        calls.append(path)
+        return original(parser, path)
+
+    monkeypatch.setattr(EsiParser, "parse", counted)
+    for launch in range(3):
+        runtime = BridgeRuntime(ProgressWriter(), backend_factory=MockBackend, library_index_path=index)
+        try:
+            entry = runtime.dispatch("esi_library_list", {"directory": str(tmp_path)})["entries"][0]
+            assert entry["icon"] == "Qk0="
+            assert len(calls) == (1 if launch < 2 else 2)
+            if launch == 0:
+                loaded = runtime.dispatch("esi_load", {"path": str(source)})
+                assert _json_value(loaded)["devices"][0]["icon"] == "Qk0="
+                calls.clear()
+                calls.append(source)
+        finally:
+            runtime.shutdown()
+        if launch == 1:
+            cache = json.loads(index.read_text(encoding="utf-8"))
+            assert cache["sources"][str(source)]["entries"][0].pop("icon") == "Qk0="
+            index.write_text(json.dumps(cache), encoding="utf-8")
