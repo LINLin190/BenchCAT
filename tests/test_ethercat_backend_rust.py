@@ -76,7 +76,7 @@ class FakeRustBus(RustBusTransport):
         pass
 
     def build_topology(self, fingerprints):
-        pass
+        return [0x1000 + position for position in range(1, len(fingerprints) + 1)]
 
     def check_write_topology(self, position):
         pass
@@ -147,7 +147,9 @@ def test_rust_bus_forwards_brd_timeout(monkeypatch):
 
 def test_rust_bus_routes_topology_and_positional_reads_over_ipc(monkeypatch):
     process = FramedProcess.scripted(
-        *({"ok": True, "result": None} for _ in range(3)),
+        {"ok": True, "result": None},
+        {"ok": True, "result": None},
+        {"ok": True, "result": [0x1001]},
         {"ok": True, "result": ["0200", 1]},
         {"ok": True, "result": [["0200", 1]]},
         {"ok": True, "result": None},
@@ -156,7 +158,7 @@ def test_rust_bus_routes_topology_and_positional_reads_over_ipc(monkeypatch):
     channel = RustBusTransport("adapter")
     try:
         channel.invalidate_topology()
-        channel.build_topology([{0: b"\x11\0", 0x0010: b"\x03\x10"}])
+        assert channel.build_topology([{0: b"\x11\0", 0x0010: b"\x03\x10"}]) == [0x1001]
         assert channel.station_read(1, 0x0130, 2, 2000) == (b"\x02\0", 1)
         assert channel.station_read_many(1, [(0x0130, 2)], 3000) == [(b"\x02\0", 1)]
         channel.check_write_topology(1)
@@ -242,6 +244,7 @@ def test_rust_session_reads_through_one_engine_and_checks_state(
             assert calls[-1] == "aprd"
             assert fingerprints == [{0: b"\x11\0", 0x0010: b"\0\0", 0x0140: b"\0"}]
             calls.append("build_topology")
+            return [0x1001]
 
         @staticmethod
         def value(address, length):
@@ -270,7 +273,8 @@ def test_rust_session_reads_through_one_engine_and_checks_state(
         assert runtime.dispatch("enumerate_adapters", {})[0].name == "adapter"
         assert runtime.dispatch(connect_method, {"adapter": "adapter"})["connected"]
         assert runtime.dispatch("enumerate_adapters", {})[0].name == "adapter"
-        assert len(runtime.dispatch("scan", {})) == 1
+        slave, = runtime.dispatch("scan", {})
+        assert slave.configured_address == 0x1001
         assert calls.index("invalidate_topology") < calls.index("brd") < calls.index("build_topology")
         assert int(runtime.dispatch("read_states", {})[0].state) == 2
         params = {"position": 1, "address": 0x0130, "size": 2}

@@ -259,7 +259,7 @@ fn dispatch(
                 station.into_iter().map(|(ado, data)| Ok((ado, unhex(&data)?))).collect()
             }).collect::<Result<_, TransportError>>()?;
             process.invalidate();
-            channel.build_topology(fingerprints).map(|()| Value::Null)
+            channel.build_topology(fingerprints).map(|addresses| json!(addresses))
         }
         Request::RequestState { position, state, period_ms, timeout_us, sync } => process.request_state(
             channel, sessions, bus, StateRequest { position, state, period_ms, timeout_us, sync }, arrival, epoch,

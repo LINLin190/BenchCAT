@@ -306,13 +306,17 @@ class EthercatBackend:
                 fingerprints[item.position] = fingerprint
             if isinstance(channel, RustBusTransport) and fingerprints:
                 stage = "build_topology"
-                channel.build_topology(list(fingerprints.values()))
+                addresses = channel.build_topology(list(fingerprints.values()))
+                slaves = [
+                    replace(slave, configured_address=address)
+                    for slave, address in zip(slaves, addresses, strict=True)
+                ]
             self._slaves = slaves
             self._sync_rust_slaves()
-            for item in discovered:
+            for item, slave in zip(discovered, slaves, strict=True):
                 logger.info("Passive scan slave: position=%d, raw_state=0x%04X, al_code=0x%04X, "
                             "configured_address=%s, sii_status=%s, scan_errors=%s, sii_error=%s",
-                            item.position, item.state, item.al_status, item.configured_address,
+                            item.position, item.state, item.al_status, slave.configured_address,
                             item.sii_status, item.scan_errors, item.sii_error)
             stage = "notify_discovered"
             if on_discovered is not None:

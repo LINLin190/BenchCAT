@@ -406,12 +406,13 @@ class RustBusTransport:
         self.open()
         self._request("invalidate_topology")
 
-    def build_topology(self, fingerprints: list[dict[int, bytes]]) -> None:
+    def build_topology(self, fingerprints: list[dict[int, bytes]]) -> list[int]:
         serialized = [[(address, data.hex()) for address, data in station.items()] for station in fingerprints]
-        self._request("build_topology", fingerprints=serialized)
+        addresses = self._request("build_topology", fingerprints=serialized)
         with self._lock:
             if fingerprints and not self._slaves:
                 self._positions = tuple(range(1, len(fingerprints) + 1))
+        return addresses
 
     def check_write_topology(self, position: int | None) -> None:
         self._request("check_write_topology", position=position)

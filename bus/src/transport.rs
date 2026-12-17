@@ -1062,7 +1062,7 @@ mod tests {
         Step { adp: position_adp(position), ..read(ado, bytes) }
     }
 
-    fn modeled(stations: &[(u16, u16, bool)]) -> Transport<Link<ScriptIo>> {
+    fn topology_scan(stations: &[(u16, u16, bool)]) -> (Transport<Link<ScriptIo>>, Vec<Vec<(u16, Vec<u8>)>>) {
         let count = stations.len() as u16;
         let mut script = vec![brd_count(count)];
         let mut expected = Vec::new();
@@ -1078,12 +1078,29 @@ mod tests {
                 position_read(position, 0, &id),
             ]);
         }
-        let mut channel = transport(ScriptIo {
+        let channel = transport(ScriptIo {
             script: script.into(),
             traversed: count,
             ..ScriptIo::default()
         });
-        channel.build_topology(expected).unwrap();
+        (channel, expected)
+    }
+
+    fn scan_address(position: i64, address: u16) -> [Step; 2] {
+        let bytes = address.to_le_bytes();
+        [
+            Step { adp: position_adp(position), ..write(0x0010, &bytes) },
+            position_read(position, 0x0010, &bytes),
+        ]
+    }
+
+    fn modeled() -> Transport<Link<ScriptIo>> {
+        let (mut channel, expected) = topology_scan(&[(0, 0, false), (0x4321, 0, false)]);
+        channel.exchange.io.script.extend(scan_address(1, 0x1001));
+        channel.exchange.io.script.extend(scan_address(2, 0x1002));
+        channel.exchange.io.script.extend(fixed_check(0x1001, 1));
+        channel.exchange.io.script.extend(fixed_check(0x1002, 2));
+        assert_eq!(channel.build_topology(expected).unwrap(), [0x1001, 0x1002]);
         assert!(channel.exchange.io.script.is_empty());
         channel
     }
@@ -1105,23 +1122,23 @@ mod tests {
 
     #[test]
     fn targeted_register_and_mailbox_operations_use_station_address_after_scan() {
-        let mut channel = modeled(&[(0, 0, false), (0x4321, 0, false)]);
+        let mut channel = modeled();
         channel.exchange.io.script.extend([
             read(0x0130, &[2, 0]),
-            fp_read(0x4321, 0x0130, &[2, 0]),
-            fp_read(0x4321, 0x0130, &[2, 0]),
-            fp_read(0x4321, 0x0134, &[0, 0]),
-            position_read(1, 0x0130, &[2, 0]),
+            fp_read(0x1002, 0x0130, &[2, 0]),
+            fp_read(0x1002, 0x0130, &[2, 0]),
+            fp_read(0x1002, 0x0134, &[0, 0]),
+            fp_read(0x1001, 0x0130, &[2, 0]),
         ]);
         assert_eq!(channel.aprd(2, 0x0130, 2, None).unwrap().data, [2, 0]);
         assert_eq!(channel.fp_rd(2, 0x0130, 2).unwrap(), [2, 0]);
         assert_eq!(channel.station_read_many(2, &[(0x0130, 2), (0x0134, 2)], 2000).unwrap().len(), 2);
         assert_eq!(channel.station_read(1, 0x0130, 2, None).unwrap().data, [2, 0]);
-        channel.exchange.io.script.extend(write_check(2, 2, 0x4321));
-        channel.exchange.io.script.extend(fixed_check(0x4321, 2));
+        channel.exchange.io.script.extend(write_check(2, 2, 0x1002));
+        channel.exchange.io.script.extend(fixed_check(0x1002, 2));
         channel.exchange.io.script.extend([
-            fp_read(0x4321, 0x0800, &[0; 16]),
-            fp_write(0x4321, 0x1000, &[1, 2]),
+            fp_read(0x1002, 0x0800, &[0; 16]),
+            fp_write(0x1002, 0x1000, &[1, 2]),
         ]);
         let mut mailbox = channel.mailbox_bus(2, false).unwrap();
         mailbox.read_config().unwrap();
@@ -1131,42 +1148,38 @@ mod tests {
     }
 
     #[test]
-    fn write_allocates_only_the_target_and_skips_addresses_and_enabled_aliases() {
-        for (old, occupied, alias, enabled, address) in [
-            (0, 0, 0, false, 0x1002u16),
-            (0x1337, 0x1337, 0x1002, true, 0x1003),
-            (0, 0x1002, 0x1003, true, 0x1004),
-            (0, 0, 0x1002, false, 0x1002),
-            (0x1002, 0, 0x1002, true, 0x1003),
-        ] {
-            let mut channel = modeled(&[(occupied, 0, false), (old, 0, false), (0, alias, enabled)]);
-            let bytes = address.to_le_bytes();
-            channel.exchange.io.script.extend(write_check(3, 2, old));
-            channel.exchange.io.script.extend([write(0x0010, &bytes), read(0x0010, &bytes)]);
-            channel.exchange.io.script.extend(fixed_check(address, 2));
-            channel.exchange.io.script.extend([
-                fp_write(address, 0x0120, &[2, 0]),
-                fp_read(address, 0x0130, &[2, 0]),
-            ]);
-            channel.fp_wr(2, 0x0120, &[2, 0]).unwrap();
-            assert_eq!(channel.fp_rd(2, 0x0130, 2).unwrap(), [2, 0]);
+    fn scan_reassigns_old_addresses_and_skips_only_enabled_aliases() {
+        for (enabled, addresses) in [(false, [0x1001, 0x1002, 0x1003]), (true, [0x1001, 0x1003, 0x1004])] {
+            let (mut channel, expected) = topology_scan(&[(0x1002, 0, false), (0x1001, 0, false), (0, 0x1002, enabled)]);
+            for (index, address) in addresses.into_iter().enumerate() {
+                channel.exchange.io.script.extend(scan_address(index as i64 + 1, address));
+            }
+            for (index, address) in addresses.into_iter().enumerate() {
+                channel.exchange.io.script.extend(fixed_check(address, index as i64 + 1));
+            }
+            assert_eq!(channel.build_topology(expected).unwrap(), addresses);
             assert!(channel.exchange.io.script.is_empty());
         }
     }
 
     #[test]
-    fn failed_allocation_invalidates_without_sending_the_requested_write() {
-        for stage in 0..4 {
-            let mut channel = modeled(&[(0, 0, false), (0, 0, false)]);
-            channel.exchange.io.script.extend(write_check(2, 2, 0));
-            let bytes = 0x1002u16.to_le_bytes();
-            let wkc = if stage == 0 { 0 } else { 1 };
-            channel.exchange.io.script.push_back(Step { wkc, ..write(0x0010, &bytes) });
+    fn failed_scan_allocation_invalidates_the_topology() {
+        for (stage, reason) in ["WKC=0", "0x0010 回读为 0x0000", "WKC=2", "0x0000 回读与指纹不符"].into_iter().enumerate() {
+            let (mut channel, expected) = topology_scan(&[(0, 0, false), (0, 0, false)]);
+            channel.exchange.io.script.extend(scan_address(1, 0x1001));
+            let [mut write, mut read_back] = scan_address(2, 0x1002);
+            if stage == 0 {
+                write.wkc = 0;
+            }
+            channel.exchange.io.script.push_back(write);
             if stage > 0 {
-                let actual = if stage == 1 { [0, 0] } else { bytes };
-                channel.exchange.io.script.push_back(read(0x0010, &actual));
+                if stage == 1 {
+                    read_back.response = vec![0, 0];
+                }
+                channel.exchange.io.script.push_back(read_back);
             }
             if stage > 1 {
+                channel.exchange.io.script.extend(fixed_check(0x1001, 1));
                 let [mut address, mut id] = fixed_check(0x1002, 2);
                 if stage == 2 {
                     address.wkc = 2;
@@ -1175,8 +1188,10 @@ mod tests {
                 }
                 channel.exchange.io.script.extend([address, id]);
             }
-            let error = channel.station_write(2, 0x0120, &[2, 0], None).unwrap_err();
-            assert_eq!(error.message, "无法确认从站 2 的通信地址，请重新扫描。");
+            let error = channel.build_topology(expected).unwrap_err();
+            assert_eq!(error.kind, "station_address");
+            assert!(error.message.starts_with("从站 2 站地址分配失败"));
+            assert!(error.message.contains(reason), "{}", error.message);
             assert_eq!(channel.station_write(2, 0x0120, &[2, 0], None).unwrap_err().kind, "station_address");
             channel.exchange.io.script.push_back(read(0x0130, &[1, 0]));
             assert_eq!(channel.fp_rd(2, 0x0130, 2).unwrap(), [1, 0]);
@@ -1186,13 +1201,13 @@ mod tests {
 
     #[test]
     fn reset_and_detected_count_change_invalidate_the_model() {
-        let mut channel = modeled(&[(0, 0, false), (0x4321, 0, false)]);
-        channel.exchange.io.script.extend(write_check(2, 2, 0x4321));
-        channel.exchange.io.script.extend(fixed_check(0x4321, 2));
-        channel.exchange.io.script.extend([fp_write(0x4321, 0x0040, b"S"), read(0x0130, &[1, 0])]);
+        let mut channel = modeled();
+        channel.exchange.io.script.extend(write_check(2, 2, 0x1002));
+        channel.exchange.io.script.extend(fixed_check(0x1002, 2));
+        channel.exchange.io.script.extend([fp_write(0x1002, 0x0040, b"S"), read(0x0130, &[1, 0])]);
         channel.station_write_raw(2, 0x0040, b"S", None).unwrap();
         channel.station_read(2, 0x0130, 2, None).unwrap();
-        let mut channel = modeled(&[(0, 0, false), (0x4321, 0, false)]);
+        let mut channel = modeled();
         channel.exchange.io.traversed = 3;
         channel.exchange.io.script.extend([read(0x0130, &[1, 0]), read(0x0130, &[1, 0])]);
         channel.aprd(2, 0x0130, 2, None).unwrap();
@@ -1202,12 +1217,12 @@ mod tests {
 
     #[test]
     fn station_wkc_zero_is_checked_against_the_position_address() {
-        let mut channel = modeled(&[(0, 0, false), (0x4321, 0, false)]);
+        let mut channel = modeled();
         channel.exchange.io.script.extend([
-            Step { wkc: 0, ..fp_read(0x4321, 0x1080, &[0; 2]) },
-            position_read(2, 0x0010, &0x4321u16.to_le_bytes()),
-            fp_read(0x4321, 0x0130, &[2, 0]),
-            Step { wkc: 0, ..fp_read(0x4321, 0x0130, &[0; 2]) },
+            Step { wkc: 0, ..fp_read(0x1002, 0x1080, &[0; 2]) },
+            position_read(2, 0x0010, &0x1002u16.to_le_bytes()),
+            fp_read(0x1002, 0x0130, &[2, 0]),
+            Step { wkc: 0, ..fp_read(0x1002, 0x0130, &[0; 2]) },
             position_read(2, 0x0010, &[0, 0]),
             position_read(2, 0x0130, &[1, 0]),
         ]);
@@ -1217,15 +1232,15 @@ mod tests {
         assert_eq!(channel.station_read(2, 0x0130, 2, None).unwrap().data, [1, 0]);
         assert!(channel.exchange.io.script.is_empty());
 
-        let mut channel = modeled(&[(0, 0, false), (0x4321, 0, false)]);
-        channel.exchange.io.script.push_back(Step { wkc: 2, ..fp_read(0x4321, 0x0130, &[2, 0]) });
+        let mut channel = modeled();
+        channel.exchange.io.script.push_back(Step { wkc: 2, ..fp_read(0x1002, 0x0130, &[2, 0]) });
         assert_eq!(channel.station_read(2, 0x0130, 2, None).unwrap_err().kind, "station_address");
         assert!(channel.exchange.io.script.is_empty());
     }
 
     #[test]
     fn fmmu_inventory_reads_current_counts_and_returns_only_active_mappings_with_indexes() {
-        let mut channel = modeled(&[(0, 0, false), (0x4321, 0, false)]);
+        let mut channel = modeled();
         let mut block = [0u8; 32];
         block[16..20].copy_from_slice(&0x1234u32.to_le_bytes());
         block[20..22].copy_from_slice(&4u16.to_le_bytes());
@@ -1243,8 +1258,8 @@ mod tests {
     }
 
     fn eeprom_write_transport(script: Vec<Step>) -> Transport<Link<ScriptIo>> {
-        let address = 0x4321;
-        let mut channel = modeled(&[(0, 0, false), (address, 0, false)]);
+        let address = 0x1002;
+        let mut channel = modeled();
         channel.exchange.io.script.extend(write_check(2, 2, address));
         channel.exchange.io.script.extend(fixed_check(address, 2));
         channel.exchange.io.script.extend(script.into_iter().map(|step| Step {

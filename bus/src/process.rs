@@ -895,6 +895,7 @@ mod tests {
                 let mut data = datagram.data;
                 match (datagram.cmd, datagram.ado) {
                     (0x01 | 0x04, 0x0010) => data[..2].copy_from_slice(&0x1001u16.to_le_bytes()),
+                    (0x02, 0x0010) => assert_eq!(data, 0x1001u16.to_le_bytes()),
                     (0x04, FMMU_BASE) => {
                         self.disable_read_back = self.fmmu[12] == 0;
                         data.copy_from_slice(&self.fmmu);
@@ -911,7 +912,7 @@ mod tests {
                     (0x01 | 0x04, 0 | 0x0004 | 0x0103 | 0x0141 | 0x0220 | AL_CODE) | (0x07, 0) => {}
                     _ => panic!("unexpected datagram {:02X}:{:04X}", datagram.cmd, datagram.ado),
                 }
-                let adp = if matches!(datagram.cmd, 0x01 | 0x07) {
+                let adp = if matches!(datagram.cmd, 0x01 | 0x02 | 0x07) {
                     datagram.adp.wrapping_add(1)
                 } else {
                     datagram.adp

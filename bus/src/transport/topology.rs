@@ -1,7 +1,9 @@
 use super::*;
 use crate::pdo::{self, FmmuConfig};
+use std::collections::HashSet;
 
 const STATION_ADDRESS: u16 = 0x0010;
+const STATION_ADDRESS_OFFSET: u16 = 0x1000;
 const ALIAS_CONTROL: u16 = 0x0103;
 const FMMU_BASE: u16 = 0x0600;
 const FMMU_COUNT: u16 = 0x0004;
@@ -55,6 +57,10 @@ pub(super) fn address_error(position: i64) -> TransportError {
     TransportError::new("station_address", format!("无法确认从站 {position} 的通信地址，请重新扫描。"))
 }
 
+fn assignment_error(position: i64, reason: impl std::fmt::Display) -> TransportError {
+    TransportError::new("station_address", format!("从站 {position} 站地址分配失败：{reason}"))
+}
+
 impl<T: FrameExchange> Transport<T> {
     pub(crate) fn confirm_process_address(&mut self, position: i64) -> Result<u16, TransportError> {
         match self.write_address(position)? {
@@ -67,7 +73,7 @@ impl<T: FrameExchange> Transport<T> {
         self.topology_generation += 1;
     }
 
-    pub fn build_topology(&mut self, discovered: Vec<Vec<(u16, Vec<u8>)>>) -> Result<(), TransportError> {
+    pub fn build_topology(&mut self, discovered: Vec<Fingerprint>) -> Result<Vec<u16>, TransportError> {
         self.invalidate_topology();
         let count = self.brd(0, 2, None).map_err(|_| address_error(1))?.wkc;
         if usize::from(count) != discovered.len() {
@@ -111,17 +117,68 @@ impl<T: FrameExchange> Transport<T> {
                 _features: u16::from_le_bytes([features[4], features[5]]),
             });
         }
+        let enabled_aliases: HashSet<_> = slaves.iter().filter(|slave| slave.alias_enabled)
+            .map(|slave| slave.alias).collect();
+        let addresses = (STATION_ADDRESS_OFFSET + 1..=u16::MAX)
+            .filter(|address| !enabled_aliases.contains(address))
+            .take(slaves.len())
+            .collect::<Vec<_>>();
+        if addresses.len() != slaves.len() {
+            return Err(assignment_error(addresses.len() as i64 + 1, "没有可用站地址"));
+        }
         self.topology = Some(Topology { slaves });
+        if let Err(error) = self.assign_station_addresses(&addresses) {
+            self.invalidate_topology();
+            return Err(error);
+        }
+        Ok(addresses)
+    }
+
+    fn assign_station_addresses(&mut self, addresses: &[u16]) -> Result<(), TransportError> {
+        // Old station addresses can overlap new ones until all positional writes complete.
+        for (index, &address) in addresses.iter().enumerate() {
+            let position = index as i64 + 1;
+            let bytes = address.to_le_bytes();
+            let ap = Address::Position(position);
+            self.write_checked(ap, STATION_ADDRESS, &bytes, None)
+                .map_err(|error| assignment_error(position, error.message))?;
+            let actual = self.read_checked(ap, STATION_ADDRESS, 2)
+                .map_err(|error| assignment_error(position, error.message))?;
+            if actual != bytes {
+                let actual = u16::from_le_bytes([actual[0], actual[1]]);
+                return Err(assignment_error(position, format!(
+                    "0x0010 回读为 0x{actual:04X}，预期 0x{address:04X}"
+                )));
+            }
+            let slave = &mut self.topology.as_mut().unwrap().slaves[index];
+            slave.address = address;
+            slave.fingerprint[0].1 = actual;
+        }
+        for (index, &address) in addresses.iter().enumerate() {
+            let position = index as i64 + 1;
+            self.confirm_write_address(position).map_err(|error| assignment_error(position, format!(
+                "0x{address:04X} 指纹校验失败：{}", error.message
+            )))?;
+        }
         Ok(())
     }
 
-    fn check_fingerprint(&mut self, address: Address, expected: &Fingerprint) -> bool {
+    fn check_fingerprint(&mut self, address: Address, expected: &Fingerprint) -> Result<(), TransportError> {
         let (cmd, adp) = address.read();
         let requests: Vec<_> = expected.iter().map(|(ado, bytes)| (i64::from(*ado), bytes.len() as i64)).collect();
-        self.read_many(cmd, adp, &requests, 60_000).is_ok_and(|replies| {
-            replies.len() == expected.len() && replies.iter().zip(expected)
-                .all(|(reply, (_, bytes))| reply.wkc == 1 && reply.data == *bytes)
-        })
+        let replies = self.read_many(cmd, adp, &requests, 60_000)?;
+        if replies.len() != expected.len() {
+            return Err(TransportError::failed("指纹寄存器应答数量不符"));
+        }
+        for (reply, (ado, bytes)) in replies.iter().zip(expected) {
+            if reply.wkc != 1 {
+                return Err(TransportError::failed(format!("0x{ado:04X} WKC={}，预期 1", reply.wkc)));
+            }
+            if reply.data != *bytes {
+                return Err(TransportError::failed(format!("0x{ado:04X} 回读与指纹不符")));
+            }
+        }
+        Ok(())
     }
 
     pub fn check_write_topology(&mut self, position: Option<i64>) -> Result<(), TransportError> {
@@ -141,7 +198,7 @@ impl<T: FrameExchange> Transport<T> {
             let fingerprint = self.topology.as_ref().and_then(|model| model.get(target))
                 .map(|slave| slave.fingerprint.clone());
             if !fingerprint.is_some_and(|expected| {
-                self.check_fingerprint(Address::Position(target), &expected) && self.topology.is_some()
+                self.check_fingerprint(Address::Position(target), &expected).is_ok() && self.topology.is_some()
             }) {
                 self.invalidate_topology();
                 return Err(address_error(target));
@@ -183,7 +240,7 @@ impl<T: FrameExchange> Transport<T> {
         let address = self.read_address(position);
         if let Address::Station { .. } = address {
             let fingerprint = self.topology.as_ref().unwrap().get(position).unwrap().fingerprint.clone();
-            if !self.check_fingerprint(address, &fingerprint) {
+            if self.check_fingerprint(address, &fingerprint).is_err() {
                 self.invalidate_topology();
                 return Err(address_error(position));
             }
@@ -193,45 +250,19 @@ impl<T: FrameExchange> Transport<T> {
 
     pub(super) fn write_address(&mut self, position: i64) -> Result<Address, TransportError> {
         self.check_write_topology(Some(position))?;
-        let result = self.confirm_write_address(position);
-        if result.is_err() {
+        self.confirm_write_address(position).map_err(|_| {
             self.invalidate_topology();
-        }
-        result
+            address_error(position)
+        })
     }
 
     fn confirm_write_address(&mut self, position: i64) -> Result<Address, TransportError> {
-        let model = self.topology.as_ref().unwrap();
-        let slave = model.get(position).unwrap();
-        let mut fingerprint = slave.fingerprint.clone();
-        if let Some(adp) = model.unique_address(position) {
-            let address = Address::Station { position, adp };
-            if self.check_fingerprint(address, &fingerprint) {
-                return Ok(address);
-            }
-            return Err(address_error(position));
-        }
-
-        let start = u16::try_from(0x1000 + position).map_err(|_| address_error(position))?;
-        let address = (start..=u16::MAX).find(|address| !model.slaves.iter().any(|s| s.answers_at(*address)))
-            .ok_or_else(|| address_error(position))?;
-        let bytes = address.to_le_bytes();
-        let ap = Address::Position(position);
-        self.write_checked(ap, STATION_ADDRESS, &bytes, None).map_err(|_| address_error(position))?;
-        if self.read_checked(ap, STATION_ADDRESS, 2).map_err(|_| address_error(position))? != bytes
-            || self.topology.is_none()
-        {
-            return Err(address_error(position));
-        }
-        fingerprint[0].1 = bytes.to_vec();
-        let fixed = Address::Station { position, adp: address };
-        if !self.check_fingerprint(fixed, &fingerprint) {
-            return Err(address_error(position));
-        }
-        let slave = &mut self.topology.as_mut().unwrap().slaves[position as usize - 1];
-        slave.address = address;
-        slave.fingerprint = fingerprint;
-        Ok(fixed)
+        let model = self.topology.as_ref().ok_or_else(|| address_error(position))?;
+        let adp = model.unique_address(position).ok_or_else(|| address_error(position))?;
+        let fingerprint = model.get(position).unwrap().fingerprint.clone();
+        let address = Address::Station { position, adp };
+        self.check_fingerprint(address, &fingerprint)?;
+        Ok(address)
     }
 
     /// Read all active FMMUs as (position, FMMU index, mapping).

@@ -6,7 +6,7 @@ from ethercat_debug_tool.backends import ethercat_backend
 from ethercat_debug_tool.backends.base import CommunicationError
 from ethercat_debug_tool.backends.mock import MockBackend
 from ethercat_debug_tool.backends.passive_discovery import PassiveDiscoveryError
-from ethercat_debug_tool.backends.rust_bus import RustBusTransport
+from ethercat_debug_tool.backends.rust_bus import RustBusTransport, RustStationAddressError
 from ethercat_debug_tool.models import EtherCatState
 from ethercat_debug_tool.sii.parser import crc8
 
@@ -19,6 +19,7 @@ class ScanTransport(RustBusTransport):
         self.calls = []
         self.topology = []
         self.fail_scan = False
+        self.fail_assignment = False
         self.fail_close = False
         self.image = bytearray(128)
         self.image[0] = 1
@@ -50,7 +51,10 @@ class ScanTransport(RustBusTransport):
             assert (params["position"], params["start_word"], params["word_count"]) == (1, 0, 64)
             return self.image.hex()
         elif method == "build_topology":
+            if self.fail_assignment:
+                raise RustStationAddressError("从站 1 站地址分配失败：APWR 0x0010 写入失败，WKC=0")
             self.topology[:] = params["fingerprints"]
+            return [0x1002]
         else:
             pytest.fail(f"Unexpected scan RPC: {method}")
 
@@ -87,6 +91,28 @@ def test_rust_scan_reads_serial_number_from_sii(scan_backend):
     info, = backend.scan()
     assert info.identity_valid
     assert info.identity.serial_number == 0x12345678
+
+
+def test_rust_scan_publishes_confirmed_address_from_transport(scan_backend):
+    backend, transport = scan_backend
+    published = []
+    info, = backend.scan(published.extend)
+
+    assert [0x0010, "0000"] in [list(register) for register in transport.topology[0]]
+    assert info.configured_address == 0x1002
+    assert published == [info]
+
+
+def test_failed_station_assignment_reports_reason_and_clears_scan_results(scan_backend):
+    backend, transport = scan_backend
+    assert backend.scan()
+    transport.fail_assignment = True
+
+    with pytest.raises(RustStationAddressError, match="从站 1 站地址分配失败.*WKC=0"):
+        backend.scan()
+
+    assert backend.read_states() == []
+    assert transport._positions == () and transport.topology == []
 
 
 def test_failed_rust_rescan_clears_old_slaves_and_topology(scan_backend):
