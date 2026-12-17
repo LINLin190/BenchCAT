@@ -26,6 +26,7 @@ import {
   Drawer,
   FormControl,
   IconButton,
+  InputAdornment,
   LinearProgress,
   List,
   ListItemButton,
@@ -118,7 +119,7 @@ const OP_CYCLE_PERIOD_KEY = "benchcat.op-cycle-period-ms";
 const OP_CYCLE_PERIOD_OPTIONS = [2, 4, 10, 20, 50] as const;
 function loadOpCyclePeriod(): number {
   const stored = Number(window.localStorage.getItem(OP_CYCLE_PERIOD_KEY));
-  return (OP_CYCLE_PERIOD_OPTIONS as readonly number[]).includes(stored) ? stored : 10;
+  return (OP_CYCLE_PERIOD_OPTIONS as readonly number[]).includes(stored) ? stored : 20;
 }
 const AUTO_UPDATE_KEY = "benchcat.auto-check-updates";
 const IGNORED_UPDATE_KEY = "benchcat.ignored-update-version";
@@ -314,10 +315,73 @@ function StateSelector({ state, disabled, onRequest, label, className = "" }: {
   </Box>;
 }
 
-const OverviewPage = memo(function OverviewPage({ slave, status, busy, stateRequestBusy, run, refresh, registerProfile, onRegisterProfileChange, alLanguage, opCyclePeriodMs }: { slave?: SlaveInfo; status: WorkbenchStatus; busy: boolean; stateRequestBusy: boolean; run: Run; refresh: () => Promise<void>; registerProfile: string; onRegisterProfileChange: (profile: string) => void; alLanguage: AlStatusLanguage; opCyclePeriodMs: number }) {
+interface SyncSettings { mode: "sm" | "dc"; shift_us: number; assign_activate: number }
+const defaultSyncSettings: SyncSettings = { mode: "sm", shift_us: 0, assign_activate: 0x0300 };
+const syncSettingsKey = (slave: SlaveInfo) => `benchcat.sync.${slaveIdentityKey(slave)}@${slave.position}`;
+function loadSyncSettings(slave: SlaveInfo): SyncSettings {
+  try {
+    return { ...defaultSyncSettings, ...JSON.parse(localStorage.getItem(syncSettingsKey(slave)) ?? "{}") };
+  } catch {
+    return defaultSyncSettings;
+  }
+}
+
+// SAFE-OP and OP requests carry each target slave's saved sync settings; the bus applies them at PRE-OP -> SAFE-OP.
+function stateRequestParams(slaves: SlaveInfo[], state: number, periodMs: number) {
+  if (state !== 4 && state !== 8) return {};
+  return { cycle_period_ms: periodMs, sync: Object.fromEntries(slaves.map(slave => [slave.position, loadSyncSettings(slave)])) };
+}
+
+interface DcStatus { state: string; diff_ns?: number | null }
+const dcStateLabel = (dc?: DcStatus) => {
+  if (dc?.state === "synced") return dc.diff_ns == null ? "已同步" : `已同步 · ${dc.diff_ns} ns`;
+  if (dc?.state === "syncing") return "同步中";
+  if (dc?.state === "lost") return "同步中断";
+  return "未生效";
+};
+const dcStateColor = (dc?: DcStatus) => dc?.state === "synced" ? "success" : dc?.state === "lost" ? "error" : "default";
+
+function SyncSettingsRow({ slave, periodMs, disabled, dc }: { slave: SlaveInfo; periodMs: number; disabled: boolean; dc?: DcStatus }) {
+  const [settings, setSettings] = useState(() => loadSyncSettings(slave));
+  const [activateText, setActivateText] = useState(() => hex(settings.assign_activate, 4));
+  // Sync settings take effect at PRE-OP -> SAFE-OP, so they are locked once the slave is past PRE-OP.
+  const locked = disabled || (slave.state & 0x0f) >= 4;
+  const update = (next: Partial<SyncSettings>) => setSettings((current) => {
+    const value = { ...current, ...next };
+    localStorage.setItem(syncSettingsKey(slave), JSON.stringify(value));
+    return value;
+  });
+  const activateValid = /^(0x)?[0-9a-f]{1,4}$/i.test(activateText.trim());
+  const modes = [["sm", "SM 同步"], ["dc", "DC 同步"]] as const;
+  const selectedIndex = modes.findIndex(([mode]) => mode === settings.mode);
+  return <Box className="ov-sync">
+    <Typography className="section-label">同步方式</Typography>
+    <Tooltip title={locked && !disabled ? "请先将该从站切换到 PRE-OP，再修改同步设置。" : ""}>
+      <Box role="group" aria-label="同步方式" className="state-selector state-selector-two" sx={{ bgcolor: "action.hover", borderColor: "divider" }}>
+        <Box aria-hidden="true" className="state-selector-thumb" sx={{ bgcolor: "primary.main", transform: `translateX(${selectedIndex * 100}%)` }} />
+        {modes.map(([mode, label]) => <Button key={mode} size="small" disableRipple aria-pressed={settings.mode === mode} disabled={locked} sx={{ color: settings.mode === mode ? "primary.contrastText" : "text.secondary", "&.Mui-disabled": { color: settings.mode === mode ? "primary.contrastText" : "text.disabled" } }} onClick={() => update({ mode })}>{label}</Button>)}
+      </Box>
+    </Tooltip>
+    {settings.mode === "dc" && <>
+      <Box className="ov-sync-field"><Typography className="section-label">SYNC0 周期</Typography><Typography className="mono ov-strong">{periodMs} ms</Typography></Box>
+      <Box className="ov-sync-field"><Typography className="section-label">移相</Typography>
+        <TextField size="small" type="number" value={settings.shift_us} disabled={locked} onChange={(event) => update({ shift_us: Math.trunc(Number(event.target.value) || 0) })} slotProps={{ htmlInput: { "aria-label": "SYNC0 移相", className: "mono", step: 10 }, input: { endAdornment: <InputAdornment position="end">µs</InputAdornment> } }} sx={{ width: 112 }} />
+      </Box>
+      <Box className="ov-sync-field"><Typography className="section-label">AssignActivate</Typography>
+        <TextField size="small" value={activateText} error={!activateValid} disabled={locked} onChange={(event) => {
+          setActivateText(event.target.value);
+          if (/^(0x)?[0-9a-f]{1,4}$/i.test(event.target.value.trim())) update({ assign_activate: parseInt(event.target.value.trim().replace(/^0x/i, ""), 16) });
+        }} slotProps={{ htmlInput: { "aria-label": "AssignActivate", className: "mono" } }} sx={{ width: 96 }} />
+      </Box>
+      <Chip className="ov-sync-state mono" size="small" variant="outlined" color={dcStateColor(dc)} label={dcStateLabel(dc)} />
+    </>}
+  </Box>;
+}
+
+const OverviewPage = memo(function OverviewPage({ slave, status, busy, stateRequestBusy, run, refresh, registerProfile, onRegisterProfileChange, alLanguage, opCyclePeriodMs, dc }: { slave?: SlaveInfo; status: WorkbenchStatus; busy: boolean; stateRequestBusy: boolean; run: Run; refresh: () => Promise<void>; registerProfile: string; onRegisterProfileChange: (profile: string) => void; alLanguage: AlStatusLanguage; opCyclePeriodMs: number; dc?: DcStatus }) {
   const [switchingProfile, setSwitchingProfile] = useState<string>();
   const requestState = (state: number) => run(
-    () => bridgeRequest<SlaveInfo[]>("request_state", { position: slave?.position ?? 0, state, ...(state === 8 ? { cycle_period_ms: opCyclePeriodMs } : {}) }),
+    () => bridgeRequest<SlaveInfo[]>("request_state", { position: slave?.position ?? 0, state, ...stateRequestParams(slave ? [slave] : [], state, opCyclePeriodMs) }),
     undefined, slave ? [slave.position] : [],
   );
   const repair = (method: "recover", success: string) => slave && run(
@@ -368,6 +432,7 @@ const OverviewPage = memo(function OverviewPage({ slave, status, busy, stateRequ
                 </Stack>
                 </Tooltip>
               </Box>
+              <SyncSettingsRow key={`${status.session_id}:${slaveIdentityKey(slave)}:${slave.position}`} slave={slave} periodMs={opCyclePeriodMs} disabled={busy || stateRequestBusy} dc={dc} />
             </CardContent></Card>
 
             <Box className="overview-diagnostics">
@@ -491,6 +556,8 @@ export default function App() {
   const [adapterLoadError, setAdapterLoadError] = useState<string>();
   const [selectedPosition, setSelectedPosition] = useState<number | undefined>(() => startupEepromPath ? 1 : undefined);
   const [snapshot, setSnapshot] = useState<Snapshot>();
+  // DC status arrives with every process-data event, including while DC slaves wait in SAFE-OP without a PDO cycle.
+  const [dcStatus, setDcStatus] = useState<DcStatus[]>([]);
   const [bridgeAvailable, setBridgeAvailable] = useState(false);
   const [bridgeStarting, setBridgeStarting] = useState(true);
   const [bridgeExit, setBridgeExit] = useState<BridgeExitInfo>();
@@ -637,6 +704,7 @@ export default function App() {
       : next.slaves[0]?.position);
     if (sessionChanged || previousClock?.cycleRunId !== cycleRunId) setSnapshot(undefined);
     if (sessionChanged) {
+      setDcStatus([]);
       setRegisterProfileOverrides({});
       setEepromReadCache({});
       setStateFailures({});
@@ -776,7 +844,8 @@ export default function App() {
         setProgress((previous) => previous && previous.percent < 100 ? { ...previous, completed: previous.total, percent: 100, stage: "通信服务已停止", detail: text, tone: "error", cancellable: false } : previous);
       }
       if (event.kind === "process_data") {
-        const data = event.data as Snapshot;
+        const data = event.data as Snapshot & { dc_state?: string[]; dc_diff_ns?: (number | null)[] };
+        setDcStatus((data.dc_state ?? []).map((state, index) => ({ state, diff_ns: data.dc_diff_ns?.[index] })));
         const cycleRunId = appliedClockRef.current?.cycleRunId;
         if (cycleRunId != null && data.cycle_run_id === cycleRunId) setSnapshot(data);
       }
@@ -985,7 +1054,7 @@ export default function App() {
     if (found?.length && found.every(slave => isSlaveStateHealthy(slave) && !slave.scan_errors?.length)) setMessage({ text: `扫描完成，发现 ${found.length} 个从站`, severity: "success", record: false });
   };
   const requestBusState = (state: number) => run(
-    () => bridgeRequest<SlaveInfo[]>("request_state", { position: 0, state, ...(state === 8 ? { cycle_period_ms: opCyclePeriodMs } : {}) }),
+    () => bridgeRequest<SlaveInfo[]>("request_state", { position: 0, state, ...stateRequestParams(status.slaves, state, opCyclePeriodMs) }),
     undefined, status.slaves.map(item => item.position),
   );
   const selectAdapter = (value: string) => {
@@ -1040,12 +1109,12 @@ export default function App() {
 
   const content = useMemo(() => {
     const props = { slave, run };
-    if (page === "overview") return <OverviewPage {...props} status={status} busy={busy} stateRequestBusy={stateRequestBusy} refresh={refreshStates} registerProfile={registerProfile} alLanguage={alLanguage} opCyclePeriodMs={opCyclePeriodMs} onRegisterProfileChange={changeRegisterProfile} />;
+    if (page === "overview") return <OverviewPage {...props} status={status} busy={busy} stateRequestBusy={stateRequestBusy} refresh={refreshStates} registerProfile={registerProfile} alLanguage={alLanguage} opCyclePeriodMs={opCyclePeriodMs} onRegisterProfileChange={changeRegisterProfile} dc={slave ? dcStatus[slave.position - 1] : undefined} />;
     if (page === "io") return <IoPage {...props} status={status} snapshot={snapshot} refresh={refreshStates} />;
     if (page === "pdo") return <PdoPage {...props} />;
     if (page === "registers") return <RegistersPage key={`${status.host_generation}:${status.session_id}:${selectedSlaveKey}:${registerProfile}`} {...props} onError={reportRegisterError} registerProfile={registerProfile} deviceOperationsBlocked={updating} sessionContext={`${status.host_generation}:${status.session_id}`} />;
     return <EepromPage key={eepromReadCacheKey} {...props} status={status} progress={progress} setProgress={setProgress} readResult={eepromReadCache[eepromReadCacheKey]} setReadResult={setSelectedEepromReadResult} initialSelection={eepromDetailSelection} onInitialSelectionConsumed={consumeEepromDetailSelection} autoResetEsc={eepromAutoReset} onAutoResetChange={changeEepromAutoReset} fileDropEnabled={!quickFlashOpen} deviceOperationsBlocked={updating} />;
-  }, [page, snapshot, changeRegisterProfile, registerProfile, selectedSlaveKey, selectedPosition, slave, status, progress, refreshStates, run, reportRegisterError, busy, stateRequestBusy, updating, alLanguage, opCyclePeriodMs, eepromAutoReset, changeEepromAutoReset, quickFlashOpen, eepromReadCache, eepromReadCacheKey, eepromDetailSelection, setSelectedEepromReadResult, consumeEepromDetailSelection]);
+  }, [page, snapshot, dcStatus, changeRegisterProfile, registerProfile, selectedSlaveKey, selectedPosition, slave, status, progress, refreshStates, run, reportRegisterError, busy, stateRequestBusy, updating, alLanguage, opCyclePeriodMs, eepromAutoReset, changeEepromAutoReset, quickFlashOpen, eepromReadCache, eepromReadCacheKey, eepromDetailSelection, setSelectedEepromReadResult, consumeEepromDetailSelection]);
 
   return <Box sx={{ display: "flex", height: "100vh", bgcolor: "background.default" }}>
     <Drawer variant="permanent" PaperProps={{ sx: { width: 64, borderRight: 1, borderColor: "divider", bgcolor: "#FBFCFE", overflow: "hidden" } }}>
