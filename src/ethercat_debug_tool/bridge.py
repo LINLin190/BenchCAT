@@ -48,14 +48,14 @@ from .backends.rust_bus import (
 )
 from .command_registry import CommandSpec, load_command_registry
 from .esc_profiles.profiles import ProfileRegistry
-from .esi import EsiDevice, EsiParser
+from .esi import EsiDevice, EsiDocument, EsiEntry, EsiObjectEntry, EsiParser, EsiPdo
 from .esi.config_editor import EsiConfigSaveError, save_config_data
 from .framing import FrameError, IncrementalFrameReader, write_frame
 from .infrastructure import AuditLogger, default_audit_path
 from .infrastructure.frame_capture import trace_directory
 from .infrastructure.library_index import LibraryIndex, default_library_index_path
 from .master_state import MasterStateMachine, StaleMasterSession
-from .models import AccessSemantics, EtherCatState, OperationProgress, PdoDirection, SlaveInfo
+from .models import AccessSemantics, EtherCatState, OperationProgress, PdoDirection, PdoEntry, SlaveInfo
 from .services.eeprom_service import EepromService, compare_images
 from .services.manual_service import manual_references
 from .services.register_service import RegisterService, RegisterWritePlan, ResetService
@@ -129,6 +129,35 @@ def _rust_cycle_fault_message(payload: Any) -> str:
     if isinstance(payload, str):
         return payload
     return RUST_WHOLE_CYCLE_FAULT
+
+
+def _enrich_pdo_entries(
+    entries: list[PdoEntry], pdos: tuple[EsiPdo, ...], objects: tuple[EsiObjectEntry, ...],
+) -> list[PdoEntry]:
+    # Prefer the entry in the same PDO; a remapped object may come from another PDO of this direction.
+    # Module-based ESI files keep PDOs under slots, so the object dictionary is the last fallback.
+    pdo_names: dict[int, str] = {}
+    exact: dict[tuple[int, int, int], EsiEntry] = {}
+    by_object: dict[tuple[int, int], EsiEntry | EsiObjectEntry] = {}
+    for pdo in pdos:
+        if pdo.name:
+            pdo_names.setdefault(pdo.index, pdo.name)
+        for item in pdo.entries:
+            if item.index:
+                exact.setdefault((pdo.index, item.index, item.subindex), item)
+                by_object.setdefault((item.index, item.subindex), item)
+    for item in objects:
+        by_object.setdefault((item.index, item.subindex), item)
+    enriched: list[PdoEntry] = []
+    for entry in entries:
+        match = None if entry.index == 0 else (
+            exact.get((entry.pdo_index, entry.index, entry.subindex)) or by_object.get((entry.index, entry.subindex))
+        )
+        enriched.append(dataclasses.replace(
+            entry, pdo_name=pdo_names.get(entry.pdo_index),
+            name=match.name if match else None, data_type=match.data_type if match else None,
+        ))
+    return enriched
 
 
 def _default_esi_library_path() -> Path | None:
@@ -491,6 +520,7 @@ class BridgeRuntime:
         self._asset_lock = threading.Lock()
         self._library_lock = threading.Lock()
         self._library_cache: dict[Path, tuple[tuple[int, int], list[dict[str, Any]], str | None]] = {}
+        self._esi_doc_cache: dict[Path, tuple[tuple[int, int], EsiDocument]] = {}
         self._library_index = LibraryIndex(library_index_path, MAX_STORED_LIBRARY_SOURCES)
         self._last_progress: tuple[str, str, int | None, int, float] | None = None
         self.profiles = ProfileRegistry()
@@ -934,6 +964,95 @@ class BridgeRuntime:
             else:
                 self._library_index.forget(source)
         return entries, error
+
+    def _list_esi_library(self, directory: Path | None = None, *, refresh: bool = False) -> dict[str, Any]:
+        library = directory.resolve() if directory is not None else _default_esi_library_path()
+        if library is None or not library.is_dir():
+            return {"directory": str(library or ""), "entries": [], "errors": []}
+        entries: list[dict[str, Any]] = []
+        errors: list[dict[str, str]] = []
+        sources = {item for item in library.iterdir() if item.is_file() and item.suffix.lower() in {".xml", ".bin"}}
+        # Serialize concurrent listings and prune removed files from this directory.
+        with self._library_lock:
+            self._library_index.prune(library, sources)
+            for cached_path in list(self._library_cache):
+                if cached_path.parent == library and cached_path not in sources:
+                    self._library_cache.pop(cached_path)
+            for cached_path in list(self._esi_doc_cache):
+                if cached_path.parent == library and cached_path not in sources:
+                    self._esi_doc_cache.pop(cached_path)
+            for source in sorted(sources, key=lambda item: item.name.casefold()):
+                try:
+                    source_entries, error = self._library_source(source, refresh=refresh)
+                    entries.extend(source_entries)
+                    if error:
+                        errors.append({"path": str(source), "error": error})
+                except Exception as exc:
+                    errors.append({"path": str(source), "error": str(exc)})
+            self._library_index.flush()
+        return {"directory": str(library), "entries": entries, "errors": errors}
+
+    def _parse_esi_cached(self, path: Path) -> EsiDocument:
+        source = path.resolve()
+        stat = source.stat()
+        stamp = (stat.st_mtime_ns, stat.st_size)
+        with self._library_lock:
+            cached = self._esi_doc_cache.get(source)
+            if cached is not None and cached[0] == stamp:
+                return cached[1]
+        document = EsiParser().parse(source)
+        after = source.stat()
+        if stamp == (after.st_mtime_ns, after.st_size):
+            with self._library_lock:
+                self._esi_doc_cache.pop(source, None)
+                self._esi_doc_cache[source] = (stamp, document)
+                if len(self._esi_doc_cache) > MAX_STORED_ESI_DOCUMENTS:
+                    self._esi_doc_cache.pop(next(iter(self._esi_doc_cache)))
+        return document
+
+    def _enrich_pdo_mapping(
+        self, position: int, rx: list[PdoEntry], tx: list[PdoEntry]
+    ) -> tuple[list[PdoEntry], list[PdoEntry]]:
+        slave = self.slaves[position - 1]
+        if slave.identity_valid is False:
+            logger.info("Skipping ESI PDO enrichment for slave %s: identity is invalid", position)
+            return rx, tx
+        identity = slave.identity
+        vendor_id = int(identity.vendor_id)
+        product_code = int(identity.product_code)
+        revision = int(identity.revision)
+        try:
+            entries = self._list_esi_library()["entries"]
+            fallback: dict[str, Any] | None = None
+            selected: dict[str, Any] | None = None
+            for item in entries:
+                if int(item.get("ordinal", -1)) < 0:
+                    continue
+                if int(item["vendor_id"]) != vendor_id or int(item["product_code"]) != product_code:
+                    continue
+                if int(item["revision"]) == revision:
+                    selected = item
+                    break
+                if fallback is None:
+                    fallback = item
+            selected = selected or fallback
+            if selected is None:
+                logger.info(
+                    "No ESI match for slave %s (vendor=0x%08X product=0x%08X rev=0x%08X)",
+                    position, vendor_id, product_code, revision,
+                )
+                return rx, tx
+            document = self._parse_esi_cached(Path(selected["path"]))
+            ordinal = int(selected["ordinal"])
+            device = next((item for item in document.devices if item.ordinal == ordinal), None)
+            if device is None:
+                logger.info("ESI device ordinal %s not found in %s for slave %s", ordinal, selected["path"], position)
+                return rx, tx
+            return (_enrich_pdo_entries(rx, device.rx_pdos, device.objects),
+                    _enrich_pdo_entries(tx, device.tx_pdos, device.objects))
+        except Exception as exc:
+            logger.info("ESI PDO enrichment failed for slave %s: %s", position, exc)
+            return rx, tx
 
     def _audited(self, action: str, details: dict[str, Any], operation: Any) -> Any:
         try:
@@ -1569,6 +1688,7 @@ class BridgeRuntime:
             position = int(params["position"])
             rx = self._submit("read_pdo_mapping", position, PdoDirection.RX)
             tx = self._submit("read_pdo_mapping", position, PdoDirection.TX)
+            rx, tx = self._enrich_pdo_mapping(position, rx, tx)
             return {"rx": rx, "tx": tx}
         if method == "set_output":
             data = bytes.fromhex(str(params["data"]))
@@ -1840,28 +1960,8 @@ class BridgeRuntime:
                 timeout=300,
             )
         if method == "esi_library_list":
-            library = Path(params["directory"]).resolve() if params.get("directory") else _default_esi_library_path()
-            if library is None or not library.is_dir():
-                return {"directory": str(library or ""), "entries": [], "errors": []}
-            entries: list[dict[str, Any]] = []
-            errors: list[dict[str, str]] = []
-            sources = {item for item in library.iterdir() if item.is_file() and item.suffix.lower() in {".xml", ".bin"}}
-            # Serialize concurrent listings and prune removed files from this directory.
-            with self._library_lock:
-                self._library_index.prune(library, sources)
-                for cached_path in list(self._library_cache):
-                    if cached_path.parent == library and cached_path not in sources:
-                        self._library_cache.pop(cached_path)
-                for source in sorted(sources, key=lambda item: item.name.casefold()):
-                    try:
-                        source_entries, error = self._library_source(source, refresh=bool(params.get("refresh")))
-                        entries.extend(source_entries)
-                        if error:
-                            errors.append({"path": str(source), "error": error})
-                    except Exception as exc:
-                        errors.append({"path": str(source), "error": str(exc)})
-                self._library_index.flush()
-            return {"directory": str(library), "entries": entries, "errors": errors}
+            directory = Path(params["directory"]) if params.get("directory") else None
+            return self._list_esi_library(directory, refresh=bool(params.get("refresh")))
         if method == "esi_load":
             document = EsiParser().parse(Path(params["path"]))
             document_id = uuid.uuid4().hex
@@ -1883,6 +1983,7 @@ class BridgeRuntime:
             # Explicit saves invalidate even when filesystem timestamps are preserved.
             with self._library_lock:
                 self._library_cache.pop(Path(document.path).resolve(), None)
+                self._esi_doc_cache.pop(Path(document.path).resolve(), None)
                 self._library_index.forget(Path(document.path).resolve())
                 self._library_index.flush()
             return {

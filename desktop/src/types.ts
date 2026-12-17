@@ -113,6 +113,7 @@ export interface PdoEntry {
   bit_offset: number;
   name?: string;
   data_type?: string;
+  pdo_name?: string;
 }
 
 export interface RegisterManualReference {

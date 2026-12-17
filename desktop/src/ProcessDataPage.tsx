@@ -12,7 +12,7 @@ type Run = <T>(operation: () => Promise<T>, success?: string) => Promise<T | und
 const byteBits = (bits: number) => `${Math.floor(bits / 8)}.${bits % 8}`;
 
 const SIGNED = new Set(["SINT", "INT", "DINT", "LINT", "INTEGER8", "INTEGER16", "INTEGER32", "INTEGER64"]);
-const UNSIGNED = new Set(["USINT", "UINT", "UDINT", "ULINT", "UNSIGNED8", "UNSIGNED16", "UNSIGNED32", "UNSIGNED64", "BYTE", "WORD", "DWORD"]);
+const UNSIGNED = new Set(["BOOL", "BIT", "USINT", "UINT", "UDINT", "ULINT", "UNSIGNED8", "UNSIGNED16", "UNSIGNED32", "UNSIGNED64", "BYTE", "WORD", "DWORD", "LWORD"]);
 const FLOAT = new Set(["REAL", "REAL32", "LREAL", "REAL64"]);
 
 // The bus reports each slave's process image as plain hex ("0a1b...").
@@ -39,7 +39,7 @@ function entryValue(image: Uint8Array, entry: PdoEntry): { text: string; hex?: s
     return { text: String(view.getFloat64(0, true)), hex: hexText };
   }
   if (SIGNED.has(type)) return { text: BigInt.asIntN(entry.bit_length, raw).toString(), hex: hexText };
-  if (UNSIGNED.has(type)) return { text: raw.toString(), hex: hexText };
+  if (UNSIGNED.has(type) || /^BIT\d+$/.test(type)) return { text: raw.toString(), hex: hexText };
   return { text: hexText };
 }
 
@@ -50,7 +50,7 @@ function PdoTable({ entries, image }: { entries: PdoEntry[]; image?: Uint8Array 
   const rows: ReactNode[] = [];
   entries.forEach((entry, i) => {
     if (i === 0 || entries[i - 1].pdo_index !== entry.pdo_index) {
-      rows.push(<TableRow key={`pdo-${i}`} className="pdo-group"><TableCell colSpan={described ? 6 : 4} className="mono">{hex(entry.pdo_index)}</TableCell></TableRow>);
+      rows.push(<TableRow key={`pdo-${i}`} className="pdo-group"><TableCell colSpan={described ? 6 : 4}><span className="mono">{hex(entry.pdo_index)}</span>{entry.pdo_name && <span style={{ marginLeft: 8, fontWeight: 400, color: "var(--bc-ink-3)" }}>{entry.pdo_name}</span>}</TableCell></TableRow>);
     }
     // Index 0 marks a gap in the PDO, not an object.
     const gap = entry.index === 0;
