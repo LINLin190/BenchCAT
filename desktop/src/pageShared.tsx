@@ -1,8 +1,7 @@
 import type { ReactNode } from "react";
-import { Box, Card, CardContent, Stack, Typography } from "@mui/material";
+import { Box, Stack, Typography } from "@mui/material";
 import { DeveloperBoardRounded } from "@mui/icons-material";
 import type { EsiDevice, SlaveInfo } from "./types";
-const cardSx = { borderRadius: 1.25, minWidth: 0 };
 
 export function slaveIdentityKey(slave?: SlaveInfo): string {
   if (!slave) return "none";
@@ -30,15 +29,21 @@ export function PageTitle({ title, subtitle, actions }: { title: string; subtitl
   );
 }
 
+/** 16x14 device image from the ESI file, shown at its native size like the TwinCAT I/O tree.
+ *  Without a matching XML a neutral chip glyph keeps names aligned. */
+export function EsiIcon({ icon, title }: { icon?: string; title?: string }) {
+  return icon
+    ? <img className="esi-icon" src={`data:image/bmp;base64,${icon}`} alt="" title={title} width={16} height={14} />
+    : <span className="esi-icon esi-icon-empty" title={title}><DeveloperBoardRounded /></span>;
+}
+
 export function EmptyState({ text }: { text: string }) {
   return (
-    <Card sx={cardSx}>
-      <CardContent sx={{ minHeight: 156, display: "grid", placeItems: "center", textAlign: "center" }}>
-        <Stack alignItems="center" spacing={0.8} color="text.secondary">
-          <DeveloperBoardRounded sx={{ fontSize: 36, opacity: 0.45 }} />
-          <Typography>{text}</Typography>
-        </Stack>
-      </CardContent>
-    </Card>
+    <Box className="empty-state">
+      <Stack alignItems="center" spacing={1}>
+        <DeveloperBoardRounded />
+        <Typography variant="body2" color="text.secondary">{text}</Typography>
+      </Stack>
+    </Box>
   );
 }

@@ -245,7 +245,7 @@ const PdfManualViewer = memo(function PdfManualViewer({ target, open, onClose }:
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") { event.preventDefault(); searchInput.current?.focus(); }
     }}>
       <Stack direction="row" alignItems="center" spacing={2}>
-        <Box sx={{ flex: 1 }}><Typography id="manual-viewer-title" fontWeight={700}>{target.manual.title}</Typography>
+        <Box sx={{ flex: 1 }}><Typography id="manual-viewer-title" fontWeight={600}>{target.manual.title}</Typography>
           <Typography fontSize={12} color="text.secondary">{target.name} · {target.address}{target.manual.section ? ` · 章节 ${target.manual.section}` : ""}</Typography></Box>
         <IconButton aria-label="关闭手册" onClick={onClose}><CloseRounded /></IconButton>
       </Stack>

@@ -105,7 +105,7 @@ export const MessageHistoryPanel = memo(function MessageHistoryPanel({ messages,
     return <Stack direction="row" alignItems="center" spacing={1} sx={{ flex: 1, minWidth: 0 }}>
       <Tooltip title={text}><Typography fontSize={11} color="text.secondary" noWrap sx={{ flex: 1, minWidth: 0, lineHeight: 1.6 }}>{text}</Typography></Tooltip>
       {entry.wkc?.map((value, index) => <Tooltip key={index} title={`实际 ${value.actual} / 期望 ${value.expected}`}><Typography className="mono" fontSize={11} color={value.actual !== value.expected ? "error.main" : "text.secondary"} sx={{ flexShrink: 0, whiteSpace: "nowrap" }}>{value.label} {value.actual} / {value.expected}</Typography></Tooltip>)}
-      {entry.repeatCount > 1 && <Tooltip title={`首次发生：${messageTime(entry.firstTime, Date.now(), true)}`}><Typography fontSize={10} color="text.secondary" sx={{ flexShrink: 0, px: 0.5, bgcolor: "#F4F6FA", borderRadius: 1 }}>重复 ×{entry.repeatCount}</Typography></Tooltip>}
+      {entry.repeatCount > 1 && <Tooltip title={`首次发生：${messageTime(entry.firstTime, Date.now(), true)}`}><Typography fontSize={10} color="text.secondary" sx={{ flexShrink: 0, px: 0.5, bgcolor: "var(--bc-canvas)", borderRadius: 1 }}>重复 ×{entry.repeatCount}</Typography></Tooltip>}
     </Stack>;
   };
 
@@ -114,16 +114,16 @@ export const MessageHistoryPanel = memo(function MessageHistoryPanel({ messages,
     <Box id="message-history-panel" ref={panel} role="region" aria-labelledby="message-history-title" tabIndex={open ? -1 : undefined} onKeyDown={event => {
       if (event.key === "Escape") { event.stopPropagation(); close(); }
     }} sx={{ width: "100%", height: "100%", display: "flex", flexDirection: "column", overflow: "hidden", outline: "none" }}>
-      <Stack direction="row" alignItems="center" spacing={0.75} sx={{ px: 2, py: 1.5, borderBottom: 1, borderColor: "#EDF0F5", flexShrink: 0 }}>
-        <Typography id="message-history-title" fontSize={13} fontWeight={700} sx={{ flex: 1, whiteSpace: "nowrap", mr: 0.5 }}>消息历史</Typography>
-        <Stack direction="row" spacing={0.25} role="group" aria-label="消息类型" sx={{ height: 32, p: 0.25, boxSizing: "border-box", borderRadius: 1, bgcolor: "#F4F6FA", flexShrink: 0 }}>
-          {([['all', '全部'], ['error', '错误'], ['warning', '警告']] as const).map(([key, label]) => <Button key={key} aria-pressed={result === key} onClick={() => setResult(key)} sx={{ minWidth: 64, height: 28, minHeight: 28, px: 1, py: 0, borderRadius: 0.75, fontSize: 11.5, lineHeight: "18px", fontWeight: result === key ? 650 : 500, color: result === key ? "text.primary" : "text.secondary", bgcolor: result === key ? "background.paper" : "transparent", boxShadow: result === key ? "0 1px 4px rgba(23,32,51,.08)" : "none", "&:hover": { bgcolor: result === key ? "background.paper" : "#EBEEF5" } }}>{label}<Box component="span" sx={{ ml: 0.625, minWidth: 12, fontSize: 10.5, fontVariantNumeric: "tabular-nums", color: key === "error" && counts[key] ? "error.main" : key === "warning" && counts[key] ? "warning.main" : "text.secondary" }}>{counts[key]}</Box></Button>)}
+      <Stack direction="row" alignItems="center" spacing={0.75} sx={{ px: 2, py: 1.5, borderBottom: 1, borderColor: "var(--bc-line-soft)", flexShrink: 0 }}>
+        <Typography id="message-history-title" fontSize={13} fontWeight={600} sx={{ flex: 1, whiteSpace: "nowrap", mr: 0.5 }}>消息历史</Typography>
+        <Stack direction="row" spacing={0.25} role="group" aria-label="消息类型" sx={{ height: 32, p: 0.25, boxSizing: "border-box", borderRadius: 1, bgcolor: "var(--bc-canvas)", flexShrink: 0 }}>
+          {([['all', '全部'], ['error', '错误'], ['warning', '警告']] as const).map(([key, label]) => <Button key={key} aria-pressed={result === key} onClick={() => setResult(key)} sx={{ minWidth: 64, height: 28, minHeight: 28, px: 1, py: 0, borderRadius: 0.75, fontSize: 11.5, lineHeight: "18px", fontWeight: result === key ? 600 : 400, color: result === key ? "text.primary" : "text.secondary", bgcolor: result === key ? "background.paper" : "transparent", "&:hover": { bgcolor: result === key ? "background.paper" : "var(--bc-hover)" } }}>{label}<Box component="span" sx={{ ml: 0.625, minWidth: 12, fontSize: 10.5, fontVariantNumeric: "tabular-nums", color: key === "error" && counts[key] ? "error.main" : key === "warning" && counts[key] ? "warning.main" : "text.secondary" }}>{counts[key]}</Box></Button>)}
         </Stack>
-        <Button aria-label="清空消息历史" disabled={!entries.length} onClick={() => { messageHistory.clear(); setCopyResult(undefined); showLatest(); }} startIcon={<DeleteOutlineRounded sx={{ fontSize: "14px !important" }} />} sx={{ height: 32, minHeight: 32, minWidth: 60, px: 1, py: 0, flexShrink: 0, fontSize: 11.5, lineHeight: "18px", borderRadius: 1, color: "text.secondary", bgcolor: "#F4F6FA", "& .MuiButton-startIcon": { mr: 0.5, ml: 0 }, "&:hover": { color: "error.main", bgcolor: "#FBEDEF" } }}>清空</Button>
+        <Button aria-label="清空消息历史" disabled={!entries.length} onClick={() => { messageHistory.clear(); setCopyResult(undefined); showLatest(); }} startIcon={<DeleteOutlineRounded sx={{ fontSize: "14px !important" }} />} sx={{ height: 32, minHeight: 32, minWidth: 60, px: 1, py: 0, flexShrink: 0, fontSize: 11.5, lineHeight: "18px", borderRadius: 1, color: "text.secondary", bgcolor: "var(--bc-canvas)", "& .MuiButton-startIcon": { mr: 0.5, ml: 0 }, "&:hover": { color: "error.main", bgcolor: "var(--bc-err-soft)" } }}>清空</Button>
         <Tooltip title="关闭"><IconButton aria-label="关闭消息历史" onClick={close} sx={{ width: 26, height: 26, flexShrink: 0 }}><CloseRounded sx={{ fontSize: 15 }} /></IconButton></Tooltip>
       </Stack>
       <Box sx={{ position: "relative", flex: 1, minHeight: 0 }}>
-        {!atLatest && newestEvent > seenEvent && <Button size="small" variant="contained" startIcon={<ArrowUpwardRounded sx={{ fontSize: "13px !important" }} />} onClick={showLatest} sx={{ position: "absolute", top: 8, left: "50%", transform: "translateX(-50%)", height: 26, fontSize: 11, borderRadius: 5, boxShadow: 2, zIndex: 1 }}>有新消息</Button>}
+        {!atLatest && newestEvent > seenEvent && <Button size="small" variant="contained" startIcon={<ArrowUpwardRounded sx={{ fontSize: "13px !important" }} />} onClick={showLatest} sx={{ position: "absolute", top: 8, left: "50%", transform: "translateX(-50%)", height: 26, fontSize: 11, borderRadius: 1, boxShadow: 2, zIndex: 1 }}>有新消息</Button>}
         <Box ref={viewport} onScroll={event => {
           const element = event.currentTarget, latest = element.scrollTop <= 12;
           captureScroll(element);
@@ -131,16 +131,16 @@ export const MessageHistoryPanel = memo(function MessageHistoryPanel({ messages,
           if (latest) setSeenEvent(newestEvent);
         }} sx={{ height: "100%", overflowY: "auto", overflowAnchor: "none", px: 2 }}>
           {!filtered.length && <Stack alignItems="center" justifyContent="center" spacing={1} sx={{ height: "100%", minHeight: 140, color: "text.secondary" }}>
-            <NotificationsNoneRounded sx={{ fontSize: 28, color: "#AAB3C4" }} />
+            <NotificationsNoneRounded sx={{ fontSize: 28, color: "var(--bc-ink-4)" }} />
             <Typography fontSize={12}>{entries.length ? "没有匹配的记录" : "暂无错误或警告"}</Typography>
             <Typography fontSize={11}>{entries.length ? "可切换消息类型查看" : "运行中的错误、警告与恢复记录会显示在这里"}</Typography>
           </Stack>}
-          {filtered.slice(0, visible).map(entry => <Box key={entry.id} data-message-id={entry.id} sx={{ py: 1.5, borderBottom: 1, borderColor: "#EDF0F5", bgcolor: highlighted === entry.id ? "#F1F5FC" : "transparent", transition: "background-color 180ms", userSelect: "text", "& .message-copy": { opacity: 0, pointerEvents: "none" }, "&:hover .message-copy, &:focus-within .message-copy": { opacity: 1, pointerEvents: "auto" } }}>
+          {filtered.slice(0, visible).map(entry => <Box key={entry.id} data-message-id={entry.id} sx={{ py: 1.5, borderBottom: 1, borderColor: "var(--bc-line-soft)", bgcolor: highlighted === entry.id ? "var(--bc-accent-soft)" : "transparent", transition: "background-color 180ms", userSelect: "text", "& .message-copy": { opacity: 0, pointerEvents: "none" }, "&:hover .message-copy, &:focus-within .message-copy": { opacity: 1, pointerEvents: "auto" } }}>
             <Stack direction="row" spacing={1} alignItems="flex-start">
               <Tooltip title={entry.result === "error" ? "错误" : entry.result === "recovered" ? "恢复" : "警告"}>{entry.result === "error" ? <ErrorOutlineRounded aria-label="错误" sx={{ color: "error.main", fontSize: 15, mt: 0.375 }} /> : entry.result === "recovered" ? <CheckCircleOutlineRounded aria-label="恢复" sx={{ color: "success.main", fontSize: 15, mt: 0.375 }} /> : <WarningAmberRounded aria-label="警告" sx={{ color: "warning.main", fontSize: 15, mt: 0.375 }} />}</Tooltip>
               <Box sx={{ flex: 1, minWidth: 0 }}>
                 <Stack direction="row" alignItems="center" spacing={1}>
-                  <Typography fontSize={12} fontWeight={650} sx={{ flex: 1, overflowWrap: "anywhere", lineHeight: 1.6 }}>{entry.text}</Typography>
+                  <Typography fontSize={12} fontWeight={600} sx={{ flex: 1, overflowWrap: "anywhere", lineHeight: 1.6 }}>{entry.text}</Typography>
                   <Tooltip title="复制此条消息"><IconButton className="message-copy" aria-label="复制此条消息" onClick={() => void copy(entry.id, copyMessage(entry))} sx={{ width: 20, height: 20, flexShrink: 0, color: "text.secondary" }}><ContentCopyRounded sx={{ fontSize: 12 }} /></IconButton></Tooltip>
                   <Tooltip title={`${entry.repeatCount > 1 ? '最近发生：' : ''}${messageTime(entry.time, Date.now(), true)}`}><Typography className="mono" fontSize={11} color="text.secondary" sx={{ flexShrink: 0, whiteSpace: "nowrap", lineHeight: 1.6 }}>{messageTime(entry.time, Date.now(), true)}</Typography></Tooltip>
                 </Stack>
@@ -150,7 +150,7 @@ export const MessageHistoryPanel = memo(function MessageHistoryPanel({ messages,
                       {summary(entry)}
                       <Typography fontSize={11} color="text.secondary" sx={{ flexShrink: 0 }}>详情</Typography>
                     </AccordionSummary>
-                    <AccordionDetails sx={{ mt: 0.5, px: 1.25, py: 1, bgcolor: "#F7F8FB", border: "1px solid #EDF0F5", borderRadius: 1, color: "text.secondary" }}>{entry.details.map((detail, index) => <Typography key={index} fontSize={11} sx={{ py: 0.125, fontFamily: "inherit", whiteSpace: "pre-wrap", overflowWrap: "anywhere", lineHeight: 1.6 }}>{detail}</Typography>)}</AccordionDetails>
+                    <AccordionDetails sx={{ mt: 0.5, px: 1.25, py: 1, bgcolor: "var(--bc-well)", border: "1px solid var(--bc-line-soft)", borderRadius: 1, color: "text.secondary" }}>{entry.details.map((detail, index) => <Typography key={index} fontSize={11} sx={{ py: 0.125, fontFamily: "inherit", whiteSpace: "pre-wrap", overflowWrap: "anywhere", lineHeight: 1.6 }}>{detail}</Typography>)}</AccordionDetails>
                   </Accordion> : summary(entry)}
                   {copyResult?.id === entry.id && <Typography role="status" fontSize={10} color={copyResult.error ? "error.main" : "text.secondary"} sx={{ display: "block", mt: 0.5 }}>{copyResult.text}</Typography>}
                 </Box>

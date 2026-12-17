@@ -101,6 +101,9 @@ export interface BridgeExitInfo {
   host_generation?: number;
 }
 
+/** One cyclic process-data event: per-slave images are plain hex, indexed by position - 1. */
+export interface CycleSnapshot { cycle_run_id: number; inputs: string[]; outputs: string[]; input_valid?: boolean[]; actual_wkc: number; expected_wkc: number; cycle_count: number; timeout_count: number; wkc_error_count: number; consecutive_errors: number; period_us?: number; late_count?: number; max_interval_us?: number; max_jitter_us?: number; missed_ticks?: number }
+
 export interface PdoEntry {
   direction: "rx" | "tx";
   pdo_index: number;
@@ -189,6 +192,8 @@ export interface EsiDevice {
   eeprom_byte_size?: number;
   byte_size?: number;
   config_data?: string;
+  /** ESI ImageData16x14 as base64 BMP: the Device image, else its Group image; empty when absent. */
+  icon?: string;
   [key: string]: unknown;
 }
 

@@ -36,34 +36,28 @@ import {
   MenuItem,
   Select,
   Stack,
-  Tab,
   Table,
   TableBody,
   TableCell,
   TableContainer,
   TableHead,
   TableRow,
-  Tabs,
   TextField,
   Toolbar,
   Tooltip,
   Typography,
 } from "@mui/material";
 import {
-  AccountTreeRounded,
   AutoStoriesRounded,
+  LanRounded,
   CloseRounded,
   DashboardRounded,
-  DeveloperBoardRounded,
   GitHub as GitHubIcon,
   MemoryRounded,
   RefreshRounded,
   SettingsRounded,
-  StopRounded,
   SyncAltRounded,
   TuneRounded,
-  UsbRounded,
-  WarningAmberRounded,
 } from "@mui/icons-material";
 import packageInfo from "../package.json";
 import { OverviewEeprom } from "./OverviewEeprom";
@@ -71,7 +65,8 @@ import { EepromPage, type EepromReadResult } from "./EepromPage";
 import { RegistersPage } from "./RegistersPage";
 import { SettingsDialog } from "./SettingsDialog";
 import { FeatureGuideDialog } from "./FeatureGuideDialog";
-import { EmptyState, PageTitle, slaveDisplayName, slaveIdentityKey } from "./pageShared";
+import { EmptyState, EsiIcon, PageTitle, slaveDisplayName, slaveIdentityKey } from "./pageShared";
+import { ProcessDataPage } from "./ProcessDataPage";
 import { CardHeading } from "./OverviewDisclosure";
 import { EscHardwareCard } from "./EscHardwareCard";
 import { alStatusInfo, type AlStatusLanguage } from "./alStatus";
@@ -94,15 +89,15 @@ import { messageHistory } from "./messageHistory";
 import { MessageHistoryPanel } from "./MessageHistoryPanel";
 import { cycleFaultHistory } from "./bridgeHistory";
 import { createBridgeStartup } from "./bridgeStartup";
-import { loadEepromAutoReset, saveEepromAutoReset } from "./eepromConfig";
+import { loadEepromAutoReset, saveEepromAutoReset, type FixedEsiEntry } from "./eepromConfig";
 import { QuickEepromFlashDialog, type EepromDetailSelection, type EepromProgressState, type EepromLaunchSource } from "./QuickEepromFlashDialog";
 import type {
   BridgeEvent,
   BridgeExitInfo,
   OperationProgress,
-  PdoEntry,
   SlaveInfo,
   AutoScanResult,
+  CycleSnapshot,
   WorkbenchStatus,
 } from "./types";
 import { hex, slaveInCycle, stateLabel } from "./types";
@@ -110,7 +105,7 @@ import { checkForUpdate, type AvailableUpdate } from "./updater";
 
 const appIconUrl = new URL("../src-tauri/icons/icon.png", import.meta.url).href;
 
-type PageKey = "overview" | "registers" | "eeprom" | "io" | "pdo";
+type PageKey = "overview" | "registers" | "eeprom" | "process";
 type Run = <T>(operation: () => Promise<T>, success?: string | ((result: T) => string | undefined), statePositions?: number[]) => Promise<T | undefined>;
 interface ToastMessage { text: string; severity: "success" | "error" | "info" | "warning"; record?: boolean; id?: number; historyId?: number }
 const PREFERRED_ADAPTER_KEY = "benchcat.preferred-adapter";
@@ -141,15 +136,15 @@ interface SlaveContextMenu {
   position: number;
 }
 
+const pageTitles: Record<PageKey, string> = { overview: "设备概览", registers: "寄存器", eeprom: "EEPROM", process: "过程数据" };
 const pages: { key: PageKey; label: string; icon: ReactNode }[] = [
   { key: "overview", label: "概览", icon: <DashboardRounded /> },
   { key: "registers", label: "寄存器", icon: <TuneRounded /> },
   { key: "eeprom", label: "EEPROM", icon: <MemoryRounded /> },
-  { key: "io", label: "在线 I/O", icon: <SyncAltRounded /> },
-  { key: "pdo", label: "PDO 映射", icon: <AccountTreeRounded /> },
+  { key: "process", label: "过程数据", icon: <SyncAltRounded /> },
 ];
 
-const cardSx = { borderRadius: 1.25, minWidth: 0 };
+const cardSx = { minWidth: 0 };
 const registerProfiles = ["ET1100", "LAN9252", "LAN9253"];
 const controllableStates = [1, 2, 4, 8];
 
@@ -167,9 +162,13 @@ function escModelLabel(chipModel: string | undefined, profile: string): string {
   return chipModel === "E252" && profile === "LAN9252" ? "E252" : profile;
 }
 
+// Only OP and error states carry colour; intermediate states stay neutral.
 function StateChip({ state, error = false }: { state: number; error?: boolean }) {
-  const color = error ? "error" : state === 8 ? "success" : state === 0 || state === 1 ? "default" : "primary";
-  return <Chip size="small" color={color} variant={state === 8 ? "filled" : "outlined"} label={`${stateLabel(state)}${error ? " + ERROR" : ""}`} />;
+  return <span className="state-tag" data-tone={error ? "err" : state === 8 ? "ok" : undefined}><span className="led" />{`${stateLabel(state)}${error ? " + ERROR" : ""}`}</span>;
+}
+
+function UnknownStateChip() {
+  return <span className="state-tag" data-tone="warn"><span className="led" />未知状态</span>;
 }
 
 type UpdateState = "idle" | "checking" | "available" | "preparing" | "downloading" | "installing" | "latest" | "error";
@@ -309,9 +308,9 @@ function StateSelector({ state, disabled, onRequest, label, className = "" }: {
       setRequestRunning(false);
     }
   };
-  return <Box role="group" aria-label={label} aria-busy={requestRunning} className={`state-selector ${className}`} sx={{ bgcolor: "action.hover", borderColor: "divider" }}>
-    <Box aria-hidden="true" className="state-selector-thumb" sx={{ bgcolor: "primary.main", opacity: selectedIndex < 0 ? 0 : 1, transform: `translateX(${Math.max(0, selectedIndex) * 100}%)` }} />
-    {controllableStates.map((target) => <Button key={target} size="small" disableRipple aria-pressed={displayedState === target} disabled={disabled || requestRunning || pendingState !== undefined} className={pendingState === target ? "state-selector-pending" : undefined} sx={{ color: displayedState === target ? "primary.contrastText" : "text.secondary", "&.Mui-disabled": { color: displayedState === target ? "primary.contrastText" : "text.secondary" } }} onClick={() => void request(target)}>{stateLabel(target)}</Button>)}
+  return <Box role="group" aria-label={label} aria-busy={requestRunning} className={`state-selector ${className}`}>
+    <Box aria-hidden="true" className="state-selector-thumb" sx={{ opacity: selectedIndex < 0 ? 0 : 1, transform: `translateX(${Math.max(0, selectedIndex) * 100}%)` }} />
+    {controllableStates.map((target) => <Button key={target} size="small" disableRipple aria-pressed={displayedState === target} disabled={disabled || requestRunning || pendingState !== undefined} className={pendingState === target ? "state-selector-pending" : undefined} onClick={() => void request(target)}>{stateLabel(target)}</Button>)}
   </Box>;
 }
 
@@ -357,9 +356,9 @@ function SyncSettingsRow({ slave, periodMs, disabled, dc }: { slave: SlaveInfo; 
   return <Box className="ov-sync">
     <Typography className="section-label">同步方式</Typography>
     <Tooltip title={locked && !disabled ? "请先将该从站切换到 PRE-OP，再修改同步设置。" : ""}>
-      <Box role="group" aria-label="同步方式" className="state-selector state-selector-two" sx={{ bgcolor: "action.hover", borderColor: "divider" }}>
-        <Box aria-hidden="true" className="state-selector-thumb" sx={{ bgcolor: "primary.main", transform: `translateX(${selectedIndex * 100}%)` }} />
-        {modes.map(([mode, label]) => <Button key={mode} size="small" disableRipple aria-pressed={settings.mode === mode} disabled={locked} sx={{ color: settings.mode === mode ? "primary.contrastText" : "text.secondary", "&.Mui-disabled": { color: settings.mode === mode ? "primary.contrastText" : "text.disabled" } }} onClick={() => update({ mode })}>{label}</Button>)}
+      <Box role="group" aria-label="同步方式" className="state-selector state-selector-two">
+        <Box aria-hidden="true" className="state-selector-thumb" sx={{ transform: `translateX(${selectedIndex * 100}%)` }} />
+        {modes.map(([mode, label]) => <Button key={mode} size="small" disableRipple aria-pressed={settings.mode === mode} disabled={locked} onClick={() => update({ mode })}>{label}</Button>)}
       </Box>
     </Tooltip>
     {settings.mode === "dc" && <>
@@ -406,16 +405,15 @@ const OverviewPage = memo(function OverviewPage({ slave, status, busy, stateRequ
   const alInfo = alStatusInfo(alCode ?? 0, alLanguage);
   return (
     <>
-      {!slave && <PageTitle title="设备概览" subtitle="总线状态与设备信息" actions={<Button disabled={busy} startIcon={<RefreshRounded className={busy ? "operation-icon-spinning" : undefined} />} onClick={() => run(refresh)}>刷新状态</Button>} />}
       {!slave ? <EmptyState text="连接并扫描后，在左侧选择一个从站" /> : (
-        <Stack spacing={1.25} className="overview-cards">
+        <Stack spacing={1.5} className="overview-cards">
           {slave.scan_errors?.some(error => !error.includes("0x0130") && !error.includes("0x0134") && !error.includes("AL 状态值")) && <Alert severity="warning">部分设备信息未能读取，可重新扫描。</Alert>}
           <Box className="overview-grid">
             <Card sx={cardSx} className="ov-runtime"><CardContent className="ov-card-body">
               <CardHeading title="状态" />
               <Box className="ov-runtime-facts">
                 <Typography className="section-label">当前状态</Typography>
-                {isSlaveStateUnknown(slave) ? <Chip size="small" color="warning" label="未知状态" /> : <StateChip state={slave.state} error={Boolean((slave.raw_state ?? slave.state) & 0x10)} />}
+                {isSlaveStateUnknown(slave) ? <UnknownStateChip /> : <StateChip state={slave.state} error={Boolean((slave.raw_state ?? slave.state) & 0x10)} />}
                 <Typography className="section-label">AL 状态码</Typography>
                 <Typography className="mono ov-strong">{alCode === undefined ? "未取得有效读数" : `${hex(alCode)} · ${alInfo.name}`}</Typography>
                 <Typography className="ov-pdo-label">SM Size IN <b className="mono">{slave.input_size == null ? "—" : `${slave.input_size} B`}</b> OUT <b className="mono">{slave.output_size == null ? "—" : `${slave.output_size} B`}</b></Typography>
@@ -426,6 +424,7 @@ const OverviewPage = memo(function OverviewPage({ slave, status, busy, stateRequ
                 <Tooltip title={clearErrorBlocked ? "请先请求 SAFE-OP，再清除从站状态错误。" : "确认当前从站的状态错误，保持当前状态"}>
                   <span><Button className="overview-clear-error" size="small" variant="outlined" disabled={busy || clearErrorBlocked} onClick={() => run(() => bridgeRequest<SlaveInfo[]>("clear_error", { position: slave.position }), result => result.some(item => item.position === slave.position && isSlaveStateHealthy(item)) ? "已确认从站状态错误" : undefined)}>Clear Error</Button></span>
                 </Tooltip>
+                <Box className="ov-action-divider" />
                 <Tooltip title={stationInCycle ? (status.cycle_positions ? "请先将该从站切换到 SAFE-OP，再执行故障恢复。" : "请先请求 SAFE-OP；停止周期通信将影响整条总线。") : busy ? "操作进行中" : ""}>
                 <Stack direction="row" gap={0.75} className="ov-repair-actions">
                   <Button disabled={busy || stationInCycle} size="small" color="warning" variant="outlined" onClick={() => repair("recover", "恢复并通过状态复核")}>故障恢复</Button>
@@ -443,14 +442,17 @@ const OverviewPage = memo(function OverviewPage({ slave, status, busy, stateRequ
               identity={<>
                 <Typography className="ov-section-title">设备身份</Typography>
               <Box>
-                <Box className="kv-identity"><Typography className="section-label">配置地址</Typography><Typography variant="body2" className="mono ov-strong">{slave.configured_address == null ? "—" : hex(slave.configured_address)}</Typography></Box>
-                <Box className="kv-identity"><Typography className="section-label">厂商 ID</Typography><Typography variant="body2" className="mono ov-strong">{slave.identity_valid === false ? "未知" : hex(slave.identity.vendor_id, 8)}</Typography></Box>
-                <Box className="kv-identity"><Typography className="section-label">{slave.product_type ? "产品类型" : "产品代码"}</Typography><Typography variant="body2" className="mono ov-strong">{slave.identity_valid === false ? "未知" : slave.product_type || hex(slave.identity.product_code, 8)}</Typography></Box>
-                <Box className="kv-identity"><Typography className="section-label">{slave.product_model ? "产品型号" : "修订版本"}</Typography><Typography variant="body2" className="mono ov-strong">{slave.identity_valid === false ? "未知" : slave.product_model || hex(slave.identity.revision, 8)}</Typography></Box>
+                {([
+                  ["站地址", slave.configured_address == null ? "—" : hex(slave.configured_address)],
+                  ["Vendor ID", slave.identity_valid === false ? "未知" : hex(slave.identity.vendor_id, 8)],
+                  ["Product Code", slave.identity_valid === false ? "未知" : hex(slave.identity.product_code, 8)],
+                  ["Revision", slave.identity_valid === false ? "未知" : hex(slave.identity.revision, 8)],
+                  ["类型", slave.product_type || "—"],
+                ] as const).map(([label, value]) => <Box className="kv-identity" key={label}><Typography className="section-label">{label}</Typography><Typography variant="body2" className="mono ov-strong">{value}</Typography></Box>)}
               </Box>
                 <Divider sx={{ my: 1.5 }} />
               </>}
-              modelControl={<Tooltip title={stationInCycle ? (status.cycle_positions ? "请先将该从站切换到 SAFE-OP，再切换 ESC 型号。" : "请先请求 SAFE-OP，再切换 ESC 型号；停止周期通信将影响整条总线。") : ""}><FormControl size="small" sx={{ width: 152, maxWidth: "100%" }}>
+              modelControl={<Tooltip title={stationInCycle ? (status.cycle_positions ? "请先将该从站切换到 SAFE-OP，再切换 ESC 型号。" : "请先请求 SAFE-OP，再切换 ESC 型号；停止周期通信将影响整条总线。") : ""}><FormControl size="small" sx={{ width: 140, maxWidth: "100%" }}>
                 <Select inputProps={{ "aria-label": "ESC 型号" }} value={registerProfile} onChange={(event) => void changeEscModel(String(event.target.value))} disabled={busy || stationInCycle || Boolean(switchingProfile)}>
                   {registerProfiles.map((profile) => <MenuItem key={profile} value={profile}>{escModelLabel(slave.chip_model, profile)}</MenuItem>)}
                 </Select>
@@ -508,40 +510,22 @@ function CoePage({ slave, run }: { slave?: SlaveInfo; run: Run }) {
   );
 }
 
-function PdoPage({ slave, run }: { slave?: SlaveInfo; run: Run }) {
-  const [mapping, setMapping] = useState<{ rx: PdoEntry[]; tx: PdoEntry[] }>({ rx: [], tx: [] });
-  const [tab, setTab] = useState(0);
-  useEffect(() => { setMapping({ rx: [], tx: [] }); }, [slave?.position]);
-  const load = () => slave && run(() => bridgeRequest<{ rx: PdoEntry[]; tx: PdoEntry[] }>("pdo_mapping", { position: slave.position }).then((value) => { setMapping(value); return value; }));
-  const rows = tab === 0 ? mapping.tx : mapping.rx;
-  if (!slave) return <><PageTitle title="PDO 映射" subtitle="过程数据布局" /><EmptyState text="请先选择从站" /></>;
-  return <><PageTitle title="PDO 映射" subtitle={`从站 ${slave.position} · 位偏移和数据类型`} actions={<Button variant="contained" onClick={load}>读取映射</Button>} />
-    <Card sx={cardSx}><Tabs value={tab} onChange={(_, value) => setTab(value)} sx={{ px: 2 }}><Tab label={`输入 TxPDO (${mapping.tx.length})`} /><Tab label={`输出 RxPDO (${mapping.rx.length})`} /></Tabs><Divider />
-      <TableContainer sx={{ maxHeight: "calc(100vh - 290px)" }}><Table stickyHeader size="small"><TableHead><TableRow>{["PDO", "对象", "Sub", "名称", "类型", "位长度", "位偏移"].map((h) => <TableCell key={h}>{h}</TableCell>)}</TableRow></TableHead><TableBody>{rows.map((row, i) => <TableRow hover key={i}><TableCell className="mono">{hex(row.pdo_index)}</TableCell><TableCell className="mono">{hex(row.index)}</TableCell><TableCell>{row.subindex}</TableCell><TableCell>{row.name || "—"}</TableCell><TableCell>{row.data_type || "—"}</TableCell><TableCell>{row.bit_length}</TableCell><TableCell>{row.bit_offset}</TableCell></TableRow>)}{!rows.length && <TableRow><TableCell colSpan={7} align="center" sx={{ py: 10, color: "text.secondary" }}>尚未读取映射</TableCell></TableRow>}</TableBody></Table></TableContainer>
-    </Card></>;
-}
+const byteSize = (value?: number | null) => value == null ? "—" : `${value} B`;
 
-interface Snapshot { cycle_run_id: number; inputs: string[]; outputs: string[]; input_valid?: boolean[]; actual_wkc: number; expected_wkc: number; cycle_count: number; timeout_count: number; wkc_error_count: number; consecutive_errors: number; period_us?: number; late_count?: number; max_interval_us?: number; max_jitter_us?: number; missed_ticks?: number }
-function IoPage({ slave, status, snapshot, run, refresh }: { slave?: SlaveInfo; status: WorkbenchStatus; snapshot?: Snapshot; run: Run; refresh: () => void }) {
-  const [output, setOutput] = useState("");
-  useEffect(() => { setOutput(""); }, [slave?.position]);
-  // Slaves enter OP from the overview page; this page only stops the cycle.
-  const stop = () => run(() => bridgeRequest("stop_cycle", {}).then((result) => { refresh(); return result; }), "周期通信已安全停止");
-  const inCycle = slaveInCycle(status, slave?.position);
-  const index = slave ? slave.position - 1 : -1;
-  const input = snapshot?.inputs?.[index];
-  // Inputs of a slave outside the cycle, or flagged invalid by the bus, are not current values.
-  const inputText = !input ? "尚无周期数据" : !inCycle || snapshot?.input_valid?.[index] === false ? "数据已失效" : input;
-  // Check the byte count before sending; malformed hex is left to the bridge parser.
-  const outputDigits = output.replace(/\s+/g, "");
-  const outputBytes = /^([0-9a-fA-F]{2})+$/.test(outputDigits) ? outputDigits.length / 2 : undefined;
-  const lengthMismatch = slave?.output_size != null && outputBytes !== undefined && outputBytes !== slave.output_size;
-  return <><PageTitle title="在线 I/O" subtitle="周期通信、WKC 健康度与过程数据" actions={<Button color="error" variant="contained" disabled={!status.cycle_running} startIcon={<StopRounded />} onClick={stop}>安全停止</Button>} />
-    <Box sx={{ display: "grid", gridTemplateColumns: "repeat(5, minmax(0, 1fr))", gap: 2, mb: 2 }}>{[["WKC", snapshot ? `${snapshot.actual_wkc} / ${snapshot.expected_wkc}` : "—"], ["周期计数", snapshot?.cycle_count ?? "—"], ["WKC 错误", snapshot?.wkc_error_count ?? "—"], ["超时", snapshot?.timeout_count ?? "—"], ["抖动", snapshot?.max_jitter_us !== undefined ? `${snapshot.max_jitter_us} µs` : "—", snapshot?.period_us ? `当前周期 ${snapshot.period_us / 1000} ms · 漏发 ${snapshot.missed_ticks ?? 0} 次` : undefined]].map(([label, value, note]) => <Card sx={cardSx} key={String(label)}><CardContent><Typography color="text.secondary" variant="caption">{label}</Typography><Typography variant="h6" className="mono" sx={{ mt: 0.8 }}>{value}</Typography>{note && <Typography color="text.secondary" variant="caption">{note}</Typography>}</CardContent></Card>)}</Box>
-    {!slave ? <EmptyState text="选择从站后查看其过程数据" /> : <Box sx={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 2 }}>
-      <Card sx={cardSx}><CardContent><Typography variant="h6">输入数据</Typography><Typography className="mono" sx={{ mt: 2, p: 2, bgcolor: "#F7F8FB", borderRadius: 2, minHeight: 82 }}>{inputText}</Typography></CardContent></Card>
-      <Card sx={cardSx}><CardContent><Typography variant="h6">输出数据</Typography><Stack direction="row" alignItems="flex-start" gap={1} sx={{ mt: 2 }}><TextField fullWidth size="small" label={`SM OUT · ${slave.output_size} B`} value={output} onChange={(e) => setOutput(e.target.value)} error={lengthMismatch} helperText={lengthMismatch ? `长度不符：需要 ${slave.output_size} 字节，当前 ${outputBytes} 字节` : undefined} inputProps={{ className: "mono" }} /><Button variant="contained" sx={{ flexShrink: 0, whiteSpace: "nowrap" }} disabled={!inCycle || !slave.output_size || !output.trim() || lengthMismatch} onClick={() => run(() => bridgeRequest("set_output", { position: slave.position, data: output }), `从站 ${slave.position} 的输出已发送`)}>发送输出</Button></Stack><Typography variant="caption" color="text.secondary">仅在周期运行时可写；后台确认成功后才更新状态。</Typography></CardContent></Card>
-    </Box>}</>;
+/** Bus-wide cycle health on every page; TwinCAT keeps the same counters on the master's Online tab. */
+function CycleStatusBar({ running, snapshot }: { running: boolean; snapshot?: CycleSnapshot }) {
+  const wkcMismatch = snapshot && snapshot.actual_wkc !== snapshot.expected_wkc;
+  return <Box className="status-bar">
+    <span className="status-bar-state"><span className="led" data-tone={!running ? undefined : wkcMismatch ? "warn" : "ok"} />{running ? `周期运行${snapshot?.period_us ? ` · ${snapshot.period_us / 1000} ms` : ""}` : "周期通信未运行"}</span>
+    {running && snapshot && <>
+      <span>WKC<b>{snapshot.actual_wkc} / {snapshot.expected_wkc}</b></span>
+      <span>周期计数<b>{snapshot.cycle_count}</b></span>
+      <span>WKC 错误<b>{snapshot.wkc_error_count}</b></span>
+      <span>超时<b>{snapshot.timeout_count}</b></span>
+      <span>抖动<b>{snapshot.max_jitter_us !== undefined ? `${snapshot.max_jitter_us} µs` : "—"}</b></span>
+      {snapshot.period_us !== undefined && <span>漏发<b>{snapshot.missed_ticks ?? 0}</b></span>}
+    </>}
+  </Box>;
 }
 
 export default function App() {
@@ -555,7 +539,7 @@ export default function App() {
   const [adaptersLoading, setAdaptersLoading] = useState(true);
   const [adapterLoadError, setAdapterLoadError] = useState<string>();
   const [selectedPosition, setSelectedPosition] = useState<number | undefined>(() => startupEepromPath ? 1 : undefined);
-  const [snapshot, setSnapshot] = useState<Snapshot>();
+  const [snapshot, setSnapshot] = useState<CycleSnapshot>();
   // DC status arrives with every process-data event, including while DC slaves wait in SAFE-OP without a PDO cycle.
   const [dcStatus, setDcStatus] = useState<DcStatus[]>([]);
   const [bridgeAvailable, setBridgeAvailable] = useState(false);
@@ -581,6 +565,10 @@ export default function App() {
   const consumeMessages = useCallback((throughId: number) => setMessages(queue => queue.filter(message => message.id > throughId)), []);
   const [stateFailures, setStateFailures] = useState<Record<number, BridgeFailure>>({});
   const [settings, setSettings] = useState(false);
+  // ESI files in the library folder, used only to show device icons.
+  const [esiLibrary, setEsiLibrary] = useState<FixedEsiEntry[]>([]);
+  // Pages render their header actions into this slot through a portal.
+  const [actionsHost, setActionsHost] = useState<HTMLElement | null>(null);
   const [featureGuideOpen, setFeatureGuideOpen] = useState(false);
   const [updateState, setUpdateState] = useState<UpdateState>("idle");
   const [availableUpdate, setAvailableUpdate] = useState<AvailableUpdate>();
@@ -844,7 +832,7 @@ export default function App() {
         setProgress((previous) => previous && previous.percent < 100 ? { ...previous, completed: previous.total, percent: 100, stage: "通信服务已停止", detail: text, tone: "error", cancellable: false } : previous);
       }
       if (event.kind === "process_data") {
-        const data = event.data as Snapshot & { dc_state?: string[]; dc_diff_ns?: (number | null)[] };
+        const data = event.data as CycleSnapshot & { dc_state?: string[]; dc_diff_ns?: (number | null)[] };
         setDcStatus((data.dc_state ?? []).map((state, index) => ({ state, diff_ns: data.dc_diff_ns?.[index] })));
         const cycleRunId = appliedClockRef.current?.cycleRunId;
         if (cycleRunId != null && data.cycle_run_id === cycleRunId) setSnapshot(data);
@@ -1107,50 +1095,74 @@ export default function App() {
     if (slave) setRegisterProfileOverrides(current => ({ ...current, [selectedSlaveKey]: profile }));
   }, [slave, selectedSlaveKey]);
 
+  const hasSlaves = status.slaves.length > 0;
+  useEffect(() => {
+    if (!bridgeAvailable || !hasSlaves) return;
+    let cancelled = false;
+    // Icons are decoration: an unreadable library folder just leaves the neutral glyph.
+    bridgeRequest<{ entries: FixedEsiEntry[] }>("esi_library_list", { refresh: false })
+      .then((library) => { if (!cancelled) setEsiLibrary(library.entries); }, () => undefined);
+    return () => { cancelled = true; };
+  }, [bridgeAvailable, hasSlaves, status.session_id]);
+
   const content = useMemo(() => {
     const props = { slave, run };
     if (page === "overview") return <OverviewPage {...props} status={status} busy={busy} stateRequestBusy={stateRequestBusy} refresh={refreshStates} registerProfile={registerProfile} alLanguage={alLanguage} opCyclePeriodMs={opCyclePeriodMs} onRegisterProfileChange={changeRegisterProfile} dc={slave ? dcStatus[slave.position - 1] : undefined} />;
-    if (page === "io") return <IoPage {...props} status={status} snapshot={snapshot} refresh={refreshStates} />;
-    if (page === "pdo") return <PdoPage {...props} />;
+    if (page === "process") return <ProcessDataPage {...props} status={status} snapshot={snapshot} refresh={refreshStates} actionsHost={actionsHost} />;
     if (page === "registers") return <RegistersPage key={`${status.host_generation}:${status.session_id}:${selectedSlaveKey}:${registerProfile}`} {...props} onError={reportRegisterError} registerProfile={registerProfile} deviceOperationsBlocked={updating} sessionContext={`${status.host_generation}:${status.session_id}`} />;
     return <EepromPage key={eepromReadCacheKey} {...props} status={status} progress={progress} setProgress={setProgress} readResult={eepromReadCache[eepromReadCacheKey]} setReadResult={setSelectedEepromReadResult} initialSelection={eepromDetailSelection} onInitialSelectionConsumed={consumeEepromDetailSelection} autoResetEsc={eepromAutoReset} onAutoResetChange={changeEepromAutoReset} fileDropEnabled={!quickFlashOpen} deviceOperationsBlocked={updating} />;
-  }, [page, snapshot, dcStatus, changeRegisterProfile, registerProfile, selectedSlaveKey, selectedPosition, slave, status, progress, refreshStates, run, reportRegisterError, busy, stateRequestBusy, updating, alLanguage, opCyclePeriodMs, eepromAutoReset, changeEepromAutoReset, quickFlashOpen, eepromReadCache, eepromReadCacheKey, eepromDetailSelection, setSelectedEepromReadResult, consumeEepromDetailSelection]);
+  }, [page, actionsHost, snapshot, dcStatus, changeRegisterProfile, registerProfile, selectedSlaveKey, selectedPosition, slave, status, progress, refreshStates, run, reportRegisterError, busy, stateRequestBusy, updating, alLanguage, opCyclePeriodMs, eepromAutoReset, changeEepromAutoReset, quickFlashOpen, eepromReadCache, eepromReadCacheKey, eepromDetailSelection, setSelectedEepromReadResult, consumeEepromDetailSelection]);
+
+  const railItem = (key: string, label: string, icon: ReactNode, onClick: () => void, options: { tooltip?: string; selected?: boolean; disabled?: boolean } = {}) =>
+    <Tooltip key={key} title={options.tooltip ?? label} placement="right"><span><ListItemButton className="app-rail-item" aria-label={options.tooltip ?? label} disabled={options.disabled} selected={options.selected} onClick={onClick}>
+      <ListItemIcon>{icon}</ListItemIcon><Typography className="app-rail-label">{label}</Typography>
+    </ListItemButton></span></Tooltip>;
+  const adapterName = adapters.find((item) => item.name === adapter)?.description || adapter;
+  // Like TwinCAT's ESI cache lookup: vendor and product code must match; the same revision is preferred.
+  const slaveIcon = (item: SlaveInfo) => {
+    if (item.identity_valid === false) return undefined;
+    const matches = esiLibrary.filter((entry) => entry.icon && entry.vendor_id === item.identity.vendor_id && entry.product_code === item.identity.product_code);
+    return (matches.find((entry) => entry.revision === item.identity.revision) ?? matches[0])?.icon;
+  };
+  const connectionTone = !bridgeAvailable ? bridgeStarting ? "busy" : "err" : status.connected ? "ok" : undefined;
+  const fillPage = page === "eeprom" || page === "registers";
 
   return <Box sx={{ display: "flex", height: "100vh", bgcolor: "background.default" }}>
-    <Drawer variant="permanent" PaperProps={{ sx: { width: 64, borderRight: 1, borderColor: "divider", bgcolor: "#FBFCFE", overflow: "hidden" } }}>
-      <Toolbar sx={{ minHeight: "54px !important", px: "11px !important", gap: 0.75 }}>
-        <Box component="img" src={appIconUrl} alt="BenchCAT" sx={{ width: 42, height: 42, borderRadius: 1.2, display: "block", flexShrink: 0 }} />
-      </Toolbar>
-      <Divider />
-      <List sx={{ px: 0.6, pt: 1.25 }}>{pages.map((item) => <Tooltip key={item.key} title={item.label} placement="right"><span><ListItemButton aria-label={item.label} disabled={(updateState === "preparing" && item.key !== page) || (eepromExclusive && item.key !== "eeprom")} selected={page === item.key} onClick={() => navigate(item.key)} key={item.key} sx={{ minHeight: 52, mb: 0.3, px: 0.3, py: 0.6, flexDirection: "column", gap: 0.45, color: page === item.key ? "primary.main" : "text.secondary" }}><ListItemIcon sx={{ minWidth: 0, color: "inherit" }}>{item.icon}</ListItemIcon><Typography sx={{ fontSize: 11, lineHeight: 1.3, fontWeight: page === item.key ? 700 : 500 }}>{item.label}</Typography></ListItemButton></span></Tooltip>)}</List>
+    <Drawer variant="permanent" PaperProps={{ className: "app-rail" }}>
+      <Box className="app-rail-brand"><Box component="img" src={appIconUrl} alt="BenchCAT" /></Box>
+      <List className="app-rail-nav">{pages.map((item) => railItem(item.key, item.label, item.icon, () => navigate(item.key), {
+        selected: page === item.key, disabled: (updateState === "preparing" && item.key !== page) || (eepromExclusive && item.key !== "eeprom"),
+      }))}</List>
       <Box sx={{ flexGrow: 1 }} />
-      <Divider />
-      <List sx={{ p: 0.6 }}>
-        <Tooltip title="功能导览" placement="right"><ListItemButton aria-label="功能导览" onClick={() => setFeatureGuideOpen(true)} sx={{ minHeight: 52, mb: 0.3, px: 0.3, py: 0.6, flexDirection: "column", gap: 0.45, color: "text.secondary" }}><ListItemIcon sx={{ minWidth: 0, color: "inherit" }}><AutoStoriesRounded sx={{ fontSize: 21 }} /></ListItemIcon><Typography sx={{ fontSize: 11, lineHeight: 1.3 }}>导览</Typography></ListItemButton></Tooltip>
-        <Tooltip title={"设置"} placement="right"><ListItemButton aria-label="设置" onClick={() => { setSettings(true); }} sx={{ width: 42, height: 42, minHeight: 42, mx: "auto", p: 0, justifyContent: "center", color: "text.secondary" }}><ListItemIcon sx={{ minWidth: 0, color: "inherit" }}><SettingsRounded sx={{ fontSize: 21 }} /></ListItemIcon></ListItemButton></Tooltip>
+      <List className="app-rail-nav" sx={{ borderTop: 1, borderColor: "divider" }}>
+        {railItem("guide", "导览", <AutoStoriesRounded />, () => setFeatureGuideOpen(true), { tooltip: "功能导览" })}
+        {railItem("settings", "设置", <SettingsRounded />, () => setSettings(true))}
       </List>
     </Drawer>
     <Box sx={{ ml: "64px", flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
-      <AppBar className="workbench-toolbar" position="static" color="inherit" elevation={0} sx={{ borderBottom: 1, borderColor: "divider", bgcolor: "rgba(255,255,255,.96)" }}>
-        <Toolbar sx={{ minHeight: "54px !important", columnGap: 0.65, rowGap: 0.65, px: "10px !important", py: 0.45, flexWrap: "wrap", alignContent: "center", "&:hover .connection-disconnect:not(.Mui-disabled)": { color: "error.main", borderColor: "error.main", transitionDelay: "300ms, 300ms, 0s" } }}>
-          <Stack sx={{ width: 170, minWidth: 0, flexShrink: 0 }} spacing={0.15}>
-            <Stack direction="row" gap={0.6} alignItems="center" flexWrap="wrap">
-              <Chip size="small" color={!bridgeAvailable ? bridgeStarting ? "default" : "error" : status.connected ? "success" : "default"} variant={status.connected ? "filled" : "outlined"} label={!bridgeAvailable ? bridgeStarting ? "正在启动" : "连接暂不可用" : status.connected ? "网卡已连接" : "网卡未连接"} />
-              {previewMode && <Chip size="small" variant="outlined" label="预览" />}
-            </Stack>
-            <Typography variant="caption" color="text.secondary" noWrap>{!bridgeAvailable ? bridgeStarting ? "正在准备连接，请稍候" : "请重启软件后重试" : status.connected ? status.slaves.length ? `已发现 ${status.slaves.length} 个从站` : "暂无从站" : "检测网卡并自动扫描 EtherCAT 从站"}</Typography>
-          </Stack>
-          {status.connected && status.slaves.length > 0 && status.slaves.length !== 1 && <Box sx={{ pl: 1, borderLeft: 1, borderColor: "divider", flexShrink: 0 }}>
+      <AppBar className="workbench-toolbar" position="static" color="inherit" elevation={0}>
+        <Toolbar sx={{ flexWrap: "wrap", rowGap: 0.75, "&:hover .connection-disconnect:not(.Mui-disabled)": { color: "error.main", borderColor: "error.main", transitionDelay: "300ms, 300ms, 0s" } }}>
+          <Box className="connection-status">
+            <span className="led" data-tone={connectionTone} />
+            <Typography className="connection-status-label">{!bridgeAvailable ? bridgeStarting ? "正在启动" : "连接暂不可用" : status.connected ? "网卡已连接" : "网卡未连接"}</Typography>
+            {/* While connected the adapter cannot change, so it is shown as text instead of a disabled select. */}
+            {bridgeAvailable && status.connected && <Typography className="connection-status-detail connection-status-adapter" title={adapterName}>{adapterName}</Typography>}
+            <Typography className="connection-status-detail">{!bridgeAvailable ? bridgeStarting ? "正在准备连接，请稍候" : "请重启软件后重试" : status.connected ? status.slaves.length ? `已发现 ${status.slaves.length} 个从站` : "暂无从站" : "检测网卡并自动扫描 EtherCAT 从站"}</Typography>
+            {previewMode && <Chip size="small" variant="outlined" label="预览" />}
+          </Box>
+          {status.connected && status.slaves.length > 0 && status.slaves.length !== 1 && <>
+            <Box className="toolbar-divider" />
+            <Typography className="section-label">全部从站</Typography>
             <Tooltip title={busStateBlockedReason || `全部从站状态控制 · 当前 ${busState === undefined ? "未知状态" : stateLabel(busState)}`}>
               <span>
                 <StateSelector key={status.session_id} state={busState} disabled={Boolean(busStateBlockedReason)} onRequest={requestBusState} label="全部从站状态控制" />
               </span>
             </Tooltip>
-          </Box>}
-          <Box sx={{ display: "flex", alignItems: "center", alignContent: "center", justifyContent: "flex-end", flex: "0 1 auto", minWidth: 0, ml: "auto", flexWrap: "wrap", gap: 0.65 }}>
-            <FormControl size="small" sx={{ width: 230, minWidth: 170 }}><Select displayEmpty inputProps={{ "aria-label": "网卡" }} MenuProps={{ PaperProps: { sx: { width: 230, maxWidth: 230 } } }} value={adapter} disabled={!bridgeAvailable || adaptersLoading || eepromExclusive || status.connected || busy} onChange={(e) => selectAdapter(e.target.value)}>{adapters.map((item) => <MenuItem value={item.name} key={item.name} title={item.description || item.name} sx={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: 12 }}>{item.description || item.name}</MenuItem>)}</Select></FormControl>
-            <Button className={status.connected && status.slaves.length > 0 ? "connection-disconnect" : undefined} size="small" variant={status.connected ? "outlined" : "contained"} color={status.connected ? "error" : "primary"} startIcon={connecting ? <CircularProgress size={18} color="inherit" /> : <UsbRounded />} disabled={!bridgeAvailable || eepromExclusive || (status.connected ? disconnectBusy : busy || adaptersLoading) || (!status.connected && !adapter)} onClick={connect} sx={{ flexShrink: 0, whiteSpace: "nowrap", ...(status.connected && status.slaves.length > 0 ? { color: "text.secondary", borderColor: "divider", transition: "color 0s 800ms, border-color 0s 800ms, background-color 150ms", "&.Mui-disabled": { transition: "none" } } : {}) }}>{status.connected ? "断开" : "连接"}</Button>
-            <Button size="small" variant="outlined" startIcon={<RefreshRounded className={scanning ? "operation-icon-spinning" : undefined} />} disabled={!bridgeAvailable || adaptersLoading || eepromExclusive || busy || !status.connected || status.cycle_running} onClick={scan} sx={{ flexShrink: 0, whiteSpace: "nowrap" }}>{scanning ? "扫描中…" : status.slaves.length > 0 ? "重扫" : "扫描"}</Button>
+          </>}
+          <Box sx={{ display: "flex", alignItems: "center", justifyContent: "flex-end", flex: "0 1 auto", minWidth: 0, ml: "auto", gap: 1 }}>
+            {!status.connected && <FormControl size="small" sx={{ width: 230, minWidth: 170 }}><Select displayEmpty inputProps={{ "aria-label": "网卡" }} MenuProps={{ PaperProps: { sx: { width: 230, maxWidth: 230 } } }} value={adapter} disabled={!bridgeAvailable || adaptersLoading || eepromExclusive || status.connected || busy} onChange={(e) => selectAdapter(e.target.value)}>{adapters.map((item) => <MenuItem value={item.name} key={item.name} title={item.description || item.name} sx={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: 12 }}>{item.description || item.name}</MenuItem>)}</Select></FormControl>}
+            <Button className={status.connected && status.slaves.length > 0 ? "connection-disconnect" : undefined} size="small" variant={status.connected ? "outlined" : "contained"} color={status.connected ? "error" : "primary"} startIcon={connecting ? <CircularProgress size={18} color="inherit" /> : <LanRounded />} disabled={!bridgeAvailable || eepromExclusive || (status.connected ? disconnectBusy : busy || adaptersLoading) || (!status.connected && !adapter)} onClick={connect} sx={{ flexShrink: 0, whiteSpace: "nowrap", ...(status.connected && status.slaves.length > 0 ? { color: "text.secondary", borderColor: "divider", transition: "color 0s 800ms, border-color 0s 800ms, background-color 150ms", "&.Mui-disabled": { transition: "none" } } : {}) }}>{status.connected ? "断开" : "连接"}</Button>
+            <Button size="small" variant="outlined" startIcon={<RefreshRounded className={scanning ? "operation-icon-spinning" : undefined} />} disabled={!bridgeAvailable || adaptersLoading || eepromExclusive || busy || !status.connected || status.cycle_running} onClick={scan} sx={{ flexShrink: 0, whiteSpace: "nowrap" }}>{scanning ? "扫描中…" : "扫描"}</Button>
           </Box>
         </Toolbar>
       </AppBar>
@@ -1158,39 +1170,45 @@ export default function App() {
       {bridgeAvailable && linkDisconnected && <Alert severity="error" sx={{ borderRadius: 0, flexShrink: 0 }}>网卡链路未连接，请检查网卡连接。</Alert>}
       {!bridgeStarting && !bridgeAvailable && <Alert severity="error" sx={{ borderRadius: 0, flexShrink: 0 }}>{bridgeExit ? "通信服务已停止" : "通信服务不可用"}，请重新启动软件。</Alert>}
       <Box sx={{ display: "flex", minHeight: 0, flex: 1 }}>
-        {status.slaves.length > 0 && <Box component="aside" sx={{ width: { xs: 190, xl: 204 }, flexShrink: 0, bgcolor: "background.paper", borderRight: 1, borderColor: "divider", overflow: "auto", p: 0.75 }}><Stack direction="row" justifyContent="space-between" alignItems="center" gap={0.5} sx={{ px: 0.75, py: 0.55 }}><Typography variant="overline" color="text.secondary" sx={{ flexShrink: 0 }}>从站 · {status.slaves.length}</Typography></Stack><List dense sx={{ pt: 0.35 }}>{status.slaves.map((item) => <ListItemButton disabled={eepromExclusive} key={item.position} selected={item.position === selectedPosition} onClick={() => setSelectedPosition(item.position)} onContextMenu={(event) => openSlaveContextMenu(event, item.position)} sx={{ mb: 0.25, py: 0.55, px: 0.75 }}><ListItemIcon sx={{ minWidth: 32, alignItems: "center" }}>
-                  <Box sx={{ position: "relative", display: "inline-flex" }}>
-                    <DeveloperBoardRounded className="slave-state-icon" data-state={item.state_error ? 0 : item.state} sx={{ fontSize: 22 }} />
-                    {!item.state_error && Boolean((item.raw_state ?? item.state) & 0x10) && <WarningAmberRounded titleAccess="状态错误" color="error" sx={{ position: "absolute", right: -4, top: -5, fontSize: 13, bgcolor: "background.paper", borderRadius: "50%" }} />}
-                  </Box>
-                </ListItemIcon><ListItemText
-                  primary={`${item.position}. ${slaveDisplayName(item)}`}
-                  secondary={<>
-                    <Typography component="span" fontSize={11.5} color={isSlaveStateUnknown(item) ? "warning.main" : (item.raw_state ?? item.state) & 0x10 || item.al_status ? "error.main" : "text.secondary"}>{slaveStateLabel(item)}</Typography>
-                    {showSlaveIoSizes(item, Boolean(stateFailures[item.position])) && <Typography component="span" fontSize={11.5} color="text.secondary">{" "}IN {item.input_size ?? "—"}B | OUT {item.output_size ?? "—"}B</Typography>}
-                  </>}
-                  primaryTypographyProps={{ noWrap: true, fontWeight: 650, fontSize: 12.5, title: slaveDisplayName(item) }}
-                  secondaryTypographyProps={{ component: "div", noWrap: true, align: isSlaveStateUnknown(item) ? "center" : "left" }}
-                /></ListItemButton>)}</List></Box>}
+        {status.slaves.length > 0 && <Box component="aside" className="slave-list"><Box className="slave-list-head">从站 · {status.slaves.length}</Box><List dense>{status.slaves.map((item) => {
+          const stateError = !item.state_error && Boolean((item.raw_state ?? item.state) & 0x10);
+          return <ListItemButton className="slave-item" disabled={eepromExclusive} key={item.position} selected={item.position === selectedPosition} onClick={() => setSelectedPosition(item.position)} onContextMenu={(event) => openSlaveContextMenu(event, item.position)}>
+            {/* RUN indicator, with the ERR indicator beside it when the AL error flag is set. */}
+            <span className="slave-led"><span className="led" data-state={item.state_error ? 0 : item.state} />{stateError && <span className="led-err" role="img" aria-label="状态错误" title="状态错误" />}</span>
+            <EsiIcon icon={slaveIcon(item)} />
+            <Box sx={{ minWidth: 0, flex: 1 }}>
+              <Typography className="slave-item-name" title={slaveDisplayName(item)}>{`${item.position}. ${slaveDisplayName(item)}`}</Typography>
+              <Typography component="div" className="slave-item-meta">
+                <Box component="span" sx={{ color: isSlaveStateUnknown(item) ? "warning.main" : (item.raw_state ?? item.state) & 0x10 || item.al_status ? "error.main" : undefined }}>{slaveStateLabel(item)}</Box>
+                {showSlaveIoSizes(item, Boolean(stateFailures[item.position])) && <span>{" · "}IN {byteSize(item.input_size)} · OUT {byteSize(item.output_size)}</span>}
+              </Typography>
+            </Box>
+          </ListItemButton>;
+        })}</List></Box>}
         <Box sx={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column" }}>
-          {slave && <Stack direction="row" alignItems="center" gap={1} sx={{ px: 2, pt: page === "overview" ? 1.5 : 0.75, pb: page === "overview" ? 0 : 0.75, borderBottom: page === "overview" ? 0 : 1, borderColor: "divider", bgcolor: page === "overview" ? "background.default" : "background.paper" }}>
-            {page === "overview" && <Typography variant="h5" fontWeight={750} sx={{ mr: 1 }}>设备概览</Typography>}
-            {page === "eeprom" && <Typography variant="h5" fontWeight={750} sx={{ mr: 1 }}>EEPROM</Typography>}
-            {page === "registers" && <Typography variant="h5" fontWeight={750} sx={{ mr: 1 }}>寄存器</Typography>}
-            <Typography variant="body2" fontWeight={650} noWrap onContextMenu={(event) => openSlaveContextMenu(event, slave.position)} sx={{ minWidth: 0 }} title={slaveDisplayName(slave)}>从站 {slave.position} · {slaveDisplayName(slave)}</Typography>
-            {page !== "overview" && (isSlaveStateUnknown(slave) ? <Chip size="small" color="warning" label="未知状态" /> : page === "registers" && slave.state === 1 ? null : <StateChip state={slave.state} error={Boolean((slave.raw_state ?? slave.state) & 0x10)} />)}
-            {page === "overview" && <Button size="small" sx={{ ml: "auto" }} disabled={busy} startIcon={<RefreshRounded className={busy ? "operation-icon-spinning" : undefined} />} onClick={() => run(refreshStates)}>刷新状态</Button>}
-          </Stack>}
-        <Box component="main" sx={{ flex: 1, minWidth: 0, minHeight: 0, overflow: page === "eeprom" ? "hidden" : "auto", p: { xs: 1.5, xl: 2 }, ...(page === "overview" && slave ? { pt: 0 } : {}) }}><Box sx={{ width: "100%", maxWidth: 1840, mx: "auto", ...(page === "eeprom" ? { height: "100%", minHeight: 0, display: "flex", flexDirection: "column" } : {}) }}>{content}</Box></Box>
+          {/* One header for every page: page name, selected slave, and page-level actions. */}
+          <Box className="page-header">
+            <Typography component="h1" className="page-header-title">{pageTitles[page]}</Typography>
+            {slave && <>
+              <Typography noWrap className="page-header-slave" onContextMenu={(event) => openSlaveContextMenu(event, slave.position)} title={slaveDisplayName(slave)}><EsiIcon icon={slaveIcon(slave)} />从站 {slave.position} · {slaveDisplayName(slave)}</Typography>
+              {page !== "overview" && (isSlaveStateUnknown(slave) ? <UnknownStateChip /> : page === "registers" && slave.state === 1 ? null : <StateChip state={slave.state} error={Boolean((slave.raw_state ?? slave.state) & 0x10)} />)}
+            </>}
+            <Box className="page-header-actions">
+              {page === "overview" && <Button size="small" disabled={busy} startIcon={<RefreshRounded className={busy ? "operation-icon-spinning" : undefined} />} onClick={() => run(refreshStates)}>刷新状态</Button>}
+              <Box component="span" ref={setActionsHost} sx={{ display: "contents" }} />
+            </Box>
+          </Box>
+        <Box component="main" sx={{ flex: 1, minWidth: 0, minHeight: 0, overflow: fillPage ? "hidden" : "auto", p: 2 }}><Box sx={{ width: "100%", maxWidth: 1840, mx: "auto", ...(fillPage ? { height: "100%", minHeight: 0, display: "flex", flexDirection: "column" } : {}) }}>{content}</Box></Box>
         </Box>
       </Box>
+      <CycleStatusBar running={status.cycle_running} snapshot={snapshot} />
     </Box>
     <Menu
       open={Boolean(slaveContextMenu)}
       onClose={() => setSlaveContextMenu(undefined)}
       anchorReference="anchorPosition"
       anchorPosition={slaveContextMenu ? { top: slaveContextMenu.mouseY, left: slaveContextMenu.mouseX } : undefined}
-      slotProps={{ paper: { sx: { minWidth: 210, border: 1, borderColor: "divider", boxShadow: "0 10px 30px rgba(23,32,51,.16)" } } }}
+      slotProps={{ paper: { sx: { minWidth: 210 } } }}
     >
       <MenuItem onClick={openSlaveEeprom}>
         <ListItemIcon><MemoryRounded fontSize="small" color="warning" /></ListItemIcon>

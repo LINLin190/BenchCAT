@@ -105,6 +105,8 @@ export function isBinFile(path: string): boolean {
 
 export interface FixedEsiEntry {
   path: string;
+  /** ESI ImageData16x14 as base64 BMP; never persisted with favorites. */
+  icon?: string;
   sha256: string;
   vendor_id: number;
   vendor_name: string;

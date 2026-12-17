@@ -25,7 +25,7 @@ export function EscHardwareCard({ slave, profile, modelControl, modelNote, ident
       {identity}
       <Typography className="ov-section-title">ESC 硬件信息</Typography>
       {hardwareFamily(profile) !== profile && <Typography variant="caption" color="text.secondary">按 {hardwareFamily(profile)} 兼容定义解析</Typography>}
-      <Box className="kv-compact" sx={{ mt: 1 }}>
+      <Box className="kv-compact">
         {modelControl && <>
           <Typography className="section-label ov-esc-model-label">ESC 型号</Typography>
           <Box className="ov-model-control">{modelControl}</Box>
@@ -47,8 +47,8 @@ export function EscHardwareCard({ slave, profile, modelControl, modelNote, ident
       {!decoded ? <Alert severity={slave.esc_hardware_error ? "warning" : "info"} sx={{ mt: 1 }}>
           {slave.esc_hardware_error ? "暂时无法读取硬件信息，可重新扫描。" : "当前扫描无可用数据"}
         </Alert> : <>
-        <Stack direction="row" gap={1.5} alignItems="baseline" sx={{ mt: 1, flexWrap: "wrap" }}>
-          <Typography variant="body2" color="text.secondary" className="mono">0x0E00–0x0E07</Typography>
+        <Stack direction="row" className="ov-raw-row" sx={{ mt: 1.25 }}>
+          <Typography variant="caption" className="mono">0x0E00–0x0E07</Typography>
           <Typography variant="body2" className="mono ov-strong ov-hexline">{decoded.bytes.join(" ")}</Typography>
         </Stack>
 

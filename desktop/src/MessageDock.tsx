@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Box, Button, IconButton, LinearProgress, Paper, Tooltip, Typography, useTheme } from "@mui/material";
 import { CheckCircleOutlineRounded, CloseRounded, ErrorOutlineRounded, InfoOutlined, NotificationsNoneRounded, WarningAmberRounded } from "@mui/icons-material";
+import { tokens } from "./theme";
 import type { HistoryMessage } from "./messageHistory";
 
 type Severity = "success" | "error" | "info" | "warning";
@@ -24,14 +25,14 @@ const contentFadeTime = 220;
 const dockEase = "cubic-bezier(.22,.8,.24,1)";
 const priority = { info: 0, success: 0, warning: 1, error: 2 };
 const duration = { info: 3000, success: 3000, warning: 6000, error: 8000 };
-const colors = { info: "#66758F", success: "#3C8B69", warning: "#BF7C13", error: "#CF4555" };
+const colors = { info: tokens.accent, success: tokens.ok, warning: tokens.warn, error: tokens.err };
 const icon = { info: InfoOutlined, success: CheckCircleOutlineRounded, warning: WarningAmberRounded, error: ErrorOutlineRounded };
 
 type DockMode = "idle" | "notice" | "history";
 
 function useDockMorph(ref: RefObject<HTMLDivElement | null>, mode: DockMode, width: number, height: number, onSettled: (open: boolean) => void) {
   const [settled, setSettled] = useState(true);
-  const motion = useRef({ size: [dockSize.collapsed, dockSize.height, 18], velocity: [0, 0, 0], mode: "idle" as DockMode,
+  const motion = useRef({ size: [dockSize.collapsed, dockSize.height, 6], velocity: [0, 0, 0], mode: "idle" as DockMode,
     holdUntil: 0, leavingHistory: false });
   const completion = useRef(onSettled);
   completion.current = onSettled;
@@ -47,7 +48,7 @@ function useDockMorph(ref: RefObject<HTMLDivElement | null>, mode: DockMode, wid
       state.leavingHistory = leavingHistory;
     }
     state.mode = mode;
-    const target = mode === "idle" ? [dockSize.collapsed, dockSize.height, 18] : [width, height, mode === "history" ? 12 : 24];
+    const target = mode === "idle" ? [dockSize.collapsed, dockSize.height, 6] : [width, height, 8];
     const stiffness = mode === "history" ? 500 : state.leavingHistory ? 640 : 280;
     const damping = mode === "history" ? 42 : state.leavingHistory ? 48 : 28;
     const paint = () => ["width", "height", "radius"].forEach((name, index) => element.style.setProperty(`--dock-${name}`, `${state.size[index]}px`));
@@ -64,7 +65,7 @@ function useDockMorph(ref: RefObject<HTMLDivElement | null>, mode: DockMode, wid
       previous = now;
       // Fade the contents before retraction; an interrupted spring keeps its velocity.
       if (now >= state.holdUntil) {
-        const goal = entering && elapsed < 70 ? [dockSize.collapsed + 4, dockSize.height + 2, 19] : target;
+        const goal = entering && elapsed < 70 ? [dockSize.collapsed + 4, dockSize.height + 2, 7] : target;
         const slices = Math.max(1, Math.ceil(delta / 0.008)), dt = delta / slices;
         for (let slice = 0; slice < slices; slice++) {
           for (let axis = 0; axis < 3; axis++) {
@@ -271,7 +272,7 @@ export function MessageDock({ entries, unread, unreadErrors, messages, onMessage
             whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", border: 0, p: 0, bgcolor: "transparent", color: "text.primary", textAlign: "left",
             cursor: content.historyId ? "pointer" : "default", "&:hover": { color: content.historyId ? "primary.main" : "text.primary" } }}>{content.title}</Typography>
         {content.detail && <Typography fontSize={11} color="text.secondary" title={content.detail} sx={{ overflow: "hidden", whiteSpace: "nowrap", textOverflow: "ellipsis", lineHeight: 1.6 }}>{content.detail}</Typography>}
-        {content.progress && <LinearProgress aria-label="任务进度" variant={content.progress.percent === undefined ? "indeterminate" : "determinate"} value={content.progress.percent} sx={{ mt: 0.5, height: 2, borderRadius: 1, bgcolor: "#EDF0F5", "& .MuiLinearProgress-bar": { bgcolor: frameColor } }} />}
+        {content.progress && <LinearProgress aria-label="任务进度" variant={content.progress.percent === undefined ? "indeterminate" : "determinate"} value={content.progress.percent} sx={{ mt: 0.5, height: 2, borderRadius: 1, bgcolor: "var(--bc-line-soft)", "& .MuiLinearProgress-bar": { bgcolor: frameColor } }} />}
       </Box>
       {content.progress?.onAction && <Button size="small" tabIndex={interactive ? 0 : -1} onClick={content.progress.onAction} sx={{ minWidth: 0, p: 0.25, fontSize: 11, flexShrink: 0 }}>{content.progress.actionLabel}</Button>}
     </Box>;
@@ -279,10 +280,10 @@ export function MessageDock({ entries, unread, unreadErrors, messages, onMessage
 
   return <Paper ref={dockRef} elevation={0} onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}
     onFocus={() => setFocused(true)} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false); }}
-    sx={{ position: "fixed", bottom: 16, right: 24, width: `var(--dock-width, ${dockSize.collapsed}px)`, height: `var(--dock-height, ${dockSize.height}px)`,
+    sx={{ position: "fixed", bottom: 40, right: 24, width: `var(--dock-width, ${dockSize.collapsed}px)`, height: `var(--dock-height, ${dockSize.height}px)`,
       maxWidth: "calc(100vw - 48px)", maxHeight: "calc(100vh - 32px)",
-      overflow: "hidden", border: 1, borderColor: "divider", borderRadius: "var(--dock-radius, 18px)",
-      bgcolor: "background.paper", boxShadow: open ? "0 12px 48px rgba(23,32,51,.16), 0 2px 8px rgba(23,32,51,.04)" : expanded ? "0 4px 20px rgba(23,32,51,.12)" : "0 2px 10px rgba(23,32,51,.08)", zIndex: theme => theme.zIndex.drawer + 1,
+      overflow: "hidden", border: 1, borderColor: "divider", borderRadius: "var(--dock-radius, 6px)",
+      bgcolor: "background.paper", boxShadow: open ? tokens.shadowDialog : tokens.shadowPop, zIndex: theme => theme.zIndex.drawer + 1,
       transition: "box-shadow 320ms ease, border-color 180ms ease",
       "& .dock-dismiss": { opacity: hovered || focused ? 1 : 0 },
       }}>
@@ -308,10 +309,10 @@ export function MessageDock({ entries, unread, unreadErrors, messages, onMessage
       <Button ref={triggerRef} aria-label="消息历史" aria-expanded={open} aria-controls="message-history-panel" tabIndex={open ? -1 : 0} aria-hidden={open} onClick={onToggle}
         sx={{ position: "absolute", right: expanded ? 42 : 0, bottom: expanded ? displayed?.progress ? 21 : 17 : 0, height: expanded ? 28 : dockSize.height - 2,
           width: expanded ? 28 : dockSize.collapsed - 2, minWidth: 0, minHeight: 0, p: 0, gap: expanded ? 0 : 0.875,
-          borderRadius: "18px", fontSize: 12, fontWeight: 500, whiteSpace: "nowrap", color: "text.primary", bgcolor: "transparent",
+          borderRadius: "6px", fontSize: 12, fontWeight: 600, whiteSpace: "nowrap", color: "text.primary", bgcolor: "transparent",
           opacity: open ? 0 : 1, pointerEvents: open ? "none" : "auto",
           transition: `width 260ms ${dockEase}, right 260ms ${dockEase}, height 220ms ease, gap 180ms ease, ${open ? "opacity 80ms ease" : "opacity 160ms ease 200ms"}`,
-          "&:hover": { bgcolor: "#F8F9FC" }, "&.Mui-focusVisible": { outlineOffset: -3 },
+          "&:hover": { bgcolor: "var(--bc-well)" }, "&.Mui-focusVisible": { outlineOffset: -3 },
         }}>
         <Box sx={{ position: "relative", display: "flex" }}><NotificationsNoneRounded sx={{ fontSize: 17, color: "text.secondary" }} />
           {!!unread && <Box sx={{ position: "absolute", right: -2, top: -1, width: 5, height: 5, borderRadius: "50%", bgcolor: unreadErrors ? "error.main" : "warning.main", border: "1px solid white" }} />}

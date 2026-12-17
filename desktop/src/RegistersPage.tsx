@@ -15,6 +15,7 @@ import { BridgeRequestError, bridgeRequest } from "./api";
 import { messageHistory, type MessageInput } from "./messageHistory";
 import type { ManualTarget } from "./PdfManualViewer";
 import { operationStore } from "./operationStore";
+import { tokens } from "./theme";
 import { hex, type RegisterDefinition, type RegisterManualReference, type SlaveInfo } from "./types";
 import {
   decodeRegisterFields, definitionKey, encodeRegisterInput, formatRegisterBinary, formatRegisterValue,
@@ -219,16 +220,18 @@ interface RegisterRowProps {
   onFavorite: (definition: RegisterDefinition, monitor: boolean, favorite: boolean) => void;
 }
 
+const registerRowHeight = 32;
+
 /** Unchanged rows stay idle when selection, editor state, or another value changes. */
 const RegisterTableRow = memo(function RegisterTableRow({ definition, index, value, change, error, format, monitor, selected,
   writing, reading, favorite, favoriteFeedback, onSelect, onFavorite }: RegisterRowProps) {
   const key = definitionKey(definition), name = registerDisplayName(definition), meaning = registerMeaning(definition, value);
   return <TableRow key={key} data-register-key={key} data-register-index={index} aria-rowindex={index + 2} hover selected={selected} tabIndex={writing ? -1 : 0}
     onClick={() => onSelect(definition)} onKeyDown={(event) => { if (event.target === event.currentTarget && event.key === "Enter") onSelect(definition); }}
-    sx={{ cursor: "pointer", height: 36, "&:hover .register-favorite, &:focus-within .register-favorite": { visibility: "visible" }, "&.Mui-selected": { bgcolor: "#EDF2FF" } }}>
-    <TableCell className="mono" sx={{ color: "text.primary", fontWeight: 650, whiteSpace: "pre-line", lineHeight: "14px" }}>{isMemoryOverview(definition) ? definition.address_text?.replace("-", "-\n") : hex(definition.address)}</TableCell>
+    sx={{ cursor: "pointer", height: registerRowHeight, "&:hover .register-favorite, &:focus-within .register-favorite": { visibility: "visible" }, "&.Mui-selected": { bgcolor: "var(--bc-accent-soft)" } }}>
+    <TableCell className="mono" sx={{ color: "text.primary", fontWeight: 600, whiteSpace: "pre-line", lineHeight: "14px" }}>{isMemoryOverview(definition) ? definition.address_text?.replace("-", "-\n") : hex(definition.address)}</TableCell>
     {/* Show bilingual register names only after a deliberate hover. */}
-    <TableCell sx={{ overflow: "hidden" }}><Tooltip title={<Stack spacing={0.25}><span>{name}</span>{name !== (definition.official_name ?? definition.name) && <span>{definition.official_name ?? definition.name}</span>}</Stack>}><Typography fontSize={12} fontWeight={400} noWrap>{name}</Typography></Tooltip></TableCell>
+    <TableCell title={name} sx={{ overflow: "hidden" }}><Tooltip title={<Stack spacing={0.25}><span>{name}</span>{name !== (definition.official_name ?? definition.name) && <span>{definition.official_name ?? definition.name}</span>}</Stack>}><Typography fontSize={12} fontWeight={400} noWrap>{name}</Typography></Tooltip></TableCell>
     <TableCell><Tooltip title={error || readHint(definition) || (monitor && change && value ? `${spaceHexValue(formatRegisterValue(change.previous, format))} → ${spaceHexValue(formatRegisterValue(value, format))}` : value ?? "")}>
       <Typography className="mono" fontSize={12} color={error ? "error.main" : "text.primary"} noWrap>
         {isMemoryOverview(definition) ? readDescription(definition) : !ecatAccessible(definition) ? "ECAT不可访问" : value ? spaceHexValue(formatRegisterValue(value, format)) : error ? "读取失败" : definition.is_reserved ? "保留地址" : definition.access === "WO" ? "只写" : requiresManualRead(definition) ? "需手动读取" : definition.automatic_read_allowed === false ? "不适用" : reading ? "读取中…" : "未读取"}
@@ -255,8 +258,7 @@ interface RegisterTableProps {
   initialScrollTop: number; onScrollPosition: (top: number) => void;
   onSelect: RegisterRowProps["onSelect"]; onFavorite: RegisterRowProps["onFavorite"];
 }
-const registerRowHeight = 36;
-const registerHeaderHeight = 36;
+const registerHeaderHeight = 32;
 const registerOverscan = 8;
 
 /** Keep only viewport rows mounted while spacer rows preserve the full scroll range. */
@@ -309,11 +311,11 @@ const VirtualRegisterTable = memo(function VirtualRegisterTable({ definitions, v
     onScrollPosition(top);
     setViewport((current) => current.top === top ? current : { ...current, top });
   }} sx={{ flex: 1, minHeight: 0, overflowAnchor: "none" }}>
-    {/* Adjust the value column position with the detail panel while keeping header and cells aligned. */}
-    <Table stickyHeader size="small" aria-rowcount={definitions.length + 1} sx={{ tableLayout: "fixed", "& td, & th": { fontSize: 12, py: 0.5, borderColor: "#EEF1F6", boxSizing: "border-box", height: registerRowHeight }, "& th": { py: 0, height: registerHeaderHeight } }}>
+    {/* Keep values beside register names as the detail panel opens. */}
+    <Table stickyHeader size="small" aria-rowcount={definitions.length + 1} sx={{ tableLayout: "fixed", "& td, & th": { fontSize: 12, py: 0, borderColor: "var(--bc-line-soft)", boxSizing: "border-box", height: registerRowHeight }, "& th": { height: registerHeaderHeight } }}>
       <TableHead><TableRow aria-rowindex={1}>
-        <TableCell sx={{ width: 90 }}>地址</TableCell><TableCell>寄存器</TableCell><TableCell sx={{ width: detailsVisible ? 192 : 320, transition: animateDetails ? `width ${detailsVisible ? 180 : 140}ms ease-out` : "none" }}>当前值</TableCell>
-        <TableCell sx={{ width: 58 }}>权限</TableCell><TableCell sx={{ width: 58 }}>宽度</TableCell><TableCell sx={{ width: 32 }} />
+        <TableCell sx={{ width: 96 }}>地址</TableCell><TableCell sx={{ width: detailsVisible ? 240 : 300, transition: animateDetails ? `width ${detailsVisible ? 180 : 140}ms ease-out` : "none" }}>寄存器</TableCell><TableCell>当前值</TableCell>
+        <TableCell sx={{ width: 64 }}>权限</TableCell><TableCell sx={{ width: 56 }}>宽度</TableCell><TableCell sx={{ width: 32 }} />
       </TableRow></TableHead>
       <TableBody>
         {start > 0 && <TableRow aria-hidden><TableCell colSpan={6} style={{ padding: 0, border: 0, height: start * registerRowHeight }} /></TableRow>}
@@ -362,19 +364,19 @@ export const RegistersPage = memo(function RegistersPage({ slave, run, onError, 
         defaultProps: { disableRipple: true },
         styleOverrides: { root: {
           transition: "background-color 120ms ease-out, color 120ms ease-out, box-shadow 120ms ease-out",
-          "&.Mui-focusVisible": { outline: "2px solid #365CCF", outlineOffset: 2 },
+          "&.Mui-focusVisible": { outline: `2px solid ${tokens.accent}`, outlineOffset: 2 },
         } },
       },
       MuiButton: { styleOverrides: { root: {
         transition: "background-color 120ms ease-out, color 120ms ease-out, border-color 120ms ease-out, box-shadow 120ms ease-out",
-        "&:active:not(.Mui-disabled)": { backgroundColor: "#E9EEFF" },
-        "&.MuiButton-contained:active:not(.Mui-disabled)": { backgroundColor: "#2846A6", boxShadow: "inset 0 2px 3px #17203330" },
-        "&.MuiButton-containedError:active:not(.Mui-disabled)": { backgroundColor: "#A82F39" },
-        "&.MuiButton-outlinedError:active:not(.Mui-disabled)": { backgroundColor: "#FFF0F1" },
+        "&:active:not(.Mui-disabled)": { backgroundColor: "#E6E9ED" },
+        "&.MuiButton-contained:active:not(.Mui-disabled)": { backgroundColor: tokens.accentPressed, boxShadow: "inset 0 2px 3px #10121630" },
+        "&.MuiButton-containedError:active:not(.Mui-disabled)": { backgroundColor: "#A32416" },
+        "&.MuiButton-outlinedError:active:not(.Mui-disabled)": { backgroundColor: "var(--bc-err-soft)" },
       } } },
       MuiIconButton: { styleOverrides: { root: {
         transition: "background-color 120ms ease-out, color 120ms ease-out",
-        "&:active:not(.Mui-disabled)": { backgroundColor: "#E9EEFF" },
+        "&:active:not(.Mui-disabled)": { backgroundColor: "#E6E9ED" },
       } } },
     },
   }), [outerTheme]);
@@ -1048,12 +1050,12 @@ export const RegistersPage = memo(function RegistersPage({ slave, run, onError, 
     }
   }, []);
 
-  return <ThemeProvider theme={registerTheme}><Stack className="register-workspace" spacing={1.25} sx={{ "& .MuiButton-root": { fontSize: 12 } }}>
+  return <ThemeProvider theme={registerTheme}><Stack className="register-workspace" spacing={1.25} sx={{ height: "100%", minHeight: 0 }}>
     {/* Monitoring retains its live status without a redundant model header. */}
-    {monitor && <Stack direction="row" alignItems="center" justifyContent="flex-end" sx={{ minHeight: 28 }}>
+    {monitor && <Stack direction="row" alignItems="center" justifyContent="flex-end" sx={{ minHeight: 28, flexShrink: 0 }}>
       <Typography fontSize={12} color="text.secondary">{watching ? "监视中" : "监视已暂停"}</Typography>
     </Stack>}
-    <Stack direction="row" spacing={1} alignItems="center" sx={{ minHeight: 36 }}>
+    <Stack direction="row" spacing={1} alignItems="center" sx={{ minHeight: 36, flexShrink: 0 }}>
       {monitor ? <>
         <Button size="small" variant="outlined" onClick={() => { setMonitor(false); setWatching(false); }}>返回列表</Button>
         <Button size="small" variant={watching ? "outlined" : "contained"} disabled={controlsBlocked || !pinned.length} onClick={() => setWatching(!watching)}>{watching ? "暂停监视" : "开始监视"}</Button>
@@ -1064,18 +1066,18 @@ export const RegistersPage = memo(function RegistersPage({ slave, run, onError, 
         <Tabs className="register-view-tabs" value={view} onChange={(_, value: CatalogView) => { setAnimateDetails(true); requestSequence.current += 1; setView(value); setGroup(""); setSelected(undefined); setWriteContext(undefined); }} aria-label="寄存器列表范围">
           <Tab value="common" label="常用" disabled={writing} /><Tab value="all" label="全部" disabled={writing} /><Tab value="favorites" label="收藏" disabled={writing} />
         </Tabs>
-        <TextField size="small" placeholder="搜索名称、地址或地址范围" inputProps={{ "aria-label": "搜索寄存器" }} value={query} disabled={writing}
+        <TextField className="register-search" size="small" placeholder="搜索名称、地址或地址范围" inputProps={{ "aria-label": "搜索寄存器" }} value={query} disabled={writing}
           onChange={(event) => { setAnimateDetails(true); setQuery(event.target.value); requestSequence.current += 1; setSelected(undefined); setWriteContext(undefined); }}
-          InputProps={{ startAdornment: <SearchRounded sx={{ fontSize: 18, color: "text.secondary", mr: 0.75 }} /> }} sx={{ flex: 1, minWidth: 170, "& input": { fontSize: 12, py: 1 } }} />
-        {view === "all" && <FormControl size="small" sx={{ width: 108, flexShrink: 0 }}><Select value={group} displayEmpty disabled={writing} inputProps={{ "aria-label": "功能分组" }} onChange={(event) => { setAnimateDetails(true); requestSequence.current += 1; setGroup(event.target.value); setSelected(undefined); setWriteContext(undefined); }} sx={{ fontSize: 11, height: 34, "& .MuiSelect-select": { pl: 1.25, pr: "28px !important", py: 0.75 }, "& .MuiSelect-icon": { fontSize: 18, right: 7 } }} MenuProps={{ slotProps: { paper: { sx: { "& .MuiMenuItem-root": { fontSize: 12, minHeight: 30, py: 0.5 }, "& .MuiList-root": { py: 0.5 } } } } }}><MenuItem value="">全部功能</MenuItem>{groups.map((item) => <MenuItem key={item} value={item}>{groupLabels[item] ?? item}</MenuItem>)}</Select></FormControl>}
+          InputProps={{ startAdornment: <SearchRounded sx={{ fontSize: 18, color: "text.secondary", mr: 0.75 }} /> }} sx={{ flex: 1, minWidth: 170 }} />
+        {view === "all" && <FormControl size="small" sx={{ width: 108, flexShrink: 0 }}><Select value={group} displayEmpty disabled={writing} inputProps={{ "aria-label": "功能分组" }} onChange={(event) => { setAnimateDetails(true); requestSequence.current += 1; setGroup(event.target.value); setSelected(undefined); setWriteContext(undefined); }} sx={{ fontSize: 11, height: 30, "& .MuiSelect-select": { pl: 1.25, pr: "28px !important", py: 0.75 }, "& .MuiSelect-icon": { fontSize: 18, right: 7 } }} MenuProps={{ slotProps: { paper: { sx: { "& .MuiMenuItem-root": { fontSize: 12, minHeight: 30, py: 0.5 }, "& .MuiList-root": { py: 0.5 } } } } }}><MenuItem value="">全部功能</MenuItem>{groups.map((item) => <MenuItem key={item} value={item}>{groupLabels[item] ?? item}</MenuItem>)}</Select></FormControl>}
       </>}
       <Button size="small" variant="outlined" sx={{ flexShrink: 0 }} disabled={writing} onClick={() => { setRawOpen(true); setWatching(false); }}>原始地址访问</Button>
       <Tooltip title="刷新整个目录中可自动读取的寄存器"><span><Button size="small" color="inherit" sx={{ flexShrink: 0 }} startIcon={reading ? <CircularProgress size={14} color="inherit" /> : <RefreshRounded sx={{ fontSize: 17 }} />} disabled={controlsBlocked || !catalog.length} onClick={refresh}>刷新全部</Button></span></Tooltip>
       {!monitor && <Button size="small" color="inherit" disabled={writing} onClick={() => { setMonitor(true); setWatching(false); }}>监视{pinned.length ? ` (${pinned.length})` : ""}</Button>}
       <IconButton size="small" aria-label="更多操作" disabled={writing} onClick={(event) => setMoreAnchor(event.currentTarget)}><MoreHorizRounded sx={{ fontSize: 21 }} /></IconButton>
     </Stack>
-    <Box sx={{ display: "flex", height: monitor ? "calc(100vh - 199px)" : "calc(100vh - 161px)", minHeight: 380 }}>
-      <Card variant="outlined" sx={{ flex: 1, minWidth: 0, overflow: "hidden", borderRadius: 1.5, display: "flex", flexDirection: "column", boxShadow: "none" }}>
+    <Box sx={{ display: "flex", flex: 1, minHeight: 380 }}>
+      <Card variant="outlined" sx={{ flex: 1, minWidth: 0, overflow: "hidden", display: "flex", flexDirection: "column" }}>
         <VirtualRegisterTable definitions={displayed} values={values} changes={changes} errors={errors} favorites={favorites}
           selectedKey={selectedKey} favoriteFeedback={favoriteFeedback} format={format} monitor={monitor} writing={writing} reading={reading} detailsVisible={Boolean(selected)} animateDetails={animateDetails}
           scope={`${monitor}:${view}:${group}:${deferredQuery}:${showReservedAddresses}`} loading={catalogLoading}
@@ -1087,20 +1089,20 @@ export const RegistersPage = memo(function RegistersPage({ slave, run, onError, 
           <Typography fontSize={11} color={pageError ? "error.main" : "text.secondary"}>{reading ? "正在读取…" : snapshotInfo ? `${snapshotInfo.cancelled ? "读取已取消 · " : ""}${new Date(snapshotInfo.timestamp * 1000).toLocaleTimeString("zh-CN", { hour12: false })} · ${snapshotInfo.duration_ms.toFixed(1)} ms` : "尚未读取"}</Typography>
         </Stack>
       </Card>
-      <RegisterDetailsPanel open={Boolean(selected)} animate={animateDetails}>{selected && <Card variant="outlined" sx={{ height: "100%", minWidth: 0, overflow: "auto", borderRadius: 1.5, boxShadow: "none" }}><Stack spacing={1.75} useFlexGap sx={{ p: 2 }}>
+      <RegisterDetailsPanel open={Boolean(selected)} animate={animateDetails}>{selected && <Card variant="outlined" sx={{ height: "100%", minWidth: 0, overflow: "auto" }}><Stack spacing={1.75} useFlexGap sx={{ p: 2 }}>
         <Stack direction="row" alignItems="flex-start" justifyContent="space-between" spacing={0.5}><Box minWidth={0}>
-          <Typography fontSize={14} fontWeight={500} sx={{ overflowWrap: "anywhere" }}>{registerDisplayName(selected)}</Typography>
+          <Typography fontSize={14} fontWeight={600} sx={{ overflowWrap: "anywhere" }}>{registerDisplayName(selected)}</Typography>
           {registerDisplayName(selected) !== registerLabel(selected.name) && <Typography fontSize={11} color="text.secondary" sx={{ mt: 0.25 }}>{registerLabel(selected.name)}</Typography>}
-          <Typography fontSize={12} color="text.secondary" sx={{ mt: 0.5 }}><Box component="span" className="mono" sx={{ fontWeight: 650, color: "text.primary" }}>{selected.address_text ?? hex(selected.address)}</Box> · {registerWidth(selected)} B · <RegisterAccess access={selected.master_access ?? selected.access} /></Typography>
+          <Typography fontSize={12} color="text.secondary" sx={{ mt: 0.5 }}><Box component="span" className="mono" sx={{ fontWeight: 600, color: "text.primary" }}>{selected.address_text ?? hex(selected.address)}</Box> · {registerWidth(selected)} B · <RegisterAccess access={selected.master_access ?? selected.access} /></Typography>
           {(!ecatAccessible(selected) || selected.address_space !== "esc_core") && <Typography fontSize={11} color="text.secondary">{groupLabels[functionGroup(selected)] ?? selected.address_space_label}{!ecatAccessible(selected) ? <Tooltip title={unavailableReason(selected)}><Box component="span"> · ECAT不可访问</Box></Tooltip> : " · 手动读取"}</Typography>}
         </Box><IconButton size="small" aria-label="关闭寄存器详情" disabled={writing} onClick={() => { setAnimateDetails(true); requestSequence.current += 1; setSelected(undefined); setWriteContext(undefined); }}><CloseRounded sx={{ fontSize: 17 }} /></IconButton></Stack>
-        <Box sx={{ bgcolor: "#F6F8FC", borderRadius: 1, p: 1.5 }}>
+        <Box className="register-value-well">
           <Stack direction="row" alignItems="center" justifyContent="space-between"><Typography fontSize={11} color="text.secondary" sx={{ ml: "14px" }}>{errors[selectedKey] ? "上次读取值" : "当前值"}</Typography><Stack direction="row" spacing={0.25}>
             <Tooltip title={readHint(selected) || "刷新此寄存器"}><span><IconButton size="small" aria-label="刷新此寄存器" disabled={controlsBlocked || !canRead(selected) || detailLoading || Boolean(detailError) || selected.is_reserved} onClick={() => { setWatching(false); setWriteError(""); setWriteMessage(""); enqueueReads([selected]); }}><RefreshRounded sx={{ fontSize: 17 }} /></IconButton></span></Tooltip>
             <Tooltip title={copied ? "已复制" : "复制值"}><span><IconButton size="small" aria-label="复制寄存器值" disabled={!selectedValue} onClick={() => void copyValue()}>{copied ? <CheckRounded className="register-copy-confirmed" sx={{ fontSize: 15 }} color="success" /> : <ContentCopyRounded sx={{ fontSize: 15 }} />}</IconButton></span></Tooltip>
             <Tooltip title="加入监视"><span><IconButton size="small" aria-label="加入监视" disabled={!canRead(selected) || detailLoading || Boolean(detailError)} onClick={() => pinned.some((item) => definitionKey(item) === selectedKey) ? setMonitor(true) : addWatch(selected)}><PlaylistAddRounded sx={{ fontSize: 18 }} /></IconButton></span></Tooltip>
           </Stack></Stack>
-          <Typography className="mono" fontSize={21} sx={{ overflowWrap: "anywhere", mt: 0.25 }}>{selectedValue ? spaceHexValue(formatRegisterValue(selectedValue.data, format)) : detailLoading || reading ? "…" : "—"}</Typography>
+          <Typography className="mono" fontSize={20} sx={{ overflowWrap: "anywhere", mt: 0.25 }}>{selectedValue ? spaceHexValue(formatRegisterValue(selectedValue.data, format)) : detailLoading || reading ? "…" : "—"}</Typography>
           {registerWidth(selected) <= 8 && <Stack direction="row" spacing={1} alignItems="flex-start" sx={{ mt: 0.75 }}>
             <Typography fontSize={11} color="text.secondary" sx={{ lineHeight: 1.7, flexShrink: 0 }}>BIN</Typography>
             <Typography className="mono" fontSize={12} sx={{ lineHeight: 1.6, overflowWrap: "anywhere", minWidth: 0 }}>{selectedValue ? formatRegisterBinary(selectedValue.data, registerWidth(selected)) : "—"}</Typography>
@@ -1116,7 +1118,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, run, onError, 
               <MenuItem value="">请选择实际 PDI 模式／操作</MenuItem>
               {selected.field_variants?.map((variant) => <MenuItem key={variant.name} value={variant.name}>{variant.name}</MenuItem>)}
             </TextField>}
-            {selectedFields.length ? <Table size="small" sx={{ "& td": { px: 0.5, py: 0.75, fontSize: 11, verticalAlign: "top", borderColor: "#EEF1F6" } }}><TableBody>{selectedFields.map((field, index) => <TableRow key={`${field.bits}-${index}`}>
+            {selectedFields.length ? <Table size="small" sx={{ "& td": { px: 0.5, py: 0.75, fontSize: 11, verticalAlign: "top", borderColor: "var(--bc-line-soft)" } }}><TableBody>{selectedFields.map((field, index) => <TableRow key={`${field.bits}-${index}`}>
               <TableCell sx={{ width: 34 }} className="mono">{field.bits}</TableCell><TableCell><Typography fontSize={11} fontWeight={600}>{field.name}</Typography><Typography fontSize={11} color="text.secondary">{field.meaning}</Typography></TableCell><TableCell align="right" className="mono">{field.value.toString()}</TableCell>
             </TableRow>)}</TableBody></Table> : <Typography fontSize={11} color="text.secondary">{selected.field_variants?.length && !fieldVariant ? "先选择与设备相符的字段适用条件。" : selectedValue ? "此寄存器没有位字段定义" : "获取当前值后显示字段解析"}</Typography>}
             {writable && writeContext?.definition && definitionKey(writeContext.definition) === selectedKey && writeContext.access === "RW" && writeContext.width <= 8 && writeFields.filter((field) => !field.reserved && field.access === "RW").map((field, index) => <TextField key={index} size="small" label={`${field.bits} · ${field.name}（HEX）`} disabled={controlsBlocked || !writeBytes} value={writeBytes ? ((registerNumber(writeBytes.match(/../g)!.join(" ")) >> BigInt(field.shift)) & ((1n << BigInt(field.width)) - 1n)).toString(16).toUpperCase() : ""} onChange={(event) => editField(field.shift, field.width, event.target.value)} />)}
@@ -1173,7 +1175,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, run, onError, 
     </Menu>
     <Dialog open={rawOpen} aria-labelledby="raw-register-title" onClose={() => { if (!controlsBlocked) setRawOpen(false); }} fullWidth maxWidth="sm" slotProps={{ paper: { sx: { maxWidth: 540, borderRadius: 2 } } }}>
       <DialogTitle id="raw-register-header" sx={{ px: 2.5, pt: 2, pb: 1.5 }}><Stack direction="row" alignItems="center" justifyContent="space-between" spacing={2}>
-        <Typography id="raw-register-title" component="span" fontSize={17} fontWeight={700}>原始地址访问</Typography>
+        <Typography id="raw-register-title" component="span" fontSize={15} fontWeight={600}>原始地址访问</Typography>
         <Stack direction="row" alignItems="center" spacing={1}>
           <ToggleButtonGroup size="small" exclusive value={rawFormat} disabled={controlsBlocked} onChange={(_, next: RawFormat | null) => changeRawFormat(next)} aria-label="原始读写数值格式" sx={{ "& .MuiToggleButton-root": { px: 1.5, py: 0.4, fontSize: 11, lineHeight: 1.8 } }}>
             <ToggleButton value="hex">HEX</ToggleButton><ToggleButton value="decimal">DEC</ToggleButton>
@@ -1194,7 +1196,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, run, onError, 
         <Typography fontSize={11} color="text.secondary">{rawDefinition ? registerDisplayName(rawDefinition) : "ESC 直接读写"}</Typography>
         <Stack direction="row" spacing={1.25} alignItems="flex-start">
           <TextField label="读取值" size="small" multiline maxRows={4} value={rawResult ? spaceHexValue(formatRawValue(rawResult.data, rawFormat)) : ""} placeholder="—" InputLabelProps={{ shrink: true }}
-            InputProps={{ readOnly: true }} inputProps={{ className: "mono", style: { fontSize: 13 } }} sx={{ flex: 1, "& .MuiInputBase-root": { bgcolor: "#F6F8FC" } }} />
+            InputProps={{ readOnly: true }} inputProps={{ className: "mono", style: { fontSize: 13 } }} sx={{ flex: 1, "& .MuiInputBase-root": { bgcolor: "var(--bc-well)" } }} />
           <Button variant="outlined" sx={{ minWidth: 76, height: 40, flexShrink: 0 }} disabled={controlsBlocked || !rawValid} onClick={() => void readRaw()}>{reading ? "读取中…" : "读取"}</Button>
         </Stack>
         <Stack direction="row" spacing={1.25} alignItems="flex-start">

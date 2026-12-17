@@ -19,7 +19,6 @@ import {
   DialogContent,
   DialogTitle,
   FormControl,
-  InputLabel,
   LinearProgress,
   MenuItem,
   Select,
@@ -48,7 +47,7 @@ import {
 import type { EepromDetailSelection, EepromProgressState } from "./QuickEepromFlashDialog";
 import type { EsiDevice, SlaveInfo, WorkbenchStatus } from "./types";
 import { hex, slaveInCycle } from "./types";
-import { EmptyState, PageTitle, esiDeviceDisplayName, slaveDisplayName, slaveIdentityKey } from "./pageShared";
+import { EmptyState, EsiIcon, esiDeviceDisplayName, slaveDisplayName, slaveIdentityKey } from "./pageShared";
 type Run = <T>(operation: () => Promise<T>, success?: string) => Promise<T | undefined>;
 const isEepromOperation = (operation?: string) => Boolean(operation?.startsWith("eeprom"));
 
@@ -77,28 +76,34 @@ function deviceConfigData(device?: EsiDevice): string {
 }
 
 /** Align current and target facts, and mark only known differing configuration bytes. */
-function EepromSummaryColumn({ title, tag, rows, config, compareConfig, placeholder, configInput, configAction, emptyState }: {
+function EepromSummaryColumn({ title, tag, rows, config, compareConfig, placeholder, configInput, configAction, emptyState, headerActions, warning, footer, dragOver }: {
   title: string; tag?: string; rows: { label: string; value: ReactNode }[];
   config: string; compareConfig?: string; placeholder: string;
   configInput?: ReactNode; configAction?: ReactNode; emptyState?: ReactNode;
+  headerActions?: ReactNode; warning?: ReactNode; footer?: ReactNode; dragOver?: boolean;
 }) {
   const parsed = normalizeConfigData(config);
   const comparison = normalizeConfigData(compareConfig ?? "");
   const decoded = decodeConfigData(config);
-  return <Card className="eeprom-summary" variant="outlined">
-    <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ px: 1.75, py: 1.25, bgcolor: "#F8F9FC", borderBottom: 1, borderColor: "divider" }}>
-      <Typography fontWeight={750}>{title}</Typography>{tag && <Chip size="small" label={tag} variant="outlined" />}
+  return <Card className="eeprom-summary" variant="outlined" sx={dragOver ? { borderColor: "primary.main", bgcolor: "var(--bc-accent-soft)" } : undefined}>
+    <Stack direction="row" className="eeprom-summary-head">
+      <Typography fontSize={13.5} fontWeight={600}>{title}</Typography>{tag && <Chip size="small" label={tag} variant="outlined" />}
+      {headerActions && <Box sx={{ flex: 1 }} />}
+      {dragOver && <Typography variant="caption" color="primary.main" aria-live="polite" sx={{ whiteSpace: "nowrap" }}>松开以加载 XML/BIN</Typography>}
+      {headerActions}
     </Stack>
+    {warning}
     {/* An unloaded target replaces all placeholder facts and configuration bytes. */}
-    {emptyState ?? <><Box sx={{ px: 1.75, py: 0.5 }}>{rows.map((row) => <Box key={row.label} className="eeprom-summary-row"><Typography variant="caption" color="text.secondary">{row.label}</Typography><Box className="eeprom-summary-value">{row.value}</Box></Box>)}</Box>
-    <Box className="eeprom-config-summary">
-      <Typography variant="caption" color="text.secondary" fontWeight={550}>ConfigData · 前 14 字节</Typography>
+    {emptyState ?? <><Box sx={{ px: 2, py: 0.5 }}>{rows.map((row) => <Box key={row.label} className="eeprom-summary-row"><Typography variant="caption" color="text.secondary">{row.label}</Typography><Box className="eeprom-summary-value">{row.value}</Box></Box>)}</Box>
+    <Box className="eeprom-config-summary" sx={footer ? { borderRadius: 0 } : undefined}>
+      <Typography variant="caption" color="text.secondary" fontWeight={400}>ConfigData · 前 14 字节</Typography>
       <Stack direction="row" gap={1} alignItems="flex-start" className="eeprom-config-row" sx={{ mt: 0.5 }}>
         <Box sx={{ flex: 1, minWidth: 0 }}>{configInput ?? <Box className="mono eeprom-config-bytes">{parsed.bytes ? parsed.bytes.map((byte, index) => <span key={index} className={comparison.bytes?.[index] !== undefined && comparison.bytes[index] !== byte ? "eeprom-byte-changed" : undefined}>{byte.toString(16).toUpperCase().padStart(2, "0")}</span>) : <Typography variant="body2" color="text.secondary">{placeholder}</Typography>}</Box>}</Box>
         {configAction}
       </Stack>
-      <Typography variant="caption" color="text.secondary" fontWeight={550} sx={{ display: "block", mt: 0.5, minHeight: 20 }}>{decoded ? `PDI ${hex(decoded.pdiCode, 2)} · ${decoded.pdiLabel}` : "PDI —"}</Typography>
+      <Typography variant="caption" color="text.secondary" fontWeight={400} sx={{ display: "block", mt: 0.5, minHeight: 20 }}>{decoded ? `PDI ${hex(decoded.pdiCode, 2)} · ${decoded.pdiLabel}` : "PDI —"}</Typography>
     </Box></>}
+    {footer && <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ px: 2, py: 1.25, borderTop: "1px solid var(--bc-line-soft)" }}>{footer}</Stack>}
   </Card>;
 }
 
@@ -402,6 +407,7 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
     path: sourcePath, sha256: bin?.sha256 ?? esi?.sha256 ?? "", ordinal: bin ? -1 : ordinal,
     vendor_id: esi?.vendor_id ?? 0, vendor_name: esi?.vendor_name ?? "",
     device_name: currentDevice?.name ?? "", type_name: currentDevice ? esiDeviceDisplayName(currentDevice) : "",
+    icon: currentDevice?.icon,
     product_code: currentDevice?.product_code ?? 0, revision: currentDevice ? deviceRevision(currentDevice) : 0,
     byte_size: flashTarget?.size ?? currentDevice?.byte_size ?? 0, config_data: currentDevice ? deviceConfigData(currentDevice) : "",
   } : undefined, [sourcePath, bin, esi, ordinal, currentDevice, flashTarget?.size]);
@@ -409,66 +415,72 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
     : slaveInCycle(status, slave?.position) ? (status.cycle_positions ? "请先将该从站切换到 SAFE-OP" : "请先停止周期通信") : !slave ? "请选择从站" : readLengthHint;
   const readDisabled = Boolean(readBlocker);
   const activeProgress = progress && isEepromOperation(progress.operation) && operationInProgress;
+  const sourceDisabled = operationInProgress || configSaving || deviceOperationsBlocked;
+  const sourceDragOver = dragOver && !sourceDisabled;
+  const showOperationStatus = activeProgress || (!operationInProgress && (backupPath || operationResult));
 
   return <Box className="eeprom-workspace">
-    {!slave && <PageTitle title="EEPROM" subtitle="" />}
     {!slave ? <Box sx={{ flex: 1 }}><EmptyState text="请先选择目标从站" /></Box> : <>
-      <EepromSources recent={recentEsi} current={sourceEntry} disabled={operationInProgress || configSaving || deviceOperationsBlocked} active={fileDropEnabled} dragOver={dragOver} onChoose={selectFile} onSelect={selectSource} onRemoveRecent={removeRecentSource} />
       <Box className="eeprom-content">
       <Box className="eeprom-top">
         <Box className="eeprom-comparison">
           <EepromSummaryColumn title="当前设备" tag={configurationChanged ? "待重新读取" : undefined}
             config={actualConfig} compareConfig={effectiveConfig} placeholder={configurationChanged ? "写入后请重新读取设备配置" : "暂无设备配置数据"}
             rows={[
-              { label: "设备", value: <Typography variant="body2" fontWeight={650} noWrap title={slaveDisplayName(slave)}>从站 {slave.position} · {slaveDisplayName(slave)}</Typography> },
+              { label: "设备", value: <Typography variant="body2" fontWeight={600} noWrap title={slaveDisplayName(slave)}>从站 {slave.position} · {slaveDisplayName(slave)}</Typography> },
               { label: "Vendor ID", value: identityKnown && currentIdentity ? hex(currentIdentity.vendor_id, 8) : "未知" },
               { label: "Product Code", value: identityKnown && currentIdentity ? hex(currentIdentity.product_code, 8) : "未知" },
               { label: "Revision", value: identityKnown && currentIdentity ? hex(currentIdentity.revision, 8) : "未知" },
               { label: "设备声明容量", value: slave.eeprom_capacity == null ? "未知" : `${slave.eeprom_capacity} B` },
             ]} />
-          <EepromSummaryColumn title="待写入目标" tag={bin ? "BIN" : esi ? "XML" : undefined}
-            emptyState={!esi && !bin ? <Stack spacing={0.75} alignItems="center" justifyContent="center" aria-live="polite" sx={{ flex: 1, minHeight: 100, p: 3, textAlign: "center", border: "2px dashed", borderColor: dragOver ? "primary.main" : "transparent", borderRadius: 1.5 }}>{dragOver && <Typography variant="body2" fontWeight={650} color="primary.main">松开以加载 XML/BIN</Typography>}<Button size="small" variant="outlined" disableRipple={false} startIcon={<FolderOpenRounded />} disabled={operationInProgress || configSaving || deviceOperationsBlocked} onClick={() => void selectFile()}>选择/拖入XML/BIN</Button>{!dragOver && <Typography variant="body2" color="text.secondary">选择或拖入文件后，显示待写入信息。</Typography>}</Stack> : undefined}
-            configInput={configEditing ? <TextField fullWidth size="small" value={configData} disabled={configSaving || operationInProgress || deviceOperationsBlocked} error={Boolean(configDataResult.error || configSaveError)} helperText={configSaveError || configDataResult.error || "保存会修改当前 XML Device 的 ConfigData"} onChange={(event) => { setConfigData(event.target.value.toUpperCase()); setConfigSaveError(""); }} onBlur={() => configDataResult.formatted && setConfigData(configDataResult.formatted)} inputProps={{ "aria-label": "XML ConfigData", className: "mono", spellCheck: false }} /> : undefined}
-            configAction={esi && ordinal >= 0 ? <Button size="small" variant={configEditing ? "contained" : "text"} sx={{ flexShrink: 0 }} startIcon={configSaving ? <CircularProgress size={14} color="inherit" /> : configEditing ? undefined : <EditRounded />} disabled={configSaving || operationInProgress || deviceOperationsBlocked || (configEditing && Boolean(configDataResult.error))} onClick={() => { if (configEditing) void saveConfig(); else { generationRequestRef.current += 1; setConfigSaveError(""); setConfigEditing(true); } }}>{configEditing ? "保存" : "编辑"}</Button> : undefined}
-            config={effectiveConfig} compareConfig={actualConfig} placeholder={bin ? "BIN 按原始字节写入，不编辑 ConfigData" : ordinal < 0 && esi ? "请选择 Device" : "选择 XML 后显示配置"}
-            rows={[
-              { label: "Device", value: esi ? <FormControl fullWidth size="small"><Select value={ordinal} inputProps={{ "aria-label": "烧录 Device" }} disabled={operationInProgress || configSaving || deviceOperationsBlocked} onChange={(event) => void changeDevice(Number(event.target.value))}><MenuItem value={-1} disabled>请选择烧录设备</MenuItem>{esi.devices.map((device, index) => <MenuItem key={index} value={index}>{esiDeviceDisplayName(device)} · {hex(device.product_code, 8)} · Rev {hex(deviceRevision(device), 8)}</MenuItem>)}</Select></FormControl> : <Typography variant="body2" noWrap title={sourcePath}>{bin ? bin.path.split(/[\\/]/).at(-1) : "未选择文件"}</Typography> },
-              { label: "Vendor ID", value: currentDevice && esi ? hex(esi.vendor_id, 8) : "—" },
-              { label: "Product Code", value: currentDevice ? hex(currentDevice.product_code, 8) : "—" },
-              { label: "Revision", value: currentDevice ? hex(deviceRevision(currentDevice), 8) : "—" },
-              { label: "目标镜像长度", value: flashTarget ? `${flashTarget.size} B` : generationError ? "生成失败" : esi && ordinal >= 0 ? "生成中…" : "—" },
-            ]} />
+          <EepromSources recent={recentEsi} current={sourceEntry} disabled={sourceDisabled} active={fileDropEnabled} onChoose={selectFile} onSelect={selectSource} onRemoveRecent={removeRecentSource}>
+            {({ listButton, revealButton, warning }) => <EepromSummaryColumn title="待写入目标" tag={bin ? "BIN" : esi ? "XML" : undefined}
+              headerActions={<>{sourcePath && <Typography variant="body2" fontWeight={600} noWrap title={sourcePath} sx={{ minWidth: 0, maxWidth: 260 }}>{sourcePath.split(/[\\/]/).at(-1)}</Typography>}{revealButton}{listButton}</>} warning={warning} dragOver={sourceDragOver}
+              footer={<>
+                <Stack component="label" direction="row" alignItems="center" sx={{ flexShrink: 0 }}><Switch size="small" checked={autoResetEsc} disabled={operationInProgress || deviceOperationsBlocked} onChange={(event) => onAutoResetChange(event.target.checked)} inputProps={{ "aria-label": "写入后复位 ESC" }} /><Typography variant="body2">写入后复位 ESC</Typography></Stack>
+                <Tooltip title={blockers.join("；")}><span><Button size="small" variant="contained" disableRipple={false} disabled={!canFlash} startIcon={<MemoryRounded />} onClick={() => void flash()}>烧录 EEPROM</Button></span></Tooltip>
+              </>}
+              emptyState={!esi && !bin ? <Stack spacing={0.75} alignItems="center" justifyContent="center" sx={{ flex: 1, minHeight: 100, p: 3, textAlign: "center" }}><Button size="small" variant="outlined" disableRipple={false} startIcon={<FolderOpenRounded />} disabled={sourceDisabled} onClick={() => void selectFile()}>选择/拖入XML/BIN</Button>{!dragOver && <Typography variant="body2" color="text.secondary">选择或拖入文件后，显示待写入信息。</Typography>}</Stack> : undefined}
+              configInput={configEditing ? <TextField fullWidth size="small" value={configData} disabled={configSaving || operationInProgress || deviceOperationsBlocked} error={Boolean(configDataResult.error || configSaveError)} helperText={configSaveError || configDataResult.error || "保存会修改当前 XML Device 的 ConfigData"} onChange={(event) => { setConfigData(event.target.value.toUpperCase()); setConfigSaveError(""); }} onBlur={() => configDataResult.formatted && setConfigData(configDataResult.formatted)} inputProps={{ "aria-label": "XML ConfigData", className: "mono", spellCheck: false }} /> : undefined}
+              configAction={esi && ordinal >= 0 ? <Button size="small" variant={configEditing ? "contained" : "text"} sx={{ flexShrink: 0 }} startIcon={configSaving ? <CircularProgress size={14} color="inherit" /> : configEditing ? undefined : <EditRounded />} disabled={configSaving || operationInProgress || deviceOperationsBlocked || (configEditing && Boolean(configDataResult.error))} onClick={() => { if (configEditing) void saveConfig(); else { generationRequestRef.current += 1; setConfigSaveError(""); setConfigEditing(true); } }}>{configEditing ? "保存" : "编辑"}</Button> : undefined}
+              config={effectiveConfig} compareConfig={actualConfig} placeholder={bin ? "BIN 按原始字节写入，不编辑 ConfigData" : ordinal < 0 && esi ? "请选择 Device" : "选择 XML 后显示配置"}
+              rows={[
+                { label: "Device", value: esi ? <Stack direction="row" alignItems="center" gap={1}><EsiIcon icon={currentDevice?.icon} /><FormControl fullWidth size="small"><Select value={ordinal} inputProps={{ "aria-label": "烧录 Device" }} disabled={operationInProgress || configSaving || deviceOperationsBlocked} onChange={(event) => void changeDevice(Number(event.target.value))}><MenuItem value={-1} disabled>请选择烧录设备</MenuItem>{esi.devices.map((device, index) => <MenuItem key={index} value={index}>{esiDeviceDisplayName(device)} · {hex(device.product_code, 8)} · Rev {hex(deviceRevision(device), 8)}</MenuItem>)}</Select></FormControl></Stack> : "—" },
+                { label: "Vendor ID", value: currentDevice && esi ? hex(esi.vendor_id, 8) : "—" },
+                { label: "Product Code", value: currentDevice ? hex(currentDevice.product_code, 8) : "—" },
+                { label: "Revision", value: currentDevice ? hex(deviceRevision(currentDevice), 8) : "—" },
+                { label: "目标镜像长度", value: flashTarget ? `${flashTarget.size} B` : generationError ? "生成失败" : esi && ordinal >= 0 ? "生成中…" : "—" },
+              ]} />}
+          </EepromSources>
         </Box>
 
         {bin && <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1 }}>BIN 从地址 0 按原始字节写入，不修改 ConfigData、CRC、身份或 SII 类别。</Typography>}
         {generationError && <Alert severity="error" sx={{ mt: 1 }}>{generationError}</Alert>}
       </Box>
 
-    {/* Reading actions precede the Hex panel; short workspaces scroll instead of clipping rows. */}
-    <Box className="eeprom-action-bar">
-      <Stack direction="row" alignItems="center" gap={1}>
-        <FormControl size="small" sx={{ width: 156, flexShrink: 0 }}><InputLabel>读取范围</InputLabel><Select label="读取范围" inputProps={{ "aria-label": "读取范围" }} MenuProps={{ slotProps: { paper: { sx: { "& .MuiMenuItem-root": { minHeight: 30, fontSize: 12 } } } } }} value={effectiveRange} disabled={!slave || operationInProgress || deviceOperationsBlocked} onChange={(event) => setReadRange(event.target.value as "device" | "target" | "custom")}><MenuItem value="device">设备声明容量</MenuItem><MenuItem value="target">目标镜像长度</MenuItem><MenuItem value="custom">自定义长度</MenuItem></Select></FormControl>
-        {effectiveRange === "custom" ? <TextField label="字节数（偶数）" size="small" sx={{ width: 158, flexShrink: 0 }} value={readLength} disabled={!slave || operationInProgress || deviceOperationsBlocked} error={invalidReadLength} onChange={(event) => setReadLength(event.target.value)} inputProps={{ inputMode: "numeric" }} /> : <Typography variant="body2" className="mono" sx={{ minWidth: 78 }}>{capacity == null ? "长度未知" : `${capacity} B`}</Typography>}
-        <Tooltip title={readBlocker}><span><Button variant="outlined" size="small" disableRipple={false} disabled={readDisabled} onClick={() => void readFull()}>读取</Button></span></Tooltip>
-        <Tooltip title={readBlocker || "按所选范围重新读取并导出"}><span><Button variant="outlined" size="small" disableRipple={false} startIcon={<SaveAltRounded />} disabled={readDisabled} onClick={() => void exportBin()}>导出 BIN</Button></span></Tooltip>
-        <Box sx={{ flex: 1 }} />
-        <Stack component="label" direction="row" alignItems="center" sx={{ flexShrink: 0 }}><Switch size="small" checked={autoResetEsc} disabled={operationInProgress || deviceOperationsBlocked} onChange={(event) => onAutoResetChange(event.target.checked)} inputProps={{ "aria-label": "写入后复位 ESC" }} /><Typography variant="body2">写入后复位 ESC</Typography></Stack>
-        <Tooltip title={blockers.join("；")}><span><Button size="small" variant="contained" disableRipple={false} disabled={!canFlash} startIcon={<MemoryRounded />} onClick={() => void flash()}>烧录 EEPROM</Button></span></Tooltip>
-      </Stack>
-      {activeProgress && <Stack direction="row" alignItems="center" gap={1} sx={{ mt: 1 }}><Typography variant="caption" sx={{ minWidth: 120 }}>{progress.stage}</Typography><LinearProgress variant="determinate" value={progress.percent} sx={{ flex: 1, height: 5, borderRadius: 4 }} /><Typography variant="caption" className="mono">{progress.percent}%</Typography><Typography variant="caption" color="text.secondary" noWrap title={progress.detail} sx={{ maxWidth: "45%" }}>{progress.detail}</Typography>{progress.cancellable !== false && <Button size="small" onClick={() => void run(() => bridgeRequest("cancel"))}>取消</Button>}</Stack>}
-      {!operationInProgress && backupPath && <Button size="small" sx={{ mt: 0.75 }} title={backupPath} onClick={() => void run(() => revealPath(backupPath))}>打开导出位置</Button>}
-      {!operationInProgress && operationResult && <Alert severity={operationResult.severity} sx={{ mt: 1, py: 0 }} action={<Button size="small" color="inherit" onClick={() => setDetailsOpen(true)}>详情</Button>}>{operationResult.title}{operationResult.error ? `：${operationResult.error}` : ""}</Alert>}
-    </Box>
-    <EepromDataView read={readResult} targetId={flashTarget?.target_id} fullRead={fullSiiRead} />
+      {showOperationStatus && <Stack spacing={1} sx={{ flexShrink: 0 }}>
+        {activeProgress && <Stack direction="row" alignItems="center" gap={1}><Typography variant="caption" sx={{ minWidth: 120 }}>{progress.stage}</Typography><LinearProgress variant="determinate" value={progress.percent} sx={{ flex: 1 }} /><Typography variant="caption" className="mono">{progress.percent}%</Typography><Typography variant="caption" color="text.secondary" noWrap title={progress.detail} sx={{ maxWidth: "45%" }}>{progress.detail}</Typography>{progress.cancellable !== false && <Button size="small" onClick={() => void run(() => bridgeRequest("cancel"))}>取消</Button>}</Stack>}
+        {!operationInProgress && backupPath && <Button size="small" sx={{ alignSelf: "flex-start" }} title={backupPath} onClick={() => void run(() => revealPath(backupPath))}>打开导出位置</Button>}
+        {!operationInProgress && operationResult && <Alert severity={operationResult.severity} sx={{ py: 0 }} action={<Button size="small" color="inherit" onClick={() => setDetailsOpen(true)}>详情</Button>}>{operationResult.title}{operationResult.error ? `：${operationResult.error}` : ""}</Alert>}
+      </Stack>}
+      <EepromDataView read={readResult} targetId={flashTarget?.target_id} fullRead={fullSiiRead} readControls={
+        <Stack direction="row" alignItems="center" gap={1} sx={{ "& .MuiButton-root": { height: 28 } }}>
+          <Typography className="section-label">读取范围</Typography>
+          <FormControl size="small" sx={{ width: 140, flexShrink: 0, "& .MuiOutlinedInput-root": { height: 28 } }}><Select inputProps={{ "aria-label": "读取范围" }} MenuProps={{ slotProps: { paper: { sx: { "& .MuiMenuItem-root": { minHeight: 30, fontSize: 12 } } } } }} value={effectiveRange} disabled={!slave || operationInProgress || deviceOperationsBlocked} onChange={(event) => setReadRange(event.target.value as "device" | "target" | "custom")}><MenuItem value="device">设备声明容量</MenuItem><MenuItem value="target">目标镜像长度</MenuItem><MenuItem value="custom">自定义长度</MenuItem></Select></FormControl>
+          {effectiveRange === "custom" ? <TextField label="字节数（偶数）" size="small" sx={{ width: 158, flexShrink: 0, "& .MuiOutlinedInput-root": { height: 28 }, "& .MuiInputLabel-root:not(.MuiInputLabel-shrink)": { transform: "translate(14px, 5px) scale(1)" } }} value={readLength} disabled={!slave || operationInProgress || deviceOperationsBlocked} error={invalidReadLength} onChange={(event) => setReadLength(event.target.value)} inputProps={{ inputMode: "numeric" }} /> : <Typography variant="body2" className="mono" sx={{ minWidth: 78 }}>{capacity == null ? "长度未知" : `${capacity} B`}</Typography>}
+          <Tooltip title={readBlocker}><span><Button variant="outlined" size="small" disableRipple={false} disabled={readDisabled} onClick={() => void readFull()}>读取</Button></span></Tooltip>
+          <Tooltip title={readBlocker || "按所选范围重新读取并导出"}><span><Button variant="outlined" size="small" disableRipple={false} startIcon={<SaveAltRounded />} disabled={readDisabled} onClick={() => void exportBin()}>导出 BIN</Button></span></Tooltip>
+        </Stack>
+      } />
       </Box>
     </>}
     <Dialog open={detailsOpen} onClose={() => setDetailsOpen(false)} maxWidth="md" fullWidth>
       <DialogTitle>EEPROM 操作详情</DialogTitle>
       <DialogContent dividers><Stack spacing={2}>
-        {flashTarget && <Box><Typography fontWeight={700}>待写入目标 · {flashTarget.size} B</Typography><Typography variant="caption" color="text.secondary">SHA-256</Typography><Typography className="mono" variant="body2" sx={{ overflowWrap: "anywhere" }}>{flashTarget.sha256}</Typography></Box>}
-        {readResult && <Box><Typography fontWeight={700}>最近读取 · {readResult.size} B</Typography><Typography variant="body2">{new Date(readResult.read_at).toLocaleString()}</Typography><Typography variant="caption" color="text.secondary">SHA-256</Typography><Typography className="mono" variant="body2" sx={{ overflowWrap: "anywhere" }}>{readResult.sha256}</Typography>{readResult.sii_error && <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>{readResult.sii_error}</Typography>}</Box>}
-        {readResult?.comparison && <Box><Typography fontWeight={700}>读取时的目标对比</Typography><Typography variant="body2">差异 {readResult.comparison.differing_bytes} 字节 · 首个差异地址 {readResult.comparison.first_difference == null ? "无" : hex(readResult.comparison.first_difference, 5)}</Typography><Typography variant="caption" color="text.secondary">当时的目标 SHA-256</Typography><Typography variant="body2" className="mono" sx={{ overflowWrap: "anywhere" }}>{readResult.comparison.target_sha256}</Typography></Box>}
-        {backupPath && <Box><Typography fontWeight={700}>BIN 导出位置</Typography><Typography className="mono" variant="body2" sx={{ overflowWrap: "anywhere" }}>{backupPath}</Typography></Box>}
+        {flashTarget && <Box><Typography fontWeight={600}>待写入目标 · {flashTarget.size} B</Typography><Typography variant="caption" color="text.secondary">SHA-256</Typography><Typography className="mono" variant="body2" sx={{ overflowWrap: "anywhere" }}>{flashTarget.sha256}</Typography></Box>}
+        {readResult && <Box><Typography fontWeight={600}>最近读取 · {readResult.size} B</Typography><Typography variant="body2">{new Date(readResult.read_at).toLocaleString()}</Typography><Typography variant="caption" color="text.secondary">SHA-256</Typography><Typography className="mono" variant="body2" sx={{ overflowWrap: "anywhere" }}>{readResult.sha256}</Typography>{readResult.sii_error && <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>{readResult.sii_error}</Typography>}</Box>}
+        {readResult?.comparison && <Box><Typography fontWeight={600}>读取时的目标对比</Typography><Typography variant="body2">差异 {readResult.comparison.differing_bytes} 字节 · 首个差异地址 {readResult.comparison.first_difference == null ? "无" : hex(readResult.comparison.first_difference, 5)}</Typography><Typography variant="caption" color="text.secondary">当时的目标 SHA-256</Typography><Typography variant="body2" className="mono" sx={{ overflowWrap: "anywhere" }}>{readResult.comparison.target_sha256}</Typography></Box>}
+        {backupPath && <Box><Typography fontWeight={600}>BIN 导出位置</Typography><Typography className="mono" variant="body2" sx={{ overflowWrap: "anywhere" }}>{backupPath}</Typography></Box>}
         {operationResult && <Alert severity={operationResult.severity}>{operationResult.title}{operationResult.error ? `：${operationResult.error}` : ""}</Alert>}
         {operationResult?.payload && <Box sx={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 1.5 }}>{[
           ["写入 Word", operationResult.payload.result.words_written], ["完整回读", `${operationResult.payload.result.bytes_read_back} B`],

@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { useState } from "react";
-import { Button, Stack, Typography } from "@mui/material";
+import { Box, Button, Stack, Typography } from "@mui/material";
 import { ExpandLessRounded, ExpandMoreRounded } from "@mui/icons-material";
 
 /**
@@ -17,7 +17,7 @@ export function useDisclosure(label: string, controls: string) {
       aria-controls={controls}
       onClick={() => setExpanded((value) => !value)}
       endIcon={expanded ? <ExpandLessRounded /> : <ExpandMoreRounded />}
-      sx={{ px: 0, minHeight: 26, mt: 0.5 }}
+      className="ov-disclosure"
     >
       {expanded ? `收起${label}` : `展开${label}`}
     </Button>
@@ -25,18 +25,18 @@ export function useDisclosure(label: string, controls: string) {
   return { expanded, controls, button };
 }
 
-/** Shared card title: one heading style, an optional trailing note, and an optional action slot
+/** Shared card title bar: one heading style, an optional trailing note, and an optional action slot
  *  so a card-level disclosure button can sit on the title line. */
 export function CardHeading({ title, note, action }: { title: string; note?: ReactNode; action?: ReactNode }) {
   return (
-    <Stack direction="row" justifyContent="space-between" alignItems="baseline" gap={1} sx={{ mb: 1.25 }}>
-      <Typography variant="h6">{title}</Typography>
+    <Box className="panel-head">
+      <Typography variant="h6" className="panel-head-title">{title}</Typography>
       <Stack direction="row" alignItems="center" gap={1.5}>
         {note === undefined || note === null ? null : (
           <Typography variant="caption" color="text.secondary" className="mono">{note}</Typography>
         )}
-        {action ? <Stack sx={{ "& .MuiButton-root": { mt: 0, minHeight: 22, py: 0 } }}>{action}</Stack> : null}
+        {action}
       </Stack>
-    </Stack>
+    </Box>
   );
 }

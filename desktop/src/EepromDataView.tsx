@@ -1,5 +1,5 @@
-import { memo, useEffect, useState } from "react";
-import { Alert, Button, Card, CircularProgress, Stack, Typography } from "@mui/material";
+import { memo, useEffect, useState, type ReactNode } from "react";
+import { Alert, Box, Button, Card, CircularProgress, Stack, Typography } from "@mui/material";
 import { BridgeRequestError, bridgeRequest } from "./api";
 import { EepromHexView } from "./EepromHexView";
 import { type ImageSnapshot } from "./eepromViewModel";
@@ -7,7 +7,7 @@ import { type ImageSnapshot } from "./eepromViewModel";
 type ReadSnapshot = ImageSnapshot & { read_at: string; sii_valid: boolean; category_count?: number; sii_error?: string };
 
 // Keep target bytes attached to the frozen image without issuing another device read.
-export const EepromDataView = memo(function EepromDataView({ read, targetId, fullRead }: { read?: ReadSnapshot; targetId?: string; fullRead: boolean }) {
+export const EepromDataView = memo(function EepromDataView({ read, targetId, fullRead, readControls }: { read?: ReadSnapshot; targetId?: string; fullRead: boolean; readControls?: ReactNode }) {
   const [source, setSource] = useState<"read" | "target">("read");
   const [snapshot, setSnapshot] = useState<{ id: string; image?: ImageSnapshot; error?: string }>();
   useEffect(() => {
@@ -26,13 +26,15 @@ export const EepromDataView = memo(function EepromDataView({ read, targetId, ful
   const displayed = source === "read" ? read : target;
 
   return <Card className={`eeprom-data${displayed?.data ? " eeprom-data-loaded" : ""}`} variant="outlined">
-    <Stack direction="row" alignItems="center" gap={1} className="eeprom-data-heading">
-      <Typography component="h2" fontSize={16} fontWeight={750} sx={{ flex: 1 }}>Hex 数据</Typography>
-      <Stack direction="row" className="eeprom-data-switch" role="group" aria-label="Hex 数据来源">
+    <Stack direction="row" alignItems="center" gap={1} className="eeprom-data-heading" sx={{ pr: 2 }}>
+      <Typography component="h2" sx={{ flexShrink: 0 }}>Hex 数据</Typography>
+      <Stack direction="row" className="eeprom-data-switch" role="group" aria-label="Hex 数据来源" sx={{ height: 28, py: "1px", flexShrink: 0 }}>
         <Button size="small" color="inherit" aria-pressed={source === "read"} onClick={() => setSource("read")}>设备读取</Button>
         <Button size="small" color="inherit" aria-pressed={source === "target"} disabled={!target} onClick={() => setSource("target")}>目标镜像</Button>
       </Stack>
       {targetId && !target && !targetError && <CircularProgress size={14} />}
+      <Box sx={{ flex: 1 }} />
+      {readControls}
     </Stack>
     {displayed && <Stack className="eeprom-read-meta">
       <Typography variant="caption" color="text.secondary">{source === "read" && read

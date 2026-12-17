@@ -38,19 +38,19 @@ export function SettingsDialog({ onClose, onOpenGuide, alLanguage, onLanguageCha
       </Tabs>
       <Divider />
       <DialogContent sx={{ minHeight: 360 }}>
-        {settingsTab === 0 ? <Stack spacing={2} sx={{ pt: 0.5 }}>
-          <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 2, p: 2, border: 1, borderColor: "divider", borderRadius: 1.25 }}><Box><Typography fontWeight={700}>功能导览</Typography><Typography variant="body2" color="text.secondary">了解快捷烧录、XML/BIN 拖入与寄存器参考手册。</Typography></Box><Button variant="outlined" startIcon={<AutoStoriesRounded />} onClick={onOpenGuide} sx={{ flexShrink: 0 }}>查看演示</Button></Box>
-          <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", p: 2, border: 1, borderColor: "divider", borderRadius: 1.25 }}><Box><Typography fontWeight={700}>AL 状态码语言</Typography><Typography variant="body2" color="text.secondary">切换概览页 AL 状态名称、说明与排查建议。</Typography></Box><FormControl size="small" sx={{ width: 150 }}><InputLabel>Language</InputLabel><Select label="Language" value={alLanguage} onChange={(event) => onLanguageChange(event.target.value as AlStatusLanguage)}><MenuItem value="zh">中文</MenuItem><MenuItem value="en">English</MenuItem></Select></FormControl></Box>
-          <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", p: 2, border: 1, borderColor: "divider", borderRadius: 1.25 }}><Typography fontWeight={700}>进入 OP 时的通信周期</Typography><FormControl size="small" sx={{ width: 150 }}><Select value={opCyclePeriodMs} onChange={(event) => onOpCyclePeriodChange(Number(event.target.value))}><MenuItem value={2}>2 ms</MenuItem><MenuItem value={4}>4 ms</MenuItem><MenuItem value={10}>10 ms</MenuItem><MenuItem value={20}>20 ms</MenuItem><MenuItem value={50}>50 ms</MenuItem></Select></FormControl></Box>
-          <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 2, p: 2, border: 1, borderColor: "divider", borderRadius: 1.25 }}><Box><Typography fontWeight={700}>自动检查更新</Typography><Typography variant="body2" color="text.secondary">开启后发现新版本会显示更新弹窗；关闭后启动时仅在右下角短暂提示，仍可在“关于”页面手动检查。</Typography></Box><Switch checked={autoCheckUpdates} onChange={(event) => onAutoCheckChange(event.target.checked)} /></Box>
-        </Stack> : <Stack spacing={2} sx={{ pt: 0.5 }}>
-          <Box sx={{ display: "flex", alignItems: "center", gap: 2, p: 2, border: 1, borderColor: "divider", borderRadius: 1.25, bgcolor: "#F8FAFF" }}>
-            <Box component="img" src={brandIconUrl} alt="BenchCAT" sx={{ width: 72, height: 72, borderRadius: 1.5, display: "block", flexShrink: 0 }} />
+        {settingsTab === 0 ? <Box sx={{ mt: 0.5, border: "1px solid var(--bc-line)", borderRadius: 1.5, overflow: "hidden", "& > :not(:last-child)": { borderBottom: "1px solid var(--bc-line-soft)" } }}>
+          <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 2, p: "14px 16px" }}><Box><Typography fontWeight={600} fontSize={13.5}>功能导览</Typography><Typography variant="body2" fontSize={12.5} color="text.secondary">了解快捷烧录、XML/BIN 拖入与寄存器参考手册。</Typography></Box><Button variant="outlined" startIcon={<AutoStoriesRounded />} onClick={onOpenGuide} sx={{ flexShrink: 0 }}>查看演示</Button></Box>
+          <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", p: "14px 16px" }}><Box><Typography fontWeight={600} fontSize={13.5}>AL 状态码语言</Typography><Typography variant="body2" fontSize={12.5} color="text.secondary">切换概览页 AL 状态名称、说明与排查建议。</Typography></Box><FormControl size="small" sx={{ width: 150 }}><InputLabel>Language</InputLabel><Select label="Language" value={alLanguage} onChange={(event) => onLanguageChange(event.target.value as AlStatusLanguage)}><MenuItem value="zh">中文</MenuItem><MenuItem value="en">English</MenuItem></Select></FormControl></Box>
+          <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", p: "14px 16px" }}><Typography fontWeight={600} fontSize={13.5}>进入 OP 时的通信周期</Typography><FormControl size="small" sx={{ width: 150 }}><Select value={opCyclePeriodMs} onChange={(event) => onOpCyclePeriodChange(Number(event.target.value))}><MenuItem value={2}>2 ms</MenuItem><MenuItem value={4}>4 ms</MenuItem><MenuItem value={10}>10 ms</MenuItem><MenuItem value={20}>20 ms</MenuItem><MenuItem value={50}>50 ms</MenuItem></Select></FormControl></Box>
+          <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 2, p: "14px 16px" }}><Box><Typography fontWeight={600} fontSize={13.5}>自动检查更新</Typography><Typography variant="body2" fontSize={12.5} color="text.secondary">开启后发现新版本会显示更新弹窗；关闭后启动时仅在右下角短暂提示，仍可在“关于”页面手动检查。</Typography></Box><Switch checked={autoCheckUpdates} onChange={(event) => onAutoCheckChange(event.target.checked)} /></Box>
+        </Box> : <Stack spacing={2} sx={{ pt: 0.5 }}>
+          <Box sx={{ display: "flex", alignItems: "center", gap: 2, p: 2, border: 1, borderColor: "divider", borderRadius: 1.5, bgcolor: "var(--bc-well)" }}>
+            <Box component="img" src={brandIconUrl} alt="BenchCAT" sx={{ width: 56, height: 56, borderRadius: 1.5, display: "block", flexShrink: 0 }} />
             <Box sx={{ minWidth: 0, flex: 1 }}><Stack direction="row" alignItems="center" gap={1}><Typography variant="h6">BenchCAT</Typography><Chip size="small" variant="outlined" label={`v${packageInfo.version}`} /></Stack><Typography variant="body2" color="text.secondary">面向 Windows 的 EtherCAT 从站调试与诊断工作台</Typography></Box>
           </Box>
           <Typography variant="body2" color="text.secondary">聚焦从站概览、ESC 标准寄存器诊断与 EEPROM 原始读取、BIN 文件导出及 XML/BIN 烧录。硬件通信由独立 Python Bridge 与 Worker 串行执行。</Typography>
           <Box sx={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 1.2 }}>
-            {[["版本", packageInfo.version], ["通信核心", "Rust（benchcat-bus）"], ["许可证", "PolyForm NC 1.0"]].map(([label, value]) => <Box key={label} sx={{ p: 1.4, border: 1, borderColor: "divider", borderRadius: 1 }}><Typography variant="caption" color="text.secondary">{label}</Typography><Typography variant="body2" fontWeight={700} sx={{ mt: 0.3 }}>{value}</Typography></Box>)}
+            {[["版本", packageInfo.version], ["通信核心", "Rust（benchcat-bus）"], ["许可证", "PolyForm NC 1.0"]].map(([label, value]) => <Box key={label} sx={{ p: 1.4, border: 1, borderColor: "divider", borderRadius: 1 }}><Typography variant="caption" color="text.secondary">{label}</Typography><Typography variant="body2" fontWeight={600} sx={{ mt: 0.3 }}>{value}</Typography></Box>)}
           </Box>
           <Divider />
           <Stack direction="row" gap={1} flexWrap="wrap">
@@ -65,6 +65,6 @@ export function SettingsDialog({ onClose, onOpenGuide, alLanguage, onLanguageCha
           <Typography variant="caption" color="text.secondary">Copyright © BenchCAT contributors</Typography>
         </Stack>}
       </DialogContent>
-      <DialogActions><Button onClick={onClose}>完成</Button></DialogActions>
+      <DialogActions><Button variant="contained" onClick={onClose}>完成</Button></DialogActions>
     </Dialog>;
 }

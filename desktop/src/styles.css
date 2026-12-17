@@ -1,97 +1,155 @@
+/* Design tokens; theme.ts holds the same values for MUI components. */
+:root {
+  --bc-ink: #1B1D21;
+  --bc-ink-2: #41464E;
+  --bc-ink-3: #60666F;
+  --bc-ink-4: #8C929A;
+  --bc-line: #DEE1E5;
+  --bc-line-strong: #C9CED4;
+  --bc-line-soft: #EBEDF0;
+  --bc-canvas: #F3F4F6;
+  --bc-surface: #FFFFFF;
+  --bc-well: #F7F8FA;
+  --bc-hover: #F0F2F5;
+  --bc-accent: #005FB8;
+  --bc-accent-soft: #EAF2FB;
+  --bc-ok: #0F7B3E;
+  --bc-ok-led: #1FB25A;
+  --bc-warn: #A86200;
+  --bc-warn-led: #E8A010;
+  --bc-warn-soft: #FFF5E1;
+  --bc-err: #C42B1C;
+  --bc-err-led: #E5483A;
+  --bc-err-soft: #FDF0EE;
+  --bc-mono: "Cascadia Mono", Consolas, "Microsoft YaHei UI", monospace;
+  --bc-toolbar-h: 48px;
+}
+
 html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 * { box-sizing: border-box; }
-::-webkit-scrollbar { width: 8px; height: 8px; }
-::-webkit-scrollbar-thumb { background: #cbd2df; border-radius: 8px; border: 2px solid transparent; background-clip: padding-box; }
-.mono { font-family: "Cascadia Code", "SFMono-Regular", Consolas, monospace; font-variant-numeric: tabular-nums; }
-/* Preserve usable Hex height; the workspace scrolls when its contents exceed the viewport. */
-.eeprom-workspace { height: 100%; min-height: 0; display: flex; flex-direction: column; gap: 12px; overflow: hidden; }
-.eeprom-workspace > :first-child { flex-shrink: 0; margin-bottom: 0; }
-.eeprom-top { flex-shrink: 0; }
-/* Keep file browsing on demand so both image columns retain the full content width. */
-.eeprom-content { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 12px; overflow: auto; }
-.eeprom-source-bar { flex-shrink: 0; padding: 4px 12px; border: 1px solid #e2e6ef; border-radius: 8px; background: #fff; }
-.eeprom-source-bar .MuiChip-root { height: 23px; font-size: 11px; }
-/* Compact file actions preserve the filename as the primary content. */
-.eeprom-source-bar .MuiButton-root, .eeprom-source-panel .MuiButton-root { min-height: 28px; padding: 3px 8px; font-size: 11.5px; }
-.eeprom-source-bar .MuiButton-startIcon > *, .eeprom-source-panel .MuiButton-startIcon > * { font-size: 16px; }
-/* Drag feedback appears only while a supported file is over the native window. */
-.eeprom-source-drag-over { border-color: #9aaedb; background: #f6f8fd; }
-.eeprom-source-panel { width: 560px; height: 480px; max-width: calc(100vw - 32px); max-height: calc(100vh - 32px); display: flex; flex-direction: column; }
-.eeprom-source-panel > :not(.eeprom-source-list) { flex-shrink: 0; }
-.eeprom-source-list { flex: 1; min-height: 0; overflow: auto; padding: 6px; }
-.eeprom-source-list .MuiListItemButton-root { margin-bottom: 4px; }
-.eeprom-source-panel .MuiTab-root { min-width: 0; padding: 6px; font-size: 12px; }
-.eeprom-source-panel .MuiInputBase-root { font-size: 12px; }
-/* Reveal secondary file actions on hover or keyboard focus without moving row content. */
-.eeprom-file-row .eeprom-hover-action { opacity: 0; pointer-events: none; }
-.eeprom-file-row:hover .eeprom-hover-action, .eeprom-file-row:has(:focus-visible) .eeprom-hover-action { opacity: 1; pointer-events: auto; }
-.eeprom-comparison { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-.eeprom-summary { min-width: 0; display: flex; flex-direction: column; }
-.eeprom-summary-row { display: grid; grid-template-columns: 128px minmax(0, 1fr); gap: 8px; align-items: center; min-height: 35px; border-bottom: 1px solid #edf0f5; }
-.eeprom-summary-row:last-child { border-bottom: 0; }
-.eeprom-summary-value { min-width: 0; font-size: 13px; font-family: Consolas, monospace; }
-.eeprom-summary-value .MuiInputBase-root { font-size: 12px; }
-.eeprom-summary-value .MuiSelect-select { padding-top: 5px; padding-bottom: 5px; }
-/* Stretch matching byte rows so the edit action cannot offset the PDI captions. */
-.eeprom-config-summary { flex: 1; display: flex; flex-direction: column; padding: 9px 14px 11px; border-top: 1px solid #edf0f5; }
-.eeprom-config-row { flex: 1; min-height: 32px; }
-.eeprom-config-bytes { display: flex; flex-wrap: wrap; gap: 3px; min-height: 23px; font-size: 13px; }
-.eeprom-config-bytes > span { padding: 2px 3px; border-radius: 3px; }
-.eeprom-byte-changed { background: #fff0d5; color: #8a5005; font-weight: 700; }
-/* Reserve the scrollable byte viewport only after a read has returned data. */
-.eeprom-data { flex: 0 0 auto; display: flex; flex-direction: column; }
-.eeprom-data-loaded { flex: 1 0 600px; min-height: 600px; }
-.eeprom-data-heading { padding: 9px 14px; border-bottom: 1px solid #e2e6ef; flex-shrink: 0; }
-/* Source selection stays subordinate to the Hex heading. */
-.eeprom-data-switch { padding: 2px; gap: 2px; border: 1px solid #dce2eb; border-radius: 6px; background: #f1f3f7; }
-.eeprom-data-switch .MuiButton-root { min-height: 26px; padding: 2px 9px; font-size: 12px; font-weight: 550; color: #647087; background: #edf0f5; }
-.eeprom-data-switch .MuiButton-root:hover { background: #e5e9f0; }
-.eeprom-data-switch .MuiButton-root[aria-pressed="true"] { background: #dce2eb; color: #344258; font-weight: 650; }
-.eeprom-read-meta { padding: 7px 14px; background: #f8f9fc; flex-shrink: 0; }
-.eeprom-hex-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 16px; }
-.eeprom-hex-view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.eeprom-hex-tools { padding: 12px 14px 8px; flex-shrink: 0; }
-/* Keep the Hex toolbar text compact without changing its controls or byte table. */
-.eeprom-hex-tools .MuiInputBase-root, .eeprom-hex-tools .MuiInputLabel-root { font-size: 11px; }
-.eeprom-hex-tools .MuiInputBase-root { height: 30px; }
-.eeprom-hex-tools .MuiInputBase-input { padding: 5px 10px; }
-.eeprom-hex-tools .MuiInputLabel-root:not(.MuiInputLabel-shrink) { transform: translate(10px, 7px) scale(1); }
-.eeprom-hex-tools .MuiButton-root { font-size: 11.5px; }
-.eeprom-hex-tools .eeprom-hex-jump { min-height: 28px; min-width: 44px; padding: 2px 7px; font-size: 10.5px; }
-.eeprom-hex-tools .MuiTypography-caption { font-size: 11px; }
-/* Fit the header and sixteen 24px rows, including the 0x000F0 row, before scrolling. */
-.eeprom-hex-table { flex: 1; min-height: 408px; overflow: auto; }
-.eeprom-hex-table table { min-width: 928px; table-layout: fixed; }
-.eeprom-hex-table .MuiTableCell-root { height: 24px; padding: 2px 3px; line-height: 19px; text-align: center; font-size: 12px; font-family: Consolas, monospace; white-space: nowrap; }
-.eeprom-hex-table .MuiTableCell-root:first-child { text-align: left; padding-left: 12px; color: #647087; }
-.eeprom-hex-table .MuiTableCell-root:last-child { text-align: left; padding-left: 14px; }
-/* Slightly separate ASCII characters while retaining their alignment with each byte row. */
-.eeprom-hex-table tbody .MuiTableCell-root:last-child { letter-spacing: 2px; }
-/* Address navigation uses blue; orange remains reserved for target differences. */
-.eeprom-hex-table .eeprom-hex-highlight { background: #edf2ff; color: #244caa; font-weight: 700; box-shadow: inset 0 0 0 1px #365ccf; }
-.eeprom-hex-table .eeprom-hex-different { background: #fff0d5; color: #8a5005; font-weight: 700; }
-.eeprom-hex-pagination { padding: 6px 14px; border-top: 1px solid #e2e6ef; flex-shrink: 0; }
-.eeprom-action-bar { flex-shrink: 0; padding: 12px 14px; border: 1px solid #e2e6ef; border-radius: 8px; background: #fff; box-shadow: 0 -2px 8px rgba(23,32,51,.03); }
-/* Reading and programming controls stay compact beside the byte viewer. */
-.eeprom-action-bar .MuiButton-root { min-height: 28px; padding: 3px 8px; font-size: 11.5px; }
-.eeprom-action-bar .MuiButton-startIcon > * { font-size: 16px; }
-.eeprom-action-bar .MuiInputBase-root { height: 32px; font-size: 12px; }
-.eeprom-action-bar .MuiInputBase-input { padding-top: 6px; padding-bottom: 6px; }
-.eeprom-action-bar .MuiInputLabel-root { font-size: 12px; }
-.eeprom-action-bar .MuiInputLabel-root:not(.MuiInputLabel-shrink) { transform: translate(14px, 7px) scale(1); }
-.kv-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px 18px; }
-.kv-item { min-width: 0; }
-.kv-value { margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.section-label { color: #647087; font-size: 0.72rem; font-weight: 700; letter-spacing: 0.02em; text-transform: none !important; }
-.data-surface { background: #f6f8fc; border: 1px solid #e7ebf2; border-radius: 6px; }
-.overview-cards .MuiCardContent-root { padding: 14px 16px; min-width: 0; }
-.overview-cards .MuiCard-root { border-radius: 9px; }
-.overview-cards .MuiTypography-h6 { font-size: 1rem; }
-.overview-cards .section-label { font-size: 0.72rem; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: #CDD1D7; border-radius: 10px; border: 3px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background-color: #AEB4BC; }
+::-webkit-scrollbar-corner { background: transparent; }
+/* Utility class: must beat MUI component font stacks (Typography, TableCell). */
+.mono { font-family: var(--bc-mono) !important; font-variant-numeric: tabular-nums; font-variant-ligatures: none; }
 
-/* The runtime strip spans both columns; diagnostic cards share the same bottom edge. */
+/* ---------- Application shell ---------- */
+.app-rail { width: 64px; background: var(--bc-surface); border-right: 1px solid var(--bc-line); overflow: hidden; }
+.app-rail-brand { height: var(--bc-toolbar-h); display: grid; place-items: center; border-bottom: 1px solid var(--bc-line); flex-shrink: 0; }
+.app-rail-brand img { width: 28px; height: 28px; display: block; }
+.app-rail-nav { padding: 8px 6px !important; display: flex; flex-direction: column; gap: 2px; }
+.app-rail-item.MuiListItemButton-root { position: relative; min-height: 50px; padding: 6px 2px; flex-direction: column; justify-content: center; gap: 3px; color: var(--bc-ink-3); border-radius: 4px; }
+.app-rail-item .MuiListItemIcon-root { min-width: 0; color: inherit; }
+.app-rail-item .MuiSvgIcon-root { font-size: 20px; }
+.app-rail-label { font-size: 11px !important; line-height: 1.3 !important; white-space: nowrap; }
+.app-rail-item.MuiListItemButton-root:hover { background: var(--bc-hover); color: var(--bc-ink); }
+/* Selected item: neutral fill with a short accent bar, as in a Windows navigation pane. */
+.app-rail-item.MuiListItemButton-root.Mui-selected { background: #ECEFF3; color: var(--bc-accent); }
+.app-rail-item.Mui-selected .app-rail-label { color: var(--bc-ink); font-weight: 600; }
+/* Indicator sits beside the icon only, so it never touches the label underneath. */
+.app-rail-item.Mui-selected::before { content: ""; position: absolute; left: 0; top: 9px; width: 3px; height: 16px; border-radius: 2px; background: var(--bc-accent); }
+
+.workbench-toolbar.MuiAppBar-root { background: var(--bc-surface); border-bottom: 1px solid var(--bc-line); color: var(--bc-ink); }
+.workbench-toolbar .MuiToolbar-root { min-height: var(--bc-toolbar-h) !important; padding: 0 12px 0 16px !important; gap: 8px; }
+.workbench-toolbar .MuiButton-root { height: 30px; min-width: 56px; }
+.workbench-toolbar .MuiInputBase-root { height: 30px; font-size: 12.5px; }
+.workbench-toolbar .MuiSelect-select { padding-top: 5px; padding-bottom: 5px; }
+.toolbar-divider { width: 1px; height: 20px; background: var(--bc-line); flex-shrink: 0; margin: 0 6px; }
+.connection-status { display: flex; align-items: center; gap: 8px; min-width: 0; flex-shrink: 1; }
+.connection-status-label { font-size: 13px; font-weight: 600; white-space: nowrap; }
+.connection-status-detail { font-size: 12px; color: var(--bc-ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.connection-status-detail::before { content: "·"; margin-right: 8px; color: var(--bc-ink-4); }
+.connection-status-adapter { max-width: 240px; color: var(--bc-ink-2); }
+
+.slave-list { width: 240px; flex-shrink: 0; background: var(--bc-surface); border-right: 1px solid var(--bc-line); overflow: auto; }
+/* Same height and bottom line as .page-header, so the rule runs across the window. */
+.slave-list-head { display: flex; align-items: center; height: 48px; padding: 0 16px; border-bottom: 1px solid var(--bc-line); color: var(--bc-ink-3); font-size: 12px; font-weight: 600; }
+.slave-list .MuiList-root { padding: 6px; }
+.slave-item.MuiListItemButton-root { margin-bottom: 2px; padding: 7px 10px; align-items: flex-start; gap: 8px; }
+.slave-item .MuiListItemText-root { margin: 0; min-width: 0; }
+.slave-item-name { font-size: 13px; font-weight: 600; line-height: 1.45; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.slave-item-meta { font-size: 11.5px; line-height: 1.5; color: var(--bc-ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.page-header { display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 16px; background: var(--bc-surface); border-bottom: 1px solid var(--bc-line); flex-shrink: 0; }
+.page-header-title { font-size: 15px !important; font-weight: 600 !important; white-space: nowrap; }
+.page-header-slave { display: flex !important; align-items: center; gap: 8px; font-size: 13px !important; font-weight: 400 !important; color: var(--bc-ink-2); min-width: 0; padding-left: 12px; border-left: 1px solid var(--bc-line); }
+.page-header-actions { margin-left: auto; display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+
+/* ---------- State indicators ---------- */
+/* LED dot follows the EtherCAT RUN indicator: off = INIT, blinking = PRE-OP, single flash = SAFE-OP, on = OP. */
+.led { display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; background: transparent; box-shadow: inset 0 0 0 1.5px #A3A9B1; }
+.led[data-tone="ok"] { background: var(--bc-ok-led); box-shadow: 0 0 0 3px rgba(31,178,90,.16); }
+.led[data-tone="err"] { background: var(--bc-err-led); box-shadow: 0 0 0 3px rgba(229,72,58,.16); }
+.led[data-tone="warn"] { background: var(--bc-warn-led); box-shadow: 0 0 0 3px rgba(232,160,16,.18); }
+.led[data-tone="busy"] { background: #A3A9B1; box-shadow: none; animation: led-breathe 1.2s ease-in-out infinite; }
+@keyframes led-breathe { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+.slave-led { position: relative; width: 10px; height: 10px; flex-shrink: 0; margin-top: 4.5px; }
+.slave-item .esi-icon { margin-top: 2.5px; }
+.slave-led .led { width: 10px; height: 10px; }
+.slave-led .led[data-state="8"] { background: var(--bc-ok-led); box-shadow: 0 0 0 3px rgba(31,178,90,.16); }
+.slave-led .led[data-state="2"] { animation: slave-preop-led 400ms steps(1, end) infinite; }
+.slave-led .led[data-state="4"] { animation: slave-safeop-led 1000ms steps(1, end) infinite; }
+@keyframes slave-preop-led { 0%, 100% { background: var(--bc-ok-led); box-shadow: 0 0 0 3px rgba(31,178,90,.16); } 50% { background: transparent; box-shadow: inset 0 0 0 1.5px #A3A9B1; } }
+@keyframes slave-safeop-led { 0%, 100% { background: var(--bc-ok-led); box-shadow: 0 0 0 3px rgba(31,178,90,.16); } 20% { background: transparent; box-shadow: inset 0 0 0 1.5px #A3A9B1; } }
+/* ERR indicator sits beside RUN, as on the device. */
+.slave-led .led-err { position: absolute; right: -4px; top: -4px; width: 7px; height: 7px; border-radius: 50%; background: var(--bc-err-led); border: 1.5px solid var(--bc-surface); }
+@media (prefers-reduced-motion: reduce) { .slave-led .led, .led[data-tone="busy"] { animation: none !important; } }
+
+.state-tag { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px 0 7px; border: 1px solid var(--bc-line-strong); border-radius: 3px; background: var(--bc-surface); font-family: var(--bc-mono); font-size: 11.5px; font-weight: 600; line-height: 1; color: var(--bc-ink-2); white-space: nowrap; vertical-align: middle; }
+.state-tag .led { width: 7px; height: 7px; box-shadow: inset 0 0 0 1.5px #A3A9B1; }
+.state-tag[data-tone="ok"] { border-color: #A8D5BA; background: #F0F8F3; color: var(--bc-ok); }
+.state-tag[data-tone="ok"] .led { background: var(--bc-ok-led); box-shadow: none; }
+.state-tag[data-tone="err"] { border-color: #EDB3AC; background: var(--bc-err-soft); color: var(--bc-err); }
+.state-tag[data-tone="err"] .led { background: var(--bc-err-led); box-shadow: none; }
+.state-tag[data-tone="warn"] { border-color: #E6C690; background: var(--bc-warn-soft); color: var(--bc-warn); font-family: inherit; }
+.state-tag[data-tone="warn"] .led { background: var(--bc-warn-led); box-shadow: none; }
+
+/* Segmented selector: one white thumb slides over a recessed track. */
+.state-selector { position: relative; display: inline-flex; align-items: center; vertical-align: middle; flex-shrink: 0; width: 248px; height: 30px; padding: 2px; border: 1px solid var(--bc-line); border-radius: 5px; background: #EDEFF2; }
+.state-selector-thumb { position: absolute; top: 2px; bottom: 2px; left: 2px; width: calc((100% - 4px) / 4); border-radius: 3px; background: var(--bc-surface); box-shadow: 0 0 0 1px rgba(16,18,22,.08), 0 1px 2px rgba(16,18,22,.10); transition: transform 180ms ease-out, opacity 180ms ease-out; pointer-events: none; }
+.state-selector .MuiButton-root { z-index: 1; flex: 1; min-width: 0; min-height: 0; height: 100%; padding: 0 6px; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 3px; font-family: var(--bc-mono); font-size: 11.5px; font-weight: 600; line-height: 1; letter-spacing: 0; white-space: nowrap; background: transparent; color: var(--bc-ink-3); transition: color 160ms ease-out; }
+.state-selector .MuiButton-root[aria-pressed="true"] { color: var(--bc-ink); }
+.state-selector .MuiButton-root:hover:not(.Mui-disabled) { background: transparent; color: var(--bc-ink); }
+.state-selector .MuiButton-root.Mui-disabled { color: #A3A8AF; }
+.state-selector .MuiButton-root.Mui-disabled[aria-pressed="true"] { color: var(--bc-ink-2); }
+.state-selector .MuiButton-root.Mui-focusVisible { outline: 2px solid var(--bc-accent); outline-offset: -2px; }
+.state-selector .state-selector-pending { animation: state-request-pulse 1s ease-in-out infinite; }
+@keyframes state-request-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
+.state-selector-two { width: calc((320px - 4px) / 2 + 4px); }
+.state-selector-two .state-selector-thumb { width: calc((100% - 4px) / 2); }
+.state-selector-two .MuiButton-root { font-family: inherit; font-size: 12px; }
+
+/* ---------- Shared panel parts ---------- */
+.panel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 42px; margin: -16px -16px 14px; padding: 0 16px; border-bottom: 1px solid var(--bc-line-soft); }
+.panel-head-title { font-size: 13.5px !important; font-weight: 600 !important; }
+.section-label { color: var(--bc-ink-3); font-size: 12px !important; font-weight: 400 !important; letter-spacing: 0; text-transform: none !important; white-space: nowrap; }
+.data-surface { background: var(--bc-well); border: 1px solid var(--bc-line-soft); border-radius: 4px; }
+.esi-icon { width: 16px; height: 14px; flex-shrink: 0; display: inline-block; image-rendering: pixelated; vertical-align: middle; }
+.esi-icon-empty { display: inline-grid; place-items: center; color: #B5BAC1; }
+.esi-icon-empty .MuiSvgIcon-root { font-size: 15px; }
+.empty-state { min-height: 180px; display: grid; place-items: center; text-align: center; color: var(--bc-ink-3); border: 1px dashed var(--bc-line-strong); border-radius: 6px; background: var(--bc-surface); }
+.empty-state .MuiSvgIcon-root { font-size: 28px; color: #B5BAC1; }
+
+/* Instrument-style readout: label above value, cells divided by hairlines. */
+.readout { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+.readout-cell { min-width: 0; padding: 0 16px; display: flex; flex-direction: column; justify-content: center; gap: 5px; }
+.readout-cell + .readout-cell { border-left: 1px solid var(--bc-line-soft); }
+.readout-cell:first-child { padding-left: 0; }
+.readout-value { font-size: 14px !important; line-height: 1.4 !important; color: var(--bc-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.readout-value b { font-weight: 600; }
+.readout-value .readout-unit { color: var(--bc-ink-3); font-weight: 400; }
+.readout-note { font-size: 11.5px !important; color: var(--bc-ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.readout-lg .readout-value { font-size: 20px !important; font-weight: 400; }
+.readout-lg .readout-cell { padding-top: 14px; padding-bottom: 14px; }
+.readout-lg .readout-cell:first-child { padding-left: 16px; }
+
+/* ---------- Overview ---------- */
+.overview-cards .MuiCardContent-root { padding: 16px; min-width: 0; }
 .overview-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 12px; align-items: stretch; }
 .overview-grid > .MuiCard-root { min-width: 0; }
+/* The runtime strip spans both columns; diagnostic cards share the same bottom edge. */
 .overview-diagnostics { grid-column: 1 / -1; display: grid; grid-template-columns: inherit; grid-template-rows: auto auto auto; column-gap: 12px; }
 /* Shared rows align disclosure controls even when either detail section is expanded. */
 .overview-diagnostics > .ov-diagnostic-card { grid-row: 1 / span 3; display: grid; grid-template-rows: subgrid; min-width: 0; }
@@ -100,122 +158,190 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .overview-diagnostics .ov-card-body { grid-row: 1 / span 3; display: grid; grid-template-rows: subgrid; }
 .ov-card-summary { min-width: 0; display: flex; flex-direction: column; }
 .ov-runtime { grid-column: 1 / -1; }
-.ov-runtime-facts { display: grid; grid-template-columns: max-content max-content max-content minmax(0, 1fr) max-content max-content; align-items: center; gap: 10px 16px; }
-.ov-runtime-facts > :nth-child(3), .ov-runtime-facts > :nth-child(5) { border-left: 1px solid #e7ebf2; padding-left: 20px; }
-.ov-runtime-actions { display: flex; align-items: center; gap: 16px; border-top: 1px solid #edf0f5; padding-top: 12px; margin-top: 12px; }
+.ov-runtime-facts { display: grid; grid-template-columns: max-content max-content max-content minmax(0, 1fr) max-content; align-items: center; gap: 8px 14px; min-height: 30px; }
+.ov-runtime-facts > :nth-child(3), .ov-runtime-facts > :nth-child(5) { border-left: 1px solid var(--bc-line-soft); padding-left: 18px; }
+.ov-runtime-facts .mono.ov-strong { font-size: 13.5px; }
+.ov-pdo-label { font-size: 12px !important; font-weight: 400 !important; color: var(--bc-ink-3); white-space: nowrap; }
+.ov-pdo-label b { margin: 0 12px 0 6px; font-size: 13.5px; font-weight: 600; color: var(--bc-ink); }
+.ov-pdo-label b:last-child { margin-right: 0; }
+.ov-runtime-actions, .ov-sync { display: flex; align-items: center; gap: 14px; min-height: 44px; border-top: 1px solid var(--bc-line-soft); padding-top: 12px; margin-top: 12px; }
 .ov-runtime-actions .overview-state-buttons { width: 320px; }
-.ov-repair-actions { margin-left: auto; }
-/* Same label/selector columns as the state row so the two selectors share a left edge and segment width. */
-.ov-sync { display: flex; align-items: center; gap: 16px; border-top: 1px solid #edf0f5; padding-top: 12px; margin-top: 12px; min-height: 42px; }
-.ov-sync .state-selector-two { width: calc((320px - 4px) / 2 + 4px); }
-.state-selector-two .state-selector-thumb { width: calc((100% - 4px) / 2); }
-.ov-sync-field { display: flex; align-items: center; gap: 8px; padding-left: 16px; border-left: 1px solid #e7ebf2; }
-.ov-sync-field .MuiInputBase-root { height: 30px; }
-.ov-sync-field .MuiInputBase-input { padding-top: 0; padding-bottom: 0; font-size: 13px; }
+.ov-action-divider { width: 1px; height: 20px; background: var(--bc-line); flex-shrink: 0; }
+.ov-sync-field { display: flex; align-items: center; gap: 8px; padding-left: 12px; border-left: 1px solid var(--bc-line-soft); }
+.ov-sync-field .MuiInputBase-root { height: 28px; }
+.ov-sync-field .MuiInputBase-input { padding-top: 0; padding-bottom: 0; font-size: 12.5px; }
 .ov-sync-state { margin-left: auto; }
-.ov-section-title { font-size: 13px !important; font-weight: 700 !important; color: #42536d; margin-bottom: 8px !important; }
-.ov-pdo-label { font-size: 14px !important; font-weight: 600 !important; }
-.ov-pdo-values { display: flex; align-items: center; gap: 20px; }
-.ov-pdo-values .MuiTypography-root { font-size: 14px; }
-.ov-pdo-values b { margin-left: 6px; font-size: 16px; color: #244caa; }
+.ov-section-title { font-size: 12px !important; font-weight: 600 !important; color: var(--bc-ink-2); margin: 2px 0 6px !important; }
+.ov-section-title + * { margin-top: 0 !important; }
 .ov-pdi-name { display: inline-block; min-width: 132px; }
-
-/* Value cells size to their own content, so a chip or a number is never stretched. */
-.kv-compact { display: grid; grid-template-columns: 128px minmax(0, 1fr); gap: 0 16px; align-items: center; }
-.kv-compact > * { min-width: 0; justify-self: start; min-height: 32px; display: flex; align-items: center; }
-.kv-compact .section-label { align-self: center; }
-.kv-compact .ov-esc-model-label { font-weight: 720; }
-.kv-compact .ov-model-control { width: 116px; margin-left: -18px; }
-.kv-compact .ov-model-control .MuiFormControl-root { width: 100%; }
-/* Identity and hardware facts share one value-column origin and row height. */
-.kv-identity { display: grid; grid-template-columns: 128px minmax(0, 1fr); gap: 6px 16px; align-items: center; min-height: 32px; border-bottom: 1px solid #f0f2f7; }
-.kv-identity:last-child { border-bottom: 0; }
-.kv-identity > .section-label { text-align: left; }
-.ov-strong { font-weight: 700; }
+.ov-strong { font-weight: 400; color: var(--bc-ink); }
 .ov-state-flow { display: block; margin-top: 6px; line-height: 1.45; }
+.ov-runtime-actions .overview-clear-error { min-height: 28px; }
+
+/* Key/value rows share one label column and hairline separators. */
+.kv-identity { display: grid; grid-template-columns: 128px minmax(0, 1fr); gap: 0 16px; align-items: center; min-height: 32px; border-bottom: 1px solid var(--bc-line-soft); }
+.kv-identity:last-child { border-bottom: 0; }
+.kv-identity .MuiTypography-body2, .kv-compact .MuiTypography-body2 { font-size: 12.5px; }
+/* Value cells size to their own content, so a chip or a number is never stretched. */
+.kv-compact { display: grid; grid-template-columns: 128px minmax(0, 1fr); gap: 0; align-items: stretch; }
+.kv-compact > * { min-width: 0; min-height: 32px; display: flex; align-items: center; border-bottom: 1px solid var(--bc-line-soft); }
+.kv-compact > :nth-child(even) { padding-left: 16px; }
+.kv-compact > :nth-last-child(-n+2) { border-bottom: 0; }
+.kv-compact .ov-esc-model-label { color: var(--bc-ink-3); }
+.kv-compact .ov-model-control { padding-top: 3px; padding-bottom: 3px; }
+.kv-compact .ov-model-control .MuiInputBase-root { height: 26px; font-size: 12.5px; }
+.kv-compact .ov-model-control .MuiSelect-select { padding-top: 3px; padding-bottom: 3px; }
 .ov-card-head { margin-bottom: 10px; }
 
 /* Register tables: fixed narrow bit/value tracks so digits always line up. */
-.overview-data-table .MuiTableCell-root { font-size: 12px; padding: 8px 10px; }
-.overview-data-table .MuiTableCell-head { background: #f6f8fb; color: #647087; }
+.overview-data-table .MuiTableCell-root { font-size: 12px; padding: 6px 10px; }
+/* Bordered detail tables keep their compact 10 px cell inset. */
+.overview-data-table .MuiTableCell-root.MuiTableCell-root:first-of-type { padding-left: 10px; }
+.overview-data-table .MuiTableCell-root.MuiTableCell-root:last-of-type { padding-right: 10px; }
+.overview-data-table .MuiTableCell-head { background: var(--bc-well); color: var(--bc-ink-3); }
 .ov-col-bit { width: 64px; white-space: nowrap; }
 .ov-col-num { width: 92px; text-align: right; font-variant-numeric: tabular-nums; }
 /* No width here: this is the column that must absorb the remaining space, otherwise the text
    either wraps or the browser starts wrapping the Name column instead. */
 .ov-col-text { text-align: left; }
 .ov-nowrap { white-space: nowrap; }
-.ov-row-error { background: #fff8ed; }
-.ov-row-error .ov-col-num { color: #c4740a; font-weight: 700; }
-/* Per-word heading row inside the configuration decode keeps one consistent column layout. */
-.ov-group-row .ov-group-cell { padding: 6px 10px; background: #eef2fa; color: #647087; font-size: 11.5px; border-top: 1px solid #e2e6ef; }
-.ov-group-row .ov-group-cell b { color: #172033; }
+.ov-row-error { background: #FFF8EC; }
+.ov-row-error .ov-col-num { color: var(--bc-warn); font-weight: 600; }
+.ov-raw-row { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; padding: 6px 10px; background: var(--bc-well); border: 1px solid var(--bc-line-soft); border-radius: 4px; }
+.ov-raw-row .MuiTypography-caption { color: var(--bc-ink-4); }
+.ov-hexline { letter-spacing: 0.04em; overflow-wrap: anywhere; }
+.ov-binary { letter-spacing: 0.06em; }
+.ov-group-title { display: block; margin-bottom: 6px; color: var(--bc-ink-3); }
+.ov-group-title b { color: var(--bc-ink); }
 
-.ov-raw-row { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; padding: 6px 10px; background: #f5f7fb; border-radius: 5px; }
-.ov-hexline { letter-spacing: 0.06em; overflow-wrap: anywhere; }
-.ov-binary { letter-spacing: 0.08em; }
-.ov-group-title { display: block; margin-bottom: 4px; color: #647087; }
-.ov-group-title b { color: #172033; }
-
-/* EEPROM summary table: the word and value columns hug their hex, the decode column takes the
-   rest. Without the fixed first column the middle column pinches to zero. The decode line is a
-   notch smaller so a fully documented word still fits on one line. */
-.ov-word-table .MuiTableCell-root { padding: 6px 10px; }
+/* EEPROM summary tables: label and register suffix stay on one line. */
 .ov-word-table .MuiTableCell-root:first-of-type { width: 76px; }
 .ov-word-table .MuiTableCell-root:nth-of-type(2) { width: 92px; }
 .ov-word-table .ov-col-text { font-size: 12px; line-height: 1.5; }
-/* The default summaries are two-column tables without a fixed share; keep their label column
-   predictable so both sides of the card line up and the register suffix stays on one line. */
-.ov-pair-table .MuiTableCell-root { padding: 6px 10px; }
-.ov-pair-table .MuiTableCell-root:first-of-type { width: 40%; white-space: nowrap; }
-.ov-card-tail { padding-top: 8px; }
+.ov-pair-table .MuiTableCell-root, .ov-word-table .MuiTableCell-root { height: 32px; padding-top: 4px; padding-bottom: 4px; }
+.ov-pair-table .MuiTableCell-root.MuiTableCell-root:first-of-type, .ov-word-table .MuiTableCell-root.MuiTableCell-root:first-of-type { padding-left: 0; }
+.ov-pair-table .MuiTableCell-root.MuiTableCell-root:last-of-type, .ov-word-table .MuiTableCell-root.MuiTableCell-root:last-of-type { padding-right: 0; }
+.ov-pair-table .MuiTableCell-root:first-of-type { width: 40%; white-space: nowrap; color: var(--bc-ink-3); }
+.ov-pair-table .MuiTableRow-root:last-child .MuiTableCell-root { border-bottom: 0; }
+.ov-card-tail { padding-top: 10px; }
 .ov-card-body { display: flex; flex-direction: column; }
 /* Stack unequal summary groups to avoid an empty half-card beside the PDI rows. */
-.ov-eeprom-pair { display: flex; flex-direction: column; flex: 1; gap: 10px; }
+.ov-eeprom-pair { display: flex; flex-direction: column; flex: 1; gap: 12px; }
 .ov-eeprom-pair > section { min-width: 0; }
-.ov-eeprom-pair > section + section { border-top: 1px solid #edf0f5; padding-top: 10px; }
-/* Distribute alignment space across status rows instead of leaving a gap above the disclosure. */
-.ov-eeprom-pair > section:last-child { display: flex; flex-direction: column; flex: 1; }
-.ov-eeprom-pair > section:last-child > .MuiTableContainer-root { display: flex; flex-direction: column; flex: 1; }
-.ov-eeprom-pair > section:last-child .ov-pair-table { flex: 1; }
-.ov-eeprom-details { display: grid; gap: 12px; padding-top: 10px; margin-top: 12px; border-top: 1px solid #edf0f5; }
-.ov-eeprom-details > section + section { border-top: 1px solid #edf0f5; padding-top: 14px; }
+.ov-eeprom-pair > section + section { border-top: 1px solid var(--bc-line-soft); padding-top: 12px; }
+.ov-eeprom-details { display: grid; gap: 12px; padding-top: 12px; margin-top: 12px; border-top: 1px solid var(--bc-line-soft); }
+.ov-eeprom-details > section + section { border-top: 1px solid var(--bc-line-soft); padding-top: 14px; }
+.ov-disclosure.MuiButton-root { min-height: 26px; padding: 2px 6px; margin-left: -6px; font-weight: 600; font-size: 12.5px; color: var(--bc-accent); }
+.ov-disclosure.MuiButton-root:hover { background: var(--bc-accent-soft); }
 
-.ov-runtime-actions .overview-clear-error { min-height: 28px; padding: 3px 7px; font-size: 11px; }
-.workbench-toolbar .MuiButton-root { height: 30px; min-width: 54px; padding: 3px 10px; font-size: 12px; }
-.workbench-toolbar .MuiInputBase-root { height: 30px; font-size: 12px; }
-.workbench-toolbar .MuiSelect-select { padding-top: 5px; padding-bottom: 5px; }
-
-.operation-icon-spinning { animation: operation-icon-spin 0.9s linear infinite; }
-@keyframes operation-icon-spin { to { transform: rotate(360deg); } }
-.state-selector { position: relative; display: inline-flex; align-items: center; vertical-align: middle; flex-shrink: 0; width: 240px; height: 30px; padding: 2px; border: 1px solid; border-radius: 6px; }
-.state-selector-thumb { position: absolute; top: 2px; bottom: 2px; left: 2px; width: calc((100% - 4px) / 4); border-radius: 4px; transition: transform 200ms ease-out, opacity 200ms ease-out; pointer-events: none; }
-.state-selector .MuiButton-root { z-index: 1; flex: 1; min-width: 0; min-height: 0; height: 100%; padding: 0 6px; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 4px; font-size: 11px; line-height: 1; white-space: nowrap; background: transparent; transition: color 200ms ease-out; }
-.state-selector .MuiButton-root + .MuiButton-root::before { content: ""; position: absolute; left: 0; top: 50%; width: 1px; height: 12px; transform: translateY(-50%); background: #cbd2df; pointer-events: none; }
-.state-selector .MuiButton-root:hover { background: transparent; }
-.state-selector .MuiButton-root.Mui-focusVisible { outline: 2px solid currentColor; outline-offset: -2px; }
-.state-selector .state-selector-pending { animation: state-request-pulse 1s ease-in-out infinite; }
-@keyframes state-request-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
-
-.slave-state-icon { flex-shrink: 0; color: #64748b; }
-.slave-state-icon[data-state="8"] { color: #22c55e; filter: drop-shadow(0 0 3px #22c55e80); }
-.slave-state-icon[data-state="2"] { animation: slave-preop-icon 400ms steps(1, end) infinite; }
-.slave-state-icon[data-state="4"] { animation: slave-safeop-icon 1000ms steps(1, end) infinite; }
-@keyframes slave-preop-icon { 0%, 100% { color: #22c55e; filter: drop-shadow(0 0 3px #22c55e80); } 50% { color: #64748b; filter: none; } }
-@keyframes slave-safeop-icon { 0%, 100% { color: #22c55e; filter: drop-shadow(0 0 3px #22c55e80); } 20% { color: #64748b; filter: none; } }
-
+/* ---------- Registers ---------- */
 /* Register segments stay anchored and share a single sliding selection surface. */
-.register-workspace .register-view-tabs { flex-shrink: 0; width: 184px; min-height: 34px; padding: 2px; background: #eaf0f8; border-radius: 6px; }
-.register-view-tabs .MuiTabs-flexContainer { min-height: 30px; }
-.register-view-tabs .MuiTab-root { z-index: 1; flex: 1; min-width: 0; min-height: 30px; padding: 4px 10px; font-size: 12px; border-radius: 4px; transition: color 200ms ease-out; }
-.register-view-tabs .MuiTab-root.Mui-selected { background: transparent; color: #365ccf; }
+.register-workspace .register-view-tabs { flex-shrink: 0; width: 180px; min-height: 30px; padding: 2px; background: #EDEFF2; border: 1px solid var(--bc-line); border-radius: 5px; }
+.register-view-tabs .MuiTabs-flexContainer { min-height: 24px; }
+.register-view-tabs .MuiTab-root { z-index: 1; flex: 1; min-width: 0; min-height: 24px; padding: 2px 10px; font-size: 12px; border-radius: 3px; color: var(--bc-ink-3); transition: color 160ms ease-out; }
+.register-view-tabs .MuiTab-root.Mui-selected { background: transparent; color: var(--bc-ink); }
 .register-view-tabs .MuiTab-root.Mui-focusVisible { outline-offset: -2px; }
-.register-view-tabs .MuiTabs-indicator { bottom: 0; height: 30px; border-radius: 4px; background: #fff; box-shadow: 0 1px 3px #17203312; transition: left 200ms ease-out, width 200ms ease-out; pointer-events: none; }
+.register-view-tabs .MuiTabs-indicator { bottom: 0; height: 24px; border-radius: 3px; background: var(--bc-surface); box-shadow: 0 0 0 1px rgba(16,18,22,.08), 0 1px 2px rgba(16,18,22,.10); transition: left 180ms ease-out, width 180ms ease-out; pointer-events: none; }
+.register-workspace .register-search .MuiInputBase-root { height: 30px; }
+.register-value-well { background: var(--bc-well); border: 1px solid var(--bc-line-soft); border-radius: 4px; padding: 12px 14px; }
 
 /* Feedback belongs to the affected icon; buttons keep their position and size. */
 .register-star-selected { animation: register-star-confirm 160ms ease-out; }
 .register-copy-confirmed { animation: register-copy-confirm 120ms ease-out; }
 @keyframes register-star-confirm { 0% { transform: scale(1); } 55% { transform: scale(1.15); } 100% { transform: scale(1); } }
 @keyframes register-copy-confirm { from { opacity: 0; } to { opacity: 1; } }
+
+/* ---------- EEPROM ---------- */
+/* Preserve usable Hex height; the workspace scrolls when its contents exceed the viewport. */
+.eeprom-workspace { height: 100%; min-height: 0; display: flex; flex-direction: column; gap: 12px; overflow: hidden; }
+.eeprom-workspace > :first-child { flex-shrink: 0; margin-bottom: 0; }
+.eeprom-top { flex-shrink: 0; }
+/* Keep file browsing on demand so both image columns retain the full content width. */
+.eeprom-content { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 12px; overflow: auto; }
+.eeprom-source-panel .MuiButton-root { min-height: 28px; padding: 3px 9px; font-size: 12px; }
+.eeprom-source-panel .MuiButton-startIcon > * { font-size: 16px; }
+.eeprom-source-panel { width: 560px; height: 480px; max-width: calc(100vw - 32px); max-height: calc(100vh - 32px); display: flex; flex-direction: column; }
+.eeprom-source-panel > :not(.eeprom-source-list) { flex-shrink: 0; }
+.eeprom-source-list { flex: 1; min-height: 0; overflow: auto; padding: 6px !important; }
+.eeprom-source-list .MuiListItemButton-root { margin-bottom: 2px; }
+.eeprom-source-panel .MuiTab-root { min-width: 0; padding: 6px; font-size: 12.5px; }
+.eeprom-source-panel .MuiInputBase-root { font-size: 12.5px; }
+/* Reveal secondary file actions on hover or keyboard focus without moving row content. */
+.eeprom-file-row .eeprom-hover-action { opacity: 0; pointer-events: none; }
+.eeprom-file-row:hover .eeprom-hover-action, .eeprom-file-row:has(:focus-visible) .eeprom-hover-action { opacity: 1; pointer-events: auto; }
+.eeprom-comparison { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.eeprom-summary { min-width: 0; display: flex; flex-direction: column; }
+.eeprom-summary-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 42px; padding: 0 16px; border-bottom: 1px solid var(--bc-line-soft); }
+.eeprom-summary-row { display: grid; grid-template-columns: 128px minmax(0, 1fr); gap: 8px; align-items: center; min-height: 32px; border-bottom: 1px solid var(--bc-line-soft); }
+.eeprom-summary-row:last-child { border-bottom: 0; }
+.eeprom-summary-row > .MuiTypography-caption { font-size: 12px; color: var(--bc-ink-3); }
+.eeprom-summary-value { min-width: 0; font-size: 12.5px; font-family: var(--bc-mono); }
+.eeprom-summary-value .MuiInputBase-root { font-size: 12.5px; font-family: inherit; }
+.eeprom-summary-value .MuiSelect-select { padding-top: 4px; padding-bottom: 4px; }
+/* Stretch matching byte rows so the edit action cannot offset the PDI captions. */
+.eeprom-config-summary { flex: 1; display: flex; flex-direction: column; padding: 10px 16px 12px; background: var(--bc-well); border-top: 1px solid var(--bc-line-soft); border-radius: 0 0 6px 6px; }
+.eeprom-config-row { min-height: 32px; }
+.eeprom-config-bytes { display: flex; flex-wrap: wrap; gap: 2px 4px; min-height: 23px; font-size: 12.5px; }
+.eeprom-config-bytes > span { padding: 2px 3px; border-radius: 3px; }
+.eeprom-byte-changed { background: #FFE9C2; color: #7A4300; font-weight: 600; }
+/* Reserve the scrollable byte viewport only after a read has returned data. */
+.eeprom-data { flex: 0 0 auto; display: flex; flex-direction: column; }
+.eeprom-data-loaded { flex: 1 0 600px; min-height: 600px; }
+.eeprom-data-heading { min-height: 42px; padding: 0 12px 0 16px; border-bottom: 1px solid var(--bc-line-soft); flex-shrink: 0; }
+.eeprom-data-heading h2 { font-size: 13.5px !important; font-weight: 600 !important; }
+/* Source selection stays subordinate to the Hex heading. */
+.eeprom-data-switch { padding: 2px; gap: 2px; border: 1px solid var(--bc-line); border-radius: 5px; background: #EDEFF2; }
+.eeprom-data-switch .MuiButton-root { min-height: 24px; padding: 2px 10px; font-size: 12px; font-weight: 400; color: var(--bc-ink-3); background: transparent; border-radius: 3px; }
+.eeprom-data-switch .MuiButton-root:hover { background: transparent; color: var(--bc-ink); }
+.eeprom-data-switch .MuiButton-root[aria-pressed="true"] { background: var(--bc-surface); color: var(--bc-ink); font-weight: 600; box-shadow: 0 0 0 1px rgba(16,18,22,.08), 0 1px 2px rgba(16,18,22,.10); }
+.eeprom-read-meta { padding: 7px 16px; background: var(--bc-well); border-bottom: 1px solid var(--bc-line-soft); flex-shrink: 0; }
+.eeprom-hex-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 28px 16px; }
+.eeprom-hex-empty .MuiTypography-root:first-child { font-size: 13.5px; font-weight: 600; }
+.eeprom-hex-view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.eeprom-hex-tools { padding: 10px 16px; flex-shrink: 0; }
+.eeprom-hex-tools .MuiInputBase-root, .eeprom-hex-tools .MuiInputLabel-root { font-size: 12px; }
+.eeprom-hex-tools .MuiInputBase-root { height: 28px; }
+.eeprom-hex-tools .MuiInputBase-input { padding: 4px 10px; }
+.eeprom-hex-tools .MuiInputLabel-root:not(.MuiInputLabel-shrink) { transform: translate(10px, 6px) scale(1); }
+.eeprom-hex-tools .MuiButton-root { font-size: 12px; }
+.eeprom-hex-tools .eeprom-hex-jump { min-height: 28px; min-width: 48px; padding: 2px 8px; }
+.eeprom-hex-tools .MuiTypography-caption { font-size: 11.5px; }
+/* Fit the header and sixteen 24px rows, including the 0x000F0 row, before scrolling. */
+.eeprom-hex-table { flex: 1; min-height: 408px; overflow: auto; border-top: 1px solid var(--bc-line-soft); }
+.eeprom-hex-table table { min-width: 928px; table-layout: fixed; }
+.eeprom-hex-table .MuiTableCell-root { height: 24px; padding: 2px 3px; line-height: 19px; text-align: center; font-size: 12px; font-family: var(--bc-mono); white-space: nowrap; border-bottom-color: #F1F2F4; }
+.eeprom-hex-table .MuiTableCell-head { color: var(--bc-ink-4); font-weight: 400; }
+.eeprom-hex-table .MuiTableCell-root:first-child { text-align: left; padding-left: 16px; color: var(--bc-ink-3); }
+.eeprom-hex-table .MuiTableCell-root:last-child { text-align: left; padding-left: 16px; color: var(--bc-ink-3); }
+/* Slightly separate ASCII characters while retaining their alignment with each byte row. */
+.eeprom-hex-table tbody .MuiTableCell-root:last-child { letter-spacing: 2px; }
+/* Address navigation uses blue; orange remains reserved for target differences. */
+.eeprom-hex-table .eeprom-hex-highlight { background: var(--bc-accent-soft); color: var(--bc-accent); font-weight: 600; box-shadow: inset 0 0 0 1px var(--bc-accent); }
+.eeprom-hex-table .eeprom-hex-different { background: #FFE9C2; color: #7A4300; font-weight: 600; }
+.eeprom-hex-pagination { padding: 6px 12px 6px 16px; border-top: 1px solid var(--bc-line-soft); background: var(--bc-well); flex-shrink: 0; border-radius: 0 0 6px 6px; }
+/* ---------- Other pages ---------- */
+/* Process data: TxPDO and RxPDO side by side, raw image in each card's footer. */
+.process-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start; }
+.process-card { min-width: 0; }
+.process-card > .panel-head { margin: 0; }
+.panel-head-note { font-size: 12px !important; color: var(--bc-ink-3); }
+.process-foot { display: flex; flex-direction: column; gap: 6px; padding: 12px 16px 14px; border-top: 1px solid var(--bc-line-soft); }
+.process-raw { min-height: 32px; padding: 6px 10px; background: var(--bc-well); border: 1px solid var(--bc-line-soft); border-radius: 4px; font-size: 12.5px !important; overflow-wrap: anywhere; }
+.pdo-empty { padding: 28px 16px; text-align: center; color: var(--bc-ink-3); font-size: 13px !important; }
+.pdo-table { table-layout: fixed; }
+.pdo-table .MuiTableCell-root { height: 32px; padding-top: 0; padding-bottom: 0; white-space: nowrap; }
+.pdo-table .pdo-name { overflow: hidden; text-overflow: ellipsis; }
+.pdo-table .pdo-group .MuiTableCell-root { height: 28px; background: var(--bc-well); color: var(--bc-ink-2); font-weight: 600; font-size: 12px; }
+.pdo-table .pdo-gap .MuiTableCell-root { color: var(--bc-ink-4); }
+.pdo-hex { margin-left: 10px; color: var(--bc-ink-4); }
+
+/* ---------- Status bar ---------- */
+.status-bar { display: flex; align-items: center; gap: 20px; height: 28px; padding: 0 16px; flex-shrink: 0; border-top: 1px solid var(--bc-line); background: var(--bc-surface); font-size: 12px; color: var(--bc-ink-3); white-space: nowrap; overflow: hidden; }
+.status-bar b { margin-left: 6px; font-weight: 400; color: var(--bc-ink); font-family: var(--bc-mono); font-variant-numeric: tabular-nums; }
+.status-bar-state { display: flex; align-items: center; gap: 8px; color: var(--bc-ink-2); }
+
+.operation-icon-spinning { animation: operation-icon-spin 0.9s linear infinite; }
+@keyframes operation-icon-spin { to { transform: rotate(360deg); } }
 
 @media (max-width: 1180px) {
   .overview-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
