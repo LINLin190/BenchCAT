@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 pub(crate) const SYSTEM_TIME: u16 = 0x0910;
 pub(crate) const TIME_DIFF: u16 = 0x092c;
-pub(crate) const CONVERGED_NS: u32 = 1_000;
+pub(crate) const CONVERGED_NS: u32 = 2_000;
 pub(crate) const ACTIVATE: u16 = 0x0981;
 pub(crate) const NEXT_SYNC: u16 = 0x0990;
 
