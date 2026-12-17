@@ -33,7 +33,6 @@ from .passive_discovery import (
 )
 from .passive_discovery import discover as passive_discover
 from .rust_bus import (
-    dc_period_message,
     RustAlError,
     RustBusTransport,
     RustLayoutError,
@@ -654,7 +653,7 @@ class EthercatBackend:
         state: EtherCatState,
         cycle_period_ms: int,
         _request: _StateRequest,
-        sync: dict[str, Any] | None = None,
+        sync: dict[str, dict[str, Any]] | None = None,
     ) -> list[SlaveInfo]:
         channel = self._passive
         if channel is None or not self._slaves:
@@ -663,8 +662,6 @@ class EthercatBackend:
             raise CommunicationError("当前 Rust 会话无法请求该状态，请确认总线已扫描")
         deadline = _request.deadline
         positions = tuple(range(1, len(self._slaves) + 1)) if position is None else (position,)
-        if sync is not None and sync.get("mode") == "dc" and cycle_period_ms < 4:
-            raise ValueError(dc_period_message(positions[0]))
         if cycle_period_ms not in {2, 4, 10, 20, 50}:
             raise ValueError("cycle_period_ms must be one of 2, 4, 10, 20, or 50")
         for target_position in positions:
@@ -687,10 +684,11 @@ class EthercatBackend:
             _request.begin("transition", state, (target_position,))
             _request.position = target_position
             remaining_us = _remaining_timeout_us(deadline)
+            station_sync = sync.get(str(target_position)) if sync is not None else None
             try:
                 result = channel.request_state(
                     target_position, int(state), cycle_period_ms, remaining_us,
-                    **({"sync": sync} if sync is not None else {}),
+                    **({"sync": station_sync} if station_sync is not None else {}),
                 )
             except RustTransitionTimeout as exc:
                 self._apply_rust_error_observation(_request, target_position, exc)
@@ -708,7 +706,7 @@ class EthercatBackend:
         timeout_us: int,
         *,
         cycle_period_ms: int = 20,
-        sync: dict[str, Any] | None = None,
+        sync: dict[str, dict[str, Any]] | None = None,
     ) -> list[SlaveInfo]:
         request = _StateRequest(timeout_us, time.monotonic() + timeout_us / 1_000_000, state)
         try:

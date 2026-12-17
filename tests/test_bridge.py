@@ -1251,12 +1251,13 @@ def test_rust_bridge_request_state_routes_with_period_without_stopping_other_mem
         with pytest.raises(ValueError, match="cycle_period_ms"):
             runtime.dispatch("request_state", {"position": 1, "state": 4, "cycle_period_ms": 7})
         calls.clear()
-        sync = {"mode": "dc", "shift_us": 300, "assign_activate": 0x0300}
+        sync = {"1": {"mode": "dc", "shift_us": 300, "assign_activate": 0x0300}}
         with pytest.raises(StateRequestDisplayError, match="从站 1：DC 同步需要 4 ms"):
             runtime.dispatch("request_state", {"position": 1, "state": 4, "cycle_period_ms": 2, "sync": sync})
         assert not calls
         runtime.dispatch("request_state", {"position": 1, "state": 4, "cycle_period_ms": 4, "sync": sync})
         assert calls[-1][2]["sync"] == sync
+        assert calls[-1][1] == (1, EtherCatState.SAFE_OP, 8_000_000)
     finally:
         runtime.shutdown()
 
@@ -1295,6 +1296,36 @@ def test_rust_bridge_all_states_continues_and_reports_each_failed_station(monkey
         )
         assert caught.value.details["positions"] == [1, 3]
         assert runtime.slaves[1].state is EtherCatState.OP
+    finally:
+        runtime.shutdown()
+
+
+def test_rust_bridge_all_states_routes_sync_by_station(monkeypatch) -> None:
+    slaves = _rust_test_slaves(4, state=EtherCatState.SAFE_OP)
+    runtime = _rust_test_runtime(monkeypatch, RecordingWriter(), slaves)
+    calls = []
+
+    def fake_submit(operation, *args, **kwargs):
+        calls.append((operation, args, kwargs))
+        return list(slaves)
+
+    monkeypatch.setattr(runtime, "_submit", fake_submit)
+    sync = {"3": {"mode": "dc", "shift_us": -100}, "1": {"mode": "sm"}, "2": {"mode": "dc"}}
+    try:
+        with pytest.raises(StateRequestDisplayError) as caught:
+            runtime.dispatch("request_state", {"position": None, "state": 8, "cycle_period_ms": 2, "sync": sync})
+        assert caught.value.details["positions"] == [2, 3]
+        assert str(caught.value) == (
+            "从站 2：DC 同步需要 4 ms 或更长的通信周期，请在设置中修改。 "
+            "从站 3：DC 同步需要 4 ms 或更长的通信周期，请在设置中修改。"
+        )
+        assert not calls
+
+        runtime.dispatch("request_state", {"position": None, "state": 8, "cycle_period_ms": 4, "sync": sync})
+        requests = [(args, kwargs) for method, args, kwargs in calls if method == "request_state"]
+        assert [args for args, _ in requests] == [(p, EtherCatState.OP, 8_000_000) for p in (1, 2, 3, 4)]
+        assert [kwargs.get("sync") for _, kwargs in requests] == [{key: sync[key]} for key in ("1", "2", "3")] + [None]
+        assert "sync" not in requests[-1][1]
     finally:
         runtime.shutdown()
 

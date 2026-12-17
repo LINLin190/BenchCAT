@@ -56,10 +56,6 @@ class RustDcSyncError(PassiveDiscoveryError):
     pass
 
 
-def dc_period_message(position: int) -> str:
-    return f"从站 {position}：DC 同步需要 4 ms 或更长的通信周期，请在设置中修改。"
-
-
 class RustLayoutError(PassiveDiscoveryError):
     pass
 
@@ -375,8 +371,6 @@ class RustBusTransport:
     def request_state(
         self, position: int, state: int, period_ms: int, timeout_us: int, *, sync: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        if sync is not None and sync.get("mode") == "dc" and period_ms < 4:
-            raise ValueError(dc_period_message(position))
         self.open()
         return self._request(
             "request_state", position=position, state=state, period_ms=period_ms, timeout_us=timeout_us,

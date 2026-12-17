@@ -44,7 +44,6 @@ from .backends.rust_bus import (
     RustTransitionTimeout,
     RustUnconfirmed,
     RustUnsupportedLayoutError,
-    dc_period_message,
 )
 from .command_registry import CommandSpec, load_command_registry
 from .esc_profiles.profiles import ProfileRegistry
@@ -107,6 +106,10 @@ def _rust_unsupported_layout_message(exc: BaseException, position: int | None = 
     if position is None:
         return str(exc)
     return f"从站 {position} 的过程数据配置暂不受支持。"
+
+
+def _dc_period_message(position: int) -> str:
+    return f"从站 {position}：DC 同步需要 4 ms 或更长的通信周期，请在设置中修改。"
 
 
 def _rust_cycle_fault_message(payload: Any) -> str:
@@ -1326,13 +1329,20 @@ class BridgeRuntime:
                 raise ValueError(state)
             cycle_period_ms = int(params.get("cycle_period_ms", 20))
             sync = params.get("sync")
-            if sync is not None and (not isinstance(sync, dict) or sync.get("mode") not in ("sm", "dc")):
+            if sync is not None and (not isinstance(sync, dict) or any(
+                not isinstance(config, dict) or config.get("mode") not in ("sm", "dc")
+                for config in sync.values()
+            )):
                 raise ValueError("同步方式必须为 SM 同步或 DC 同步。")
-            if sync is not None and sync["mode"] == "dc" and cycle_period_ms < 4:
-                positions = [position] if position is not None else [slave.position for slave in self.slaves]
+            dc_positions = sorted(int(key) for key, config in (sync or {}).items() if config["mode"] == "dc")
+            if position is not None:
+                restricted_positions = [position] if position in dc_positions else []
+            else:
+                restricted_positions = dc_positions
+            if restricted_positions and cycle_period_ms < 4:
                 raise StateRequestDisplayError(
-                    " ".join(dc_period_message(target) for target in positions or [1]),
-                    {"target": int(state), "positions": positions}, "failed",
+                    " ".join(_dc_period_message(target) for target in restricted_positions),
+                    {"target": int(state), "positions": restricted_positions}, "failed",
                 )
             if cycle_period_ms not in {2, 4, 10, 20, 50}:
                 raise ValueError("cycle_period_ms must be one of 2, 4, 10, 20, or 50")
@@ -1365,7 +1375,10 @@ class BridgeRuntime:
             starting_states = {slave.position: slave.state for slave in self.slaves
                                if not slave.state_error and slave.state is not EtherCatState.NONE}
             current: list[SlaveInfo] | None = None
-            timeout_us = 8_000_000 if sync is not None and sync["mode"] == "dc" else MANUAL_STATE_REQUEST_TIMEOUT_US
+            timeout_us = 8_000_000 if dc_positions else MANUAL_STATE_REQUEST_TIMEOUT_US
+            if sync is not None and position is not None:
+                key = str(position)
+                sync = {key: sync[key]} if key in sync else None
             try:
                 slaves = list(self._submit(
                     "request_state", position, state, timeout_us,

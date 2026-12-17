@@ -155,7 +155,7 @@ class MockBackend:
 
     def request_state(
         self, position: int | None, state: EtherCatState, timeout_us: int, *,
-        cycle_period_ms: int = 20, sync: dict[str, Any] | None = None,
+        cycle_period_ms: int = 20, sync: dict[str, dict[str, Any]] | None = None,
     ) -> list[SlaveInfo]:
         self._check(position)
         targets = range(len(self._slaves)) if position is None else (position - 1,)

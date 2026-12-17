@@ -846,6 +846,7 @@ def test_rust_request_state_routes_by_target_and_station_state():
             self.states = {1: EtherCatState.INIT, 2: EtherCatState.SAFE_OP}
             self.writes: list[tuple[int, int, bytes]] = []
             self.requests: list[tuple[int, int, int]] = []
+            self.sync_requests: list[dict] = []
 
         def open(self):
             pass
@@ -867,8 +868,9 @@ def test_rust_request_state_routes_by_target_and_station_state():
             if address == 0x0120:
                 self.states[position] = EtherCatState(int.from_bytes(data, "little") & 0x0F)
 
-        def request_state(self, position, state, period_ms, timeout_us):
+        def request_state(self, position, state, period_ms, timeout_us, **kwargs):
             self.requests.append((position, state, period_ms))
+            self.sync_requests.append(kwargs)
             self.states[position] = EtherCatState(state)
             return {"al_status": state, "al_code": 0}
 
@@ -891,6 +893,11 @@ def test_rust_request_state_routes_by_target_and_station_state():
     assert channel.requests[-1] == (2, 2, 20)
     assert channel.writes == writes
     assert states[1].state is EtherCatState.PRE_OP
+
+    config = {"mode": "dc", "shift_us": 50, "assign_activate": 0x0300}
+    device.request_state(None, EtherCatState.OP, 8_000_000, cycle_period_ms=4, sync={"1": config})
+    assert channel.requests[-2:] == [(1, 8, 4), (2, 8, 4)]
+    assert channel.sync_requests[-2:] == [{"sync": config}, {}]
 
 
 def test_rust_all_station_request_stops_on_first_failure():

@@ -90,6 +90,12 @@ pub struct StateRequest {
     pub sync: Option<SyncConfig>,
 }
 
+impl StateRequest {
+    fn sync_for(&self, current: u16, applied: SyncConfig) -> SyncConfig {
+        self.sync.unwrap_or(if matches!(current, SAFE_OP | OP) { applied } else { SyncConfig::Sm })
+    }
+}
+
 impl ProcessDataSession {
     pub fn invalidate(&mut self) {
         self.stations.clear();
@@ -207,13 +213,11 @@ impl ProcessDataSession {
                     return self.leave_safe_op(&mut transition, station, target);
                 }
 
-                let sync = request.sync.or_else(|| {
-                    (target == SAFE_OP && matches!(status.state(), OP | SAFE_OP))
-                        .then_some(applied_dc.map(|(sync, _)| sync)).flatten()
-                }).unwrap_or(SyncConfig::Sm);
+                let applied_sync = applied_dc.map_or(SyncConfig::Sm, |(sync, _)| sync);
+                let sync = request.sync_for(status.state(), applied_sync);
                 let dc_requested = matches!(sync, SyncConfig::Dc { .. });
                 if prepared && matches!(status.state(), SAFE_OP | OP) {
-                    if applied_dc.map(|(sync, _)| sync).unwrap_or(SyncConfig::Sm) != sync
+                    if applied_sync != sync
                         || applied_dc.is_some_and(|(_, period)| period != request.period_ms && request.sync.is_some()) {
                         return Err(TransportError::failed("请先将该从站切换到 PRE-OP，再修改同步设置。"));
                     }
@@ -864,6 +868,18 @@ impl<T: FrameExchange> Transition<'_, T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn op_request_inherits_active_dc_only_in_safe_op_or_op() {
+        let dc = SyncConfig::Dc { shift_us: 50, assign_activate: 0x0300 };
+        let mut request = StateRequest { position: 1, state: OP, period_ms: 20, timeout_us: 2_000_000, sync: None };
+        assert_eq!(request.sync_for(SAFE_OP, dc), dc);
+        assert_eq!(request.sync_for(OP, dc), dc);
+        assert_eq!(request.sync_for(PRE_OP, dc), SyncConfig::Sm);
+        assert_eq!(request.sync_for(INIT, dc), SyncConfig::Sm);
+        request.sync = Some(SyncConfig::Sm);
+        assert_eq!(request.sync_for(SAFE_OP, dc), SyncConfig::Sm);
+    }
     use crate::frame::Reply;
     use crate::runtime::Exchange;
 
