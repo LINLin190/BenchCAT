@@ -11,7 +11,7 @@ const counters = (port: number, values: Partial<BusPortCounters>) => Array.from(
 }));
 const increment = (ports: BusPortCounters[], processing_unit = 0, pdi = 0): CounterIncrement => ({ ports, processing_unit, pdi });
 const reading = (position: number, ports: BusPortCounters[], processing_unit = 0, pdi = 0): BusCounterSlave =>
-  ({ position, ports, dl_status: 0, processing_unit, pdi });
+  ({ position, ports, dl_status: 0, processing_unit, pdi, pdi_error_code: 0 });
 const sample = (time: number, ...slaves: BusCounterSlave[]) => ({ time, slaves: new Map(slaves.map(item => [item.position, item])) });
 const findLinks = (topology: BusTopologySlave[], readings: BusCounterSlave[], changes: ReadonlyMap<number, CounterIncrement>) =>
   findSuspiciousLinks(new Map(topology.map(item => [item.position, item])), busPortConnections(topology), readings, changes);

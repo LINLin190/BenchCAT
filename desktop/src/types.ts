@@ -134,6 +134,7 @@ export type BusCounterSlave = {
   ports: BusPortCounters[];
   processing_unit: number;
   pdi: number;
+  pdi_error_code: number;
 } | { position: number; error: string };
 
 export interface FrameStats {

@@ -1,13 +1,14 @@
-import { useMemo } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { Button, Card, Typography } from "@mui/material";
+import ChevronRightRounded from "@mui/icons-material/ChevronRightRounded";
 import { alStatusInfo, type AlStatusLanguage } from "./alStatus";
 import { layoutTopology } from "./layoutTopology";
 import { EmptyState, slaveDisplayName } from "./pageShared";
 import { currentAlCode, slaveListStateLabel, slaveStateLabel } from "./slaveState";
 import { BUS_COUNTER_MAX, connectedPort, findSuspiciousLinks, isBranchPort, useBusCounters, type busPortConnections, type CounterIncrement } from "./useBusCounters";
 import { useFrameStats } from "./useFrameStats";
-import { hex, type BusCounterSlave, type BusPort, type BusTopology, type BusTopologySlave, type CycleSnapshot, type FrameStats, type SlaveInfo } from "./types";
+import { hex, type BusCounterSlave, type BusPort, type BusPortCounters, type BusTopology, type BusTopologySlave, type CycleSnapshot, type FrameStats, type SlaveInfo } from "./types";
 
 type Connections = ReturnType<typeof busPortConnections>;
 type ClearCounters = (positions?: number[]) => Promise<{ cleared: number[] } | undefined>;
@@ -15,6 +16,11 @@ type SuspiciousLinks = ReturnType<typeof findSuspiciousLinks>;
 const ports = [0, 1, 2, 3];
 const portTypes = { mii: "MII", ebus: "EBUS", reserved: "保留", unconfigured: "未配置" };
 const counterFields = ["invalid_frame", "rx_error", "forwarded", "lost_link"] as const;
+const portCounterGroups = [
+  { label: "接收错误", fields: ["invalid_frame", "rx_error"] },
+  { label: "转发错误", fields: ["forwarded"] },
+  { label: "链路丢失", fields: ["lost_link"] },
+] as const;
 const entryHint = "进线应接端口 0，否则从站顺序和 DC 会出错";
 const counterText = (value?: number) => value === BUS_COUNTER_MAX ? `${BUS_COUNTER_MAX}+` : value ?? "—";
 
@@ -44,14 +50,14 @@ function BusCounterCell({ value, title, increased, saturated }: {
 function BusCounterCells({ node, counts, delta, error }: {
   node?: BusTopologySlave; counts?: Exclude<BusCounterSlave, { error: string }>; delta?: CounterIncrement; error?: string;
 }) {
-  if (error !== undefined) return <td className="bus-error" colSpan={4} title={error}>读取失败</td>;
-  if (!counts) return <>{Array.from({ length: 4 }, (_, index) => <td key={index} className="mono data-number bus-muted">—</td>)}</>;
+  if (error !== undefined) return <td className="bus-error" colSpan={5} title={error}>读取失败</td>;
+  if (!counts) return <>{Array.from({ length: 5 }, (_, index) => <td key={index} className="mono data-number bus-muted">—</td>)}</>;
   const existingPorts = ports.filter(index => {
     const type = node?.ports[index]?.type;
     return type && type !== "none" && type !== "unconfigured";
   });
   return <>
-    {([["invalid_frame", "rx_error"], ["forwarded"], ["lost_link"]] as const).map(fields => {
+    {portCounterGroups.map(({ fields }) => {
       if (!node) return <td key={fields[0]} className="mono data-number bus-muted">—</td>;
       // Show the worst port, not a sum: one bad frame passes a slave twice (out and back), so a sum counts it twice.
       let worst = 0;
@@ -70,9 +76,24 @@ function BusCounterCells({ node, counts, delta, error }: {
       });
       return <BusCounterCell key={fields[0]} value={saturated ? `${worst}+` : worst} title={details.join(" · ")} increased={increased} saturated={saturated} />;
     })}
-    <BusCounterCell value={counterText(counts.processing_unit)} title={`处理单元错误 ${counterText(counts.processing_unit)} · PDI 错误 ${counterText(counts.pdi)}`}
-      increased={Boolean(delta?.processing_unit || delta?.pdi)} saturated={counts.processing_unit === BUS_COUNTER_MAX || counts.pdi === BUS_COUNTER_MAX} />
+    <BusCounterCell value={counterText(counts.processing_unit)} title={`处理单元错误 ${counterText(counts.processing_unit)}`}
+      increased={Boolean(delta?.processing_unit)} saturated={counts.processing_unit === BUS_COUNTER_MAX} />
+    <BusCounterCell value={counterText(counts.pdi)} title={`PDI 错误 ${counterText(counts.pdi)} · 最近错误码 0x030E：${hex(counts.pdi_error_code)}`}
+      increased={Boolean(delta?.pdi)} saturated={counts.pdi === BUS_COUNTER_MAX} />
   </>;
+}
+
+function PortCounterCells({ counts, delta }: { counts?: BusPortCounters; delta?: BusPortCounters }) {
+  return <>{portCounterGroups.map(({ label, fields }) => {
+    if (!counts) return <td key={label} className="mono data-number bus-muted">—</td>;
+    const total = fields.reduce((sum, field) => sum + counts[field], 0);
+    const saturated = fields.some(field => counts[field] === BUS_COUNTER_MAX);
+    const title = fields.length === 2
+      ? `无效帧 ${counterText(counts.invalid_frame)}、接收错误 ${counterText(counts.rx_error)}`
+      : `${label} ${counterText(counts[fields[0]])}`;
+    return <BusCounterCell key={label} value={saturated ? `${total}+` : total} title={title}
+      increased={fields.some(field => Boolean(delta?.[field]))} saturated={saturated} />;
+  })}</>;
 }
 
 function linkErrorSummary(errors: SuspiciousLinks[number]["errors"]) {
@@ -248,7 +269,6 @@ function MasterStatsCard({ enabled, busy, running, snapshot, onClear }: {
   ];
   const cycle = running ? snapshot : undefined;
   const cycleRows: { label: string; value?: number | string; kind?: "err" }[] = [
-    { label: "周期", value: running ? `${cycle?.period_us ? `${cycle.period_us / 1000} ms · ` : ""}运行中` : "未运行" },
     { label: "周期计数", value: cycle?.cycle_count },
     { label: "WKC", value: cycle && `${cycle.actual_wkc} / ${cycle.expected_wkc}` },
     { label: "WKC 错误", value: cycle?.wkc_error_count, kind: "err" },
@@ -261,28 +281,35 @@ function MasterStatsCard({ enabled, busy, running, snapshot, onClear }: {
       <Button size="small" variant="outlined" disabled={!enabled || busy} onClick={clear}>清零统计</Button>
     </div>
     <div className="bus-master-grid">
-      <div>
-        <table className="data-table bus-master-table" aria-label="主站帧统计">
-          <colgroup><col style={{ width: 120 }} /><col style={{ width: 120 }} /><col style={{ width: 120 }} /></colgroup>
-          <thead><tr><th>帧统计</th><th className="data-number">周期帧</th><th className="data-number">非周期帧</th></tr></thead>
-          <tbody>{frameRows.map(row => <tr className="data-row" key={row.label}>
+      <table className="data-table bus-master-table" aria-label="主站帧统计">
+        <colgroup><col style={{ width: 120 }} /><col style={{ width: 120 }} /><col style={{ width: 120 }} /></colgroup>
+        <thead><tr><th>帧统计</th><th className="data-number">周期帧</th><th className="data-number">非周期帧</th></tr></thead>
+        <tbody>
+          {frameRows.map(row => <tr className="data-row" key={row.label}>
             <td>{row.label}</td>
             {[row.cyclic, row.acyclic].map((value, index) =>
               <td className="mono data-number" key={index} data-tone={tone(value, row.kind)} title={row.titles?.[index]}>{value ?? "—"}</td>)}
-          </tr>)}</tbody>
-        </table>
-        <div className="bus-master-errors" title={error}>
-          <span title="网卡发送帧失败的次数">发送错误</span> <span className="mono" data-tone={tone(stats?.tx_errors, "err")}>{stats?.tx_errors ?? "—"}</span>
-          {" · "}<span title="网卡接收帧失败的次数">接收错误</span> <span className="mono" data-tone={tone(stats?.rx_errors, "err")}>{stats?.rx_errors ?? "—"}</span>
-          {error && <span data-tone="err"> · 读取失败</span>}
-        </div>
-      </div>
+          </tr>)}
+          {Boolean(cycle?.missed_ticks) && <tr className="data-row" aria-hidden="true"><td colSpan={3} /></tr>}
+          <tr className="data-row">
+            <td>发送 / 接收错误</td>
+            <td colSpan={2} className="mono data-number" data-tone={error ? "err" : tone(stats && Math.max(stats.tx_errors, stats.rx_errors), "err")}
+              title={stats ? `网卡发送帧失败 ${stats.tx_errors} 次 · 网卡接收帧失败 ${stats.rx_errors} 次` : error}>
+              {stats ? `${stats.tx_errors} / ${stats.rx_errors}` : error ? "读取失败" : "—"}
+            </td>
+          </tr>
+        </tbody>
+      </table>
       <table className="data-table bus-master-table" aria-label="周期通信">
-        <colgroup><col style={{ width: 120 }} /><col style={{ width: 200 }} /></colgroup>
-        <thead><tr><th colSpan={2}>周期通信</th></tr></thead>
-        <tbody>{cycleRows.map(({ label, value, kind }, index) => <tr className="data-row" key={label}>
+        <colgroup><col style={{ width: 120 }} /><col style={{ width: 120 }} /></colgroup>
+        <thead><tr><th>周期通信</th><th className="data-number bus-cycle-state">
+          {running ? <span className="bus-cycle-status"><PortLed tone="ok" />
+            <span>{cycle?.period_us ? <><span className="mono">{cycle.period_us / 1000} ms</span> · </> : null}运行中</span>
+          </span> : <span data-tone="muted">未运行</span>}
+        </th></tr></thead>
+        <tbody>{cycleRows.map(({ label, value, kind }) => <tr className="data-row" key={label}>
           <td>{label}</td>
-          <td className={index === 0 ? undefined : "mono"} data-tone={typeof value === "string" ? undefined : tone(value, kind)}>{value ?? "—"}</td>
+          <td className="mono data-number" data-tone={typeof value === "string" ? undefined : tone(value, kind)}>{value ?? "—"}</td>
         </tr>)}</tbody>
       </table>
     </div>
@@ -298,7 +325,16 @@ export function BusPage({ slaves, topology, topologyError, connections, levels, 
   onRefresh: () => void; actionsHost: HTMLElement | null; busy: boolean;
 }) {
   const counters = useBusCounters("all", enabled);
+  const [expanded, setExpanded] = useState<Set<number>>(() => new Set());
   const topologyByPosition = useMemo(() => new Map(topology?.slaves.map(slave => [slave.position, slave])), [topology]);
+  const expandablePositions = slaves.filter(slave => topologyByPosition.has(slave.position)).map(slave => slave.position);
+  const allExpanded = expandablePositions.length > 0 && expandablePositions.every(position => expanded.has(position));
+  const toggleExpanded = (position: number) => setExpanded(previous => {
+    const next = new Set(previous);
+    if (next.has(position)) next.delete(position);
+    else next.add(position);
+    return next;
+  });
   const { readings, increments } = counters;
   const links = useMemo(() => findSuspiciousLinks(topologyByPosition, connections, readings?.values() ?? [], increments), [topologyByPosition, connections, readings, increments]);
   const actionsDisabled = !enabled || busy;
@@ -329,15 +365,17 @@ export function BusPage({ slaves, topology, topologyError, connections, levels, 
         <div className="panel-head"><Typography className="panel-head-title">从站</Typography>
           <div className="bus-slave-actions">
             {anySaturated && <span className="bus-saturated-hint">部分计数已满，请清零</span>}
+            <Button size="small" variant="text" disabled={!expandablePositions.length}
+              onClick={() => setExpanded(allExpanded ? new Set() : new Set(expandablePositions))}>{allExpanded ? "收起全部" : "展开全部"}</Button>
             <Button size="small" variant="outlined" disabled={actionsDisabled} onClick={clear}>清零错误计数</Button>
           </div>
         </div>
         <table className="data-table bus-table" aria-label="从站在线状态">
           {/* Columns size to their content; the last column takes the spare width, so nothing is clipped at narrow windows. */}
-          <colgroup>{Array.from({ length: 9 }, (_, index) => <col key={index} />)}<col style={{ width: "100%" }} /></colgroup>
+          <colgroup><col style={{ width: 28 }} />{Array.from({ length: 10 }, (_, index) => <col key={index} />)}<col style={{ width: "100%" }} /></colgroup>
           <thead><tr>
-            <th>位置</th><th>地址</th><th>名称</th><th>状态</th><th>端口</th>
-            {["接收错误", "转发错误", "链路丢失", "处理单元错误"].map(label => <th key={label} className="data-number">{label}</th>)}<th />
+            <th /><th className="data-number">位置</th><th className="data-number">地址</th><th>名称</th><th>状态</th><th>端口</th>
+            {[...portCounterGroups.map(group => group.label), "处理单元错误", "PDI 错误"].map(label => <th key={label} className="data-number">{label}</th>)}<th />
           </tr></thead>
           <tbody>
             {slaves.map(slave => {
@@ -350,16 +388,23 @@ export function BusPage({ slaves, topology, topologyError, connections, levels, 
               const shortState = slaveListStateLabel(slave);
               const alCode = currentAlCode(slave);
               const alName = alCode ? alStatusInfo(alCode, alLanguage).name : undefined;
-              return <tr key={slave.position} className="data-row bus-slave-row" data-selected={selectedPosition === slave.position}
+              const nameIndent = Math.min(levels.get(slave.position) ?? 0, 3) * 16;
+              const isExpanded = expanded.has(slave.position);
+              return <Fragment key={slave.position}>
+                <tr className="data-row bus-slave-row" data-selected={selectedPosition === slave.position}
                 tabIndex={0} onClick={() => onSelect(slave.position)} onDoubleClick={() => onOpenOverview(slave.position)}
                 onKeyDown={event => {
+                  if (event.target !== event.currentTarget) return;
                   if (event.key === "Enter") onOpenOverview(slave.position);
                   if (event.key === " ") { event.preventDefault(); onSelect(slave.position); }
                 }}>
-                <td className="mono">{slave.position}</td>
-                <td className="mono">{slave.configured_address == null ? "—" : hex(slave.configured_address)}</td>
-                <td className="bus-name" style={{ paddingLeft: 12 + 16 * (levels.get(slave.position) ?? 0) }}>
-                  <span className="bus-name-content">
+                <td>{node && <button className="coe-chevron bus-chevron" type="button" aria-label={`${isExpanded ? "收起" : "展开"}从站 ${slave.position} 端口`}
+                  aria-expanded={isExpanded} onDoubleClick={event => event.stopPropagation()}
+                  onClick={event => { event.stopPropagation(); toggleExpanded(slave.position); }}><ChevronRightRounded /></button>}</td>
+                <td className="mono data-number">{slave.position}</td>
+                <td className="mono data-number">{slave.configured_address == null ? "—" : hex(slave.configured_address)}</td>
+                <td className="bus-name">
+                  <span className="bus-name-content" style={{ paddingLeft: nameIndent }}>
                     {node && isBranchPort(node.parent_port) && <span className="mono bus-branch">端口{node.parent_port} → </span>}
                     <span className="bus-name-text" title={name}>{name}</span>
                     {node && node.entry_port !== 0 && <span className="bus-entry" title={node.entry_port === null ? "没有处于通信状态的端口，无法判断从哪个端口接入" : entryHint}>
@@ -368,8 +413,10 @@ export function BusPage({ slaves, topology, topologyError, connections, levels, 
                   </span>
                 </td>
                 <td title={`${slaveStateLabel(slave)}${alCode ? ` · ${hex(alCode)} ${alName}` : ""}`}>
-                  <span className={shortState === "未知" ? "slave-item-state" : "mono slave-item-state"} data-tone={stateTone(slave, shortState)}>{shortState}</span>
-                  {!!alCode && <span className="bus-al"> · <span className="mono">{hex(alCode)}</span> {alName}</span>}
+                  <span className="bus-state-content">
+                    <span className={shortState === "未知" ? "slave-item-state" : "mono slave-item-state"} data-tone={stateTone(slave, shortState)}>{shortState}</span>
+                    {!!alCode && <span className="bus-al"> · <span className="mono">{hex(alCode)}</span> {alName}</span>}
+                  </span>
                 </td>
                 <td>{ports.map(index => {
                   const port = node?.ports[index];
@@ -382,7 +429,22 @@ export function BusPage({ slaves, topology, topologyError, connections, levels, 
                   </span>;
                 })}</td>
                 <BusCounterCells node={node} counts={counts} delta={delta} error={error} /><td />
-              </tr>;
+                </tr>
+                {node && isExpanded && node.ports.map((port, index) => {
+                  if (port.type === "none" || port.type === "unconfigured") return null;
+                  const tone = portTone(port, index, counts?.dl_status);
+                  const peer = connectedPort(connections, slave.position, index);
+                  const label = `端口 ${index} · ${peer === undefined ? "未连接" : `连接 ${portLabel(peer)}`}`;
+                  return <tr className="data-row bus-port-row" key={index}>
+                    <td /><td /><td />
+                    <td><span className="bus-port-name" style={{ paddingLeft: nameIndent + 16 }} title={label}>{label}</span></td>
+                    <td>{tone === "ok" ? "通信中" : tone === "warn" ? "有链路，未通信" : "无链路"}</td>
+                    <td>{ports.map(slot => <span key={slot} className="bus-port-slot">{slot === index && <PortLed tone={tone} />}</span>)}</td>
+                    <PortCounterCells counts={error === undefined ? counts?.ports[index] : undefined} delta={delta?.ports[index]} />
+                    <td /><td /><td />
+                  </tr>;
+                })}
+              </Fragment>;
             })}
           </tbody>
         </table>
