@@ -1,127 +1,201 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { Box, Button, Card, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from "@mui/material";
-import { StopRounded } from "@mui/icons-material";
+import { Box, Button, Card, TextField, Typography } from "@mui/material";
+import { ExpandMore } from "@mui/icons-material";
 import { bridgeRequest } from "./api";
 import { EmptyState } from "./pageShared";
+import { isSlaveStateUnknown } from "./slaveState";
 import { hex, slaveInCycle, type CycleSnapshot, type PdoEntry, type SlaveInfo, type WorkbenchStatus } from "./types";
+import { entryHex, formatEntryValue, parseDraft } from "./valueCodec";
+import { ValueEditor } from "./ValueEditor";
 
 type Run = <T>(operation: () => Promise<T>, success?: string) => Promise<T | undefined>;
+type PdoMapping = { rx: PdoEntry[]; tx: PdoEntry[] };
+export type PdoMappingState = PdoMapping | "loading" | "failed";
 
-// TwinCAT writes sizes and offsets as bytes.bits: "2.0" is 16 bit, "0.1" is one bit.
 const byteBits = (bits: number) => `${Math.floor(bits / 8)}.${bits % 8}`;
+const byteSize = (value?: number | null) => value == null ? "—" : `${value} B`;
+const entryIndex = (entry: PdoEntry) => `${hex(entry.index)}:${entry.subindex.toString(16).toUpperCase().padStart(2, "0")}`;
 
-const SIGNED = new Set(["SINT", "INT", "DINT", "LINT", "INTEGER8", "INTEGER16", "INTEGER32", "INTEGER64"]);
-const UNSIGNED = new Set(["BOOL", "BIT", "USINT", "UINT", "UDINT", "ULINT", "UNSIGNED8", "UNSIGNED16", "UNSIGNED32", "UNSIGNED64", "BYTE", "WORD", "DWORD", "LWORD"]);
-const FLOAT = new Set(["REAL", "REAL32", "LREAL", "REAL64"]);
+function imageBytes(text?: string) {
+  return text ? Uint8Array.from(text.match(/[0-9a-f]{2}/gi) ?? [], (pair) => parseInt(pair, 16)) : undefined;
+}
 
-// The bus reports each slave's process image as plain hex ("0a1b...").
-const imageBytes = (text?: string) => text ? Uint8Array.from(text.match(/[0-9a-f]{2}/gi) ?? [], (pair) => parseInt(pair, 16)) : undefined;
-
-/** Decodes one entry from a slave's process image: little-endian, bit offsets counted from bit 0 of byte 0. */
-function entryValue(image: Uint8Array, entry: PdoEntry): { text: string; hex?: string } | undefined {
+// Decode little-endian bytes with bit offsets counted from bit 0 of byte 0.
+function entryValue(image: Uint8Array, entry: PdoEntry) {
   const end = entry.bit_offset + entry.bit_length;
   if (end > image.length * 8) return undefined;
   let raw = 0n;
   for (let byte = Math.floor((end - 1) / 8); byte >= Math.floor(entry.bit_offset / 8); byte--) raw = (raw << 8n) | BigInt(image[byte]);
   raw = (raw >> BigInt(entry.bit_offset % 8)) & ((1n << BigInt(entry.bit_length)) - 1n);
-  if (entry.bit_length === 1) return { text: raw ? "1" : "0" };
-  const hexText = `0x${raw.toString(16).toUpperCase().padStart(Math.ceil(entry.bit_length / 4), "0")}`;
-  const type = (entry.data_type ?? "").trim().toUpperCase();
-  if (FLOAT.has(type) && entry.bit_length === 32) {
-    const view = new DataView(new ArrayBuffer(4));
-    view.setUint32(0, Number(raw), true);
-    return { text: String(view.getFloat32(0, true)), hex: hexText };
-  }
-  if (FLOAT.has(type) && entry.bit_length === 64) {
-    const view = new DataView(new ArrayBuffer(8));
-    view.setBigUint64(0, raw, true);
-    return { text: String(view.getFloat64(0, true)), hex: hexText };
-  }
-  if (SIGNED.has(type)) return { text: BigInt.asIntN(entry.bit_length, raw).toString(), hex: hexText };
-  if (UNSIGNED.has(type) || /^BIT\d+$/.test(type)) return { text: raw.toString(), hex: hexText };
-  return { text: hexText };
+  return formatEntryValue(raw, entry);
 }
 
-/** PDO Content in TwinCAT's column order, grouped under each PDO, with the live value of every entry. */
-function PdoTable({ entries, image }: { entries: PdoEntry[]; image?: Uint8Array }) {
-  // The SDO mapping carries no names or types; hide those columns instead of filling them with dashes.
+type Edit = { row: number; draft: string; error?: string; writing?: boolean };
+type WriteEntry = (entry: PdoEntry, raw: bigint) => Promise<unknown>;
+
+function PdoTable({ entries, image, writeEntry }: { entries: PdoEntry[]; image?: Uint8Array; writeEntry?: WriteEntry }) {
   const described = entries.some((entry) => entry.name || entry.data_type);
-  const rows: ReactNode[] = [];
-  entries.forEach((entry, i) => {
-    if (i === 0 || entries[i - 1].pdo_index !== entry.pdo_index) {
-      rows.push(<TableRow key={`pdo-${i}`} className="pdo-group"><TableCell colSpan={described ? 6 : 4}><span className="mono">{hex(entry.pdo_index)}</span>{entry.pdo_name && <span style={{ marginLeft: 8, fontWeight: 400, color: "var(--bc-ink-3)" }}>{entry.pdo_name}</span>}</TableCell></TableRow>);
+  const [edit, setEdit] = useState<Edit>();
+  const widths = described ? [280, 128, 120, 88, 112, 64, 64] : [112, 128, 120, 64, 64];
+  const columns = widths.length + 1;
+
+  const submit = async (event: FormEvent, entry: PdoEntry, pending: Edit) => {
+    event.preventDefault();
+    if (!writeEntry || pending.writing) return;
+    const parsed = parseDraft(pending.draft, entry);
+    if ("error" in parsed) {
+      setEdit({ ...pending, error: parsed.error });
+      return;
     }
-    // Index 0 marks a gap in the PDO, not an object.
-    const gap = entry.index === 0;
-    const value = !gap && image ? entryValue(image, entry) : undefined;
-    rows.push(<TableRow hover key={i} className={gap ? "pdo-gap" : undefined}>
-      <TableCell className={gap && !described ? undefined : "mono"}>{gap ? described ? "—" : "填充" : `${hex(entry.index)}:${entry.subindex.toString(16).toUpperCase().padStart(2, "0")}`}</TableCell>
-      {described && <TableCell className="pdo-name" title={entry.name || undefined}>{gap ? "填充" : entry.name || "—"}</TableCell>}
-      {described && <TableCell>{gap ? "" : entry.data_type || "—"}</TableCell>}
-      <TableCell align="right" className="mono">{byteBits(entry.bit_offset)}</TableCell>
-      <TableCell align="right" className="mono">{byteBits(entry.bit_length)}</TableCell>
-      <TableCell align="right" className="mono">{gap ? "" : value ? <>{value.text}{value.hex && <span className="pdo-hex">{value.hex}</span>}</> : "—"}</TableCell>
-    </TableRow>);
-  });
-  return <Table size="small" className="pdo-table">
-    <colgroup>{described ? <><col style={{ width: 100 }} /><col /><col style={{ width: 88 }} /></> : <col />}<col style={{ width: 60 }} /><col style={{ width: 60 }} /><col style={{ width: 176 }} /></colgroup>
-    <TableHead><TableRow><TableCell>Index</TableCell>{described && <><TableCell>名称</TableCell><TableCell>类型</TableCell></>}<TableCell align="right">Offs</TableCell><TableCell align="right">Size</TableCell><TableCell align="right">在线值</TableCell></TableRow></TableHead>
-    <TableBody>{rows}</TableBody>
-  </Table>;
+    const writing = { ...pending, writing: true, error: undefined };
+    setEdit(writing);
+    const result = await writeEntry(entry, parsed.raw);
+    setEdit((current) => current !== writing ? current : result === undefined ? pending : undefined);
+  };
+
+  return <table className="data-table">
+    <colgroup>{widths.map((width, i) => <col key={i} style={{ width }} />)}<col /></colgroup>
+    <thead><tr>
+      <th scope="col">{described ? "名称" : "索引"}</th>
+      <th scope="col" className="data-number">在线值</th><th scope="col" />
+      {described && <><th scope="col">类型</th><th scope="col">索引</th></>}
+      <th scope="col" className="data-number">偏移</th><th scope="col" className="data-number">大小</th><th scope="col" />
+    </tr></thead>
+    <tbody>{entries.map((entry, i) => {
+      const gap = entry.index === 0;
+      const index = entryIndex(entry);
+      const value = !gap && image ? entryValue(image, entry) : undefined;
+      const pending = edit?.row === i ? edit : undefined;
+      const editable = Boolean(writeEntry) && !gap;
+      const open = () => {
+        if (!pending && !edit?.writing) setEdit({ row: i, draft: value?.decimal ?? value?.hex ?? "" });
+      };
+      const decimal = gap ? "" : pending ? pending.draft : value ? value.decimal ?? "" : "—";
+      const name = entry.name || "—";
+      return <Fragment key={i}>
+        {(i === 0 || entries[i - 1].pdo_index !== entry.pdo_index) && <tr className="pdo-group">
+          <td colSpan={columns}><span className="mono">{hex(entry.pdo_index)}</span>{entry.pdo_name && <span className="pdo-group-name">{entry.pdo_name}</span>}</td>
+        </tr>}
+        <tr className={gap ? "data-row pdo-gap" : "data-row"} tabIndex={editable ? 0 : undefined}
+          onKeyDown={editable ? (event) => { if (event.key === "Enter") { event.preventDefault(); open(); } } : undefined}>
+          {described ? <td className="data-name" title={gap ? undefined : entry.name}>{gap ? "(填充)" : name}</td>
+            : <td className={gap ? "pdo-index" : "mono pdo-index"}>{gap ? "(填充)" : index}</td>}
+          <td className="mono data-number data-decimal" data-editable={editable || undefined} data-editing={Boolean(pending) || undefined}
+            data-missing={!gap && !value && !pending || undefined} onClick={editable ? open : undefined} title={decimal}>{decimal}</td>
+          <td className="mono data-hex" title={value?.hex}>{value?.hex}</td>
+          {described && <><td>{gap ? "" : entry.data_type || "—"}</td><td className="mono pdo-index">{gap ? "" : index}</td></>}
+          <td className="mono data-number">{byteBits(entry.bit_offset)}</td>
+          <td className="mono data-number">{byteBits(entry.bit_length)}</td><td />
+        </tr>
+        {pending && <tr className="data-editor"><td colSpan={columns}>
+          <ValueEditor spec={entry} draft={pending.draft} error={pending.error} writing={pending.writing}
+            label={`写入 ${entry.name || index}`} onChange={(draft) => setEdit({ row: i, draft })}
+            onWrite={(event) => void submit(event, entry, pending)} onCancel={() => setEdit(undefined)} />
+        </td></tr>}
+      </Fragment>;
+    })}</tbody>
+  </table>;
 }
 
-export type PdoMapping = { rx: PdoEntry[]; tx: PdoEntry[] };
+function ProcessImage({ raw, image, children }: { raw?: string; image?: Uint8Array; children?: ReactNode }) {
+  const text = image && Array.from(image, (byte, i) => {
+    const separator = i === 0 ? "" : i % 4 === 0 ? "  " : " ";
+    return separator + byte.toString(16).toUpperCase().padStart(2, "0");
+  }).join("");
+  return <div className="process-image">
+    <span className="process-image-label">过程映像</span>
+    <span className={text ? "mono process-image-bytes" : "process-image-empty"}>{text || (raw ? "数据已失效" : "尚无周期数据")}</span>
+    {children}
+  </div>;
+}
 
-export function ProcessDataPage({ slave, status, snapshot, run, refresh, actionsHost, mapping, onMapping }: { slave?: SlaveInfo; status: WorkbenchStatus; snapshot?: CycleSnapshot; run: Run; refresh: () => void; actionsHost: HTMLElement | null; mapping?: PdoMapping; onMapping: (position: number, mapping: PdoMapping) => void }) {
+export function ProcessDataPage({ slave, status, snapshot, run, actionsHost, mappingKey, mappingState, readAttempts, onMapping }: {
+  slave?: SlaveInfo;
+  status: WorkbenchStatus;
+  snapshot?: CycleSnapshot;
+  run: Run;
+  actionsHost: HTMLElement | null;
+  mappingKey: string;
+  mappingState?: PdoMappingState;
+  readAttempts: RefObject<Set<string>>;
+  onMapping: (key: string, state: PdoMappingState) => void;
+}) {
   const [output, setOutput] = useState("");
-  useEffect(() => { setOutput(""); }, [slave?.position]);
-  const load = () => slave && run(() => bridgeRequest<PdoMapping>("pdo_mapping", { position: slave.position }).then((value) => { onMapping(slave.position, value); return value; }));
-  // Slaves enter OP from the overview page; this page only stops the cycle.
-  const stop = () => run(() => bridgeRequest("stop_cycle", {}).then((result) => { refresh(); return result; }), "周期通信已安全停止");
-  const actions = actionsHost && createPortal(<>
-    <Button size="small" variant="outlined" disabled={!slave} onClick={load}>读取映射</Button>
-    <Button size="small" color="error" variant="contained" disabled={!status.cycle_running} startIcon={<StopRounded />} onClick={stop}>安全停止</Button>
-  </>, actionsHost);
+  const [bytesExpanded, setBytesExpanded] = useState(false);
+  const position = slave?.position;
+  const knownState = slave && !isSlaveStateUnknown(slave) ? slave.state : undefined;
+  const canRead = knownState === 2 || knownState === 4 || knownState === 8;
+  const load = useCallback(async () => {
+    if (position === undefined || !canRead || mappingState === "loading") return;
+    readAttempts.current.add(mappingKey);
+    onMapping(mappingKey, "loading");
+    const mapping = await run(() => bridgeRequest<PdoMapping>("pdo_mapping", { position }));
+    onMapping(mappingKey, mapping ?? "failed");
+  }, [position, canRead, mappingState, mappingKey, onMapping, readAttempts, run]);
+
+  useEffect(() => {
+    if (canRead && mappingState === undefined && !readAttempts.current.has(mappingKey)) void load();
+  }, [canRead, mappingState, mappingKey, readAttempts, load]);
+
+  const actions = actionsHost && createPortal(
+    <Button size="small" variant="outlined" disabled={!canRead || mappingState === "loading"} onClick={load}>重新读取映射</Button>, actionsHost);
   if (!slave) return <>{actions}<EmptyState text="选择从站后查看其过程数据" /></>;
 
   const inCycle = slaveInCycle(status, slave.position);
   const index = slave.position - 1;
+  const inputInvalid = snapshot?.input_valid?.[index] === false;
   const rawInput = snapshot?.inputs?.[index];
-  // Inputs of a slave outside the cycle, or flagged invalid by the bus, are not current values.
-  const inputCurrent = Boolean(rawInput) && inCycle && snapshot?.input_valid?.[index] !== false;
-  const inputText = !rawInput ? "尚无周期数据" : !inputCurrent ? "数据已失效" : rawInput.match(/[0-9a-f]{2}/gi)!.join(" ").toUpperCase();
-  const outputImage = inCycle ? imageBytes(snapshot?.outputs?.[index]) : undefined;
-  // Check the byte count before sending; malformed hex is left to the bridge parser.
+  const rawOutput = snapshot?.outputs?.[index];
+  const inputImage = inCycle && !inputInvalid ? imageBytes(rawInput) : undefined;
+  const outputImage = inCycle ? imageBytes(rawOutput) : undefined;
+  const notice = !inCycle ? "从站未在周期通信中，没有在线值。在“概览”页将从站切换到 SAFEOP 或 OP 后显示。"
+    : inputInvalid ? "总线报告该从站的输入数据无效，在线值暂不显示。"
+    : knownState === 4 ? "从站处于 SAFEOP：输入值有效；输出可以写入，但从站在 OP 之前不会执行输出。" : undefined;
+
   const outputDigits = output.replace(/\s+/g, "");
   const outputBytes = /^([0-9a-fA-F]{2})+$/.test(outputDigits) ? outputDigits.length / 2 : undefined;
   const lengthMismatch = slave.output_size != null && outputBytes !== undefined && outputBytes !== slave.output_size;
-  const size = (value?: number | null) => value == null ? "—" : `${value} B`;
-  const body = (entries?: PdoEntry[], image?: Uint8Array) => !mapping ? <Typography className="pdo-empty">尚未读取映射</Typography>
-    : entries?.length ? <PdoTable entries={entries} image={image} /> : <Typography className="pdo-empty">没有映射条目</Typography>;
+
+  const writeEntry: WriteEntry = (entry, raw) => {
+    const decimal = formatEntryValue(raw, entry).decimal ?? raw.toString();
+    const hexText = entryHex(raw, entry.bit_length);
+    return run(() => bridgeRequest("set_output_entry", {
+      position: slave.position, bit_offset: entry.bit_offset, bit_length: entry.bit_length, value: hexText.slice(2),
+    }), `从站 ${slave.position} · ${entry.name || entryIndex(entry)} 已写入 ${decimal} (${hexText})`);
+  };
+
+  const mapping = typeof mappingState === "object" ? mappingState : undefined;
+  const mappingMessage = mappingState === "loading" ? "正在读取映射…"
+    : knownState === 1 ? "从站处于 INIT，无法读取映射。切换到 PREOP 后自动读取。"
+    : mappingState === "failed" ? "未能读取映射" : !mapping ? "尚未读取映射" : undefined;
+  const body = (entries?: PdoEntry[], image?: Uint8Array, write?: WriteEntry) => mappingMessage || !entries?.length
+    ? <Typography className="pdo-empty">{mappingMessage ?? "没有映射条目"}</Typography>
+    : <PdoTable key={write ? "writable" : "read-only"} entries={entries} image={image} writeEntry={write} />;
 
   return <>
     {actions}
-    <Box className="process-grid">
+    <div className="process-panels">
+      {notice && <div className="process-notice" data-warn={inCycle && inputInvalid}>{notice}</div>}
       <Card className="process-card">
-        <Box className="panel-head"><Typography className="panel-head-title">输入 · TxPDO</Typography><Typography className="mono panel-head-note">IN {size(slave.input_size)}</Typography></Box>
-        {body(mapping?.tx, inputCurrent ? imageBytes(rawInput) : undefined)}
-        <Box className="process-foot">
-          <Typography className="section-label">原始数据</Typography>
-          <Typography className="mono process-raw">{inputText}</Typography>
-        </Box>
+        <Box className="panel-head"><Typography className="panel-head-title">输入 · TxPDO</Typography><span className="mono process-size">{byteSize(slave.input_size)}</span></Box>
+        {body(mapping?.tx, inputImage)}
+        <ProcessImage raw={rawInput} image={inputImage} />
       </Card>
       <Card className="process-card">
-        <Box className="panel-head"><Typography className="panel-head-title">输出 · RxPDO</Typography><Typography className="mono panel-head-note">OUT {size(slave.output_size)}</Typography></Box>
-        {body(mapping?.rx, outputImage)}
-        <Box className="process-foot">
-          <Stack direction="row" alignItems="flex-start" gap={1}>
-            <TextField fullWidth size="small" label={`SM OUT · ${slave.output_size} B`} value={output} onChange={(e) => setOutput(e.target.value)} error={lengthMismatch} helperText={lengthMismatch ? `长度不符：需要 ${slave.output_size} 字节，当前 ${outputBytes} 字节` : undefined} inputProps={{ className: "mono" }} />
-            <Button variant="contained" sx={{ flexShrink: 0, whiteSpace: "nowrap" }} disabled={!inCycle || !slave.output_size || !output.trim() || lengthMismatch} onClick={() => run(() => bridgeRequest("set_output", { position: slave.position, data: output }), `从站 ${slave.position} 的输出已发送`)}>发送输出</Button>
-          </Stack>
-          <Typography variant="caption" color="text.secondary">仅在周期运行时可写；后台确认成功后才更新状态。</Typography>
-        </Box>
+        <Box className="panel-head"><Typography className="panel-head-title">输出 · RxPDO</Typography><span className="mono process-size">{byteSize(slave.output_size)}</span></Box>
+        {body(mapping?.rx, outputImage, inCycle ? writeEntry : undefined)}
+        <ProcessImage raw={rawOutput} image={outputImage}>
+          <Button size="small" variant="text" className="process-byte-toggle" aria-expanded={bytesExpanded} endIcon={<ExpandMore />} onClick={() => setBytesExpanded(!bytesExpanded)}>按字节写入</Button>
+        </ProcessImage>
+        {bytesExpanded && <div className="process-byte-editor">
+          <TextField fullWidth size="small" placeholder="例如 0F 00 00 00 …" value={output} onChange={(e) => setOutput(e.target.value)}
+            error={lengthMismatch} helperText={lengthMismatch ? `长度不符：需要 ${slave.output_size} 字节，当前 ${outputBytes} 字节` : undefined}
+            inputProps={{ className: "mono", "aria-label": "按字节写入输出" }} />
+          <Button size="small" variant="contained" disabled={!inCycle || !slave.output_size || !output.trim() || lengthMismatch}
+            onClick={() => run(() => bridgeRequest("set_output", { position: slave.position, data: output }), `从站 ${slave.position} 的输出已发送`)}>写入</Button>
+        </div>}
       </Card>
-    </Box>
+    </div>
   </>;
 }

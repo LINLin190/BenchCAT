@@ -60,11 +60,12 @@ function publish(next: Map<string, ManagedOperation>) {
   for (const op of next.values()) {
     if (terminal.has(op.phase)) continue;
     nextActivity.stateRequestBusy ||= op.method === "request_state";
-    nextActivity.hardwareBusy ||= op.lane === "hardware" && !["register_watch", "request_state"].includes(op.method);
+    // Background polling (register monitor, bus error counters) must not mark the device busy.
+    nextActivity.hardwareBusy ||= op.lane === "hardware" && !["register_watch", "bus_counters", "request_state"].includes(op.method);
     nextActivity.scanning ||= ["scan", "auto_scan"].includes(op.method);
     nextActivity.connecting ||= ["connect", "disconnect"].includes(op.method);
     nextActivity.configSaveBusy ||= op.method === "esi_config_save";
-    nextActivity.disconnectHardwareBusy ||= op.lane === "hardware" && !["register_snapshot", "register_watch", "request_state"].includes(op.method);
+    nextActivity.disconnectHardwareBusy ||= op.lane === "hardware" && !["register_snapshot", "register_watch", "bus_counters", "request_state"].includes(op.method);
   }
   // Routine request transitions must not redraw the application shell.
   if ((Object.keys(activity) as (keyof OperationActivity)[]).some((key) => activity[key] !== nextActivity[key])) {
@@ -101,7 +102,11 @@ export const operationStore = {
       );
     }
   },
-  nextPage() { pageGeneration += 1; this.invalidate("PAGE_CHANGED", "页面已切换，当前操作已停止", (op) => op.pageGeneration < pageGeneration); },
+  nextPage() {
+    pageGeneration += 1;
+    // The topology belongs to the bus session and is shared by several pages.
+    this.invalidate("PAGE_CHANGED", "页面已切换，当前操作已停止", (op) => op.pageGeneration < pageGeneration && op.method !== "bus_topology");
+  },
   begin(method: string) {
     const spec = specs[method];
     if (!spec) throw new Error(`未注册前端命令：${method}`);
@@ -130,7 +135,7 @@ export const operationStore = {
     if (changed) publish(next);
   },
   active(method?: string) { return [...operations.values()].some((op) => !terminal.has(op.phase) && (!method || op.method === method)); },
-  activeHardware() { return [...operations.values()].some((op) => !terminal.has(op.phase) && op.lane === "hardware" && op.method !== "register_watch"); },
+  activeHardware() { return [...operations.values()].some((op) => !terminal.has(op.phase) && op.lane === "hardware" && !["register_watch", "bus_counters"].includes(op.method)); },
 };
 
 export function normalizeBridgeFailure(error: unknown): BridgeFailure {

@@ -101,8 +101,65 @@ export interface BridgeExitInfo {
   host_generation?: number;
 }
 
-/** One cyclic process-data event: per-slave images are plain hex, indexed by position - 1. */
-export interface CycleSnapshot { cycle_run_id: number; inputs: string[]; outputs: string[]; input_valid?: boolean[]; actual_wkc: number; expected_wkc: number; cycle_count: number; timeout_count: number; wkc_error_count: number; consecutive_errors: number; period_us?: number; late_count?: number; max_interval_us?: number; max_jitter_us?: number; missed_ticks?: number }
+export interface BusPort {
+  type: "none" | "unconfigured" | "ebus" | "mii" | "reserved";
+  link: boolean;
+  loop_closed: boolean;
+  communication: boolean;
+}
+
+export interface BusTopologySlave {
+  position: number;
+  parent: number | null;
+  parent_port: number | null;
+  entry_port: number | null;
+  ports: BusPort[];
+}
+
+export interface BusTopology {
+  slaves: BusTopologySlave[];
+  warning?: string;
+}
+
+export interface BusPortCounters {
+  invalid_frame: number;
+  rx_error: number;
+  forwarded: number;
+  lost_link: number;
+}
+
+export type BusCounterSlave = {
+  position: number;
+  dl_status: number;
+  ports: BusPortCounters[];
+  processing_unit: number;
+  pdi: number;
+} | { position: number; error: string };
+
+/** Per-slave images and WKC are indexed by position - 1. */
+export interface CycleSnapshot { cycle_run_id: number; inputs: string[]; outputs: string[]; input_valid?: boolean[]; actual_wkc: number; expected_wkc: number; cycle_count: number; timeout_count: number; wkc_error_count: number; consecutive_errors: number; period_us?: number; late_count?: number; max_interval_us?: number; max_jitter_us?: number; missed_ticks?: number; slave_wkc: ({ actual: number; expected: number; errors: number } | null)[] }
+
+export interface CoeEntry {
+  subindex: number;
+  name: string;
+  data_type: number;
+  bit_length: number;
+  access: number;
+  type_name?: string;
+}
+
+export interface CoeObject {
+  index: number;
+  name: string;
+  object_code: number;
+  max_subindex: number;
+  entries: CoeEntry[];
+}
+
+export interface CoeDictionary {
+  source: "sdo_info" | "esi";
+  objects: CoeObject[];
+}
 
 export interface PdoEntry {
   direction: "rx" | "tx";
@@ -199,7 +256,7 @@ export interface EsiDevice {
 }
 
 export const stateLabel = (state: number) =>
-  ({ 0: "未知", 1: "INIT", 2: "PRE-OP", 3: "BOOT", 4: "SAFE-OP", 8: "OP" })[state] ??
+  ({ 0: "未知", 1: "INIT", 2: "PREOP", 3: "BOOT", 4: "SAFEOP", 8: "OP" })[state] ??
   `0x${state.toString(16).toUpperCase()}`;
 
 export const hex = (value: number, width = 4) =>
