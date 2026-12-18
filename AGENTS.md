@@ -22,7 +22,7 @@
 - Avoid excessive review. Keep review focused on the requested changes and material risks; do not repeat or broaden it without a concrete reason.
 - Use Computer Use sparingly. Prefer source inspection and non-UI tools for routine checks; use UI automation only when a specific, material question requires it.
 - The user may complete some visual and interaction checks manually. Avoid exhaustive UI walkthroughs and repeated screenshots; leave suitable checks to the user.
-- Check UI layout and visual acceptance only at a window size of 1400×1050. Do not check other resolutions or responsive breakpoints.
+- Check UI layout and visual acceptance only at the default window of 1400×1050. On the user's 2560×1440 screen at about 114% scaling this window is about 1228×921 CSS px (the app scales the window by the logical screen size), so review the page at that CSS size, not at CSS 1400 wide. Do not check other resolutions or responsive breakpoints.
 - The preferred startup window size is 1400×1050. If the available screen work area is smaller, automatically shrink the startup window and keep it within the visible area.
 - Do not run tests for ordinary changes.
 - For larger changes only, run tests relevant to the changes before committing to Git.
