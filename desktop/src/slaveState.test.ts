@@ -10,12 +10,12 @@ const slave: SlaveInfo = {
 };
 
 describe("slave state observations", () => {
-  it("shows invalid responding data separately from the cached PRE-OP state", () => {
+  it("shows invalid responding data separately from the cached PREOP state", () => {
     const invalid: SlaveInfo = { ...slave, raw_state: 0x1600, observed_al_status: 0x1600,
       state_error: "AL 状态值无效", state_error_kind: "invalid_state", last_confirmed_state: 2 };
     expect(slaveStateLabel(invalid)).toBe("未知状态");
     expect(currentAlCode(invalid)).toBe(0x1600);
-    expect(slaveStateLabel({ ...slave, raw_state: 0x12 })).toBe("PRE-OP + ERROR");
+    expect(slaveStateLabel({ ...slave, raw_state: 0x12 })).toBe("PREOP + ERROR");
   });
 
   it("does not present a cached AL code as a current read after no response", () => {

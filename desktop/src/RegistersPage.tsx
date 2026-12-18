@@ -122,11 +122,7 @@ function readDescription(definition: RegisterDefinition): string {
   if (definition.address_space === "user_ram") return "此区域不自动刷新。";
   if (definition.address_space === "process_ram") return "此区域采用手动读取；访问已配置的 SyncManager 缓冲区可能影响事件或缓冲区状态。";
   if (definition.address_space === "esc_core") {
-    const descriptions: Record<number, string> = {
-      0x0110: "读取会确认链路状态事件。", 0x0130: "读取会确认 AL 状态事件。",
-      0x0440: "读取会清除过程数据看门狗事件。",
-    };
-    if (descriptions[definition.address]) return descriptions[definition.address];
+    if (definition.address === 0x0440) return "读取会清除过程数据看门狗事件。";
     if ([0x09B0, 0x09B8, 0x09C0, 0x09C8].includes(definition.address)) return "读取可能确认对应 LATCH 事件，取决于锁存单元控制权配置。";
   }
   return definition.read_side_effects?.map(documentationText).filter(Boolean).join(" ") || "此寄存器不自动刷新；具体读取行为见操作说明。";
@@ -599,8 +595,16 @@ export const RegistersPage = memo(function RegistersPage({ slave, run, onError, 
   ] : [];
   const visibleDocumentationItems = documentationItems.map(([label, text]) => [label, documentationText(text)])
     .filter(([label, text]) => text && !(label === "字节序" && text === "小端字节序：低地址存放低字节，高地址存放高字节。"));
+  const readAcknowledgementEvents: Partial<Record<number, string>> = {
+    0x0110: "链路状态事件", 0x0111: "链路状态事件",
+    0x0130: " AL 状态事件", 0x0131: " AL 状态事件",
+  };
+  const readAcknowledgementEvent = selected?.address_space === "esc_core" ? readAcknowledgementEvents[selected.address] : undefined;
+  const readNotes: [string, string][] = readAcknowledgementEvent
+    ? [["读取确认", `读取会确认${readAcknowledgementEvent}（0x0210），BenchCAT 不使用该事件，可自动刷新。`]]
+    : (selected?.read_side_effects ?? []).map(text => [selected?.address_space === "user_ram" || selected?.address_space === "process_ram" ? "读取说明" : /Read clears.*counter/i.test(text) ? "读取清除" : "读取确认", text]);
   const operationNotes: [string, string | undefined][] = selected ? [
-    ...(selected.read_side_effects ?? []).map((text): [string, string] => [selected.address_space === "user_ram" || selected.address_space === "process_ram" ? "读取说明" : /Read clears.*counter/i.test(text) ? "读取清除" : "读取确认", text]),
+    ...readNotes,
     ...(selected.write_side_effects ?? []).map((text): [string, string] => ["写入副作用", text]),
     ["写入顺序", selected.write_sequence],
     ...(selected.documentation_notes ?? []).map((text): [string, string] => ["", text]),

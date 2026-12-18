@@ -182,7 +182,7 @@ function WorkbenchShell({
     <text x={listX + (compact ? 94 : 106)} y={toolCy + 4} fontSize={compact ? 9.5 : 11} fill="var(--bc-ink-3)">全部从站</text>
     <rect x={segX} y={segY} width={segW} height={segH} rx="4" fill="var(--bc-well)" stroke="var(--bc-line)" />
     <rect x={segX + 2} y={segY + 2} width={segW / 4 - 3} height={segH - 4} rx="3" fill="var(--bc-surface)" stroke="var(--bc-line)" />
-    {["INIT", "PRE-OP", "SAFE-OP", "OP"].map((state, i) => <text key={state} className="guide-mono" x={segX + segW * (i + 0.5) / 4} y={toolCy + 3.5} textAnchor="middle" fontSize={compact ? 8 : 9.8} fontWeight={i === 0 ? "600" : undefined} fill={i === 0 ? "var(--bc-ink)" : "var(--bc-ink-3)"}>{state}</text>)}
+    {["INIT", "PREOP", "SAFEOP", "OP"].map((state, i) => <text key={state} className="guide-mono" x={segX + segW * (i + 0.5) / 4} y={toolCy + 3.5} textAnchor="middle" fontSize={compact ? 8 : 9.8} fontWeight={i === 0 ? "600" : undefined} fill={i === 0 ? "var(--bc-ink)" : "var(--bc-ink-3)"}>{state}</text>)}
     <text x={discX - 10} y={toolCy + 4} textAnchor="end" fontSize={compact ? 9.5 : 11} fill="var(--bc-ink-2)">{compact ? "Realtek PCIe GbE" : "Realtek PCIe GbE Family Controller"}</text>
     <rect x={discX} y={toolCy - btnH / 2} width={btnW} height={btnH} rx="4" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
     <text x={discX + btnW / 2} y={toolCy + 4} textAnchor="middle" fontSize={compact ? 9.5 : 11}>断开</text>
@@ -416,17 +416,17 @@ function OverviewContent() {
     <text x="454" y="164" fontSize="11" fill="var(--bc-ink-3)">AL 状态码</text>
     <text className="guide-mono" x="514" y="164" fontSize="11.5">0x0000</text>
     <text x="562" y="164" fontSize="11.5">· 无错误</text>
-    <text x="794" y="164" fontSize="10.5" fill="var(--bc-ink-3)">SM Size IN</text>
-    <text className="guide-mono" x="854" y="164" fontSize="11" fontWeight="600">0 B</text>
-    <text x="884" y="164" fontSize="10.5" fill="var(--bc-ink-3)">OUT</text>
-    <text className="guide-mono" x="912" y="164" fontSize="11" fontWeight="600">0 B</text>
+    <text x="762" y="164" fontSize="10.5" fill="var(--bc-ink-3)">过程数据 输入</text>
+    <text className="guide-mono" x="836" y="164" fontSize="11" fontWeight="600">0 B</text>
+    <text x="862" y="164" fontSize="10.5" fill="var(--bc-ink-3)">· 输出</text>
+    <text className="guide-mono" x="898" y="164" fontSize="11" fontWeight="600">0 B</text>
 
     <text x="320" y="200" fontSize="11" fill="var(--bc-ink-3)">状态请求</text>
     <rect x="378" y="184" width="212" height="24" rx="4" fill="var(--bc-well)" stroke="var(--bc-line)" />
     <rect x="380" y="186" width="50" height="20" rx="3" fill="var(--bc-surface)" stroke="var(--bc-line)" />
-    {["INIT", "PRE-OP", "SAFE-OP", "OP"].map((s, i) => <text key={s} className="guide-mono" x={378 + 212 * (i + 0.5) / 4} y="200" textAnchor="middle" fontSize="10" fontWeight={i === 0 ? "600" : undefined} fill={i === 0 ? "var(--bc-ink)" : "var(--bc-ink-3)"}>{s}</text>)}
+    {["INIT", "PREOP", "SAFEOP", "OP"].map((s, i) => <text key={s} className="guide-mono" x={378 + 212 * (i + 0.5) / 4} y="200" textAnchor="middle" fontSize="10" fontWeight={i === 0 ? "600" : undefined} fill={i === 0 ? "var(--bc-ink)" : "var(--bc-ink-3)"}>{s}</text>)}
     <rect x="600" y="184" width="76" height="24" rx="4" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
-    <text x="638" y="200" textAnchor="middle" fontSize="10.5">Clear Error</text>
+    <text x="638" y="200" textAnchor="middle" fontSize="10.5">清除错误</text>
     <path d="M686 187V205" stroke="var(--bc-line)" />
     <rect x="696" y="184" width="64" height="24" rx="4" fill="var(--bc-surface)" stroke="var(--bc-warn)" />
     <text x="728" y="200" textAnchor="middle" fontSize="10.5" fill="var(--bc-warn)">故障恢复</text>

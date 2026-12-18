@@ -1,4 +1,5 @@
 import { alStatusInfo } from "./alStatus";
+import { decodeEepromStatus } from "./eepromDiagnostics";
 import { hex, stateLabel, type RegisterDefinition, type RegisterManualReference } from "./types";
 
 export type ValueFormat = "hex" | "decimal" | "bytes";
@@ -57,11 +58,30 @@ export function encodeRegisterInput(input: string, width: number, format: ValueF
 
 /** Common diagnostics are intentionally short; full field meanings live in the inspector. */
 export function registerMeaning(definition: RegisterDefinition, data?: string): string {
-  if (!data) return "";
+  if (!data || definition.address_space !== "esc_core") return "";
   const value = registerNumber(data);
-  if (definition.address_space !== "esc_core") return "";
+  if (definition.address === 0x0110) {
+    const dl = Number(value);
+    const communicating: number[] = [], linkOnly: number[] = [];
+    for (let port = 0; port < 4; port++) {
+      if (!(dl & (1 << (4 + port)))) continue;
+      if (((dl >> (8 + 2 * port)) & 3) === 2) communicating.push(port);
+      else linkOnly.push(port);
+    }
+    const summary = communicating.length ? `通信：端口 ${communicating.join(" · ")}` : "无端口通信";
+    return linkOnly.length ? `${summary} · 有链路未通信：端口 ${linkOnly.join(" · ")}` : summary;
+  }
+  if (definition.address === 0x0120) return `请求 ${stateLabel(Number(value & 0xfn))}${value & 0x10n ? " · 确认错误" : ""}`;
   if (definition.address === 0x0130) return `${stateLabel(Number(value & 0xfn))}${value & 0x10n ? " · ERROR" : ""}${value & 0x40n ? " · WARNING" : ""}`;
   if (definition.address === 0x0134) return alStatusInfo(Number(value)).name;
+  if (definition.address === 0x0502) {
+    const status = decodeEepromStatus(Number(value));
+    if (!status) return "";
+    const issues = status.fields
+      .filter(field => field.shift >= 11 && field.error)
+      .map(field => field.shift === 14 || field.shift === 13 ? field.name : field.description);
+    return issues.join(" · ") || "正常";
+  }
   return "";
 }
 
@@ -85,6 +105,7 @@ export function decodeRegisterFields(definition: RegisterDefinition, data: strin
 
 /** Manual acquisition includes memory policy as well as master-side acknowledgements. */
 export function requiresManualRead(definition: RegisterDefinition): boolean {
+  if (definition.address_space === "esc_core" && [0x0110, 0x0111, 0x0130, 0x0131].includes(definition.address)) return false;
   if (definition.requires_manual_read !== undefined) return definition.requires_manual_read;
   return Boolean(definition.read_side_effects?.length || /READ_SIDE_EFFECT|ACK_SEMANTIC/.test(definition.master_access ?? "")
     || definition.fields?.some((field) => /READ_SIDE_EFFECT|ACK_SEMANTIC/.test(field.ecat_access ?? "")));

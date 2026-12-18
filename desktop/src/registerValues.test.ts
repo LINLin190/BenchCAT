@@ -74,22 +74,44 @@ describe("register interpretation", () => {
     expect(registerManuals({ ...status, source_chip: "LAN9252", manuals })).toEqual(manuals);
   });
   it("shows the state name and error flag beside one decoded value", () => {
-    expect(registerMeaning(status, "12 00")).toBe("PRE-OP · ERROR");
+    expect(registerMeaning(status, "12 00")).toBe("PREOP · ERROR");
     const fields = decodeRegisterFields(status, "12 00");
-    expect(fields[0].meaning).toBe("PRE-OP");
+    expect(fields[0].meaning).toBe("PREOP");
     expect(fields[1]).toMatchObject({ value: 1n, meaning: "Has error" });
     expect(fields[2].reserved).toBe(true);
   });
   it("recognizes field-level ECAT acknowledgements even under a plain RO register", () => {
-    expect(requiresManualRead(status)).toBe(true);
-    expect(requiresManualRead({ ...status, fields: [{ bits: "0", name: "PDI acknowledgement", ecat_access: "RO", read_semantics: "PDI reading acknowledges events" }] })).toBe(false);
+    const watchdog = { ...status, address: 0x0440 };
+    expect(requiresManualRead(watchdog)).toBe(true);
+    expect(requiresManualRead({ ...watchdog, fields: [{ bits: "0", name: "PDI acknowledgement", ecat_access: "RO", read_semantics: "PDI reading acknowledges events" }] })).toBe(false);
+  });
+  it("allows automatic reads of both bytes of the DL and AL status", () => {
+    for (const address of [0x0110, 0x0111, 0x0130, 0x0131]) {
+      expect(requiresManualRead({ ...status, address, requires_manual_read: true })).toBe(false);
+    }
   });
   it("does not apply AL decoding to the matching local address", () => {
     expect(registerMeaning({ ...status, address_space: "system_csr" }, "12 00")).toBe("");
   });
   it("uses the documented distinction between read acknowledgements and write-clear counters", () => {
-    expect(requiresManualRead({ ...status, requires_manual_read: false })).toBe(false);
-    expect(requiresManualRead({ ...status, fields: [], requires_manual_read: true })).toBe(true);
+    expect(requiresManualRead({ ...status, address: 0x0300, requires_manual_read: false })).toBe(false);
+    expect(requiresManualRead({ ...status, address: 0x0440, fields: [], requires_manual_read: true })).toBe(true);
+  });
+  it("distinguishes communicating ports from links with a closed loop or no communication", () => {
+    const dl = { ...status, address: 0x0110 };
+    expect(registerMeaning(dl, "F0 3A")).toBe("通信：端口 0 · 1 · 有链路未通信：端口 2 · 3");
+    expect(registerMeaning(dl, "00 AA")).toBe("无端口通信");
+    expect(registerMeaning(dl, "40 30")).toBe("无端口通信 · 有链路未通信：端口 2");
+  });
+  it("shows the AL Control request and error acknowledgement separately", () => {
+    const control = { ...status, address: 0x0120 };
+    expect(registerMeaning(control, "04 00")).toBe("请求 SAFEOP");
+    expect(registerMeaning(control, "14 00")).toBe("请求 SAFEOP · 确认错误");
+  });
+  it("summarizes the upper five EEPROM status bits without including command or configuration fields", () => {
+    const eeprom = { ...status, address: 0x0502 };
+    expect(registerMeaning(eeprom, "E1 04")).toBe("正常");
+    expect(registerMeaning(eeprom, "00 F8")).toBe("Busy · Write Enable Error · ACK/Command Error · EEPROM not loaded · Checksum error");
   });
 });
 
