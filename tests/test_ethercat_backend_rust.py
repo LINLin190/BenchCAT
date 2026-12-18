@@ -31,7 +31,6 @@ from ethercat_debug_tool.framing import read_frame, write_frame
 from ethercat_debug_tool.models import (
     AdapterInfo,
     EtherCatState,
-    ObjectDictionaryEntry,
     SlaveIdentity,
     SlaveInfo,
 )
@@ -417,9 +416,12 @@ def test_rust_session_routes_allowed_write_commands_through_raw_channel(monkeypa
         def sdo_write(self, position, index, subindex, data):
             calls.append(("sdo_write", position, index, subindex, data))
 
-        def read_object_dictionary(self, position):
-            calls.append(("object_dictionary", position))
-            return [ObjectDictionaryEntry(0x1600, 1, "PDO", 7, 32, 7)]
+        def read_coe_dictionary(self, position):
+            calls.append(("coe_dictionary", position))
+            return [{
+                "index": 0x1600, "name": "PDO", "object_code": 9, "max_subindex": 1,
+                "entries": [{"subindex": 1, "name": "PDO", "data_type": 7, "bit_length": 32, "access": 7}],
+            }]
 
         def process_layout(self, position):
             calls.append(("process_layout", position))
@@ -495,7 +497,7 @@ def test_rust_session_routes_allowed_write_commands_through_raw_channel(monkeypa
 
         init_states = runtime.dispatch("request_state", {"position": 1, "state": 1})
         assert int(init_states[0].state) == 1
-        with pytest.raises(CommunicationError, match="^从站 1 处于 INIT，请先将它切换到 PRE-OP$"):
+        with pytest.raises(CommunicationError, match="^从站 1 处于 INIT，请先将它切换到 PREOP$"):
             runtime.dispatch("sdo_read", sdo)
         preop_states = runtime.dispatch("request_state", {"position": 1, "state": 2})
         assert int(preop_states[0].state) == 2
@@ -512,7 +514,9 @@ def test_rust_session_routes_allowed_write_commands_through_raw_channel(monkeypa
         assert runtime.dispatch("sdo_read", sdo)["data"] == b"\x92\x01\0\0"
         assert runtime.dispatch("sdo_write", {**sdo, "data": "92010000"})["verified"]
         assert ("sdo_write", 1, 0x1000, 0, b"\x92\x01\0\0") in calls
-        assert runtime.dispatch("object_dictionary", {"position": 1})[0].index == 0x1600
+        dictionary = runtime.dispatch("coe_dictionary", {"position": 1})
+        assert dictionary["source"] == "sdo_info"
+        assert dictionary["objects"][0]["index"] == 0x1600
         mapping = runtime.dispatch("pdo_mapping", {"position": 1})
         assert mapping["tx"] == []
         assert [(entry.index, entry.bit_length, entry.bit_offset) for entry in mapping["rx"]] == [(0x6060, 8, 0)]
@@ -555,7 +559,7 @@ def test_rust_coe_rpc_logs_emergency_and_preserves_abort(monkeypatch, caplog):
         )) == "SDO write 0x1000:00 failed (0x06010002): 对象只读"
         assert "slave=2 code=0x1234 register=0x07 data=01 02 03 04 05" in caplog.text
         with pytest.raises(PassiveDiscoveryError, match="从站 2 邮箱未就绪"):
-            channel.read_object_dictionary(2)
+            channel.read_coe_dictionary(2)
         requests = process.seen
         assert requests[1]["params"] == {"position": 2, "index": 0x1000, "subindex": 0, "size": 4}
         assert requests[2]["params"] == {"position": 2, "index": 0x1000, "subindex": 0, "data": "3400"}
@@ -564,20 +568,44 @@ def test_rust_coe_rpc_logs_emergency_and_preserves_abort(monkeypatch, caplog):
 
 
 def test_rust_dictionary_keeps_subindex_zero_and_full_name(monkeypatch):
-    name = b"Device name longer than forty bytes, with suffix"
+    name = "Device name longer than forty bytes, with suffix"
     entry = {
-        "index": 0x1008, "subindex": 0, "name": list(name),
+        "subindex": 0, "name": name,
         "data_type": 9, "bit_length": 80, "access": 7,
     }
+    obj = {"index": 0x1008, "name": name, "object_code": 7, "max_subindex": 0, "entries": [entry]}
     channel = RustBusTransport("adapter")
     monkeypatch.setattr(channel, "open", lambda: None)
     monkeypatch.setattr(
-        channel, "_request", lambda method, **params: {"data": [entry], "emergencies": []},
+        channel, "_request", lambda method, **params: {"data": [obj], "emergencies": []},
     )
 
-    assert _json_value(channel.read_object_dictionary(2)) == [
-        {**entry, "name": name.hex(" ").upper(), "source": "online"},
-    ]
+    assert _json_value(channel.read_coe_dictionary(2)) == [obj]
+
+
+def test_rust_sdo_read_batch_preserves_item_order_and_raises_mailbox_error(monkeypatch):
+    process = FramedProcess.scripted(
+        {"ok": True, "result": None},
+        {"ok": True, "result": {"emergencies": [], "data": [
+            {"data": "0102"}, {"error": "SDO 中止 0x06020000：对象不存在"}, {"data": "03"},
+        ]}},
+        {"ok": True, "result": {"emergencies": [], "error": {
+            "kind": "no_response", "message": "邮箱超时：等待 SM1 响应", "abort_code": None,
+        }}},
+    )
+    monkeypatch.setattr(RustBusTransport, "_start", staticmethod(lambda: process))
+    channel = RustBusTransport("adapter")
+    items = [{"index": index, "subindex": 0} for index in (0x2000, 0x2001, 0x2002)]
+    try:
+        assert _json_value(channel.sdo_read_batch(2, items)) == [
+            {"data": "01 02"}, {"error": "SDO 中止 0x06020000：对象不存在"}, {"data": "03"},
+        ]
+        assert process.seen[1]["method"] == "sdo_read_batch"
+        assert process.seen[1]["params"] == {"position": 2, "items": items}
+        with pytest.raises(PassiveDiscoveryError, match="邮箱超时"):
+            channel.sdo_read_batch(2, items)
+    finally:
+        channel.close()
 
 
 def test_rust_preop_only_configures_init_mailbox_and_skips_emulated():
@@ -665,7 +693,7 @@ def test_rust_preop_only_configures_init_mailbox_and_skips_emulated():
         device, channel = backend(state, config=config)
         channel.reject = reject
         if reject:
-            with pytest.raises(CommunicationError, match="请求 PRE-OP 失败"):
+            with pytest.raises(CommunicationError, match="请求 PREOP 失败"):
                 device.request_state(1, EtherCatState.PRE_OP, 2_000_000)
         else:
             device.request_state(1, EtherCatState.PRE_OP, 2_000_000)
@@ -709,7 +737,7 @@ def test_rust_coe_normalizes_errors_and_leaves_topology_checks_to_rust():
         def sdo_write(self, position, index, subindex, data):
             raise RustStationAddressError(f"无法确认从站 {position} 的通信地址，请重新扫描。")
 
-        def read_object_dictionary(self, position):
+        def read_coe_dictionary(self, position):
             raise ValueError("bad argument")
 
     channel = FakeRust()
@@ -723,8 +751,8 @@ def test_rust_coe_normalizes_errors_and_leaves_topology_checks_to_rust():
 
     with pytest.raises(CommunicationError, match="^SDO read 0x1000:00 failed: bad argument$"):
         device.sdo_read(1, 0x1000, 0)
-    with pytest.raises(CommunicationError, match="^CoE SDO Info object dictionary failed: bad argument$"):
-        device.read_object_dictionary(1)
+    with pytest.raises(CommunicationError, match="^读取对象字典 failed: bad argument$"):
+        device.read_coe_dictionary(1)
     assert channel.topology_calls == []
 
     with pytest.raises(TopologyChangedError, match="^无法确认从站 1 的通信地址，请重新扫描。$"):
@@ -806,6 +834,7 @@ def test_rust_bus_exposes_state_output_and_layout_rpc(monkeypatch):
         {"ok": True, "result": None},
         {"ok": True, "result": {"al_status": 4, "al_code": 0}},
         {"ok": True, "result": {"cycle_count": 7}},
+        {"ok": True, "result": {"cycle_count": 8, "data": "0f02"}},
         {"ok": True, "result": layout},
     )
     monkeypatch.setattr(RustBusTransport, "_start", staticmethod(lambda: process))
@@ -813,10 +842,12 @@ def test_rust_bus_exposes_state_output_and_layout_rpc(monkeypatch):
     try:
         assert channel.request_state(2, 4, 20, 3000) == {"al_status": 4, "al_code": 0}
         assert channel.set_output(2, b"\x01\x02") == {"cycle_count": 7}
+        assert channel.set_output_entry(2, 0, 8, "F") == {"cycle_count": 8, "data": "0f02"}
         assert channel.process_layout(2) == layout
         assert [(entry["method"], entry["params"]) for entry in process.seen[1:]] == [
             ("request_state", {"position": 2, "state": 4, "period_ms": 20, "timeout_us": 3000}),
             ("set_output", {"position": 2, "data": "0102"}),
+            ("set_output_entry", {"position": 2, "bit_offset": 0, "bit_length": 8, "value": "F"}),
             ("process_layout", {"position": 2}),
         ]
     finally:
@@ -827,7 +858,7 @@ def test_rust_bus_attaches_new_error_fields(monkeypatch):
     process = FramedProcess.scripted(
         {"ok": True, "result": None},
         {"ok": False, "error": {
-            "kind": "layout", "message": "无法确认输入和输出配置，未能切换到 SAFE-OP。",
+            "kind": "layout", "message": "无法确认输入和输出配置，未能切换到 SAFEOP。",
             "position": 2, "from_state": 2, "to_state": 4, "al_status": 0x12, "al_code": 0x1B,
         }},
     )
@@ -836,6 +867,7 @@ def test_rust_bus_attaches_new_error_fields(monkeypatch):
     try:
         with pytest.raises(RustLayoutError) as caught:
             channel.request_state(2, 4, 10, 2000)
+        assert str(caught.value) == "无法确认输入和输出配置，未能切换到 SAFEOP。"
         assert caught.value.kind == "layout"
         assert caught.value.position == 2
         assert (caught.value.al_status, caught.value.al_code) == (0x12, 0x1B)
@@ -922,7 +954,7 @@ def test_rust_all_station_request_stops_on_first_failure():
 
         def request_state(self, position, state, period_ms, timeout_us):
             self.requests.append((position, state, period_ms))
-            error = RustLayoutError("无法确认输入和输出配置，未能切换到 SAFE-OP。")
+            error = RustLayoutError("无法确认输入和输出配置，未能切换到 SAFEOP。")
             error.position = position
             error.kind = "layout"
             raise error
@@ -974,6 +1006,10 @@ def test_rust_pdo_layout_output_and_process_data_routes():
             self.outputs.append((position, bytes(data)))
             return {"cycle_count": 5}
 
+        def set_output_entry(self, position, bit_offset, bit_length, value):
+            assert (position, bit_offset, bit_length, value) == (1, 0, 8, "000F")
+            return {"cycle_count": 6, "data": "0f02"}
+
     channel = FakeRust()
     device = ethercat_backend.EthercatBackend()
     device._passive = channel
@@ -993,6 +1029,7 @@ def test_rust_pdo_layout_output_and_process_data_routes():
 
     device.set_output(1, b"\x01\x02")
     assert channel.outputs == [(1, b"\x01\x02")]
+    assert device.set_output_entry(1, 0, 8, "000F") == b"\x0f\x02"
 
     channel._record_event({"event": "process_data", "data": {
         "cycle_count": 8, "timeout_count": 0, "wkc_error_count": 0, "consecutive_errors": 0,

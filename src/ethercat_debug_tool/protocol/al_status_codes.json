@@ -6,12 +6,12 @@
     "0x0004": { "name": "硬件或软件版本不匹配", "detail": "当前输入/输出映射不适用于从站的硬件或软件修订版本。", "action": "核对 0x1018:03、ESI Device 修订版本和实际固件版本。" },
     "0x0006": { "name": "固件与 SII 不匹配", "detail": "固件与 EEPROM/SII 内容不匹配，从站需要执行 BOOT→INIT。", "action": "核对固件与 SII 版本，按设备说明重新加载匹配的固件或 EEPROM 镜像。" },
     "0x0007": { "name": "固件更新失败", "detail": "固件更新未成功，旧固件仍在运行。", "action": "检查更新文件、供电和升级日志，再按厂商流程重试。" },
-    "0x0011": { "name": "请求的状态切换无效", "detail": "当前状态不允许请求的 EtherCAT 状态转换。", "action": "确认当前 AL 状态和目标状态，按 INIT→PRE-OP→SAFE-OP→OP 顺序切换。" },
+    "0x0011": { "name": "请求的状态切换无效", "detail": "当前状态不允许请求的 EtherCAT 状态转换。", "action": "确认当前 AL 状态和目标状态，按 INIT→PREOP→SAFEOP→OP 顺序切换。" },
     "0x0012": { "name": "请求的状态未知", "detail": "AL Control 中包含从站不认识的目标状态。", "action": "检查主站状态请求值以及从站状态机实现。" },
     "0x0013": { "name": "不支持 Bootstrap", "detail": "从站不支持进入 Bootstrap 状态。", "action": "不要请求 Bootstrap，或核对设备是否支持 FoE/引导邮箱。" },
     "0x0014": { "name": "无有效固件", "detail": "从站没有可运行的有效固件。", "action": "进入厂商支持的恢复或 Bootstrap 流程并重新写入固件。" },
     "0x0015": { "name": "Bootstrap 邮箱配置无效", "detail": "进入 Bootstrap 所需的邮箱偏移、大小或 SyncManager 配置无效。", "action": "核对 SII Bootstrap 邮箱以及 SM0/SM1 配置。" },
-    "0x0016": { "name": "PRE-OP 邮箱配置无效", "detail": "进入 PRE-OP 所需的标准邮箱配置无效。", "action": "核对 SII 标准邮箱偏移、大小、协议位和 SM0/SM1 配置。" },
+    "0x0016": { "name": "PREOP 邮箱配置无效", "detail": "进入 PREOP 所需的标准邮箱配置无效。", "action": "核对 SII 标准邮箱偏移、大小、协议位和 SM0/SM1 配置。" },
     "0x0017": { "name": "SyncManager 配置无效", "detail": "一个或多个 SyncManager 的地址、长度、方向或控制字无效。", "action": "对照 ESI/SII 检查所有已启用 SyncManager 的配置。" },
     "0x0018": { "name": "无有效输入", "detail": "从站没有可用的输入过程数据配置。", "action": "检查 TxPDO 分配、输入 SyncManager 和映射长度。" },
     "0x0019": { "name": "无有效输出", "detail": "从站没有可用的输出过程数据配置。", "action": "检查 RxPDO 分配、输出 SyncManager 和映射长度。" },
@@ -23,8 +23,8 @@
     "0x001F": { "name": "看门狗配置无效", "detail": "从站不接受当前过程数据看门狗设置。", "action": "检查看门狗分频、超时值和设备支持范围。" },
     "0x0020": { "name": "从站需要冷启动", "detail": "当前修改只有完全断电重启后才能生效。", "action": "安全停止总线后按设备要求执行断电重启。" },
     "0x0021": { "name": "从站需要 INIT", "detail": "从站要求先回到 INIT 再继续状态切换。", "action": "请求 INIT，确认错误后再重新扫描和配置。" },
-    "0x0022": { "name": "从站需要 PRE-OP", "detail": "从站要求先进入 PRE-OP。", "action": "请求 PRE-OP，并检查邮箱及基础配置是否完成。" },
-    "0x0023": { "name": "从站需要 SAFE-OP", "detail": "从站要求先进入 SAFE-OP。", "action": "完成 PDO 映射和首帧交换后请求 SAFE-OP。" },
+    "0x0022": { "name": "从站需要 PREOP", "detail": "从站要求先进入 PREOP。", "action": "请求 PREOP，并检查邮箱及基础配置是否完成。" },
+    "0x0023": { "name": "从站需要 SAFEOP", "detail": "从站要求先进入 SAFEOP。", "action": "完成 PDO 映射和首帧交换后请求 SAFEOP。" },
     "0x0024": { "name": "输入映射无效", "detail": "配置的 TxPDO/输入映射无效。", "action": "核对对象索引、子索引、位长度、映射总长度和 ESI 修订版本。" },
     "0x0025": { "name": "输出映射无效", "detail": "配置的 RxPDO/输出映射无效。", "action": "核对对象索引、子索引、位长度、映射总长度和 ESI 修订版本。" },
     "0x0026": { "name": "配置不一致", "detail": "多个相关配置项之间存在矛盾。", "action": "同时检查 PDO、SyncManager、DC、看门狗和 ESI/SII 配置。" },
@@ -60,7 +60,7 @@
     "0x0081": { "name": "供电电压过高", "detail": "从站检测到供电高于允许范围。", "action": "立即检查电源输出和设备额定电压。" },
     "0x0082": { "name": "温度过低", "detail": "从站温度低于允许工作范围。", "action": "检查环境温度、传感器和设备额定范围。" },
     "0x0083": { "name": "温度过高", "detail": "从站温度高于允许工作范围。", "action": "降低负载并检查散热、环境温度和温度传感器。" },
-    "0x00F0": { "name": "应用控制器可用", "detail": "从站应用控制器已可用，设备要求重新执行状态流程。", "action": "确认应用控制器启动完成后，从 INIT/PRE-OP 重新配置。" }
+    "0x00F0": { "name": "应用控制器可用", "detail": "从站应用控制器已可用，设备要求重新执行状态流程。", "action": "确认应用控制器启动完成后，从 INIT/PREOP 重新配置。" }
   },
   "ranges": {
     "0x8000-0xFFFF": { "name": "厂商自定义 AL 状态码", "detail": "该错误码由设备厂商定义，不属于通用 EtherCAT AL 状态码。", "action": "查阅对应设备手册、ESI 注释和厂商诊断对象。" }

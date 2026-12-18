@@ -6,6 +6,8 @@ from typing import Any
 
 import pytest
 
+from ethercat_debug_tool.backends.base import CommunicationError
+from ethercat_debug_tool.backends.rust_bus import RustCoeInfoUnavailable, RustCoeUnsupported
 from ethercat_debug_tool.bridge import BridgeRuntime, _enrich_pdo_entries, _json_value
 from ethercat_debug_tool.esi import EsiObjectEntry
 from ethercat_debug_tool.esi.parser import EsiParser
@@ -241,6 +243,48 @@ def test_pdo_mapping_falls_back_to_first_vendor_product_when_revision_differs(
         assert result["rx"][0].pdo_name == "RxPDO-Rev1"
         assert result["tx"][0].name == "OldStatus"
         assert result["tx"][0].pdo_name == "TxPDO-Rev1"
+    finally:
+        runtime.shutdown()
+
+
+def test_coe_dictionary_uses_matching_esi_only_when_sdo_info_is_unavailable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    lib_dir = tmp_path / "esi"
+    lib_dir.mkdir()
+    devices = MINIMAL_ESI_XML.split("</Device>")
+    for revision, name in enumerate(("Old label", "Exact label")):
+        devices[revision] += f"""
+          <Profile><Dictionary><Objects><Object><Index>#x2000</Index><Name>{name}</Name>
+            <Type>UINT</Type><BitSize>16</BitSize><Flags><Access>ro</Access></Flags>
+          </Object></Objects></Dictionary></Profile>"""
+    (lib_dir / "device.xml").write_text("</Device>".join(devices), encoding="utf-8")
+    monkeypatch.setenv("BENCHCAT_ESI_LIBRARY", str(lib_dir))
+
+    failure = RustCoeInfoUnavailable("从站不支持 SDO 信息服务")
+
+    def unavailable(_backend, _position):
+        raise failure
+
+    monkeypatch.setattr(FakePdoBackend, "read_coe_dictionary", unavailable, raising=False)
+    runtime = _runtime(tmp_path, _slave(), [], [])
+    try:
+        result = runtime.dispatch("coe_dictionary", {"position": 1})
+        assert result["source"] == "esi"
+        assert result["objects"][0]["name"] == "Exact label"
+
+        failure = RustCoeUnsupported("该从站不支持 CoE")
+        with pytest.raises(RustCoeUnsupported, match="该从站不支持 CoE"):
+            runtime.dispatch("coe_dictionary", {"position": 1})
+
+        failure = CommunicationError("从站掉线")
+        with pytest.raises(CommunicationError, match="从站掉线"):
+            runtime.dispatch("coe_dictionary", {"position": 1})
+
+        failure = RustCoeInfoUnavailable("从站不支持 SDO 信息服务")
+        monkeypatch.setattr(runtime, "_matching_esi_device", lambda _position: None)
+        with pytest.raises(CommunicationError, match="从站不支持 SDO 信息服务，且未找到匹配的 ESI 文件"):
+            runtime.dispatch("coe_dictionary", {"position": 1})
     finally:
         runtime.shutdown()
 

@@ -453,14 +453,18 @@ def test_framed_protocol_survives_profile_payloads() -> None:
     runtime = BridgeRuntime(writer, backend_factory=MockBackend)  # type: ignore[arg-type]
     try:
         runtime.dispatch("auto_scan", {"preferred_adapter": "demo0"})
-        for profile, expected in [("ET1100", 216), ("LAN9252", 212), ("LAN9253", 296)]:
+        profiles = ("ET1100", "LAN9252", "LAN9253")
+        for profile in profiles:
             catalog = runtime.dispatch("register_catalog", {"position": 1, "profile": profile})
+            assert {item["source_chip"] for item in catalog} == {profile}
+            assert len({item["definition_id"] for item in catalog}) == len(catalog)
+            response = {"type": "response", "result": catalog}
             stream = io.BytesIO()
-            write_frame(stream, {"type": "response", "result": catalog}, registry.max_frame_bytes)
+            write_frame(stream, response, registry.max_frame_bytes)
             stream.seek(0)
-            assert len(read_frame(stream, registry.max_frame_bytes)["result"]) == expected
+            assert read_frame(stream, registry.max_frame_bytes) == response
         for index in range(100):
-            profile = ("ET1100", "LAN9252", "LAN9253")[index % 3]
+            profile = profiles[index % len(profiles)]
             assert runtime.dispatch("register_catalog", {"position": 1, "profile": profile})
     finally:
         runtime.shutdown()
@@ -513,8 +517,13 @@ def test_metadata_lane_remains_available_during_native_stall() -> None:
     try:
         assert started.wait(1)
         before = time.perf_counter()
-        assert len(runtime.dispatch("register_catalog", {"position": 1, "profile": "ET1100"})) == 216
+        catalog = runtime.dispatch("register_catalog", {"position": 1, "profile": "ET1100"})
         assert time.perf_counter() - before < 0.25
+        assert any(
+            item["address_space"] == "esc_core" and item["address"] == 0x0E00
+            and item["name"] == "Power-on values ET1100"
+            for item in catalog
+        )
     finally:
         release.set()
         hardware.join(timeout=1)
@@ -785,7 +794,7 @@ def test_reconfig_bridge_checks_raw_target_and_returns_notice(monkeypatch, raw):
     runtime = BridgeRuntime(RecordingWriter(), backend_factory=MockBackend)
     try:
         runtime.dispatch("auto_scan", {"preferred_adapter": "demo0"})
-        notice = "恢复 OP 需要全总线 PDO 映射，已停在 PRE-OP"
+        notice = "恢复 OP 需要全总线 PDO 映射，已停在 PREOP"
         slave = replace(runtime.slaves[0], raw_state=raw, state=EtherCatState(raw & 0x0F))
 
         def submit(operation, *args, **kwargs):
@@ -875,7 +884,7 @@ def test_overview_op_timeout_reports_the_slave_that_failed_before_cleanup(monkey
         runtime.dispatch("auto_scan", {"preferred_adapter": "demo0"})
         with pytest.raises(StateRequestDisplayError) as caught:
             runtime.dispatch("request_state", {"position": 0, "state": 8})
-        assert str(caught.value) == "从站 2：SAFE-OP → OP 超时，从站未响应"
+        assert str(caught.value) == "从站 2：SAFEOP → OP 超时，从站未响应"
         assert not runtime.cycle_running
     finally:
         runtime.shutdown()
@@ -900,7 +909,7 @@ def test_state_request_failure_reports_al_error_without_raw_transport_detail(mon
         with pytest.raises(StateRequestDisplayError) as caught:
             runtime.dispatch("request_state", {"position": 1, "state": 4})
         message = str(caught.value)
-        assert "SAFE-OP" in message
+        assert "SAFEOP" in message
         assert "AL 状态 0x0001" not in message
         assert "APWR" not in message and "WKC" not in message
         if al_code:
@@ -908,7 +917,7 @@ def test_state_request_failure_reports_al_error_without_raw_transport_detail(mon
             assert "无法确认请求结果" not in message
         else:
             assert "AL 错误码" not in message
-            assert message == "从站 1：SAFE-OP 请求未完成；无法确认请求结果"
+            assert message == "从站 1：SAFEOP 请求未完成；无法确认请求结果"
     finally:
         runtime.shutdown()
 
@@ -929,30 +938,30 @@ def test_state_request_timeout_uses_actual_wait_and_transition(monkeypatch):
         monkeypatch.setattr(runtime, "_submit", time_out)
         with pytest.raises(StateRequestDisplayError) as caught:
             runtime.dispatch("request_state", {"position": 1, "state": int(EtherCatState.PRE_OP)})
-        assert str(caught.value) == "从站 1：INIT → PRE-OP 超时，从站未响应"
+        assert str(caught.value) == "从站 1：INIT → PREOP 超时，从站未响应"
     finally:
         runtime.shutdown()
 
 
 @pytest.mark.parametrize("phase,cause,requested,step,current,expected", [
     ("transition", StateTransitionTimeoutError("pending PDI"), 4, 2, 1,
-     "从站 1：INIT → SAFE-OP 超时，从站未响应"),
+     "从站 1：INIT → SAFEOP 超时，从站未响应"),
     ("transition", StateTransitionTimeoutError("target state not reached"), 4, 4, 2,
-     "从站 1：PRE-OP → SAFE-OP 超时，从站未响应"),
+     "从站 1：PREOP → SAFEOP 超时，从站未响应"),
     ("pdo_mapping", StateTransitionTimeoutError("mapping deadline reached"), 4, 4, 2,
-     "从站 1：PRE-OP → SAFE-OP 超时"),
+     "从站 1：PREOP → SAFEOP 超时"),
     ("initialization", StateTransitionTimeoutError("initialization deadline reached"), 4, 2, 1,
-     "从站 1：INIT → SAFE-OP 超时"),
+     "从站 1：INIT → SAFEOP 超时"),
     ("transition", StateTransitionTimeoutError("pending PDI"), 2, 2, 1,
-     "从站 1：INIT → PRE-OP 超时，从站未响应"),
+     "从站 1：INIT → PREOP 超时，从站未响应"),
     ("initialization", RuntimeError("native initialization failed"), 4, 2, 1,
-     "从站 1：SAFE-OP 请求未完成；当前为 INIT"),
+     "从站 1：SAFEOP 请求未完成；当前为 INIT"),
     ("pdo_mapping", RuntimeError("config_map failed"), 4, 4, 2,
-     "从站 1：SAFE-OP 请求未完成；当前为 PRE-OP"),
+     "从站 1：SAFEOP 请求未完成；当前为 PREOP"),
     ("transition", StateRegisterReadError("APRD WKC=0"), 2, 2, 1,
-     "从站 1：PRE-OP 请求未完成；当前为 INIT"),
+     "从站 1：PREOP 请求未完成；当前为 INIT"),
     ("refresh", RuntimeError("state read failed"), 2, 2, 2,
-     "从站 1：PRE-OP 请求未完成；当前为 PRE-OP"),
+     "从站 1：PREOP 请求未完成；当前为 PREOP"),
 ])
 def test_manual_state_failure_reports_actual_stage(monkeypatch, phase, cause, requested, step, current, expected):
     runtime = BridgeRuntime(RecordingWriter(), backend_factory=MockBackend)
@@ -1008,7 +1017,7 @@ def test_manual_state_failure_keeps_al_code_when_later_refresh_clears_or_fails(m
         assert caught.value.details["observations"] == [{"position": 1, "raw_state": 0x11, "al_status": 0x0016}]
         assert "AL 错误码 0x0016" not in str(caught.value)
         if refresh_fails:
-            assert str(caught.value) == "从站 1：PRE-OP 请求未完成；无法读取从站状态"
+            assert str(caught.value) == "从站 1：PREOP 请求未完成；无法读取从站状态"
             assert runtime.slaves[0].state_error_kind == "read_failed"
     finally:
         runtime.shutdown()
@@ -1064,7 +1073,7 @@ def test_pdo_failure_with_invalid_refresh_keeps_stage_and_per_slave_observations
             runtime.dispatch("request_state", {"position": 1, "state": 4})
         error = _structured_error(caught.value, request_id=1, method="request_state",
                                   spec=runtime.registry.require("request_state"), session_id=runtime.session_id)
-        expected = f"从站 1：SAFE-OP 请求未完成；当前为未知状态({state_nibble})"
+        expected = f"从站 1：SAFEOP 请求未完成；当前为未知状态({state_nibble})"
         if al_code:
             expected += "；AL 错误码 0x1600（未知状态码）"
         assert error["user_message"] == expected
@@ -1292,7 +1301,7 @@ def test_rust_bridge_all_states_continues_and_reports_each_failed_station(monkey
             runtime.dispatch("request_state", {"position": 0, "state": 8})
         assert requested == [1, 2, 3]
         assert str(caught.value) == (
-            "从站 1：SAFE-OP → OP 超时，从站未响应；从站 3：SAFE-OP → OP 超时，从站未响应"
+            "从站 1：SAFEOP → OP 超时，从站未响应；从站 3：SAFEOP → OP 超时，从站未响应"
         )
         assert caught.value.details["positions"] == [1, 3]
         assert runtime.slaves[1].state is EtherCatState.OP
@@ -1400,15 +1409,15 @@ def test_rust_bridge_per_station_gates_and_rescan_gate(monkeypatch) -> None:
     try:
         assert runtime.cycle_running
         gates = [
-            ("recover", {"position": 2}, "请先将该从站切换到 SAFE-OP，再执行故障恢复。"),
-            ("reconfig", {"position": 2}, "请先将该从站切换到 SAFE-OP，再切换 ESC 型号。"),
-            ("eeprom_read", {"position": 2}, "请先将该从站切换到 SAFE-OP"),
-            ("eeprom_header", {"position": 2}, "请先将该从站切换到 SAFE-OP"),
-            ("eeprom_capacity", {"position": 2}, "请先将该从站切换到 SAFE-OP"),
-            ("eeprom_backup", {"position": 2, "directory": "unused"}, "请先将该从站切换到 SAFE-OP"),
-            ("eeprom_flash", {"position": 2, "target_id": "unused"}, "请先将该从站切换到 SAFE-OP"),
-            ("eeprom_restore", {"position": 2, "path": "unused"}, "请先将该从站切换到 SAFE-OP"),
-            ("register_reset", {"position": 2}, "请先将该从站切换到 SAFE-OP"),
+            ("recover", {"position": 2}, "请先将该从站切换到 SAFEOP，再执行故障恢复。"),
+            ("reconfig", {"position": 2}, "请先将该从站切换到 SAFEOP，再切换 ESC 型号。"),
+            ("eeprom_read", {"position": 2}, "请先将该从站切换到 SAFEOP"),
+            ("eeprom_header", {"position": 2}, "请先将该从站切换到 SAFEOP"),
+            ("eeprom_capacity", {"position": 2}, "请先将该从站切换到 SAFEOP"),
+            ("eeprom_backup", {"position": 2, "directory": "unused"}, "请先将该从站切换到 SAFEOP"),
+            ("eeprom_flash", {"position": 2, "target_id": "unused"}, "请先将该从站切换到 SAFEOP"),
+            ("eeprom_restore", {"position": 2, "path": "unused"}, "请先将该从站切换到 SAFEOP"),
+            ("register_reset", {"position": 2}, "请先将该从站切换到 SAFEOP"),
         ]
         for method, params, message in gates:
             with pytest.raises(RuntimeError) as caught:
@@ -1416,7 +1425,7 @@ def test_rust_bridge_per_station_gates_and_rescan_gate(monkeypatch) -> None:
             assert str(caught.value) == message
         with pytest.raises(RuntimeError) as caught:
             runtime.dispatch("scan", {})
-        assert str(caught.value) == "请先将处于 OP 的从站切换到 SAFE-OP，再重新扫描。"
+        assert str(caught.value) == "请先将处于 OP 的从站切换到 SAFEOP，再重新扫描。"
 
         calls: list[tuple[str, tuple[Any, ...]]] = []
 
@@ -1467,7 +1476,7 @@ def test_rust_bridge_repairs_other_station_while_cycle_member_runs(monkeypatch) 
 @pytest.mark.parametrize(
     ("error_type", "expected"),
     [
-        (RustLayoutError, "从站 1：无法确认输入和输出配置，未能切换到 SAFE-OP。"),
+        (RustLayoutError, "从站 1：无法确认输入和输出配置，未能切换到 SAFEOP。"),
         (RustUnsupportedLayoutError, "从站 1 的过程数据配置暂不受支持。"),
     ],
 )

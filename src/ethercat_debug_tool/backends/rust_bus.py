@@ -16,10 +16,10 @@ from ..framing import FrameError, read_frame, write_frame
 from ..models import (
     AdapterInfo,
     EtherCatState,
-    ObjectDictionaryEntry,
     ProcessDataSnapshot,
     SlaveIdentity,
     SlaveInfo,
+    SlaveWkc,
 )
 from ..sii.parser import validate_eeprom_range
 from .base import TopologyChangedError
@@ -76,6 +76,14 @@ class RustNotConfigured(PassiveDiscoveryError):
     pass
 
 
+class RustCoeUnsupported(PassiveDiscoveryError):
+    pass
+
+
+class RustCoeInfoUnavailable(PassiveDiscoveryError):
+    pass
+
+
 ERROR_TYPES = {
     "no_response": PassiveNoResponse,
     "not_sent": RustNotSent,
@@ -90,6 +98,8 @@ ERROR_TYPES = {
     "not_in_cycle": RustNotInCycle,
     "output_length": RustOutputLength,
     "not_configured": RustNotConfigured,
+    "coe_unsupported": RustCoeUnsupported,
+    "coe_info_unavailable": RustCoeInfoUnavailable,
     "failed": PassiveDiscoveryError,
     "invalid": ValueError,
 }
@@ -174,6 +184,7 @@ class RustBusTransport:
         inputs: list[bytes] = []
         outputs: list[bytes] = []
         input_valid: list[bool] = []
+        slave_wkc: list[SlaveWkc | None] = [None] * max(positions, default=0)
         actual_wkc = 0
         expected_wkc = 0
         for position in positions:
@@ -186,8 +197,13 @@ class RustBusTransport:
             inputs.append(bytes.fromhex(str(item.get("inputs", ""))))
             input_valid.append(bool(item.get("input_valid", False)))
             outputs.append(bytes.fromhex(str(item.get("outputs", ""))))
-            actual_wkc += int(item.get("actual_wkc", 0))
-            expected_wkc += int(item.get("expected_wkc", 0))
+            actual = int(item.get("actual_wkc", 0))
+            expected = int(item.get("expected_wkc", 0))
+            actual_wkc += actual
+            expected_wkc += expected
+            errors = item.get("wkc_errors")
+            if errors is not None:
+                slave_wkc[position - 1] = SlaveWkc(actual, expected, int(errors))
         return ProcessDataSnapshot(
             tuple(inputs),
             tuple(outputs),
@@ -207,6 +223,7 @@ class RustBusTransport:
             dc_state=tuple(str(members.get(position, {}).get("dc_state", "off")) for position in positions),
             dc_diff_ns=tuple(members.get(position, {}).get("dc_diff_ns") for position in positions),
             dc_reference=data.get("dc_reference"),
+            slave_wkc=tuple(slave_wkc),
         )
 
     def _slave_info(self, position: int) -> SlaveInfo:
@@ -381,6 +398,12 @@ class RustBusTransport:
         self.open()
         return self._request("set_output", position=position, data=bytes(data).hex())
 
+    def set_output_entry(self, position: int, bit_offset: int, bit_length: int, value: str) -> dict[str, Any]:
+        self.open()
+        return self._request(
+            "set_output_entry", position=position, bit_offset=bit_offset, bit_length=bit_length, value=value,
+        )
+
     def process_layout(self, position: int) -> dict[str, Any]:
         self.open()
         return self._request("process_layout", position=position)
@@ -416,6 +439,9 @@ class RustBusTransport:
 
     def check_write_topology(self, position: int | None) -> None:
         self._request("check_write_topology", position=position)
+
+    def bus_topology(self) -> dict[str, Any]:
+        return self._request("bus_topology")
 
     def aprd(
         self, position: int, address: int, length: int, timeout_us: int | None = None,
@@ -509,8 +535,11 @@ class RustBusTransport:
     def sdo_write(self, position: int, index: int, subindex: int, data: bytes) -> None:
         self._coe_request("sdo_write", position, index=index, subindex=subindex, data=bytes(data).hex())
 
-    def read_object_dictionary(self, position: int) -> list[ObjectDictionaryEntry]:
+    def read_coe_dictionary(self, position: int) -> list[dict[str, Any]]:
+        return self._coe_request("coe_dictionary", position)
+
+    def sdo_read_batch(self, position: int, items: list[dict[str, int]]) -> list[dict[str, bytes | str]]:
         return [
-            ObjectDictionaryEntry(**{**entry, "name": bytes(entry["name"])})
-            for entry in self._coe_request("object_dictionary", position)
+            {"data": bytes.fromhex(item["data"])} if "data" in item else item
+            for item in self._coe_request("sdo_read_batch", position, items=items)
         ]

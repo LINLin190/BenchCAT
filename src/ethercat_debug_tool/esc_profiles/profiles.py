@@ -183,6 +183,9 @@ class ProfileRegistry:
         read_access = " ".join([master_access, *(str(field.get("ecat_access", "")) for field in fields)])
         manual_read = bool(read_effects or "READ_SIDE_EFFECT" in read_access
                            or (not counter and "ACK_SEMANTIC" in read_access))
+        # DL/AL status reads only acknowledge ECAT events that BenchCAT does not use.
+        if address_space == "esc_core" and address in (0x0110, 0x0111, 0x0130, 0x0131):
+            manual_read = False
         reserved = str(record.get("name", "")).strip().lower().startswith("reserved") or bool(fields and all(field.get("reserved") for field in fields))
         # PDI Error Code is a named register even when a chip reserves all its fields.
         if address_space == "esc_core" and address == 0x030E:

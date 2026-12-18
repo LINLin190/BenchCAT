@@ -30,7 +30,7 @@ def runtime():
     core.shutdown()
 
 
-def test_snapshot_expands_actual_channels_and_does_not_ack_events(runtime, monkeypatch):
+def test_snapshot_expands_actual_channels_and_reads_dl_and_al_status(runtime, monkeypatch):
     backend = runtime.worker._backend
     backend._registers[1][4:6] = bytes([8, 8])
     calls = []
@@ -44,8 +44,8 @@ def test_snapshot_expands_actual_channels_and_does_not_ack_events(runtime, monke
     result = runtime.dispatch("register_snapshot", {"request_id": "all", "position": 2, "profile": "E252", "all": True})
     assert any(item["address"] == 0x067C for item in result["catalog"])
     assert any(item["address"] == 0x083F for item in result["catalog"])
-    assert (0x0130, 2) not in calls
-    assert (0x0110, 2) not in calls
+    assert (0x0130, 2) in calls
+    assert (0x0110, 2) in calls
     assert (0x0440, 2) not in calls
     assert (0x0144, 1) not in calls
     assert len(calls) > result["frame_count"] * 5

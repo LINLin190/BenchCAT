@@ -95,11 +95,15 @@ def test_register_fields_have_non_overlapping_ranges_in_each_variant(chip: str) 
 
 # Write-any-clear counters and read acknowledgement registers have distinct semantics.
 @pytest.mark.parametrize("chip", ["ET1100", "LAN9252", "LAN9253"])
-def test_documented_counter_and_watchdog_semantics(chip: str) -> None:
+def test_documented_counter_and_status_read_semantics(chip: str) -> None:
     registry = ProfileRegistry()
     counter = registry.find(chip, "esc_core", 0x0300)
     assert counter["access"] == "WAC"
     assert counter["automatic_read_allowed"]
+    for address in (0x0110, 0x0130):
+        status = registry.find(chip, "esc_core", address)
+        assert status["width"] == 2 and status["read_side_effects"]
+        assert status["automatic_read_allowed"] and not status["requires_manual_read"]
     watchdog = registry.find(chip, "esc_core", 0x0440)
     assert watchdog["requires_manual_read"] and not watchdog["automatic_read_allowed"]
     assert watchdog["read_side_effects"]

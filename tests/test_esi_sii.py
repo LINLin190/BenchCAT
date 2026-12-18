@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from ethercat_debug_tool.esi.coe_dictionary import dictionary_from_esi
 from ethercat_debug_tool.esi.parser import EsiParser
 from ethercat_debug_tool.sii.generator import SiiGenerator
 from ethercat_debug_tool.sii.parser import SiiParser, SiiValidationError
@@ -16,6 +17,44 @@ def test_sample_esi_device_and_pdo_fields(sample_esi) -> None:
     assert device.byte_size == 2048
     assert device.rx_pdos[0].entries[0].bit_length == 16
     assert any(entry.index == 0x1018 and entry.subindex == 1 for entry in device.objects)
+
+
+def test_esi_coe_dictionary_converts_access_and_pdo_mapping() -> None:
+    device = ET.fromstring("""
+    <Device><Profile><Dictionary>
+      <DataTypes><DataType><Name>DT2000</Name>
+        <SubItem><SubIdx>0</SubIdx><Type>USINT</Type><BitSize>8</BitSize>
+          <Flags><Access>ro</Access><PdoMapping>t</PdoMapping></Flags>
+        </SubItem>
+        <SubItem><SubIdx>2</SubIdx><Name>Target</Name><Type>INT</Type><BitSize>16</BitSize>
+          <Flags><Access WriteRestrictions="PreOP">rw</Access><PdoMapping>RT</PdoMapping></Flags>
+        </SubItem>
+        <SubItem><SubIdx>3</SubIdx><Name>Command</Name><Type>VendorType</Type><BitSize>32</BitSize>
+          <Flags><Access>wo</Access><PdoMapping>R</PdoMapping></Flags>
+        </SubItem>
+      </DataType></DataTypes>
+      <Objects>
+        <Object><Index>#x2000</Index><Name>Settings</Name><Type>DT2000</Type></Object>
+        <Object><Index>#x2001</Index><Name>Label</Name><Type>STRING(4)</Type><BitSize>32</BitSize>
+          <Flags><Access>rw</Access></Flags>
+        </Object>
+        <Object><Index>#x2002</Index><Name>Bytes</Name><Type>ARRAY [0..3] OF BYTE</Type><BitSize>32</BitSize></Object>
+      </Objects>
+    </Dictionary></Profile></Device>""")
+    settings, label, buffer = dictionary_from_esi(EsiParser._objects(device))
+    assert settings == {
+        "index": 0x2000, "name": "Settings", "object_code": 9, "max_subindex": 3,
+        "entries": [
+            {"subindex": 0, "name": "Settings", "data_type": 5, "bit_length": 8, "access": 0x87},
+            {"subindex": 2, "name": "Target", "data_type": 3, "bit_length": 16, "access": 0xCF},
+            {"subindex": 3, "name": "Command", "data_type": 0, "bit_length": 32, "access": 0x78,
+             "type_name": "VendorType"},
+        ],
+    }
+    assert label["object_code"] == 7
+    assert label["entries"][0]["data_type"] == 9
+    assert label["entries"][0]["access"] == 0x3F
+    assert buffer["entries"][0]["data_type"] == 10
 
 
 def test_one_xml_can_expose_multiple_devices(workspace: Path, tmp_path: Path) -> None:

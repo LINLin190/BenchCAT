@@ -10,7 +10,6 @@ from typing import Any
 from ..models import (
     AdapterInfo,
     EtherCatState,
-    ObjectDictionaryEntry,
     PdoDirection,
     PdoEntry,
     RegisterRead,
@@ -35,6 +34,8 @@ from .passive_discovery import discover as passive_discover
 from .rust_bus import (
     RustAlError,
     RustBusTransport,
+    RustCoeInfoUnavailable,
+    RustCoeUnsupported,
     RustLayoutError,
     RustNotConfigured,
     RustNotInCycle,
@@ -753,7 +754,7 @@ class EthercatBackend:
         if restore_safe_op:
             target = EtherCatState.SAFE_OP
         elif original is EtherCatState.BOOT:
-            notice = "从站原为 BOOT，本次重配置使用标准邮箱，已停在 PRE-OP"
+            notice = "从站原为 BOOT，本次重配置使用标准邮箱，已停在 PREOP"
 
         self._invalidate_mapping()
         if raw & 0x10 and not config & 1:
@@ -823,7 +824,7 @@ class EthercatBackend:
         raw, _ = self._read_al(position)
         state = EtherCatState(raw & 0x0F)
         if state not in (EtherCatState.PRE_OP, EtherCatState.SAFE_OP, EtherCatState.OP):
-            raise CommunicationError(f"从站 {position} 处于 {state.label}，请先将它切换到 PRE-OP")
+            raise CommunicationError(f"从站 {position} 处于 {state.label}，请先将它切换到 PREOP")
         return channel
 
     def sdo_read(self, position: int, index: int, subindex: int, size: int = 0) -> bytes:
@@ -843,12 +844,21 @@ class EthercatBackend:
         except (PassiveDiscoveryError, ValueError) as exc:
             raise self._normalize_error(exc, operation) from exc
 
-    def read_object_dictionary(self, position: int) -> list[ObjectDictionaryEntry]:
+    def read_coe_dictionary(self, position: int) -> list[dict[str, Any]]:
         channel = self._rust_coe_channel(position)
         try:
-            return channel.read_object_dictionary(position)
+            return channel.read_coe_dictionary(position)
+        except (RustCoeInfoUnavailable, RustCoeUnsupported):
+            raise
         except (PassiveDiscoveryError, ValueError) as exc:
-            raise self._normalize_error(exc, "CoE SDO Info object dictionary") from exc
+            raise self._normalize_error(exc, "读取对象字典") from exc
+
+    def sdo_read_batch(self, position: int, items: list[dict[str, int]]) -> list[dict[str, bytes | str]]:
+        channel = self._rust_coe_channel(position)
+        try:
+            return channel.sdo_read_batch(position, items)
+        except (PassiveDiscoveryError, ValueError) as exc:
+            raise self._normalize_error(exc, "读取对象值") from exc
 
     def read_pdo_mapping(self, position: int, direction: PdoDirection) -> list[PdoEntry]:
         channel = self._passive
@@ -898,18 +908,32 @@ class EthercatBackend:
             for info in self._slaves
         ]
 
-    def set_output(self, position: int, data: bytes) -> None:
+    def _output_channel(self, position: int) -> RustBusTransport:
         channel = self._passive
         if not isinstance(channel, RustBusTransport):
             raise CommunicationError(f"从站 {position} 不可用")
         if not any(info.position == position for info in self._slaves):
             raise CommunicationError(f"从站 {position} 不可用")
+        return channel
+
+    def set_output(self, position: int, data: bytes) -> None:
+        channel = self._output_channel(position)
         try:
             channel.set_output(position, bytes(data))
         except (RustNotSent, RustNotInCycle, RustOutputLength):
             raise
         except PassiveDiscoveryError as exc:
             raise self._normalize_error(exc, "设置输出") from exc
+
+    def set_output_entry(self, position: int, bit_offset: int, bit_length: int, value: str) -> bytes:
+        channel = self._output_channel(position)
+        try:
+            result = channel.set_output_entry(position, bit_offset, bit_length, value)
+        except (RustNotSent, RustNotInCycle, RustOutputLength):
+            raise
+        except PassiveDiscoveryError as exc:
+            raise self._normalize_error(exc, "设置输出") from exc
+        return bytes.fromhex(result["data"])
 
     def eeprom_read_block(
         self, position: int, word_address: int, byte_count: int
@@ -962,6 +986,15 @@ class EthercatBackend:
                 raise self._normalize_error(exc, f"EEPROM write word 0x{word_address:04X}") from exc
             return
         raise CommunicationError("未发现可用于 EEPROM 写入的从站")
+
+    def bus_topology(self) -> dict[str, Any]:
+        self._require_connection()
+        if not self._slaves:
+            return {"slaves": []}
+        try:
+            return self._passive.bus_topology()
+        except PassiveDiscoveryError as exc:
+            raise self._normalize_error(exc, "读取总线拓扑") from exc
 
     def register_read(self, position: int, address: int, size: int, timeout_us: int) -> bytes:
         if not 1 <= size <= 256 or not 0 <= address <= 0xFFFF or address + size > 0x10000:

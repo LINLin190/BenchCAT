@@ -24,7 +24,7 @@ class EtherCatState(IntEnum):
 
     @property
     def label(self) -> str:
-        return {self.PRE_OP: "PRE-OP", self.SAFE_OP: "SAFE-OP"}.get(self, self.name)
+        return {self.PRE_OP: "PREOP", self.SAFE_OP: "SAFEOP"}.get(self, self.name)
 
 
 class PdoDirection(StrEnum):
@@ -117,14 +117,10 @@ class PdoEntry:
 
 
 @dataclass(frozen=True, slots=True)
-class ObjectDictionaryEntry:
-    index: int
-    subindex: int
-    name: str
-    data_type: int | str
-    bit_length: int
-    access: int | str
-    source: str = "online"
+class SlaveWkc:
+    actual: int
+    expected: int
+    errors: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -149,6 +145,7 @@ class ProcessDataSnapshot:
     dc_state: tuple[str, ...] = ()
     dc_diff_ns: tuple[int | None, ...] = ()
     dc_reference: int | None = None
+    slave_wkc: tuple[SlaveWkc | None, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

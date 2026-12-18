@@ -35,6 +35,8 @@ from .backends.ethercat_backend import (
 )
 from .backends.rust_bus import (
     RustAlError,
+    RustCoeInfoUnavailable,
+    RustCoeUnsupported,
     RustDcSyncError,
     RustLayoutError,
     RustNotConfigured,
@@ -49,6 +51,7 @@ from .backends.rust_bus import (
 from .command_registry import CommandSpec, load_command_registry
 from .esc_profiles.profiles import ProfileRegistry
 from .esi import EsiDevice, EsiDocument, EsiEntry, EsiObjectEntry, EsiParser, EsiPdo
+from .esi.coe_dictionary import dictionary_from_esi
 from .esi.config_editor import EsiConfigSaveError, save_config_data
 from .framing import FrameError, IncrementalFrameReader, write_frame
 from .infrastructure import AuditLogger, default_audit_path
@@ -73,7 +76,7 @@ MAX_STORED_LIBRARY_SOURCES = 256
 PROCESS_DATA_UI_INTERVAL_S = 0.1
 EEPROM_PROGRESS_UI_INTERVAL_S = 0.1
 MANUAL_STATE_REQUEST_TIMEOUT_US = 2_000_000
-RUST_STOP_FOR_SAFE_OP = "请先将该从站切换到 SAFE-OP"
+RUST_STOP_FOR_SAFE_OP = "请先将该从站切换到 SAFEOP"
 RUST_WHOLE_CYCLE_FAULT = "周期通信已中断，无法继续交换数据。请刷新从站状态后再操作。"
 logger = logging.getLogger(__name__)
 
@@ -98,7 +101,7 @@ def _rust_layout_message(exc: BaseException, position: int | None = None) -> str
         position = getattr(exc, "position", None)
     if position is None:
         return str(exc)
-    return f"从站 {position}：无法确认输入和输出配置，未能切换到 SAFE-OP。"
+    return f"从站 {position}：无法确认输入和输出配置，未能切换到 SAFEOP。"
 
 
 def _rust_unsupported_layout_message(exc: BaseException, position: int | None = None) -> str:
@@ -117,7 +120,7 @@ def _rust_cycle_fault_message(payload: Any) -> str:
     if isinstance(payload, dict):
         positions = payload.get("positions") or []
         if payload.get("reason") == "dc_safe_op":
-            return " ".join(f"从站 {int(position)}：时钟同步已中断，已切换到 SAFE-OP。" for position in positions)
+            return " ".join(f"从站 {int(position)}：时钟同步已中断，已切换到 SAFEOP。" for position in positions)
         if payload.get("reason") == "dc_lost":
             return " ".join(f"从站 {int(position)}：时钟同步已中断。请刷新从站状态后再操作。" for position in positions)
         if positions:
@@ -329,6 +332,10 @@ class EepromExclusiveError(RuntimeError):
     """Raised when a hardware command is rejected during an EEPROM write/restore."""
 
 
+class CoeDictionaryUnavailable(CommunicationError):
+    pass
+
+
 class RegisterWriteVerificationError(RuntimeError):
     """Readback confirmed a failed write, rather than an uncertain outcome."""
 
@@ -355,13 +362,20 @@ _OPERATION_LABELS = {
     "recover": "恢复从站",
     "stop_cycle": "停止周期通信",
     "set_output": "写入输出数据",
-    "object_dictionary": "读取对象字典",
+    "set_output_entry": "写入输出变量",
+    "coe_dictionary": "读取对象字典",
+    "sdo_read_batch": "读取对象值",
     "pdo_mapping": "读取 PDO 映射",
+    "bus_topology": "读取总线拓扑",
+    "bus_counters": "读取错误计数",
+    "clear_counters": "清零错误计数",
 }
 
 
 # Describe missing XML sources explicitly while preserving other operation errors.
 def _user_error_message(exc: BaseException, code: str, method: str, mutating: bool) -> str:
+    if isinstance(exc, (CoeDictionaryUnavailable, RustCoeUnsupported)):
+        return str(exc)
     if isinstance(exc, RegisterWriteVerificationError):
         return str(exc)
     if isinstance(exc, EsiConfigSaveError):
@@ -1010,13 +1024,11 @@ class BridgeRuntime:
                     self._esi_doc_cache.pop(next(iter(self._esi_doc_cache)))
         return document
 
-    def _enrich_pdo_mapping(
-        self, position: int, rx: list[PdoEntry], tx: list[PdoEntry]
-    ) -> tuple[list[PdoEntry], list[PdoEntry]]:
-        slave = self.slaves[position - 1]
+    def _matching_esi_device(self, position: int) -> EsiDevice | None:
+        slave = self._slave(position)
         if slave.identity_valid is False:
-            logger.info("Skipping ESI PDO enrichment for slave %s: identity is invalid", position)
-            return rx, tx
+            logger.info("Skipping ESI match for slave %s: identity is invalid", position)
+            return None
         identity = slave.identity
         vendor_id = int(identity.vendor_id)
         product_code = int(identity.product_code)
@@ -1041,18 +1053,25 @@ class BridgeRuntime:
                     "No ESI match for slave %s (vendor=0x%08X product=0x%08X rev=0x%08X)",
                     position, vendor_id, product_code, revision,
                 )
-                return rx, tx
+                return None
             document = self._parse_esi_cached(Path(selected["path"]))
             ordinal = int(selected["ordinal"])
             device = next((item for item in document.devices if item.ordinal == ordinal), None)
             if device is None:
                 logger.info("ESI device ordinal %s not found in %s for slave %s", ordinal, selected["path"], position)
-                return rx, tx
-            return (_enrich_pdo_entries(rx, device.rx_pdos, device.objects),
-                    _enrich_pdo_entries(tx, device.tx_pdos, device.objects))
+            return device
         except Exception as exc:
-            logger.info("ESI PDO enrichment failed for slave %s: %s", position, exc)
+            logger.info("ESI lookup failed for slave %s: %s", position, exc)
+            return None
+
+    def _enrich_pdo_mapping(
+        self, position: int, rx: list[PdoEntry], tx: list[PdoEntry]
+    ) -> tuple[list[PdoEntry], list[PdoEntry]]:
+        device = self._matching_esi_device(position)
+        if device is None:
             return rx, tx
+        return (_enrich_pdo_entries(rx, device.rx_pdos, device.objects),
+                _enrich_pdo_entries(tx, device.tx_pdos, device.objects))
 
     def _audited(self, action: str, details: dict[str, Any], operation: Any) -> Any:
         try:
@@ -1378,7 +1397,7 @@ class BridgeRuntime:
             return {"connected": False}
         if method == "scan":
             if self._cycle_positions:
-                raise RuntimeError("请先将处于 OP 的从站切换到 SAFE-OP，再重新扫描。")
+                raise RuntimeError("请先将处于 OP 的从站切换到 SAFEOP，再重新扫描。")
             if not self.connected:
                 raise RuntimeError("Master 未连接，无法扫描从站")
             try:
@@ -1624,8 +1643,8 @@ class BridgeRuntime:
             position = int(params["position"])
             if position in self._cycle_positions:
                 message = (
-                    "请先将该从站切换到 SAFE-OP，再执行故障恢复。"
-                    if method == "recover" else "请先将该从站切换到 SAFE-OP，再切换 ESC 型号。"
+                    "请先将该从站切换到 SAFEOP，再执行故障恢复。"
+                    if method == "recover" else "请先将该从站切换到 SAFEOP，再切换 ESC 型号。"
                 )
                 raise RuntimeError(message)
             try:
@@ -1674,6 +1693,12 @@ class BridgeRuntime:
                 int(params["subindex"]),
             )
             return {"data": data}
+        if method == "sdo_read_batch":
+            items = [
+                {"index": int(item["index"]), "subindex": int(item["subindex"])}
+                for item in params["items"]
+            ]
+            return {"values": self._submit("sdo_read_batch", int(params["position"]), items)}
         if method == "sdo_write":
             data = bytes.fromhex(str(params["data"]))
             position = int(params["position"])
@@ -1682,8 +1707,15 @@ class BridgeRuntime:
             self._submit("sdo_write", position, index, subindex, data, bind_write=True)
             readback = self._submit("sdo_read", position, index, subindex)
             return {"data": data, "readback": readback, "verified": readback == data}
-        if method == "object_dictionary":
-            return self._submit("read_object_dictionary", int(params["position"]))
+        if method == "coe_dictionary":
+            position = int(params["position"])
+            try:
+                return {"source": "sdo_info", "objects": self._submit("read_coe_dictionary", position)}
+            except RustCoeInfoUnavailable as exc:
+                device = self._matching_esi_device(position)
+                if device is None or not device.objects:
+                    raise CoeDictionaryUnavailable("从站不支持 SDO 信息服务，且未找到匹配的 ESI 文件") from exc
+                return {"source": "esi", "objects": dictionary_from_esi(device.objects)}
         if method == "pdo_mapping":
             position = int(params["position"])
             rx = self._submit("read_pdo_mapping", position, PdoDirection.RX)
@@ -1694,6 +1726,19 @@ class BridgeRuntime:
             data = bytes.fromhex(str(params["data"]))
             self._submit("set_output", int(params["position"]), data, bind_write=True)
             return {"applied": True, "data": data}
+        if method == "set_output_entry":
+            value = params["value"]
+            if not isinstance(value, str):
+                raise ValueError("输出变量的值必须为无前缀的十六进制数字。")
+            data = self._submit(
+                "set_output_entry",
+                int(params["position"]),
+                int(params["bit_offset"]),
+                int(params["bit_length"]),
+                value,
+                bind_write=True,
+            )
+            return {"applied": True, "data": data}
         if method == "stop_cycle":
             try:
                 self._stop_rust_cycle()
@@ -1702,6 +1747,36 @@ class BridgeRuntime:
                 raise
             self._publish_snapshot()
             return {"running": False, "slaves": self.slaves}
+        if method == "bus_topology":
+            return self._submit("bus_topology", priority=Priority.WATCH)
+        if method in {"bus_counters", "clear_counters"}:
+            available = [slave.position for slave in self.slaves]
+            positions = params.get("positions", available)
+            if not isinstance(positions, list) or any(type(position) is not int for position in positions):
+                raise ValueError("从站位置必须是整数列表")
+            if method == "bus_counters":
+                results = []
+                for position in positions:
+                    try:
+                        result = self._submit(
+                            lambda backend, target: RegisterService(backend).read_bus_counters(target),
+                            position, priority=Priority.WATCH,
+                        )
+                    except Exception as exc:
+                        result = {"position": position, "error": str(exc)}
+                    results.append(result)
+                return {"slaves": results}
+            for position in positions:
+                if position not in available:
+                    raise ValueError(f"从站 {position} 不可用")
+            cleared = []
+            for position in dict.fromkeys(positions):
+                self._submit(
+                    lambda backend, target: RegisterService(backend).clear_bus_counters(target),
+                    position, write_position=position,
+                )
+                cleared.append(position)
+            return {"cleared": cleared}
         if method == "register_catalog":
             position = params.get("position")
             registry = self.profiles

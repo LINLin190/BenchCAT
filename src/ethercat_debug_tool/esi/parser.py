@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import struct
 import xml.etree.ElementTree as ET
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 
@@ -104,6 +104,11 @@ class EsiObjectEntry:
     data_type: str
     bit_length: int
     access: str
+    object_name: str = ""
+    object_code: int = 7
+    pdo_mapping: str = ""
+    read_restrictions: str = ""
+    write_restrictions: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -326,34 +331,44 @@ class EsiParser:
         result: list[EsiObjectEntry] = []
         for obj in _children(objects_node, "Object"):
             index = parse_number(_text(_child(obj, "Index")))
-            type_name = _text(_child(obj, "Type"))
-            data_type = type_nodes.get(type_name)
+            object_name = _localized_name(obj)
+            data_type = type_nodes.get(_text(_child(obj, "Type")))
             subitems = _children(data_type, "SubItem") if data_type is not None else []
-            if subitems:
-                for sub in subitems:
-                    flags = _child(sub, "Flags")
-                    result.append(
-                        EsiObjectEntry(
-                            index,
-                            parse_number(_text(_child(sub, "SubIdx")), default=0),
-                            _text(_child(sub, "Name")),
-                            _text(_child(sub, "Type")),
-                            parse_number(_text(_child(sub, "BitSize")), default=0),
-                            _text(_child(flags, "Access") if flags is not None else None, "unknown"),
-                        )
-                    )
-            else:
-                flags = _child(obj, "Flags")
-                result.append(
-                    EsiObjectEntry(
+            object_entries: list[EsiObjectEntry] = []
+            object_code = 9 if subitems else 7
+            for node in subitems or [obj]:
+                subindex_node = _child(node, "SubIdx")
+                subindex = parse_number(_text(subindex_node), default=0)
+                subindices = range(subindex, subindex + 1)
+                type_name = _text(_child(node, "Type"))
+                bit_length = parse_number(_text(_child(node, "BitSize")), default=0)
+                entry_type = type_nodes.get(type_name)
+                array = _child(entry_type, "ArrayInfo") if entry_type is not None else None
+                if subitems and subindex_node is None and array is not None:
+                    lower = parse_number(_text(_child(array, "LBound")), default=1)
+                    count = parse_number(_text(_child(array, "Elements")))
+                    subindices = range(lower, lower + count)
+                    type_name = _text(_child(entry_type, "BaseType"))
+                    bit_length = bit_length // count if count else 0
+                    if len(subitems) == 2:
+                        object_code = 8
+                flags = _child(node, "Flags")
+                access = _child(flags, "Access") if flags is not None else None
+                pdo_mapping = _text(_child(flags, "PdoMapping")) if flags is not None else ""
+                for subindex in subindices:
+                    object_entries.append(EsiObjectEntry(
                         index,
-                        0,
-                        _text(_child(obj, "Name")),
+                        subindex,
+                        _localized_name(node),
                         type_name,
-                        parse_number(_text(_child(obj, "BitSize")), default=0),
-                        _text(_child(flags, "Access") if flags is not None else None, "unknown"),
-                    )
-                )
+                        bit_length,
+                        _text(access, "unknown"),
+                        object_name=object_name,
+                        pdo_mapping=pdo_mapping,
+                        read_restrictions=access.get("ReadRestrictions", "") if access is not None else "",
+                        write_restrictions=access.get("WriteRestrictions", "") if access is not None else "",
+                    ))
+            result.extend(replace(entry, object_code=object_code) for entry in object_entries)
         return tuple(result)
 
     @staticmethod

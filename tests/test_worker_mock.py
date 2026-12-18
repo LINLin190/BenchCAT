@@ -70,6 +70,25 @@ def test_output_width_is_guarded() -> None:
         backend.disconnect()
 
 
+def test_worker_mock_merges_output_entries_and_rejects_invalid_values() -> None:
+    worker = EtherCatWorker(MockBackend)
+    worker.start()
+    try:
+        worker.submit("connect", "demo0").result(timeout=2)
+        worker.submit("set_output", 1, bytes.fromhex("A5 5A 12 34 56 78")).result(timeout=2)
+        first = worker.submit("set_output_entry", 1, 5, 8, "96")
+        second = worker.submit("set_output_entry", 1, 0, 3, "2")
+        assert first.result(timeout=2) == bytes.fromhex("C5 52 12 34 56 78")
+        assert second.result(timeout=2) == bytes.fromhex("C2 52 12 34 56 78")
+        for offset, length, value in [(47, 2, "0"), (0, 3, "8"), (0, 3, "0x1"), (0, 0, "0")]:
+            with pytest.raises(ValueError):
+                worker.submit("set_output_entry", 1, offset, length, value).result(timeout=2)
+        last = worker.submit("set_output_entry", 1, 0, 1, "0")
+        assert last.result(timeout=2) == bytes.fromhex("C2 52 12 34 56 78")
+    finally:
+        assert worker.shutdown()
+
+
 def test_worker_startup_failure_fails_requests_instead_of_hanging() -> None:
     worker = EtherCatWorker(FailingStartupBackend)
     worker.start()

@@ -3,6 +3,7 @@ from __future__ import annotations
 import time
 from collections.abc import Iterable
 from dataclasses import dataclass
+from typing import Any
 
 from ..backends.base import CommunicationError, EtherCatBackend, TopologyChangedError
 from ..backends.passive_discovery import REGISTER_FRAME_DATAGRAMS, REGISTER_FRAME_PAYLOAD
@@ -139,6 +140,37 @@ class RegisterService:
         if not 1 <= size <= 256 or not 0 <= address < address + size <= 0x10000:
             raise ValueError("Register read must stay within 0x0000–0xFFFF and be 1–256 bytes")
         return self.backend.register_read_many(position, [(address, size)], timeout_us)[0]
+
+    def read_bus_counters(self, position: int) -> dict[str, Any]:
+        requests = [(0x0110, 2), (0x0300, 20)]
+        status, counters = self.backend.register_read_many(position, requests, 2000)
+        for (address, size), result in zip(requests, (status, counters), strict=True):
+            if result.wkc != 1 or len(result.data) != size:
+                raise CommunicationError(
+                    f"0x{address:04X} 读取失败，WKC={result.wkc}，长度 {len(result.data)}/{size}"
+                )
+        data = counters.data
+        return {
+            "position": position,
+            "dl_status": int.from_bytes(status.data, "little"),
+            "ports": [
+                {
+                    "invalid_frame": data[2 * port],
+                    "rx_error": data[2 * port + 1],
+                    "forwarded": data[8 + port],
+                    "lost_link": data[16 + port],
+                }
+                for port in range(4)
+            ],
+            "processing_unit": data[12],
+            "pdi": data[13],
+        }
+
+    def clear_bus_counters(self, position: int) -> None:
+        for address in (0x0300, 0x0310, 0x030C, 0x030D):
+            wkc = self.backend.register_write_raw(position, address, b"\x00", 2000)
+            if wkc != 1:
+                raise CommunicationError(f"从站 {position} 的 0x{address:04X} 清零失败，WKC={wkc}")
 
     def write_raw(self, position: int, address: int, target: bytes, timeout_us: int = 2000) -> RawRegisterWriteResult:
         """Write once, then read once regardless of the write counter or transport error."""

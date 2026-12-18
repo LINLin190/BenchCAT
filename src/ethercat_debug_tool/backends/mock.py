@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import struct
 import time
 from collections.abc import Callable
@@ -9,7 +10,6 @@ from typing import Any
 from ..models import (
     AdapterInfo,
     EtherCatState,
-    ObjectDictionaryEntry,
     PdoDirection,
     PdoEntry,
     RegisterRead,
@@ -201,16 +201,46 @@ class MockBackend:
             raise CommunicationError("SDO abort 0x06010002: object is read-only")
         self._sdo[position - 1][(index, subindex)] = bytes(data)
 
-    def read_object_dictionary(self, position: int) -> list[ObjectDictionaryEntry]:
+    def read_coe_dictionary(self, position: int) -> list[dict[str, Any]]:
         self._check(position)
-        return [
-            ObjectDictionaryEntry(0x1000, 0, "Device type", "UDINT", 32, "ro"),
-            ObjectDictionaryEntry(0x1018, 1, "Vendor ID", "UDINT", 32, "ro"),
-            ObjectDictionaryEntry(0x6040, 0, "Controlword", "UINT", 16, "rw"),
-            ObjectDictionaryEntry(0x6041, 0, "Statusword", "UINT", 16, "ro"),
-            ObjectDictionaryEntry(0x6064, 0, "Position actual value", "DINT", 32, "ro"),
-            ObjectDictionaryEntry(0x607A, 0, "Target position", "DINT", 32, "rw"),
+        objects = [
+            {
+                "index": index, "name": name, "object_code": 7, "max_subindex": 0,
+                "entries": [{"subindex": 0, "name": name, "data_type": data_type,
+                             "bit_length": bits, "access": access}],
+            }
+            for index, name, data_type, bits, access in [
+                (0x1000, "Device type", 7, 32, 0x07),
+                (0x6040, "Controlword", 6, 16, 0x7F),
+                (0x6041, "Statusword", 6, 16, 0x87),
+                (0x6064, "Position actual value", 4, 32, 0x87),
+                (0x607A, "Target position", 4, 32, 0x7F),
+            ]
         ]
+        objects.insert(1, {
+            "index": 0x1018, "name": "Identity", "object_code": 9, "max_subindex": 4,
+            "entries": [
+                {"subindex": subindex, "name": name, "data_type": 7 if subindex else 5,
+                 "bit_length": 32 if subindex else 8, "access": 0x07}
+                for subindex, name in enumerate(("Number of entries", "Vendor ID", "Product code", "Revision", "Serial number"))
+            ],
+        })
+        return objects
+
+    def sdo_read_batch(self, position: int, items: list[dict[str, int]]) -> list[dict[str, bytes | str]]:
+        self._check(position)
+        objects = self._sdo[position - 1]
+        indices = {index for index, _ in objects}
+        values = []
+        for item in items:
+            index, subindex = item["index"], item["subindex"]
+            if (index, subindex) in objects:
+                values.append({"data": objects[index, subindex]})
+            elif index in indices:
+                values.append({"error": "SDO 中止 0x06090011：子索引不存在"})
+            else:
+                values.append({"error": "SDO 中止 0x06020000：对象不存在"})
+        return values
 
     def read_pdo_mapping(self, position: int, direction: PdoDirection) -> list[PdoEntry]:
         self._check(position)
@@ -230,6 +260,23 @@ class MockBackend:
         if len(data) != len(target):
             raise ValueError(f"Output must be exactly {len(target)} bytes")
         target[:] = data
+
+    def set_output_entry(self, position: int, bit_offset: int, bit_length: int, value: str) -> bytes:
+        self._check(position)
+        target = self._outputs[position - 1]
+        if not 1 <= bit_length <= 64:
+            raise ValueError("输出变量的位长度必须为 1 到 64。")
+        if bit_offset < 0 or bit_offset + bit_length > len(target) * 8:
+            raise ValueError("输出变量的位范围超出从站输出映像。")
+        if re.fullmatch(r"[0-9a-fA-F]+", value) is None:
+            raise ValueError("输出变量的值必须为无前缀的十六进制数字。")
+        number = int(value, 16)
+        if number >= 1 << bit_length:
+            raise ValueError("输出变量的值超出位长度允许的范围。")
+        mask = ((1 << bit_length) - 1) << bit_offset
+        output = (int.from_bytes(target, "little") & ~mask) | (number << bit_offset)
+        target[:] = output.to_bytes(len(target), "little")
+        return bytes(target)
 
     def eeprom_read(self, position: int, word_address: int) -> bytes:
         self._check(position)
