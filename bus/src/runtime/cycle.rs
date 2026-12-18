@@ -1,4 +1,4 @@
-use super::{ResultSender, TransportError};
+use super::{AppliedOutput, ResultSender, TransportError};
 use crate::dc::{Sample, SyncGrid, Timebase};
 use crate::frame::{self, Datagram, Reply};
 use crate::pdo::LogicalSegment;
@@ -58,6 +58,7 @@ struct SlaveSnapshot {
     outputs: String,
     actual_wkc: u16,
     expected_wkc: u16,
+    wkc_errors: Option<u64>,
     input_valid: bool,
     layout_revision: u64,
     dc_state: &'static str,
@@ -87,17 +88,28 @@ pub enum CycleEvent {
 pub(super) enum Boundary {
     Join(CycleStation, Instant, ResultSender<()>),
     Leave(i64, ResultSender<()>),
-    Output(i64, Vec<u8>, ResultSender<u64>),
+}
+
+pub(super) enum OutputUpdate {
+    Full(Vec<u8>),
+    Entry { bit_offset: i64, bit_length: i64, value: u64 },
+}
+
+struct QueuedOutput {
+    data: Vec<u8>,
+    done: ResultSender<AppliedOutput>,
 }
 
 struct Member {
     config: CycleStation,
     transitioning: bool,
     first_wkc: Option<(Instant, ResultSender<()>)>,
-    output_wkc: Option<ResultSender<u64>>,
+    queued_outputs: Vec<QueuedOutput>,
+    output_wkc: Vec<QueuedOutput>,
     outputs: Vec<u8>,
     inputs: Vec<u8>,
     actual_wkc: u16,
+    wkc_errors: u64,
     input_valid: bool,
     bad_rounds: u64,
 }
@@ -110,10 +122,12 @@ impl Member {
             config,
             transitioning: true,
             first_wkc: Some((deadline, done)),
-            output_wkc: None,
+            queued_outputs: Vec::new(),
+            output_wkc: Vec::new(),
             outputs,
             inputs,
             actual_wkc: 0,
+            wkc_errors: 0,
             input_valid: false,
             bad_rounds: 0,
         }
@@ -139,8 +153,8 @@ impl Member {
         if let Some((_, done)) = self.first_wkc {
             let _ = done.send(Err(not_in_cycle(position)));
         }
-        if let Some(done) = self.output_wkc {
-            let _ = done.send(Err(not_in_cycle(position)));
+        for output in self.queued_outputs.into_iter().chain(self.output_wkc) {
+            let _ = output.done.send(Err(not_in_cycle(position)));
         }
     }
 }
@@ -287,53 +301,44 @@ impl Cycle {
         !self.members.is_empty() || self.dc.as_ref().is_some_and(|dc| !dc.lost && !dc.members.is_empty())
     }
 
-    pub fn queue_output(&mut self, position: i64, data: Vec<u8>, done: ResultSender<u64>) {
-        match self.members.get(&position) {
-            None => {
-                let _ = done.send(Err(not_in_cycle(position)));
+    pub fn queue_output(&mut self, position: i64, update: OutputUpdate, done: ResultSender<AppliedOutput>) {
+        let Some(member) = self.members.get_mut(&position) else {
+            let _ = done.send(Err(not_in_cycle(position)));
+            return;
+        };
+        let current = member.queued_outputs.last().map_or(&member.outputs, |output| &output.data);
+        match merge_output(current, update) {
+            Ok(data) => member.queued_outputs.push(QueuedOutput { data, done }),
+            Err(error) => {
+                let _ = done.send(Err(error.at_position(position)));
             }
-            Some(member) if member.outputs.len() != data.len() => {
-                let _ = done.send(Err(TransportError::new(
-                    "output_length",
-                    format!(
-                        "输出数据长度不符：需要 {} 字节，当前 {} 字节。",
-                        member.outputs.len(),
-                        data.len()
-                    ),
-                )
-                .at_position(position)));
-            }
-            Some(_) => self.pending = Some(Boundary::Output(position, data, done)),
         }
     }
 
     pub fn boundary(&mut self) -> (bool, Option<ResultSender<()>>) {
-        match self.pending.take() {
-            Some(Boundary::Join(config, deadline, done)) => {
-                let position = config.station.position;
-                if Instant::now() >= deadline {
-                    let _ = done.send(Err(transition_timeout(position)));
-                    return (false, None);
-                }
-                (
-                    self.members
-                        .insert(position, Member::new(config, deadline, done))
-                        .is_none(),
-                    None,
-                )
-            }
-            Some(Boundary::Leave(position, done)) => (self.remove(position), Some(done)),
-            Some(Boundary::Output(position, data, done)) => {
-                if let Some(member) = self.members.get_mut(&position) {
-                    member.outputs = data;
-                    member.output_wkc = Some(done);
-                } else {
-                    let _ = done.send(Err(not_in_cycle(position)));
-                }
+        let membership = match self.pending.take() {
+            Some(Boundary::Join(config, deadline, done)) if Instant::now() >= deadline => {
+                let _ = done.send(Err(transition_timeout(config.station.position)));
                 (false, None)
             }
+            Some(Boundary::Join(config, deadline, done)) => {
+                let position = config.station.position;
+                let mut member = Member::new(config, deadline, done);
+                // A state change re-joins the slave; keep its WKC error total in step with the cycle total.
+                let previous = self.members.get(&position).map(|old| old.wkc_errors);
+                member.wkc_errors = previous.unwrap_or(0);
+                (self.members.insert(position, member).is_none(), None)
+            }
+            Some(Boundary::Leave(position, done)) => (self.remove(position), Some(done)),
             None => (false, None),
+        };
+        for member in self.members.values_mut() {
+            if let Some(output) = member.queued_outputs.last() {
+                member.outputs.copy_from_slice(&output.data);
+                member.output_wkc.append(&mut member.queued_outputs);
+            }
         }
+        membership
     }
 
     pub fn remove(&mut self, position: i64) -> bool {
@@ -350,9 +355,6 @@ impl Cycle {
             match pending {
                 Boundary::Join(_, _, done) => {
                     let _ = done.send(Err(TransportError::not_sent()));
-                }
-                Boundary::Output(position, _, done) => {
-                    let _ = done.send(Err(not_in_cycle(position)));
                 }
                 Boundary::Leave(_, done) => {
                     let _ = done.send(Ok(()));
@@ -464,6 +466,7 @@ impl Cycle {
                     let al = u16::from_le_bytes([status.data[0], status.data[1]]);
                     if !wkc_ok {
                         self.stats.wkc_error_count += 1;
+                        member.wkc_errors += 1;
                     }
                     if member.actual_wkc > expected {
                         reason = Some("wkc_mismatch");
@@ -501,8 +504,8 @@ impl Cycle {
                     let _ = done.send(result);
                 }
                 if valid {
-                    if let Some(done) = member.output_wkc.take() {
-                        let _ = done.send(Ok(self.stats.cycle_count));
+                    for output in member.output_wkc.drain(..) {
+                        let _ = output.done.send(Ok((self.stats.cycle_count, output.data)));
                     }
                 }
                 if let Some(reason) = reason.filter(|_| !member.transitioning) {
@@ -533,6 +536,7 @@ impl Cycle {
             outputs: hex(&member.outputs),
             actual_wkc: member.actual_wkc,
             expected_wkc: member.config.expected_wkc,
+            wkc_errors: Some(member.wkc_errors),
             input_valid: member.input_valid,
             layout_revision: member.config.revision,
             dc_state: "off",
@@ -547,7 +551,7 @@ impl Cycle {
                 } else {
                     slaves.push(SlaveSnapshot {
                         position, inputs: String::new(), outputs: String::new(), actual_wkc: 0,
-                        expected_wkc: 0, input_valid: false, layout_revision: 0,
+                        expected_wkc: 0, wkc_errors: None, input_valid: false, layout_revision: 0,
                         dc_state: state, dc_diff_ns: member.difference,
                     });
                 }
@@ -559,6 +563,38 @@ impl Cycle {
             dc_reference: self.dc.as_ref().map(|dc| dc.base.reference.position),
         }
     }
+}
+
+fn merge_output(current: &[u8], update: OutputUpdate) -> Result<Vec<u8>, TransportError> {
+    let (bit_offset, bit_length, value) = match update {
+        OutputUpdate::Full(data) => {
+            if current.len() != data.len() {
+                return Err(TransportError::new(
+                    "output_length",
+                    format!("输出数据长度不符：需要 {} 字节，当前 {} 字节。", current.len(), data.len()),
+                ));
+            }
+            return Ok(data);
+        }
+        OutputUpdate::Entry { bit_offset, bit_length, value } => (bit_offset, bit_length, value),
+    };
+    if !(1..=64).contains(&bit_length) {
+        return Err(TransportError::new("invalid", "输出变量的位长度必须为 1 到 64。"));
+    }
+    if bit_offset < 0 || bit_offset > current.len() as i64 * 8 - bit_length {
+        return Err(TransportError::new("output_length", "输出变量的位范围超出从站输出映像。"));
+    }
+    if bit_length < 64 && value >= 1_u64 << bit_length {
+        return Err(TransportError::new("invalid", "输出变量的值超出位长度允许的范围。"));
+    }
+    let mut data = current.to_vec();
+    for bit in 0..bit_length as usize {
+        let target = bit_offset as usize + bit;
+        let shift = target % 8;
+        let byte = &mut data[target / 8];
+        *byte = (*byte & !(1 << shift)) | (((value >> bit) & 1) as u8) << shift;
+    }
+    Ok(data)
 }
 
 fn hex(data: &[u8]) -> String {

@@ -219,7 +219,7 @@ impl ProcessDataSession {
                 if prepared && matches!(status.state(), SAFE_OP | OP) {
                     if applied_sync != sync
                         || applied_dc.is_some_and(|(_, period)| period != request.period_ms && request.sync.is_some()) {
-                        return Err(TransportError::failed("请先将该从站切换到 PRE-OP，再修改同步设置。"));
+                        return Err(TransportError::failed("请先将该从站切换到 PREOP，再修改同步设置。"));
                     }
                     if applied_dc.is_some() && bus.dc_grid(Some(position))?.is_none() {
                         return Err(transition.dc_error(None));
@@ -235,7 +235,7 @@ impl ProcessDataSession {
                 } else {
                     if status.state() == INIT {
                         return Err(TransportError::failed(format!(
-                            "请先将从站 {position} 切换到 PRE-OP。"
+                            "请先将从站 {position} 切换到 PREOP。"
                         )));
                     }
                     transition.change(status, PRE_OP)?;
@@ -290,7 +290,7 @@ impl ProcessDataSession {
                         let status = transition.read_status()?;
                         if status.state() != SAFE_OP {
                             return Err(TransportError::failed(format!(
-                                "从站 {position} 未保持 SAFE-OP。"
+                                "从站 {position} 未保持 SAFEOP。"
                             )));
                         }
                         transition.change(status, OP)
@@ -719,7 +719,7 @@ fn layout_error(position: i64, error: TransportError) -> TransportError {
             eprintln!("从站 {position} 过程数据配置：{}", error.message);
             TransportError::new(
                 "layout",
-                format!("从站 {position}：无法确认输入和输出配置，未能切换到 SAFE-OP。"),
+                format!("从站 {position}：无法确认输入和输出配置，未能切换到 SAFEOP。"),
             )
         }
     }
@@ -741,7 +741,7 @@ struct Transition<'a, T> {
 impl<T: FrameExchange> Transition<'_, T> {
     fn dc_error(&self, cause: Option<TransportError>) -> TransportError {
         let name = |state| match state {
-            INIT => "INIT", PRE_OP => "PRE-OP", SAFE_OP => "SAFE-OP", OP => "OP", _ => "未知",
+            INIT => "INIT", PRE_OP => "PREOP", SAFE_OP => "SAFEOP", OP => "OP", _ => "未知",
         };
         let details = &self.details;
         let mut error = TransportError::new("dc_sync", format!(

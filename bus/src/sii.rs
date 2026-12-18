@@ -14,11 +14,13 @@ const CATEGORY_END: u16 = 0xFFFF;
 // which is offset 5 after the 2-byte type and 2-byte length header.
 const COE_DETAILS_OFFSET: usize = 5;
 const COE_SUPPORTED: u8 = 0x01;
+const COE_SDO_INFO: u8 = 0x02;
 const COE_COMPLETE_ACCESS: u8 = 0x20;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CoeDetails {
     pub supported: bool,
+    pub sdo_info: bool,
     pub complete_access: bool,
 }
 
@@ -130,6 +132,7 @@ pub fn parse_sii(category_area: &[u8]) -> Result<SiiData, SiiError> {
                 let details = body[COE_DETAILS_OFFSET];
                 data.coe_details = Some(CoeDetails {
                     supported: details & COE_SUPPORTED != 0,
+                    sdo_info: details & COE_SDO_INFO != 0,
                     complete_access: details & COE_COMPLETE_ACCESS != 0,
                 });
             }

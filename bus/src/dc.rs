@@ -96,18 +96,20 @@ pub(crate) struct Node {
     pub times: Option<[u32; 4]>,
 }
 
-// Nodes arrive in frame traversal order. Subtract the child subtree's round trip
-// from the parent's measured excursion to isolate the intervening link(s).
-pub(crate) fn propagation_delays(nodes: &[Node]) -> Result<Vec<Option<u32>>, usize> {
+pub(crate) fn ordered_open_ports(mask: u8) -> Vec<usize> {
     const PORT_ORDER: [usize; 4] = [0, 3, 1, 2];
-    let ports: Vec<Vec<usize>> = nodes.iter().map(|node| {
-        PORT_ORDER.into_iter().filter(|&port| node.ports & (1 << port) != 0).collect()
-    }).collect();
-    let mut parents: Vec<Option<(usize, usize)>> = Vec::with_capacity(nodes.len());
+    PORT_ORDER.into_iter().filter(|&port| mask & (1 << port) != 0).collect()
+}
+
+// The first open port is the entry. The remaining slots are visited depth-first.
+pub(crate) fn infer_parents(
+    ports: &[Vec<usize>], require_port_zero: bool,
+) -> (Vec<Option<(usize, usize)>>, Option<(usize, String)>) {
+    let mut parents = Vec::with_capacity(ports.len());
     let mut open: Vec<(usize, usize)> = Vec::new();
     for (index, active) in ports.iter().enumerate() {
-        if active.first() != Some(&0) {
-            return Err(index);
+        if active.is_empty() || (require_port_zero && active[0] != 0) {
+            return (parents, Some((index, "没有可用的入口端口".into())));
         }
         while open.last().is_some_and(|&(node, slot)| slot == ports[node].len()) {
             open.pop();
@@ -118,12 +120,24 @@ pub(crate) fn propagation_delays(nodes: &[Node]) -> Result<Vec<Option<u32>>, usi
             parent
         });
         if index != 0 && parent.is_none() {
-            return Err(index);
+            return (parents, Some((index, "前面的从站没有可连接的子端口".into())));
         }
         parents.push(parent);
         open.push((index, 1));
     }
-    if let Some(&(index, _)) = open.iter().find(|&&(node, slot)| slot < ports[node].len()) {
+    if let Some(&(index, slot)) = open.iter().find(|&&(node, slot)| slot < ports[node].len()) {
+        let port = ports[index][slot];
+        return (parents, Some((index, format!("端口 {port} 已打开，但未匹配到从站"))));
+    }
+    (parents, None)
+}
+
+// Subtract the child subtree's round trip from the parent's measured excursion
+// to isolate the intervening link(s).
+pub(crate) fn propagation_delays(nodes: &[Node]) -> Result<Vec<Option<u32>>, usize> {
+    let ports: Vec<_> = nodes.iter().map(|node| ordered_open_ports(node.ports)).collect();
+    let (parents, mismatch) = infer_parents(&ports, true);
+    if let Some((index, _)) = mismatch {
         return Err(index);
     }
 
@@ -169,6 +183,53 @@ pub(crate) fn propagation_delays(nodes: &[Node]) -> Result<Vec<Option<u32>>, usi
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn topology_connects_a_line() {
+        let ports = [3, 3, 1].map(ordered_open_ports);
+        assert_eq!(infer_parents(&ports, false), (vec![None, Some((0, 1)), Some((1, 1))], None));
+    }
+
+    #[test]
+    fn topology_visits_port_three_before_port_one() {
+        let ports = [0b1011, 3, 1, 1].map(ordered_open_ports);
+        let (parents, warning) = infer_parents(&ports, false);
+        assert_eq!(warning, None);
+        assert_eq!(parents, vec![None, Some((0, 1)), Some((1, 1)), Some((0, 2))]);
+        assert_eq!(ports[0], [0, 3, 1]);
+    }
+
+    #[test]
+    fn topology_uses_first_open_port_as_entry() {
+        let ports = [0b1010, 0b0010].map(ordered_open_ports);
+        assert_eq!(ports[0], [3, 1]);
+        assert_eq!(ports[1], [1]);
+        assert_eq!(infer_parents(&ports, false), (vec![None, Some((0, 1))], None));
+        let nodes = [Node { ports: 0b1010, times: None }, Node { ports: 0b0010, times: None }];
+        assert_eq!(propagation_delays(&nodes), Err(0));
+    }
+
+    #[test]
+    fn topology_preserves_only_the_prefix_before_an_inconsistency() {
+        for (masks, first_unknown) in [([3, 1, 1], 2), ([3, 0, 1], 1)] {
+            let (parents, warning) = infer_parents(&masks.map(ordered_open_ports), false);
+            assert_eq!(warning.map(|(index, _)| index), Some(first_unknown));
+            assert_eq!(parents, [None, Some((0, 1))][..first_unknown]);
+        }
+    }
+
+    #[test]
+    fn topology_preserves_parents_with_an_unmatched_child_port() {
+        for (mask, port) in [(3, 1), (9, 3)] {
+            let ports = [mask; 3].map(ordered_open_ports);
+            let (parents, warning) = infer_parents(&ports, false);
+            assert_eq!(parents, [None, Some((0, 1)), Some((1, 1))]);
+            assert_eq!(warning, Some((2, format!("端口 {port} 已打开，但未匹配到从站"))));
+
+            let nodes = [mask; 3].map(|ports| Node { ports, times: None });
+            assert_eq!(propagation_delays(&nodes), Err(2));
+        }
+    }
 
     #[test]
     fn measures_linear_path_through_non_dc_and_wrap() {

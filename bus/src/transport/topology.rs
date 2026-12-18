@@ -1,4 +1,5 @@
 use super::*;
+use crate::dc::{infer_parents, ordered_open_ports};
 use crate::pdo::{self, FmmuConfig};
 use std::collections::HashSet;
 
@@ -33,6 +34,50 @@ pub(super) struct Topology {
     slaves: Vec<Slave>,
 }
 
+#[derive(Serialize)]
+pub struct BusTopology {
+    slaves: Vec<BusTopologySlave>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    warning: Option<String>,
+}
+
+#[derive(Serialize)]
+struct BusTopologySlave {
+    position: usize,
+    parent: Option<usize>,
+    parent_port: Option<usize>,
+    entry_port: Option<usize>,
+    ports: [BusPort; 4],
+}
+
+#[derive(Serialize)]
+struct BusPort {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    link: bool,
+    loop_closed: bool,
+    communication: bool,
+}
+
+impl BusPort {
+    fn from_registers(esc_type: u8, descriptor: u8, status: u16, port: usize) -> Self {
+        // Beckhoff ESC Register Description §2.1.1 lists these ESC type codes.
+        let beckhoff = matches!(esc_type, 0x01..=0x05 | 0x11 | 0x12);
+        Self {
+            kind: match (descriptor >> (2 * port)) & 3 {
+                0 => "none",
+                1 => "unconfigured",
+                2 if beckhoff => "ebus",
+                2 => "reserved",
+                _ => "mii",
+            },
+            link: status & (1 << (4 + port)) != 0,
+            loop_closed: status & (1 << (8 + 2 * port)) != 0,
+            communication: status & (1 << (9 + 2 * port)) != 0,
+        }
+    }
+}
+
 impl Topology {
     pub(super) fn count(&self) -> u16 {
         self.slaves.len() as u16
@@ -62,6 +107,49 @@ fn assignment_error(position: i64, reason: impl std::fmt::Display) -> TransportE
 }
 
 impl<T: FrameExchange> Transport<T> {
+    pub fn bus_topology(&mut self) -> Result<BusTopology, TransportError> {
+        let count = match &self.topology {
+            Some(model) => model.count(),
+            None => self.brd(0x0000, 2, None)?.wkc,
+        };
+        let requests = [(0x0000, 1), (0x0007, 1), (0x0110, 2)];
+        let mut slave_ports = Vec::with_capacity(usize::from(count));
+        let mut open_ports = Vec::with_capacity(usize::from(count));
+        for position in 1..=i64::from(count) {
+            let replies = self.station_read_many(position, &requests, 2_000)?;
+            for (reply, (address, size)) in replies.iter().zip(requests) {
+                if reply.wkc != 1 || reply.data.len() != size as usize {
+                    return Err(TransportError::failed(format!(
+                        "从站 {position} 的拓扑寄存器 0x{address:04X} 读取失败，WKC={}，长度 {}/{size}",
+                        reply.wkc, reply.data.len(),
+                    )));
+                }
+            }
+            let status = u16::from_le_bytes([replies[2].data[0], replies[2].data[1]]);
+            let ports: [BusPort; 4] = std::array::from_fn(|port| {
+                BusPort::from_registers(replies[0].data[0], replies[1].data[0], status, port)
+            });
+            let mask = ports.iter().enumerate().filter(|(_, port)| {
+                port.link && !port.loop_closed && port.communication
+            }).fold(0, |mask, (port, _)| mask | (1 << port));
+            open_ports.push(ordered_open_ports(mask));
+            slave_ports.push(ports);
+        }
+        let (parents, mismatch) = infer_parents(&open_ports, false);
+        let slaves = slave_ports.into_iter().enumerate().map(|(index, ports)| {
+            let edge = parents.get(index).copied().flatten();
+            BusTopologySlave {
+                position: index + 1,
+                parent: edge.map(|(parent, _)| parent + 1),
+                parent_port: edge.map(|(parent, slot)| open_ports[parent][slot]),
+                entry_port: open_ports[index].first().copied(),
+                ports,
+            }
+        }).collect();
+        let warning = mismatch.map(|(index, reason)| format!("从站 {}：{reason}", index + 1));
+        Ok(BusTopology { slaves, warning })
+    }
+
     pub(crate) fn confirm_process_address(&mut self, position: i64) -> Result<u16, TransportError> {
         match self.write_address(position)? {
             Address::Station { adp, .. } => Ok(adp),

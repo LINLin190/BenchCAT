@@ -26,6 +26,7 @@ pub enum CoeError {
     Protocol(&'static str),
     UploadLimit { limit: usize, actual: usize },
     Abort(u32),
+    InfoUnavailable,
 }
 
 impl fmt::Display for CoeError {
@@ -38,6 +39,7 @@ impl fmt::Display for CoeError {
                 write!(f, "SDO 读取需要 {actual} 字节，缓冲区上限为 {limit} 字节")
             }
             Self::Abort(code) => write!(f, "SDO 中止 0x{code:08X}：{}", abort_description(*code)),
+            Self::InfoUnavailable => f.write_str("从站不支持 SDO 信息服务"),
         }
     }
 }
@@ -63,14 +65,22 @@ pub struct ObjectDescription {
     pub data_type: u16,
     pub max_subindex: u8,
     pub object_code: u8,
-    pub name: Vec<u8>,
+    pub name: String,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
-pub struct ObjectDictionaryEntry {
+pub struct DictionaryObject {
     pub index: u16,
+    pub name: String,
+    pub object_code: u8,
+    pub max_subindex: u8,
+    pub entries: Vec<DictionaryEntry>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct DictionaryEntry {
     pub subindex: u8,
-    pub name: Vec<u8>,
+    pub name: String,
     pub data_type: u16,
     pub bit_length: u16,
     pub access: u16,
@@ -303,14 +313,13 @@ impl Coe {
         bus: &mut impl MailboxBus,
         index: u16,
         subindex: u8,
-    ) -> Result<ObjectDictionaryEntry, CoeError> {
+    ) -> Result<DictionaryEntry, CoeError> {
         let [low, high] = index.to_le_bytes();
         let body = self.info_request(bus, 5, &[low, high, subindex, 7])?;
         if body.len() < 10 || body[..3] != [low, high, subindex] {
             return Err(CoeError::Protocol("SDO Info 条目描述的对象地址或长度不符"));
         }
-        Ok(ObjectDictionaryEntry {
-            index,
+        Ok(DictionaryEntry {
             subindex,
             data_type: u16::from_le_bytes([body[4], body[5]]),
             bit_length: u16::from_le_bytes([body[6], body[7]]),
@@ -322,15 +331,20 @@ impl Coe {
     pub fn read_object_dictionary(
         &mut self,
         bus: &mut impl MailboxBus,
-    ) -> Result<Vec<ObjectDictionaryEntry>, CoeError> {
-        let mut entries = Vec::new();
-        for index in self.object_list(bus)? {
+    ) -> Result<Vec<DictionaryObject>, CoeError> {
+        let indices = match self.object_list(bus) {
+            Err(CoeError::Abort(_)) => return Err(CoeError::InfoUnavailable),
+            result => result?,
+        };
+        let mut objects = Vec::with_capacity(indices.len());
+        for index in indices {
             let object = self.object_description(bus, index)?;
+            let mut entries = Vec::new();
             for subindex in 0..=object.max_subindex {
                 let mut entry = match self.entry_description(bus, index, subindex) {
                     Ok(entry) => entry,
                     // Only a missing subindex is skipped; other aborts must surface.
-                    Err(CoeError::Abort(0x0609_0011)) if subindex < object.max_subindex => continue,
+                    Err(CoeError::Abort(0x0609_0011)) => continue,
                     Err(error) => return Err(error),
                 };
                 if entry.data_type != 0 && entry.bit_length != 0 {
@@ -340,8 +354,15 @@ impl Coe {
                     entries.push(entry);
                 }
             }
+            objects.push(DictionaryObject {
+                index,
+                name: object.name,
+                object_code: object.object_code,
+                max_subindex: object.max_subindex,
+                entries,
+            });
         }
-        Ok(entries)
+        Ok(objects)
     }
 
     fn drain_pending(&mut self, bus: &mut impl MailboxBus) -> Result<(), CoeError> {
@@ -420,7 +441,12 @@ impl Coe {
         let mut body = Vec::new();
         let mut fragments = 0usize;
         loop {
-            let response = self.receive(bus)?;
+            let response = match self.receive(bus) {
+                Err(CoeError::Mailbox(MailboxError::Timeout(_))) => {
+                    return Err(CoeError::InfoUnavailable);
+                }
+                result => result?,
+            };
             if service(&response) != Some(SDO_INFO) || response.len() < 6 {
                 return Err(CoeError::Protocol("收到无效的 SDO Info 响应"));
             }
@@ -483,11 +509,13 @@ fn check_upload_limit(limit: usize, actual: usize) -> Result<(), CoeError> {
     Ok(())
 }
 
-fn info_name(data: &[u8]) -> Vec<u8> {
-    data.split(|&byte| byte == 0)
-        .next()
-        .unwrap_or_default()
-        .to_vec()
+fn info_name(data: &[u8]) -> String {
+    let end = data.iter().rposition(|&byte| byte != 0).map_or(0, |last| last + 1);
+    let data = &data[..end];
+    match std::str::from_utf8(data) {
+        Ok(name) => name.to_owned(),
+        Err(_) => data.iter().map(|&byte| char::from(byte)).collect(),
+    }
 }
 
 pub fn abort_description(code: u32) -> &'static str {
@@ -1050,7 +1078,7 @@ mod tests {
     }
 
     #[test]
-    fn reassembles_dictionary_list_object_and_entry() {
+    fn groups_dictionary_entries_and_reassembles_fragmented_names() {
         let mut slave = Slave::default();
         let mut coe = coe();
         slave.expect(
@@ -1076,7 +1104,7 @@ mod tests {
         );
         slave.expect(
             &[0, 0x80, 3, 0, 0, 0, 1, 0x20],
-            &[vec![0, 0x80, 4, 0, 0, 0, 1, 0x20, 0, 0, 2, 9]],
+            &[vec![0, 0x80, 4, 0, 0, 0, 1, 0x20, 0, 0, 2, 9, b'M', 0xe9, 0]],
         );
         slave.expect(
             &[0, 0x80, 5, 0, 0, 0, 1, 0x20, 0, 7],
@@ -1094,31 +1122,50 @@ mod tests {
         );
         slave.expect(
             &[0, 0x80, 5, 0, 0, 0, 1, 0x20, 2, 7],
-            &[vec![0, 0x80, 6, 0, 0, 0, 1, 0x20, 2, 7, 0, 0, 0, 0, 0, 0]],
+            &[vec![0, 0x80, 6, 0, 0, 0, 1, 0x20, 2, 7, 3, 0, 16, 0, 0x87, 0, 0]],
         );
         let dictionary = coe.read_object_dictionary(&mut slave).unwrap();
         assert_eq!(
             dictionary,
             [
-                ObjectDictionaryEntry {
+                DictionaryObject {
                     index: 0x2000,
-                    subindex: 0,
-                    name: b"Limit".to_vec(),
-                    data_type: 7,
-                    bit_length: 32,
-                    access: 0x1F,
+                    name: "Limit".into(),
+                    object_code: 7,
+                    max_subindex: 0,
+                    entries: vec![DictionaryEntry {
+                        subindex: 0,
+                        name: "Limit".into(),
+                        data_type: 7,
+                        bit_length: 32,
+                        access: 0x1F,
+                    }],
                 },
-                ObjectDictionaryEntry {
+                DictionaryObject {
                     index: 0x2001,
-                    subindex: 0,
-                    name: [vec![b'C'], vec![b'o'; 20], vec![b'u'; 20]].concat(),
-                    data_type: 5,
-                    bit_length: 8,
-                    access: 7,
+                    name: "Mé".into(),
+                    object_code: 9,
+                    max_subindex: 2,
+                    entries: vec![
+                        DictionaryEntry {
+                            subindex: 0,
+                            name: format!("C{}{}", "o".repeat(20), "u".repeat(20)),
+                            data_type: 5,
+                            bit_length: 8,
+                            access: 7,
+                        },
+                        DictionaryEntry {
+                            subindex: 2,
+                            name: "Mé".into(),
+                            data_type: 3,
+                            bit_length: 16,
+                            access: 0x87,
+                        },
+                    ],
                 },
             ]
         );
-        assert_eq!(info_name(&[0xC3; 41]), vec![0xC3; 41]);
+        assert_eq!(info_name("转速\0\0".as_bytes()), "转速");
         slave.done();
     }
 }

@@ -27,7 +27,7 @@ pub(crate) mod cycle;
 pub use cycle::{CycleEvent, ProcessData, SlaveStatus};
 use cycle::{
     not_in_cycle, status_datagram, transition_timeout, Boundary, Cycle, CycleReply, CycleStation,
-    DcCycle, DcMember, Station, AL_CODE, AL_STATUS, REPORT_INTERVAL,
+    DcCycle, DcMember, OutputUpdate, Station, AL_CODE, AL_STATUS, REPORT_INTERVAL,
 };
 
 pub(crate) trait PacketIo {
@@ -60,6 +60,7 @@ pub trait FrameExchange {
 }
 
 type ResultSender<T> = Sender<Result<T, TransportError>>;
+type AppliedOutput = (u64, Vec<u8>);
 
 enum Command {
     Exchange(Exchange, ResultSender<Vec<Reply>>),
@@ -68,7 +69,7 @@ enum Command {
     CycleJoin(CycleStation, Duration, u64, Instant, ResultSender<()>),
     CycleLeave(i64, ResultSender<()>),
     CycleTransition(i64, bool, u64, ResultSender<bool>),
-    CycleOutput(i64, Vec<u8>, u64, ResultSender<u64>),
+    CycleOutput(i64, OutputUpdate, u64, ResultSender<AppliedOutput>),
     CycleStop(u64, ResultSender<()>),
     DcGrid(Option<i64>, Option<Duration>, ResultSender<Option<SyncGrid>>),
     DcAttach(Station, Duration, Option<Timebase>, u64, ResultSender<SyncGrid>),
@@ -168,7 +169,22 @@ impl BusClient {
     }
 
     pub fn set_output(&self, position: i64, data: Vec<u8>, epoch: u64) -> Result<u64, TransportError> {
-        self.request(|done| Command::CycleOutput(position, data, epoch, done))
+        self.request(|done| Command::CycleOutput(position, OutputUpdate::Full(data), epoch, done))
+            .map(|(cycle_count, _)| cycle_count)
+    }
+
+    pub fn set_output_entry(
+        &self, position: i64, bit_offset: i64, bit_length: i64, value: &str, epoch: u64,
+    ) -> Result<(u64, Vec<u8>), TransportError> {
+        if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(TransportError::new("invalid", "输出变量的值必须为无前缀的十六进制数字。")
+                .at_position(position));
+        }
+        let value = u64::from_str_radix(value, 16).map_err(|_| {
+            TransportError::new("invalid", "输出变量的值超出位长度允许的范围。").at_position(position)
+        })?;
+        let update = OutputUpdate::Entry { bit_offset, bit_length, value };
+        self.request(|done| Command::CycleOutput(position, update, epoch, done))
     }
 
     pub fn cycle_stop(&self, epoch: u64) -> Result<(), TransportError> {
@@ -348,11 +364,11 @@ fn run(
                     };
                     let _ = done.send(result);
                 }
-                Command::CycleOutput(position, data, epoch, done) => {
+                Command::CycleOutput(position, update, epoch, done) => {
                     if epoch != cycle_epoch || client.is_closing() {
                         let _ = done.send(Err(TransportError::not_sent()));
                     } else if let Some(cycle) = link.as_mut().and_then(|(link, _)| link.cycle.as_mut()) {
-                        cycle.queue_output(position, data, done);
+                        cycle.queue_output(position, update, done);
                     } else {
                         let _ = done.send(Err(not_in_cycle(position)));
                     }
@@ -472,7 +488,7 @@ fn empty_members() -> CycleEvent {
 }
 
 fn period_conflict() -> TransportError {
-    TransportError::failed("通信周期已改变，请先停止周期通信，并将 DC 从站切换到 PRE-OP。")
+    TransportError::failed("通信周期已改变，请先停止周期通信，并将 DC 从站切换到 PREOP。")
 }
 
 struct InFlight {
@@ -1369,7 +1385,7 @@ mod tests {
 
         let (done, output) = mpsc::channel();
         let cycle = link.cycle.as_mut().unwrap();
-        cycle.queue_output(2, vec![0x12, 0x34], done);
+        cycle.queue_output(2, OutputUpdate::Full(vec![0x12, 0x34]), done);
         assert_eq!(json!(cycle.snapshot())["slaves"][0]["outputs"], "0000");
         let sent = tick(&mut link, &mut |_| {});
         assert_eq!(&link.io.sent[sent][26..30], &[0x12, 0x34, 0, 0]);
@@ -1378,7 +1394,7 @@ mod tests {
         assert_eq!(json!(link.cycle.as_ref().unwrap().snapshot())["slaves"][0]["input_valid"], false);
         let sent = tick(&mut link, &mut |_| {});
         cycle_reply(&mut link, sent, &[(3, 8)], &mut |_| {});
-        assert_eq!(output.try_recv().unwrap().unwrap(), 3);
+        assert_eq!(output.try_recv().unwrap().unwrap(), (3, vec![0x12, 0x34]));
 
         let (done, left) = mpsc::channel();
         link.cycle.as_mut().unwrap().pending = Some(Boundary::Leave(2, done));
@@ -1390,6 +1406,42 @@ mod tests {
         let _ = join(&mut link, 2, 4);
         let sent = tick(&mut link, &mut |_| {});
         assert_eq!(&link.io.sent[sent][26..30], &[0; 4]);
+    }
+
+    #[test]
+    fn output_entries_merge_into_queued_image_and_wait_for_valid_wkc() {
+        let mut link = Link::new(FakeLink::default());
+        let joined = join(&mut link, 2, 4);
+        let sent = tick(&mut link, &mut |_| {});
+        cycle_reply(&mut link, sent, &[(3, 8)], &mut |_| {});
+        joined.try_recv().unwrap().unwrap();
+
+        let cycle = link.cycle.as_mut().unwrap();
+        let (done, whole) = mpsc::channel();
+        cycle.queue_output(2, OutputUpdate::Full(vec![0xa5, 0x5a]), done);
+        let (done, crossing) = mpsc::channel();
+        cycle.queue_output(2, OutputUpdate::Entry { bit_offset: 5, bit_length: 8, value: 0x96 }, done);
+        let (done, adjacent) = mpsc::channel();
+        cycle.queue_output(2, OutputUpdate::Entry { bit_offset: 0, bit_length: 3, value: 2 }, done);
+
+        for (bit_offset, bit_length, value, kind) in [(15, 2, 0, "output_length"), (0, 3, 8, "invalid")] {
+            let (done, result) = mpsc::channel();
+            cycle.queue_output(2, OutputUpdate::Entry { bit_offset, bit_length, value }, done);
+            assert_eq!(result.try_recv().unwrap().unwrap_err().kind, kind);
+        }
+        assert_eq!(json!(cycle.snapshot())["slaves"][0]["outputs"], "0000");
+
+        let sent = tick(&mut link, &mut |_| {});
+        assert_eq!(&link.io.sent[sent][26..30], &[0xc2, 0x52, 0, 0]);
+        cycle_reply(&mut link, sent, &[(2, 8)], &mut |_| {});
+        for result in [&whole, &crossing, &adjacent] {
+            assert!(matches!(result.try_recv(), Err(mpsc::TryRecvError::Empty)));
+        }
+        let sent = tick(&mut link, &mut |_| {});
+        cycle_reply(&mut link, sent, &[(3, 8)], &mut |_| {});
+        assert_eq!(whole.try_recv().unwrap().unwrap(), (3, vec![0xa5, 0x5a]));
+        assert_eq!(crossing.try_recv().unwrap().unwrap(), (3, vec![0xc5, 0x52]));
+        assert_eq!(adjacent.try_recv().unwrap().unwrap(), (3, vec![0xc2, 0x52]));
     }
 
     #[test]

@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 mod topology;
 mod dc;
+pub use topology::BusTopology;
 use topology::Topology;
 
 const SINGLE_TIMEOUT: Duration = Duration::from_millis(60);
@@ -614,37 +615,61 @@ impl<T: FrameExchange> Transport<T> {
 
     pub(crate) fn read_process_sii(&mut self, position: i64) -> Result<SiiData, TransportError> {
         let address = self.write_address(position)?;
-        self.eeprom_access(address, |this| {
-            let capacity_words = this.eeprom_capacity_words(address)?;
-            let mut word = 0x40;
-            let mut data = Vec::new();
-            while word < capacity_words {
-                let header = this.eeprom_read_words(address, word, 2.min(capacity_words - word))?;
-                let kind = u16::from_le_bytes([header[0], header[1]]);
-                if kind == 0xFFFF {
-                    data.extend([0xFF, 0xFF, 0, 0]);
-                    return sii::parse_sii(&data).map_err(|error| TransportError::failed(error.to_string()));
-                }
-                if header.len() != 4 {
-                    break;
-                }
-                let length = i64::from(u16::from_le_bytes([header[2], header[3]]));
-                word += 2;
-                if word + length > capacity_words {
-                    break;
-                }
-                if matches!(kind, sii::CATEGORY_GENERAL | sii::CATEGORY_FMMU | sii::CATEGORY_SM
-                    | sii::CATEGORY_TX_PDO | sii::CATEGORY_RX_PDO)
-                {
-                    data.extend(header);
-                    if length != 0 {
-                        data.extend(this.eeprom_read_words(address, word, length)?);
-                    }
-                }
-                word += length;
+        self.eeprom_access(address, |this| this.read_sii_categories(address, &[
+            sii::CATEGORY_GENERAL, sii::CATEGORY_FMMU, sii::CATEGORY_SM,
+            sii::CATEGORY_TX_PDO, sii::CATEGORY_RX_PDO,
+        ]))
+    }
+
+    pub fn require_coe_info(&mut self, position: i64) -> Result<(), TransportError> {
+        if !(1..=i64::from(u16::MAX)).contains(&position) {
+            return Err(TransportError::failed("从站位置无效"));
+        }
+        let address = self.protocol_read_address(position)?;
+        let capability = self.eeprom_access(address, |this| {
+            let protocols = this.eeprom_read_words(address, 0x1C, 1)?;
+            if protocols[0] & (1 << 2) == 0 {
+                return Ok(None);
             }
-            Err(TransportError::failed("SII Category 超出声明容量或缺少结束标记"))
-        })
+            let sii = this.read_sii_categories(address, &[sii::CATEGORY_GENERAL])?;
+            Ok(Some(sii.coe_details.is_some_and(|details| details.sdo_info)))
+        })?;
+        match capability {
+            Some(true) => Ok(()),
+            Some(false) => Err(TransportError::new("coe_info_unavailable", "从站不支持 SDO 信息服务")
+                .at_position(position)),
+            None => Err(TransportError::new("coe_unsupported", "该从站不支持 CoE").at_position(position)),
+        }
+    }
+
+    fn read_sii_categories(&mut self, address: Address, categories: &[u16]) -> Result<SiiData, TransportError> {
+        let capacity_words = self.eeprom_capacity_words(address)?;
+        let mut word = 0x40;
+        let mut data = Vec::new();
+        while word < capacity_words {
+            let header = self.eeprom_read_words(address, word, 2.min(capacity_words - word))?;
+            let kind = u16::from_le_bytes([header[0], header[1]]);
+            if kind == 0xFFFF {
+                data.extend([0xFF, 0xFF, 0, 0]);
+                return sii::parse_sii(&data).map_err(|error| TransportError::failed(error.to_string()));
+            }
+            if header.len() != 4 {
+                break;
+            }
+            let length = i64::from(u16::from_le_bytes([header[2], header[3]]));
+            word += 2;
+            if word + length > capacity_words {
+                break;
+            }
+            if categories.contains(&kind) {
+                data.extend(header);
+                if length != 0 {
+                    data.extend(self.eeprom_read_words(address, word, length)?);
+                }
+            }
+            word += length;
+        }
+        Err(TransportError::failed("SII Category 超出声明容量或缺少结束标记"))
     }
 
     pub fn read_mailbox_sm_config(

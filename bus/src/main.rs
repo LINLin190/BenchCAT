@@ -32,11 +32,13 @@ enum Request {
         sync: Option<SyncConfig>,
     },
     SetOutput { position: i64, data: String },
+    SetOutputEntry { position: i64, bit_offset: i64, bit_length: i64, value: String },
     ProcessLayout { position: i64 },
     CycleStop {},
     InvalidateTopology {},
     BuildTopology { fingerprints: Vec<Vec<(u16, String)>> },
     CheckWriteTopology { position: Option<i64> },
+    BusTopology {},
     Brd {
         ado: i64,
         length: usize,
@@ -114,9 +116,19 @@ enum Request {
         subindex: u8,
         data: String,
     },
-    ObjectDictionary {
+    CoeDictionary {
         position: i64,
     },
+    SdoReadBatch {
+        position: i64,
+        items: Vec<SdoAddress>,
+    },
+}
+
+#[derive(Deserialize)]
+struct SdoAddress {
+    index: u16,
+    subindex: u8,
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -167,6 +179,7 @@ fn coe_request(
         Err(error) => {
             let kind = match &error {
                 CoeError::Abort(_) => "sdo_abort",
+                CoeError::InfoUnavailable => "coe_info_unavailable",
                 CoeError::Mailbox(MailboxError::Timeout(_)) => "no_response",
                 CoeError::Mailbox(MailboxError::Bus(BusError::Failed { kind, .. })) => kind,
                 _ => "failed",
@@ -266,9 +279,13 @@ fn dispatch(
         ).map(|status| json!(status)),
         Request::SetOutput { position, data } => bus.set_output(position, unhex(&data)?, epoch)
             .map(|cycle_count| json!({"cycle_count": cycle_count})),
+        Request::SetOutputEntry { position, bit_offset, bit_length, value } => bus
+            .set_output_entry(position, bit_offset, bit_length, &value, epoch)
+            .map(|(cycle_count, data)| json!({"cycle_count": cycle_count, "data": hex(&data)})),
         Request::ProcessLayout { position } => process.layout(position).map(|layout| json!(layout)),
         Request::CheckWriteTopology { position } =>
             channel.check_write_topology(position).map(|()| Value::Null),
+        Request::BusTopology {} => channel.bus_topology().map(|topology| json!(topology)),
         Request::Brd {
             ado,
             length,
@@ -370,10 +387,24 @@ fn dispatch(
                     .map(|()| Value::Null)
             })
         }
-        Request::ObjectDictionary { position } => {
+        Request::CoeDictionary { position } => {
+            channel.require_coe_info(position)?;
             coe_request(channel, sessions, position, false, |coe, bus| {
                 coe.read_object_dictionary(bus)
-                    .map(|entries| json!(entries))
+                    .map(|objects| json!(objects))
+            })
+        }
+        Request::SdoReadBatch { position, items } => {
+            coe_request(channel, sessions, position, false, |coe, bus| {
+                let mut values = Vec::with_capacity(items.len());
+                for item in items {
+                    match coe.sdo_read(bus, item.index, item.subindex, 0) {
+                        Ok(data) => values.push(json!({"data": hex(&data)})),
+                        Err(error @ CoeError::Abort(_)) => values.push(json!({"error": error.to_string()})),
+                        Err(error) => return Err(error),
+                    }
+                }
+                Ok(json!(values))
             })
         }
         _ => unreachable!(),
