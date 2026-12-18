@@ -224,6 +224,7 @@ class RustBusTransport:
             dc_diff_ns=tuple(members.get(position, {}).get("dc_diff_ns") for position in positions),
             dc_reference=data.get("dc_reference"),
             slave_wkc=tuple(slave_wkc),
+            lost_frames=int(data.get("lost_frames", 0)),
         )
 
     def _slave_info(self, position: int) -> SlaveInfo:
@@ -384,6 +385,12 @@ class RustBusTransport:
 
     def cycle_stop(self) -> None:
         self._request("cycle_stop")
+
+    def frame_stats(self) -> dict[str, Any]:
+        return self._request("frame_stats")
+
+    def clear_frame_stats(self) -> dict[str, Any]:
+        return self._request("clear_frame_stats")
 
     def request_state(
         self, position: int, state: int, period_ms: int, timeout_us: int, *, sync: dict[str, Any] | None = None,

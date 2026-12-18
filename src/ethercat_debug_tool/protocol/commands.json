@@ -35,6 +35,8 @@
     "bus_topology": { "lane": "hardware", "timeout_ms": 30000, "mutating": false },
     "bus_counters": { "lane": "hardware", "timeout_ms": 15000, "mutating": false },
     "clear_counters": { "lane": "hardware", "timeout_ms": 30000, "mutating": true },
+    "frame_stats": { "lane": "hardware", "timeout_ms": 15000, "mutating": false },
+    "clear_frame_stats": { "lane": "hardware", "timeout_ms": 30000, "mutating": true },
     "register_read": { "lane": "hardware", "timeout_ms": 30000, "mutating": false },
     "register_raw_read": { "lane": "hardware", "timeout_ms": 30000, "mutating": false },
     "register_raw_write": { "lane": "hardware", "timeout_ms": 30000, "mutating": true },

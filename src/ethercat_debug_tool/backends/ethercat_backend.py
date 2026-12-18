@@ -996,6 +996,20 @@ class EthercatBackend:
         except PassiveDiscoveryError as exc:
             raise self._normalize_error(exc, "读取总线拓扑") from exc
 
+    def frame_stats(self) -> dict[str, Any]:
+        self._require_connection()
+        try:
+            return self._passive.frame_stats()
+        except PassiveDiscoveryError as exc:
+            raise self._normalize_error(exc, "读取主站帧统计") from exc
+
+    def clear_frame_stats(self) -> dict[str, Any]:
+        self._require_connection()
+        try:
+            return self._passive.clear_frame_stats()
+        except PassiveDiscoveryError as exc:
+            raise self._normalize_error(exc, "清零主站帧统计") from exc
+
     def register_read(self, position: int, address: int, size: int, timeout_us: int) -> bytes:
         if not 1 <= size <= 256 or not 0 <= address <= 0xFFFF or address + size > 0x10000:
             raise ValueError("Register range is invalid")

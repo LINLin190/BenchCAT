@@ -64,6 +64,7 @@ def test_bus_counters_parse_and_isolate_failed_stations(tmp_path):
 def test_process_data_reports_wkc_only_for_cycle_members():
     channel = RustBusTransport("adapter")
     snapshot = channel._process_data_snapshot({
+        "lost_frames": 7,
         "slaves": [
             {"position": 2, "actual_wkc": 0, "expected_wkc": 0, "wkc_errors": None},
             {"position": 3, "actual_wkc": 2, "expected_wkc": 3, "wkc_errors": 4},
@@ -71,6 +72,23 @@ def test_process_data_reports_wkc_only_for_cycle_members():
         ],
     })
     assert (snapshot.actual_wkc, snapshot.expected_wkc) == (5, 6)
+    assert _json_value(snapshot)["lost_frames"] == 7
     assert _json_value(snapshot)["slave_wkc"] == [
         None, None, {"actual": 2, "expected": 3, "errors": 4}, {"actual": 3, "expected": 3, "errors": 0},
     ]
+
+
+def test_mock_frame_stats_through_bridge(tmp_path):
+    runtime = BridgeRuntime(EventSink(), backend_factory=MockBackend, audit_path=tmp_path / "audit.jsonl")
+    try:
+        runtime.dispatch("connect", {"adapter": "demo0"})
+        first = runtime.dispatch("frame_stats", {})
+        cleared = runtime.dispatch("clear_frame_stats", {})
+        assert cleared["timestamp_ms"] >= first["timestamp_ms"]
+        for stats in (first, cleared):
+            assert {key: value for key, value in stats.items() if key != "timestamp_ms"} == {
+                "cyclic_sent": 0, "acyclic_sent": 0, "cyclic_lost": 0, "acyclic_lost": 0,
+                "cyclic_late": 0, "acyclic_late": 0, "tx_errors": 0, "rx_errors": 0,
+            }
+    finally:
+        runtime.shutdown()

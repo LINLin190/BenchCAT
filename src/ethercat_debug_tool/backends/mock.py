@@ -115,6 +115,19 @@ class MockBackend:
     def disconnect(self) -> None:
         self._connected = False
 
+    def frame_stats(self) -> dict[str, Any]:
+        self._check()
+        return {
+            "cyclic_sent": 0, "acyclic_sent": 0,
+            "cyclic_lost": 0, "acyclic_lost": 0,
+            "cyclic_late": 0, "acyclic_late": 0,
+            "tx_errors": 0, "rx_errors": 0,
+            "timestamp_ms": time.monotonic_ns() // 1_000_000,
+        }
+
+    def clear_frame_stats(self) -> dict[str, Any]:
+        return self.frame_stats()
+
     def _check(self, position: int | None = None) -> None:
         if not self._connected:
             raise CommunicationError("Master is not connected")

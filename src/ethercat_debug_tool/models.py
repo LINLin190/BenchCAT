@@ -146,6 +146,7 @@ class ProcessDataSnapshot:
     dc_diff_ns: tuple[int | None, ...] = ()
     dc_reference: int | None = None
     slave_wkc: tuple[SlaveWkc | None, ...] = ()
+    lost_frames: int = 0
 
 
 @dataclass(frozen=True, slots=True)

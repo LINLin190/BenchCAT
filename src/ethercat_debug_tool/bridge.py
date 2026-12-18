@@ -369,6 +369,8 @@ _OPERATION_LABELS = {
     "bus_topology": "读取总线拓扑",
     "bus_counters": "读取错误计数",
     "clear_counters": "清零错误计数",
+    "frame_stats": "读取主站帧统计",
+    "clear_frame_stats": "清零主站帧统计",
 }
 
 
@@ -1749,6 +1751,10 @@ class BridgeRuntime:
             return {"running": False, "slaves": self.slaves}
         if method == "bus_topology":
             return self._submit("bus_topology", priority=Priority.WATCH)
+        if method == "frame_stats":
+            return self._submit("frame_stats", priority=Priority.WATCH)
+        if method == "clear_frame_stats":
+            return self._submit("clear_frame_stats")
         if method in {"bus_counters", "clear_counters"}:
             available = [slave.position for slave in self.slaves]
             positions = params.get("positions", available)

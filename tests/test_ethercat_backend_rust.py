@@ -87,6 +87,32 @@ class FakeRustBus(RustBusTransport):
         return self.read_many(0x01, 1 - position, requests, timeout_us)
 
 
+def test_frame_stats_round_trip_through_bridge(monkeypatch, tmp_path):
+    class Writer:
+        def event(self, *args):
+            pass
+
+    stats = {
+        "cyclic_sent": 123, "acyclic_sent": 10, "cyclic_lost": 2, "acyclic_lost": 1,
+        "cyclic_late": 1, "acyclic_late": 0, "tx_errors": 2, "rx_errors": 0, "timestamp_ms": 1000,
+    }
+    cleared = dict.fromkeys(stats, 0) | {"timestamp_ms": 1200}
+    process = FramedProcess.scripted(
+        {"ok": True, "result": None},
+        {"ok": True, "result": stats},
+        {"ok": True, "result": cleared},
+    )
+    monkeypatch.setattr(RustBusTransport, "_start", staticmethod(lambda: process))
+    runtime = BridgeRuntime(Writer(), audit_path=tmp_path / "audit.jsonl")
+    try:
+        runtime.dispatch("connect", {"adapter": "adapter"})
+        assert runtime.dispatch("frame_stats", {}) == stats
+        assert runtime.dispatch("clear_frame_stats", {}) == cleared
+        assert [request["method"] for request in process.seen] == ["open", "frame_stats", "clear_frame_stats"]
+    finally:
+        runtime.shutdown()
+
+
 @pytest.mark.parametrize(
     ("kind", "exception"),
     [
