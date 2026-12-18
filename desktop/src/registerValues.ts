@@ -68,8 +68,8 @@ export function registerMeaning(definition: RegisterDefinition, data?: string): 
       if (((dl >> (8 + 2 * port)) & 3) === 2) communicating.push(port);
       else linkOnly.push(port);
     }
-    const summary = communicating.length ? `通信：端口 ${communicating.join(" · ")}` : "无端口通信";
-    return linkOnly.length ? `${summary} · 有链路未通信：端口 ${linkOnly.join(" · ")}` : summary;
+    const summary = communicating.length ? `通信中：端口 ${communicating.join(" · ")}` : "无端口通信";
+    return linkOnly.length ? `${summary} · 有链路，未通信：端口 ${linkOnly.join(" · ")}` : summary;
   }
   if (definition.address === 0x0120) return `请求 ${stateLabel(Number(value & 0xfn))}${value & 0x10n ? " · 确认错误" : ""}`;
   if (definition.address === 0x0130) return `${stateLabel(Number(value & 0xfn))}${value & 0x10n ? " · ERROR" : ""}${value & 0x40n ? " · WARNING" : ""}`;

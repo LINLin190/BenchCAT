@@ -120,8 +120,8 @@ impl<T: FrameExchange> Transport<T> {
             for (reply, (address, size)) in replies.iter().zip(requests) {
                 if reply.wkc != 1 || reply.data.len() != size as usize {
                     return Err(TransportError::failed(format!(
-                        "从站 {position} 的拓扑寄存器 0x{address:04X} 读取失败，WKC={}，长度 {}/{size}",
-                        reply.wkc, reply.data.len(),
+                        "读取从站 {position} 的拓扑信息失败（0x{address:04X}，WKC={}）",
+                        reply.wkc,
                     )));
                 }
             }
@@ -146,7 +146,7 @@ impl<T: FrameExchange> Transport<T> {
                 ports,
             }
         }).collect();
-        let warning = mismatch.map(|(index, reason)| format!("从站 {}：{reason}", index + 1));
+        let warning = mismatch.map(|(index, reason)| format!("从站 {} {reason}", index + 1));
         Ok(BusTopology { slaves, warning })
     }
 

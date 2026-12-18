@@ -109,7 +109,7 @@ pub(crate) fn infer_parents(
     let mut open: Vec<(usize, usize)> = Vec::new();
     for (index, active) in ports.iter().enumerate() {
         if active.is_empty() || (require_port_zero && active[0] != 0) {
-            return (parents, Some((index, "没有可用的入口端口".into())));
+            return (parents, Some((index, "没有处于通信状态的端口".into())));
         }
         while open.last().is_some_and(|&(node, slot)| slot == ports[node].len()) {
             open.pop();
@@ -120,14 +120,14 @@ pub(crate) fn infer_parents(
             parent
         });
         if index != 0 && parent.is_none() {
-            return (parents, Some((index, "前面的从站没有可连接的子端口".into())));
+            return (parents, Some((index, "找不到可接入的上游端口".into())));
         }
         parents.push(parent);
         open.push((index, 1));
     }
     if let Some(&(index, slot)) = open.iter().find(|&&(node, slot)| slot < ports[node].len()) {
         let port = ports[index][slot];
-        return (parents, Some((index, format!("端口 {port} 已打开，但未匹配到从站"))));
+        return (parents, Some((index, format!("端口 {port} 在通信，但后面没有找到从站"))));
     }
     (parents, None)
 }
@@ -224,7 +224,7 @@ mod tests {
             let ports = [mask; 3].map(ordered_open_ports);
             let (parents, warning) = infer_parents(&ports, false);
             assert_eq!(parents, [None, Some((0, 1)), Some((1, 1))]);
-            assert_eq!(warning, Some((2, format!("端口 {port} 已打开，但未匹配到从站"))));
+            assert_eq!(warning, Some((2, format!("端口 {port} 在通信，但后面没有找到从站"))));
 
             let nodes = [mask; 3].map(|ports| Node { ports, times: None });
             assert_eq!(propagation_delays(&nodes), Err(2));

@@ -99,9 +99,9 @@ describe("register interpretation", () => {
   });
   it("distinguishes communicating ports from links with a closed loop or no communication", () => {
     const dl = { ...status, address: 0x0110 };
-    expect(registerMeaning(dl, "F0 3A")).toBe("通信：端口 0 · 1 · 有链路未通信：端口 2 · 3");
+    expect(registerMeaning(dl, "F0 3A")).toBe("通信中：端口 0 · 1 · 有链路，未通信：端口 2 · 3");
     expect(registerMeaning(dl, "00 AA")).toBe("无端口通信");
-    expect(registerMeaning(dl, "40 30")).toBe("无端口通信 · 有链路未通信：端口 2");
+    expect(registerMeaning(dl, "40 30")).toBe("无端口通信 · 有链路，未通信：端口 2");
   });
   it("shows the AL Control request and error acknowledgement separately", () => {
     const control = { ...status, address: 0x0120 };

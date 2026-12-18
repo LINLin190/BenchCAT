@@ -147,7 +147,7 @@ class RegisterService:
         for (address, size), result in zip(requests, (status, counters), strict=True):
             if result.wkc != 1 or len(result.data) != size:
                 raise CommunicationError(
-                    f"0x{address:04X} 读取失败，WKC={result.wkc}，长度 {len(result.data)}/{size}"
+                    f"读取错误计数失败（0x{address:04X}，WKC={result.wkc}）"
                 )
         data = counters.data
         return {
@@ -170,7 +170,7 @@ class RegisterService:
         for address in (0x0300, 0x0310, 0x030C, 0x030D):
             wkc = self.backend.register_write_raw(position, address, b"\x00", 2000)
             if wkc != 1:
-                raise CommunicationError(f"从站 {position} 的 0x{address:04X} 清零失败，WKC={wkc}")
+                raise CommunicationError(f"从站 {position} 错误计数清零失败（0x{address:04X}，WKC={wkc}）")
 
     def write_raw(self, position: int, address: int, target: bytes, timeout_us: int = 2000) -> RawRegisterWriteResult:
         """Write once, then read once regardless of the write counter or transport error."""
