@@ -24,6 +24,8 @@ enum Request {
         adapter: String,
     },
     Close {},
+    FrameStats {},
+    ClearFrameStats {},
     RequestState {
         position: i64,
         state: u16,
@@ -252,6 +254,8 @@ fn dispatch(
     };
     channel.begin_request(arrival, deadline);
     match request {
+        Request::FrameStats {} => bus.frame_stats().map(|stats| json!(stats)),
+        Request::ClearFrameStats {} => bus.clear_frame_stats().map(|stats| json!(stats)),
         Request::InvalidateTopology {} => {
             if let Err(error) = process.clear_dc(channel, bus) {
                 eprintln!("DC cleanup before scan: {}", error.message);

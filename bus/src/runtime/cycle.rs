@@ -33,6 +33,7 @@ pub(crate) struct CycleStation {
 pub struct CycleStats {
     cycle_count: u64,
     timeout_count: u64,
+    lost_frames: u64,
     late_count: u64,
     wkc_error_count: u64,
     consecutive_errors: u64,
@@ -529,7 +530,18 @@ impl Cycle {
         }
     }
 
-    pub fn snapshot(&self) -> ProcessData {
+    pub fn clear_stats(&mut self) {
+        self.stats.wkc_error_count = 0;
+        self.stats.missed_ticks = 0;
+        self.stats.max_jitter_us = 0;
+        self.stats.timeout_count = 0;
+        self.stats.late_count = 0;
+        for member in self.members.values_mut() {
+            member.wkc_errors = 0;
+        }
+    }
+
+    pub fn snapshot(&self, lost_frames: u64) -> ProcessData {
         let mut slaves: Vec<_> = self.members.values().map(|member| SlaveSnapshot {
             position: member.config.station.position,
             inputs: hex(&member.inputs),
@@ -558,7 +570,7 @@ impl Cycle {
             }
         }
         ProcessData {
-            stats: self.stats,
+            stats: CycleStats { lost_frames, ..self.stats },
             slaves,
             dc_reference: self.dc.as_ref().map(|dc| dc.base.reference.position),
         }

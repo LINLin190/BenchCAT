@@ -2,6 +2,7 @@ use crate::dc::{self, SyncGrid, Timebase};
 use crate::frame::{self, Datagram, Reply};
 use crate::npcap::{Handle, NpcapError};
 use crate::transport::TransportError;
+use serde::Serialize;
 use std::collections::{hash_map::RandomState, VecDeque};
 use std::hash::{BuildHasher, Hasher};
 use std::io;
@@ -62,10 +63,25 @@ pub trait FrameExchange {
 type ResultSender<T> = Sender<Result<T, TransportError>>;
 type AppliedOutput = (u64, Vec<u8>);
 
+#[derive(Clone, Copy, Default, Serialize)]
+pub struct FrameStats {
+    cyclic_sent: u64,
+    acyclic_sent: u64,
+    cyclic_lost: u64,
+    acyclic_lost: u64,
+    cyclic_late: u64,
+    acyclic_late: u64,
+    tx_errors: u64,
+    rx_errors: u64,
+    timestamp_ms: u64,
+}
+
 enum Command {
     Exchange(Exchange, ResultSender<Vec<Reply>>),
     Open(String, ResultSender<()>),
     Close(ResultSender<()>),
+    FrameStats(ResultSender<FrameStats>),
+    ClearFrameStats(ResultSender<FrameStats>),
     CycleJoin(CycleStation, Duration, u64, Instant, ResultSender<()>),
     CycleLeave(i64, ResultSender<()>),
     CycleTransition(i64, bool, u64, ResultSender<bool>),
@@ -145,6 +161,14 @@ impl BusClient {
 
     pub fn close(&self) -> Result<(), TransportError> {
         self.request(Command::Close)
+    }
+
+    pub fn frame_stats(&self) -> Result<FrameStats, TransportError> {
+        self.request(Command::FrameStats)
+    }
+
+    pub fn clear_frame_stats(&self) -> Result<FrameStats, TransportError> {
+        self.request(Command::ClearFrameStats)
     }
 
     pub(crate) fn cycle_join(
@@ -297,6 +321,8 @@ fn run(
     }
     let _resolution = TimerResolution;
     let mut link: Option<(Link<Handle>, HANDLE)> = None;
+    let started = Instant::now();
+    let mut inactive_stats = FrameStats::default();
     let mut late = 0;
     let mut cycle_epoch = 0;
     loop {
@@ -304,9 +330,10 @@ fn run(
             match command {
                 Command::Open(adapter, done) => {
                     if let Some((mut old, _)) = link.take() {
-                        late += old.late_replies;
+                        late += old.frame_stats.cyclic_late + old.frame_stats.acyclic_late;
                         old.stop_cycle(&mut events);
                     }
+                    inactive_stats = FrameStats::default();
                     let result = (|| {
                         let mut io = Handle::open(&adapter).map_err(|err| {
                             TransportError::pcap(err, "无法打开 EtherCAT 被动发现通道")
@@ -321,10 +348,26 @@ fn run(
                 }
                 Command::Close(done) => {
                     if let Some((mut old, _)) = link.take() {
-                        late += old.late_replies;
+                        late += old.frame_stats.cyclic_late + old.frame_stats.acyclic_late;
+                        inactive_stats = old.frame_stats;
                         old.stop_cycle(&mut events);
                     }
                     let _ = done.send(Ok(()));
+                }
+                Command::FrameStats(done) => {
+                    let mut stats = link.as_ref().map_or(inactive_stats, |(link, _)| link.frame_stats);
+                    stats.timestamp_ms = started.elapsed().as_millis() as u64;
+                    let _ = done.send(Ok(stats));
+                }
+                Command::ClearFrameStats(done) => {
+                    inactive_stats = FrameStats::default();
+                    if let Some((link, _)) = &mut link {
+                        link.clear_frame_stats(&mut events);
+                    }
+                    let _ = done.send(Ok(FrameStats {
+                        timestamp_ms: started.elapsed().as_millis() as u64,
+                        ..FrameStats::default()
+                    }));
                 }
                 Command::Exchange(request, done) => match &mut link {
                     Some((link, _)) => link.pending = Some((request, done)),
@@ -381,7 +424,7 @@ fn run(
                             cycle.clear_pdo();
                             // Retire pending PDO replies before touching their membership.
                             for wire in std::mem::take(&mut link.cyclic).into_iter().filter_map(|frame| frame.wire) {
-                                link.retire(wire);
+                                link.retire(wire, true);
                             }
                             events(empty_members());
                         } else {
@@ -419,12 +462,14 @@ fn run(
                     let _ = done.send(member.map(|member| { member.confirmed = true; }).ok_or_else(|| not_in_cycle(position)));
                 }
                 Command::DcDetach(position, done) => {
-                    if let Some(cycle) = link.as_mut().and_then(|(link, _)| link.cycle.as_mut()) {
+                    if let Some((cycle, lost_frames)) = link.as_mut().and_then(|(link, _)| {
+                        link.cycle.as_mut().map(|cycle| (cycle, link.frame_stats.cyclic_lost))
+                    }) {
                         if let Some(dc) = &mut cycle.dc {
                             dc.members.remove(&position);
                             if dc.members.is_empty() {
                                 cycle.dc = None;
-                                events(CycleEvent::Snapshot(cycle.snapshot()));
+                                events(CycleEvent::Snapshot(cycle.snapshot(lost_frames)));
                             }
                         }
                     }
@@ -438,13 +483,13 @@ fn run(
                     if let Some((link, _)) = &mut link {
                         link.lose_dc(false, &mut events);
                         if let Some(cycle) = &mut link.cycle {
-                            if cycle.dc.take().is_some() { events(CycleEvent::Snapshot(cycle.snapshot())); }
+                            if cycle.dc.take().is_some() { events(CycleEvent::Snapshot(cycle.snapshot(link.frame_stats.cyclic_lost))); }
                         }
                     }
                     let _ = done.send(Ok(()));
                 }
                 Command::Shutdown => {
-                    return Ok(late + link.map_or(0, |(link, _)| link.late_replies))
+                    return Ok(late + link.map_or(0, |(link, _)| link.frame_stats.cyclic_late + link.frame_stats.acyclic_late))
                 }
             }
         }
@@ -469,7 +514,8 @@ fn run(
                 }
                 Err(error) => {
                     active.receive_error(error, &mut events);
-                    late += active.late_replies;
+                    late += active.frame_stats.cyclic_late + active.frame_stats.acyclic_late;
+                    inactive_stats = active.frame_stats;
                     link = None;
                 }
             }
@@ -537,8 +583,8 @@ pub(crate) struct Link<T> {
     readbacks: VecDeque<Readback>,
     dc_down: VecDeque<(Station, Option<Instant>)>,
     dc_diff: VecDeque<Station>,
-    retired: VecDeque<Vec<u8>>,
-    late_replies: u64,
+    retired: VecDeque<(Vec<u8>, bool)>,
+    frame_stats: FrameStats,
 }
 
 impl<T: PacketIo> Link<T> {
@@ -555,7 +601,15 @@ impl<T: PacketIo> Link<T> {
             dc_down: VecDeque::new(),
             dc_diff: VecDeque::new(),
             retired: VecDeque::new(),
-            late_replies: 0,
+            frame_stats: FrameStats::default(),
+        }
+    }
+
+    fn clear_frame_stats(&mut self, events: &mut impl FnMut(CycleEvent)) {
+        self.frame_stats = FrameStats::default();
+        if let Some(cycle) = &mut self.cycle {
+            cycle.clear_stats();
+            events(CycleEvent::Snapshot(cycle.snapshot(0)));
         }
     }
 
@@ -589,9 +643,9 @@ impl<T: PacketIo> Link<T> {
         } else {
             events(CycleEvent::Fault { reason: "dc_lost", positions: stations.iter().map(|station| station.position).collect() });
         }
-        events(CycleEvent::Snapshot(cycle.snapshot()));
+        events(CycleEvent::Snapshot(cycle.snapshot(self.frame_stats.cyclic_lost)));
         for wire in std::mem::take(&mut self.cyclic).into_iter().filter_map(|frame| frame.wire) {
-            self.retire(wire);
+            self.retire(wire, true);
         }
     }
 
@@ -606,11 +660,11 @@ impl<T: PacketIo> Link<T> {
         frame::encode([2, a, b, c, d, e], self.index, datagrams).map_err(TransportError::failed)
     }
 
-    fn retire(&mut self, wire: InFlight) {
+    fn retire(&mut self, wire: InFlight, cyclic: bool) {
         if self.retired.len() == 256 {
             self.retired.pop_front();
         }
-        self.retired.push_back(wire.frame);
+        self.retired.push_back((wire.frame, cyclic));
     }
 
     fn stop_cycle(&mut self, events: &mut impl FnMut(CycleEvent)) {
@@ -621,7 +675,7 @@ impl<T: PacketIo> Link<T> {
             cycle.clear_pdo();
         }
         for wire in std::mem::take(&mut self.cyclic).into_iter().filter_map(|frame| frame.wire) {
-            self.retire(wire);
+            self.retire(wire, true);
         }
     }
 
@@ -748,7 +802,7 @@ impl<T: PacketIo> Link<T> {
                 if safe || Instant::now() >= deadline {
                     events(CycleEvent::Fault { reason: if safe { "dc_safe_op" } else { "dc_lost" }, positions: vec![station.position] });
                     if let Some(status) = status { events(CycleEvent::SlavesChanged(vec![status])); }
-                    if let Some(cycle) = &self.cycle { events(CycleEvent::Snapshot(cycle.snapshot())); }
+                    if let Some(cycle) = &self.cycle { events(CycleEvent::Snapshot(cycle.snapshot(self.frame_stats.cyclic_lost))); }
                 } else {
                     self.dc_down.push_back((station, Some(deadline)));
                 }
@@ -762,7 +816,8 @@ impl<T: PacketIo> Link<T> {
             .filter(|frame| frame.wire.as_ref().is_some_and(|wire| now >= wire.deadline))
             .filter_map(|frame| frame.wire.take()).collect();
         for wire in expired {
-            self.retire(wire);
+            self.frame_stats.cyclic_lost += 1;
+            self.retire(wire, true);
         }
         self.finish_round(events);
         if self
@@ -771,7 +826,8 @@ impl<T: PacketIo> Link<T> {
             .is_some_and(|flight| now >= flight.wire.deadline)
         {
             let flight = self.acyclic.take().unwrap();
-            self.retire(flight.wire);
+            self.frame_stats.acyclic_lost += 1;
+            self.retire(flight.wire, false);
             self.complete_acyclic(flight.done, Err(flight.request.timeout_error()), events);
         }
         if self
@@ -784,7 +840,7 @@ impl<T: PacketIo> Link<T> {
         if self.cyclic.is_empty() {
             if let Some(cycle) = &mut self.cycle {
                 if cycle.has_traffic() && now >= cycle.next_report {
-                    events(CycleEvent::Snapshot(cycle.snapshot()));
+                    events(CycleEvent::Snapshot(cycle.snapshot(self.frame_stats.cyclic_lost)));
                     cycle.next_report = now + REPORT_INTERVAL;
                 }
             }
@@ -872,9 +928,11 @@ impl<T: PacketIo> Link<T> {
             let margin = CYCLE_REPLY_MARGIN.min(remaining / 2);
             let deadline = sent + (remaining - margin);
             if let Err(error) = self.io.send(&frame) {
+                self.frame_stats.tx_errors += 1;
                 self.fault_cycle(link_reason(&error), events);
                 return;
             }
+            self.frame_stats.cyclic_sent += 1;
             self.cyclic.push(Cyclic {
                 wire: Some(InFlight { frame, deadline }),
                 positions: batch.positions,
@@ -903,9 +961,11 @@ impl<T: PacketIo> Link<T> {
             self.io
                 .send(&frame)
                 .map_err(|error| {
+                    self.frame_stats.tx_errors += 1;
                     link_fault = Some(link_reason(&error));
                     TransportError::pcap(error, request.send_context())
                 })?;
+            self.frame_stats.acyclic_sent += 1;
             Ok(Some(InFlight {
                 frame,
                 deadline: (sent + request.timeout).min(request.deadline),
@@ -965,18 +1025,23 @@ impl<T: PacketIo> Link<T> {
         {
             let flight = self.acyclic.take().unwrap();
             self.complete_acyclic(flight.done, Ok(replies), events);
-        } else if self
+        } else if let Some((_, cyclic)) = self
             .retired
             .iter()
             .rev()
-            .any(|wire| frame::match_reply(packet, wire).is_some())
+            .find(|(wire, _)| frame::match_reply(packet, wire).is_some())
         {
-            self.late_replies += 1;
+            if *cyclic {
+                self.frame_stats.cyclic_late += 1;
+            } else {
+                self.frame_stats.acyclic_late += 1;
+            }
         }
         Ok(true)
     }
 
     fn receive_error(&mut self, error: NpcapError, events: &mut impl FnMut(CycleEvent)) {
+        self.frame_stats.rx_errors += 1;
         self.fault_cycle(link_reason(&error), events);
         if let Some(flight) = self.acyclic.take() {
             self.complete_acyclic(flight.done, Err(TransportError::pcap(
@@ -1086,15 +1151,19 @@ mod tests {
     struct FakeLink {
         sent: Vec<Vec<u8>>,
         received: Option<Vec<u8>>,
+        send_error: bool,
+        receive_error: bool,
     }
 
     impl PacketIo for FakeLink {
         fn send(&mut self, frame: &[u8]) -> Result<(), NpcapError> {
+            if self.send_error { return Err(NpcapError::MediaDisconnected); }
             self.sent.push(frame.to_vec());
             Ok(())
         }
 
         fn next_packet(&mut self) -> Result<Option<&[u8]>, NpcapError> {
+            if self.receive_error { return Err(NpcapError::MediaDisconnected); }
             Ok(self.received.as_deref())
         }
     }
@@ -1212,7 +1281,7 @@ mod tests {
         let origin = cycle.next_tick;
         cycle.sent(origin + Duration::from_millis(11));
         assert_eq!(cycle.next_tick, origin + period * 3);
-        assert_eq!(json!(cycle.snapshot())["missed_ticks"], 2);
+        assert_eq!(json!(cycle.snapshot(0))["missed_ticks"], 2);
     }
 
     #[test]
@@ -1238,7 +1307,7 @@ mod tests {
         assert_eq!(reply_acyclic[0].wkc, 2);
         assert!(!link.cyclic.is_empty());
         cycle_reply(&mut link, 2, &[(3, 8)], &mut |_| {});
-        assert_eq!(json!(link.cycle.unwrap().snapshot())["cycle_count"], 2);
+        assert_eq!(json!(link.cycle.unwrap().snapshot(link.frame_stats.cyclic_lost))["cycle_count"], 2);
     }
 
     #[test]
@@ -1274,7 +1343,7 @@ mod tests {
         for position in [1, 2] {
             link.cycle.as_mut().unwrap().set_transition(position, false);
         }
-        let initial = json!(link.cycle.as_ref().unwrap().snapshot());
+        let initial = json!(link.cycle.as_ref().unwrap().snapshot(link.frame_stats.cyclic_lost));
 
         for _ in 0..6 {
             let sent = tick(&mut link, &mut |_| {});
@@ -1294,7 +1363,7 @@ mod tests {
             cycle_reply(&mut link, sent, &[(3, 8), (3, 8)], &mut |_| {});
         }
 
-        let stats = json!(link.cycle.as_ref().unwrap().snapshot());
+        let stats = json!(link.cycle.as_ref().unwrap().snapshot(link.frame_stats.cyclic_lost));
         assert_eq!(stats["late_count"], initial["late_count"].as_u64().unwrap() + 12);
         assert_eq!(stats["timeout_count"], 0);
         assert_eq!(stats["wkc_error_count"], 0);
@@ -1305,7 +1374,7 @@ mod tests {
         let sent = tick(&mut link, &mut |_| {});
         link.cyclic[0].late_after = Instant::now() - Duration::from_millis(1);
         cycle_reply(&mut link, sent, &[(2, 8), (3, 8)], &mut |_| {});
-        let stats = json!(link.cycle.as_ref().unwrap().snapshot());
+        let stats = json!(link.cycle.as_ref().unwrap().snapshot(link.frame_stats.cyclic_lost));
         assert_eq!(stats["late_count"], initial["late_count"].as_u64().unwrap() + 14);
         assert_eq!(stats["wkc_error_count"], 1);
         assert_eq!(stats["consecutive_errors"], 1);
@@ -1321,19 +1390,23 @@ mod tests {
         let flight = &mut link.cyclic[0];
         flight.late_after = Instant::now() - Duration::from_millis(1);
         link.schedule(false, 0, &mut |_| {});
-        let stats = json!(link.cycle.as_ref().unwrap().snapshot());
+        let stats = json!(link.cycle.as_ref().unwrap().snapshot(link.frame_stats.cyclic_lost));
         assert_eq!(stats["timeout_count"], 0);
         assert_eq!(stats["late_count"], 0);
 
         link.cyclic[0].wire.as_mut().unwrap().deadline = Instant::now();
         link.schedule(false, 0, &mut |_| {});
         cycle_reply(&mut link, sent, &[(3, 8)], &mut |_| {});
-        let stats = json!(link.cycle.as_ref().unwrap().snapshot());
+        let stats = json!(link.cycle.as_ref().unwrap().snapshot(link.frame_stats.cyclic_lost));
         assert_eq!(stats["timeout_count"], 1);
         assert_eq!(stats["late_count"], 0);
         assert_eq!(stats["consecutive_errors"], 1);
         assert_eq!(stats["slaves"][0]["input_valid"], false);
-        assert_eq!(link.late_replies, 1);
+        assert_eq!(link.frame_stats.cyclic_sent, 1);
+        assert_eq!(link.frame_stats.cyclic_lost, 1);
+        assert_eq!(stats["lost_frames"], 1);
+        assert_eq!(link.frame_stats.cyclic_late, 1);
+        assert_eq!(link.frame_stats.acyclic_late, 0);
     }
 
     #[test]
@@ -1352,11 +1425,14 @@ mod tests {
         let next = queue(&mut link, 0x02, Instant::now() + Duration::from_secs(1));
         link.schedule(false, 0, &mut |_| {});
         reply(&mut link, 0, 1);
-        assert_eq!(link.late_replies, 1);
+        assert_eq!(link.frame_stats.acyclic_lost, 1);
+        assert_eq!(link.frame_stats.acyclic_late, 1);
+        assert_eq!(link.frame_stats.cyclic_late, 0);
         assert!(matches!(next.try_recv(), Err(mpsc::TryRecvError::Empty)));
         reply(&mut link, 1, 1);
         assert_eq!(next.try_recv().unwrap().unwrap()[0].wkc, 1);
         assert_eq!(link.io.sent.len(), 2);
+        assert_eq!(link.frame_stats.acyclic_sent, 2);
     }
 
     #[test]
@@ -1367,7 +1443,70 @@ mod tests {
         link.acyclic.as_mut().unwrap().wire.deadline = Instant::now();
         reply(&mut link, 0, 1);
         assert_eq!(request.try_recv().unwrap().unwrap()[0].wkc, 1);
-        assert_eq!(link.late_replies, 0);
+        assert_eq!(link.frame_stats.acyclic_late, 0);
+        assert_eq!(link.frame_stats.acyclic_lost, 0);
+    }
+
+    #[test]
+    fn frame_statistics_clear_without_sending_or_stopping_cycle() {
+        let mut link = Link::new(FakeLink::default());
+        let _ = join(&mut link, 1, 2);
+        let sent = tick(&mut link, &mut |_| {});
+        link.cyclic[0].late_after = Instant::now() - Duration::from_millis(1);
+        cycle_reply(&mut link, sent, &[(2, 8)], &mut |_| {});
+        link.cycle.as_mut().unwrap().next_tick -= Duration::from_millis(150);
+        link.schedule(false, 0, &mut |_| {});
+        link.cyclic[0].wire.as_mut().unwrap().deadline = Instant::now();
+        link.schedule(false, 0, &mut |_| {});
+        cycle_reply(&mut link, sent + 1, &[(3, 8)], &mut |_| {});
+
+        let request = queue(&mut link, 0x01, Instant::now() + Duration::from_secs(1));
+        link.schedule(false, 0, &mut |_| {});
+        link.acyclic.as_mut().unwrap().wire.deadline = Instant::now();
+        link.schedule(false, 0, &mut |_| {});
+        assert!(request.try_recv().unwrap().is_err());
+        reply(&mut link, sent + 2, 1);
+
+        let before = json!(link.cycle.as_ref().unwrap().snapshot(link.frame_stats.cyclic_lost));
+        for key in ["wkc_error_count", "missed_ticks", "max_jitter_us", "timeout_count", "late_count", "lost_frames"] {
+            assert!(before[key].as_u64().unwrap() > 0, "{key}");
+        }
+        let sent_count = link.io.sent.len();
+        let mut cleared = None;
+        link.clear_frame_stats(&mut |event| {
+            if let CycleEvent::Snapshot(snapshot) = event { cleared = Some(json!(snapshot)); }
+        });
+        let after = cleared.unwrap();
+        assert_eq!(after["cycle_count"], before["cycle_count"]);
+        for key in ["wkc_error_count", "missed_ticks", "max_jitter_us", "timeout_count", "late_count", "lost_frames"] {
+            assert_eq!(after[key], 0, "{key}");
+        }
+        assert_eq!(after["slaves"][0]["wkc_errors"], 0);
+        assert_eq!(json!(link.frame_stats), json!(FrameStats::default()));
+        assert_eq!(link.io.sent.len(), sent_count);
+        assert_eq!(active(&link), [1]);
+    }
+
+    #[test]
+    fn frame_statistics_count_io_errors_separately_from_sent_and_lost() {
+        let mut link = Link::new(FakeLink::default());
+        link.io.send_error = true;
+        let request = queue(&mut link, 0x01, Instant::now() + Duration::from_secs(1));
+        link.schedule(false, 0, &mut |_| {});
+        assert!(request.try_recv().unwrap().is_err());
+        let _ = join(&mut link, 1, 2);
+        link.send_cycle(&mut |_| {});
+        assert_eq!(link.frame_stats.tx_errors, 2);
+        assert_eq!(link.frame_stats.cyclic_sent, 0);
+        assert_eq!(link.frame_stats.acyclic_sent, 0);
+        assert_eq!(link.frame_stats.cyclic_lost, 0);
+        assert_eq!(link.frame_stats.acyclic_lost, 0);
+        link.io.receive_error = true;
+        let error = link.receive(&mut |_| {}).unwrap_err();
+        link.receive_error(error, &mut |_| {});
+        assert_eq!(link.frame_stats.rx_errors, 1);
+        link.clear_frame_stats(&mut |_| {});
+        assert_eq!(json!(link.frame_stats), json!(FrameStats::default()));
     }
 
     #[test]
@@ -1386,12 +1525,12 @@ mod tests {
         let (done, output) = mpsc::channel();
         let cycle = link.cycle.as_mut().unwrap();
         cycle.queue_output(2, OutputUpdate::Full(vec![0x12, 0x34]), done);
-        assert_eq!(json!(cycle.snapshot())["slaves"][0]["outputs"], "0000");
+        assert_eq!(json!(cycle.snapshot(0))["slaves"][0]["outputs"], "0000");
         let sent = tick(&mut link, &mut |_| {});
         assert_eq!(&link.io.sent[sent][26..30], &[0x12, 0x34, 0, 0]);
         cycle_reply(&mut link, sent, &[(2, 8)], &mut |_| {});
         assert!(matches!(output.try_recv(), Err(mpsc::TryRecvError::Empty)));
-        assert_eq!(json!(link.cycle.as_ref().unwrap().snapshot())["slaves"][0]["input_valid"], false);
+        assert_eq!(json!(link.cycle.as_ref().unwrap().snapshot(link.frame_stats.cyclic_lost))["slaves"][0]["input_valid"], false);
         let sent = tick(&mut link, &mut |_| {});
         cycle_reply(&mut link, sent, &[(3, 8)], &mut |_| {});
         assert_eq!(output.try_recv().unwrap().unwrap(), (3, vec![0x12, 0x34]));
@@ -1429,7 +1568,7 @@ mod tests {
             cycle.queue_output(2, OutputUpdate::Entry { bit_offset, bit_length, value }, done);
             assert_eq!(result.try_recv().unwrap().unwrap_err().kind, kind);
         }
-        assert_eq!(json!(cycle.snapshot())["slaves"][0]["outputs"], "0000");
+        assert_eq!(json!(cycle.snapshot(0))["slaves"][0]["outputs"], "0000");
 
         let sent = tick(&mut link, &mut |_| {});
         assert_eq!(&link.io.sent[sent][26..30], &[0xc2, 0x52, 0, 0]);
@@ -1520,7 +1659,9 @@ mod tests {
         assert_eq!(link.cyclic.len(), 1);
         link.cyclic[0].wire.as_mut().unwrap().deadline = Instant::now();
         link.schedule(false, 0, &mut |_| {});
-        assert_eq!(json!(link.cycle.as_ref().unwrap().snapshot())["timeout_count"], 2);
+        let stats = json!(link.cycle.as_ref().unwrap().snapshot(link.frame_stats.cyclic_lost));
+        assert_eq!(stats["timeout_count"], 2);
+        assert_eq!(stats["lost_frames"], 1);
         let sent = tick(&mut link, &mut |_| {});
         cycle_reply(&mut link, sent, &[(3, 8), (3, 8)], &mut |_| {});
         for trial in 0..5 {
@@ -1538,13 +1679,13 @@ mod tests {
         let mut cycle = Cycle::new(Duration::from_millis(2));
         let start = cycle.next_tick;
         cycle.sent(start);
-        let stats = json!(cycle.snapshot());
+        let stats = json!(cycle.snapshot(0));
         assert_eq!(stats["period_us"], 2000);
         assert_eq!(stats["missed_ticks"], 0);
 
         let late = start + Duration::from_millis(6);
         cycle.sent(late);
-        let stats = json!(cycle.snapshot());
+        let stats = json!(cycle.snapshot(0));
         assert_eq!(stats["missed_ticks"], 2);
         assert_eq!(stats["cycle_count"], 2);
         assert_eq!(stats["max_jitter_us"], 4000);
