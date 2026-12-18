@@ -6,7 +6,8 @@ import { layoutTopology } from "./layoutTopology";
 import { EmptyState, slaveDisplayName } from "./pageShared";
 import { currentAlCode, slaveListStateLabel, slaveStateLabel } from "./slaveState";
 import { BUS_COUNTER_MAX, connectedPort, findSuspiciousLinks, isBranchPort, useBusCounters, type busPortConnections, type CounterIncrement } from "./useBusCounters";
-import { hex, type BusCounterSlave, type BusPort, type BusTopology, type BusTopologySlave, type CycleSnapshot, type SlaveInfo } from "./types";
+import { useFrameStats } from "./useFrameStats";
+import { hex, type BusCounterSlave, type BusPort, type BusTopology, type BusTopologySlave, type CycleSnapshot, type FrameStats, type SlaveInfo } from "./types";
 
 type Connections = ReturnType<typeof busPortConnections>;
 type ClearCounters = (positions?: number[]) => Promise<{ cleared: number[] } | undefined>;
@@ -52,13 +53,14 @@ function BusCounterCells({ node, counts, delta, error }: {
   return <>
     {([["invalid_frame", "rx_error"], ["forwarded"], ["lost_link"]] as const).map(fields => {
       if (!node) return <td key={fields[0]} className="mono data-number bus-muted">—</td>;
-      let total = 0;
+      // Show the worst port, not a sum: one bad frame passes a slave twice (out and back), so a sum counts it twice.
+      let worst = 0;
       let saturated = false;
       let increased = false;
       const details = existingPorts.map(index => {
         const current = counts.ports[index];
+        worst = Math.max(worst, fields.reduce((sum, field) => sum + current[field], 0));
         for (const field of fields) {
-          total += current[field];
           saturated ||= current[field] === BUS_COUNTER_MAX;
           increased ||= Boolean(delta?.ports[index]?.[field]);
         }
@@ -66,7 +68,7 @@ function BusCounterCells({ node, counts, delta, error }: {
           ? `端口 ${index}：无效帧 ${counterText(current.invalid_frame)}、接收错误 ${counterText(current.rx_error)}`
           : `端口 ${index}：${counterText(current[fields[0]])}`;
       });
-      return <BusCounterCell key={fields[0]} value={saturated ? `${total}+` : total} title={details.join(" · ")} increased={increased} saturated={saturated} />;
+      return <BusCounterCell key={fields[0]} value={saturated ? `${worst}+` : worst} title={details.join(" · ")} increased={increased} saturated={saturated} />;
     })}
     <BusCounterCell value={counterText(counts.processing_unit)} title={`处理单元错误 ${counterText(counts.processing_unit)} · PDI 错误 ${counterText(counts.pdi)}`}
       increased={Boolean(delta?.processing_unit || delta?.pdi)} saturated={counts.processing_unit === BUS_COUNTER_MAX || counts.pdi === BUS_COUNTER_MAX} />
@@ -225,11 +227,74 @@ function TopologyGraph({ topology, slaves, connections, links, readings, adapter
   </div>;
 }
 
+function MasterStatsCard({ enabled, busy, running, snapshot, onClear }: {
+  enabled: boolean; busy: boolean; running: boolean; snapshot?: CycleSnapshot;
+  onClear: () => Promise<FrameStats | undefined>;
+}) {
+  const { stats, rates, error, reset } = useFrameStats(enabled);
+  const clear = async () => {
+    const result = await onClear();
+    if (result) reset(result);
+  };
+  // Abnormal counters stay grey at 0 and take a colour only when non-zero.
+  const tone = (value: number | undefined, kind?: "warn" | "err") =>
+    value === undefined || (kind && value === 0) ? "muted" : value > 0 ? kind : undefined;
+  const lateTitle = (late?: number) => late ? `其中 ${late} 帧在超时后才返回` : undefined;
+  const frameRows: { label: string; cyclic?: number; acyclic?: number; kind?: "warn" | "err"; titles?: (string | undefined)[] }[] = [
+    { label: "已发送", cyclic: stats?.cyclic_sent, acyclic: stats?.acyclic_sent },
+    { label: "每秒", cyclic: rates?.cyclic, acyclic: rates?.acyclic },
+    // Late replies are frames already counted as lost that came back after the timeout; shown on hover only.
+    { label: "丢失", cyclic: stats?.cyclic_lost, acyclic: stats?.acyclic_lost, kind: "err", titles: [lateTitle(stats?.cyclic_late), lateTitle(stats?.acyclic_late)] },
+  ];
+  const cycle = running ? snapshot : undefined;
+  const cycleRows: { label: string; value?: number | string; kind?: "err" }[] = [
+    { label: "周期", value: running ? `${cycle?.period_us ? `${cycle.period_us / 1000} ms · ` : ""}运行中` : "未运行" },
+    { label: "周期计数", value: cycle?.cycle_count },
+    { label: "WKC", value: cycle && `${cycle.actual_wkc} / ${cycle.expected_wkc}` },
+    { label: "WKC 错误", value: cycle?.wkc_error_count, kind: "err" },
+    // Missed ticks appear only when there are some, same as the status bar.
+    ...(cycle?.missed_ticks ? [{ label: "漏发", value: cycle.missed_ticks, kind: "err" as const }] : []),
+    { label: "最大抖动", value: cycle?.max_jitter_us !== undefined ? `${cycle.max_jitter_us} µs` : undefined },
+  ];
+  return <Card className="bus-card bus-master-card">
+    <div className="panel-head"><Typography className="panel-head-title">主站</Typography>
+      <Button size="small" variant="outlined" disabled={!enabled || busy} onClick={clear}>清零统计</Button>
+    </div>
+    <div className="bus-master-grid">
+      <div>
+        <table className="data-table bus-master-table" aria-label="主站帧统计">
+          <colgroup><col style={{ width: 120 }} /><col style={{ width: 120 }} /><col style={{ width: 120 }} /></colgroup>
+          <thead><tr><th>帧统计</th><th className="data-number">周期帧</th><th className="data-number">非周期帧</th></tr></thead>
+          <tbody>{frameRows.map(row => <tr className="data-row" key={row.label}>
+            <td>{row.label}</td>
+            {[row.cyclic, row.acyclic].map((value, index) =>
+              <td className="mono data-number" key={index} data-tone={tone(value, row.kind)} title={row.titles?.[index]}>{value ?? "—"}</td>)}
+          </tr>)}</tbody>
+        </table>
+        <div className="bus-master-errors" title={error}>
+          <span title="网卡发送帧失败的次数">发送错误</span> <span className="mono" data-tone={tone(stats?.tx_errors, "err")}>{stats?.tx_errors ?? "—"}</span>
+          {" · "}<span title="网卡接收帧失败的次数">接收错误</span> <span className="mono" data-tone={tone(stats?.rx_errors, "err")}>{stats?.rx_errors ?? "—"}</span>
+          {error && <span data-tone="err"> · 读取失败</span>}
+        </div>
+      </div>
+      <table className="data-table bus-master-table" aria-label="周期通信">
+        <colgroup><col style={{ width: 120 }} /><col style={{ width: 200 }} /></colgroup>
+        <thead><tr><th colSpan={2}>周期通信</th></tr></thead>
+        <tbody>{cycleRows.map(({ label, value, kind }, index) => <tr className="data-row" key={label}>
+          <td>{label}</td>
+          <td className={index === 0 ? undefined : "mono"} data-tone={typeof value === "string" ? undefined : tone(value, kind)}>{value ?? "—"}</td>
+        </tr>)}</tbody>
+      </table>
+    </div>
+  </Card>;
+}
+
 export function BusPage({ slaves, topology, topologyError, connections, levels, enabled, adapterName, running, snapshot, selectedPosition, alLanguage,
-  onSelect, onOpenOverview, onClear, onRefresh, actionsHost, busy }: {
+  onSelect, onOpenOverview, onClear, onClearFrameStats, onRefresh, actionsHost, busy }: {
   slaves: SlaveInfo[]; topology?: BusTopology; topologyError?: string; connections: Connections; levels: ReadonlyMap<number, number>;
   enabled: boolean; adapterName: string; running: boolean; snapshot?: CycleSnapshot; selectedPosition?: number; alLanguage: AlStatusLanguage;
   onSelect: (position: number) => void; onOpenOverview: (position: number) => void; onClear: ClearCounters;
+  onClearFrameStats: () => Promise<FrameStats | undefined>;
   onRefresh: () => void; actionsHost: HTMLElement | null; busy: boolean;
 }) {
   const counters = useBusCounters("all", enabled);
@@ -259,6 +324,7 @@ export function BusPage({ slaves, topology, topologyError, connections, levels, 
             adapterName={adapterName} running={running} periodUs={snapshot?.period_us} selectedPosition={selectedPosition}
             onSelect={onSelect} onOpenOverview={onOpenOverview} />}
       </Card>
+      <MasterStatsCard enabled={enabled} busy={busy} running={running} snapshot={snapshot} onClear={onClearFrameStats} />
       <Card className="bus-card">
         <div className="panel-head"><Typography className="panel-head-title">从站</Typography>
           <div className="bus-slave-actions">
@@ -267,10 +333,8 @@ export function BusPage({ slaves, topology, topologyError, connections, levels, 
           </div>
         </div>
         <table className="data-table bus-table" aria-label="从站在线状态">
-          <colgroup><col style={{ width: 48 }} /><col style={{ width: 80 }} /><col style={{ width: 200 }} />
-            <col style={{ width: 200 }} /><col style={{ width: 96 }} />
-            {[0, 1, 2, 3].map(index => <col key={index} style={{ width: 96 }} />)}<col />
-          </colgroup>
+          {/* Columns size to their content; the last column takes the spare width, so nothing is clipped at narrow windows. */}
+          <colgroup>{Array.from({ length: 9 }, (_, index) => <col key={index} />)}<col style={{ width: "100%" }} /></colgroup>
           <thead><tr>
             <th>位置</th><th>地址</th><th>名称</th><th>状态</th><th>端口</th>
             {["接收错误", "转发错误", "链路丢失", "处理单元错误"].map(label => <th key={label} className="data-number">{label}</th>)}<th />

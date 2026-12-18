@@ -415,6 +415,17 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .bus-card.MuiCard-root { overflow-x: auto; }
 .bus-card > .panel-head { margin: 0; }
 .bus-topology-card { margin-bottom: 12px; }
+.bus-master-card { margin-bottom: 12px; }
+/* Two tables side by side with the same row height, so their row lines meet; spare width stays on the right. */
+.bus-master-grid { display: grid; grid-template-columns: 360px 320px; gap: 48px; padding: 4px 16px 12px; }
+.bus-master-table { width: auto; }
+.bus-master-table th:first-child, .bus-master-table td:first-child { padding-left: 0; }
+.bus-master-table td { color: var(--bc-ink-2); }
+.bus-master-table td:first-child { color: var(--bc-ink-3); }
+.bus-master-errors { color: var(--bc-ink-3); font-size: 12px; line-height: 30px; }
+.bus-master-card [data-tone="muted"] { color: var(--bc-ink-4); }
+.bus-master-card [data-tone="warn"] { color: var(--bc-warn); }
+.bus-master-card [data-tone="err"] { color: var(--bc-err); }
 .bus-topology-card .panel-head-title { flex-shrink: 0; }
 .bus-link-status { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--bc-ink-3); font-size: 12px; white-space: nowrap; }
 .bus-link-status > :last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -449,17 +460,17 @@ button.bus-topology-node:focus-visible { outline: 2px solid var(--bc-accent); ou
 .bus-slave-actions { display: flex; align-items: center; gap: 12px; color: var(--bc-ink-3); font-size: 12px; white-space: nowrap; }
 .bus-slave-actions .MuiButton-root { font-size: 12px; }
 .bus-saturated-hint { color: var(--bc-warn); }
-.bus-table { min-width: 900px; }
+.bus-table { table-layout: auto; }
 .bus-table th:first-child, .bus-table td:first-child { padding-right: 8px; }
 .bus-slave-row { cursor: pointer; }
 .bus-slave-row[data-selected="true"] { background: var(--bc-accent-soft); }
 .bus-table td.bus-name { color: var(--bc-ink); font-size: 13px; }
 .bus-name-content { display: flex; align-items: center; }
-.bus-name-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.bus-name-text { min-width: 0; max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
 .bus-branch { flex-shrink: 0; margin-right: 4px; color: var(--bc-ink-4); font-size: 12px; }
 .bus-entry { flex-shrink: 0; margin-left: 8px; color: var(--bc-warn); font-size: 12px; }
 .bus-table .slave-item-state { font-size: 11.5px; }
-.bus-al { color: var(--bc-err); }
+.bus-al { display: inline-block; max-width: 240px; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; color: var(--bc-err); }
 /* LEDs sit at the left of each slot so the first one lines up with the column header text. */
 .bus-port-slot { display: inline-flex; align-items: center; width: 18px; vertical-align: middle; }
 .bus-port { display: inline-flex; align-items: center; gap: 6px; color: var(--bc-ink-2); font-size: 12px; }
@@ -480,6 +491,7 @@ button.bus-topology-node:focus-visible { outline: 2px solid var(--bc-accent); ou
 /* ---------- Status bar ---------- */
 .status-bar { display: flex; align-items: center; gap: 20px; height: 28px; padding: 0 16px; flex-shrink: 0; border-top: 1px solid var(--bc-line); background: var(--bc-surface); font-size: 12px; color: var(--bc-ink-3); white-space: nowrap; overflow: hidden; }
 .status-bar b { margin-left: 6px; font-weight: 400; color: var(--bc-ink); font-family: var(--bc-mono); font-variant-numeric: tabular-nums; }
+.status-bar b[data-error="true"] { color: var(--bc-err); }
 .status-bar-metrics { display: flex; align-items: center; gap: inherit; min-width: 0; overflow: hidden; }
 .status-bar-state { display: flex; align-items: center; gap: 8px; color: var(--bc-ink-2); }
 .status-bar-stop.MuiButton-root { height: 22px; min-height: 0; min-width: 0; padding: 0 8px; gap: 4px; border: 0; color: var(--bc-ink-2); font-size: 12px; font-weight: 400; }

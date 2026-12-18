@@ -100,6 +100,7 @@ import type {
   AutoScanResult,
   BusTopology,
   CycleSnapshot,
+  FrameStats,
   WorkbenchStatus,
 } from "./types";
 import { hex, slaveInCycle, stateLabel } from "./types";
@@ -476,7 +477,7 @@ const OverviewPage = memo(function OverviewPage({ slave, status, busy, stateRequ
 });
 
 /** Bus-wide cycle health on every page; TwinCAT keeps the same counters on the master's Online tab. */
-function CycleStatusBar({ running, snapshot, slaves, busy, onStop, children }: { running: boolean; snapshot?: CycleSnapshot; slaves: SlaveInfo[]; busy: boolean; onStop: () => void; children: ReactNode }) {
+function CycleStatusBar({ running, snapshot, slaves, busy, onStop, onOpenBus, children }: { running: boolean; snapshot?: CycleSnapshot; slaves: SlaveInfo[]; busy: boolean; onStop: () => void; onOpenBus: () => void; children: ReactNode }) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const runId = snapshot?.cycle_run_id;
   useEffect(() => setAnchor(null), [running, runId]);
@@ -492,11 +493,10 @@ function CycleStatusBar({ running, snapshot, slaves, busy, onStop, children }: {
       </span>
       {running && snapshot && <>
         <Button className="status-bar-wkc" aria-haspopup="dialog" onClick={event => setAnchor(event.currentTarget)}>WKC<b>{snapshot.actual_wkc} / {snapshot.expected_wkc}</b></Button>
-        <span>周期计数<b>{snapshot.cycle_count}</b></span>
-        <Button className="status-bar-wkc" aria-haspopup="dialog" onClick={event => setAnchor(event.currentTarget)}>WKC 错误<b>{snapshot.wkc_error_count}</b></Button>
-        <span>超时<b>{snapshot.timeout_count}</b></span>
-        <span>抖动<b>{snapshot.max_jitter_us !== undefined ? `${snapshot.max_jitter_us} µs` : "—"}</b></span>
-        {snapshot.period_us !== undefined && <span>漏发<b>{snapshot.missed_ticks ?? 0}</b></span>}
+        <Button className="status-bar-wkc" onClick={onOpenBus}>丢帧<b data-error={snapshot.lost_frames > 0}>{snapshot.lost_frames}</b></Button>
+        <Button className="status-bar-wkc" aria-haspopup="dialog" onClick={event => setAnchor(event.currentTarget)}>WKC 错误<b data-error={snapshot.wkc_error_count > 0}>{snapshot.wkc_error_count}</b></Button>
+        <Button className="status-bar-wkc" onClick={onOpenBus}>抖动<b>{snapshot.max_jitter_us !== undefined ? `${snapshot.max_jitter_us} µs` : "—"}</b></Button>
+        {(snapshot.missed_ticks ?? 0) > 0 && <span>漏发<b data-error="true">{snapshot.missed_ticks}</b></span>}
       </>}
     </div>
     {children}
@@ -1132,6 +1132,9 @@ export default function App() {
     positions === undefined ? "已清零全部从站的错误计数"
       : positions.length === 1 ? `已清零从站 ${positions[0]} 的错误计数` : `已清零 ${positions.length} 个从站的错误计数`,
   ), [run]);
+  const clearFrameStats = useCallback(() => run(
+    () => bridgeRequest<FrameStats>("clear_frame_stats"), "已清零主站帧统计",
+  ), [run]);
   const openBusSlave = useCallback((position: number) => {
     setSelectedPosition(position);
     navigate("overview");
@@ -1153,7 +1156,7 @@ export default function App() {
     const countersKey = busMonitoring ? busSession : undefined;
     if (page === "bus") return <BusPage key={countersKey} slaves={status.slaves} topology={topology} topologyError={topologyError} connections={portConnections} levels={branchLevels}
       enabled={busMonitoring} adapterName={adapterName} running={status.cycle_running} snapshot={snapshot} selectedPosition={selectedPosition} alLanguage={alLanguage}
-      onSelect={setSelectedPosition} onOpenOverview={openBusSlave} onClear={clearBusCounters} onRefresh={refreshTopology}
+      onSelect={setSelectedPosition} onOpenOverview={openBusSlave} onClear={clearBusCounters} onClearFrameStats={clearFrameStats} onRefresh={refreshTopology}
       actionsHost={actionsHost} busy={busy || stateRequestBusy} />;
     if (page === "overview") return <OverviewPage {...props} status={status} busy={busy} stateRequestBusy={stateRequestBusy} refresh={refreshStates} registerProfile={registerProfile} alLanguage={alLanguage} opCyclePeriodMs={opCyclePeriodMs} onRegisterProfileChange={changeRegisterProfile} dc={slave ? dcStatus[slave.position - 1] : undefined}
       portsCard={slave && <SlavePortsCard key={`${countersKey}:${slave.position}`} position={slave.position} node={topology?.slaves.find(node => node.position === slave.position)}
@@ -1170,7 +1173,7 @@ export default function App() {
     }
     if (page === "registers") return <RegistersPage key={`${status.host_generation}:${status.session_id}:${selectedSlaveKey}:${registerProfile}`} {...props} onError={reportRegisterError} registerProfile={registerProfile} deviceOperationsBlocked={updating} sessionContext={`${status.host_generation}:${status.session_id}`} />;
     return <EepromPage key={eepromReadCacheKey} {...props} status={status} progress={progress} setProgress={setProgress} readResult={eepromReadCache[eepromReadCacheKey]} setReadResult={setSelectedEepromReadResult} initialSelection={eepromDetailSelection} onInitialSelectionConsumed={consumeEepromDetailSelection} autoResetEsc={eepromAutoReset} onAutoResetChange={changeEepromAutoReset} fileDropEnabled={!quickFlashOpen} deviceOperationsBlocked={updating} />;
-  }, [page, actionsHost, snapshot, pdoMappings, storePdoMapping, coeCache, updateCoeCache, dcStatus, changeRegisterProfile, registerProfile, selectedSlaveKey, selectedPosition, slave, status, progress, refreshStates, run, reportRegisterError, busy, stateRequestBusy, updating, alLanguage, opCyclePeriodMs, eepromAutoReset, changeEepromAutoReset, quickFlashOpen, eepromReadCache, eepromReadCacheKey, eepromDetailSelection, setSelectedEepromReadResult, consumeEepromDetailSelection, busSession, busMonitoring, topology, topologyError, portConnections, branchLevels, adapterName, openBusSlave, clearBusCounters, refreshTopology]);
+  }, [page, actionsHost, snapshot, pdoMappings, storePdoMapping, coeCache, updateCoeCache, dcStatus, changeRegisterProfile, registerProfile, selectedSlaveKey, selectedPosition, slave, status, progress, refreshStates, run, reportRegisterError, busy, stateRequestBusy, updating, alLanguage, opCyclePeriodMs, eepromAutoReset, changeEepromAutoReset, quickFlashOpen, eepromReadCache, eepromReadCacheKey, eepromDetailSelection, setSelectedEepromReadResult, consumeEepromDetailSelection, busSession, busMonitoring, topology, topologyError, portConnections, branchLevels, adapterName, openBusSlave, clearBusCounters, clearFrameStats, refreshTopology]);
 
   const railItem = (key: string, label: string, icon: ReactNode, onClick: () => void, options: { tooltip?: string; selected?: boolean; disabled?: boolean } = {}) => {
     const button = <ListItemButton key={key} className="app-rail-item" aria-label={options.tooltip ?? label} disabled={options.disabled} selected={options.selected} onClick={onClick}>
@@ -1270,7 +1273,7 @@ export default function App() {
         <Box component="main" sx={{ flex: 1, minWidth: 0, minHeight: 0, overflow: fillPage ? "hidden" : "auto", p: 2 }}><Box sx={{ width: "100%", maxWidth: 1840, mx: "auto", ...(fillPage ? { height: "100%", minHeight: 0, display: "flex", flexDirection: "column" } : {}) }}>{content}</Box></Box>
         </Box>
       </Box>
-      <CycleStatusBar running={status.cycle_running} snapshot={snapshot} slaves={status.slaves} busy={busy || stateRequestBusy} onStop={stopCycle}>
+      <CycleStatusBar running={status.cycle_running} snapshot={snapshot} slaves={status.slaves} busy={busy || stateRequestBusy} onStop={stopCycle} onOpenBus={() => navigate("bus")}>
         <MessageHistoryPanel messages={messages} onMessagesConsumed={consumeMessages} progress={!updateDialogOpen && updating ? {
           key: "online-update", title: UPDATE_STAGE_LABELS[updateState], severity: "info", running: true,
           detail: updateState === "downloading" ? `${formatBytes(updateProgress.downloaded)}${updateProgress.total > 0 ? ` / ${formatBytes(updateProgress.total)}` : ""}`

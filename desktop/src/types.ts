@@ -136,8 +136,20 @@ export type BusCounterSlave = {
   pdi: number;
 } | { position: number; error: string };
 
+export interface FrameStats {
+  cyclic_sent: number;
+  acyclic_sent: number;
+  cyclic_lost: number;
+  acyclic_lost: number;
+  cyclic_late: number;
+  acyclic_late: number;
+  tx_errors: number;
+  rx_errors: number;
+  timestamp_ms: number;
+}
+
 /** Per-slave images and WKC are indexed by position - 1. */
-export interface CycleSnapshot { cycle_run_id: number; inputs: string[]; outputs: string[]; input_valid?: boolean[]; actual_wkc: number; expected_wkc: number; cycle_count: number; timeout_count: number; wkc_error_count: number; consecutive_errors: number; period_us?: number; late_count?: number; max_interval_us?: number; max_jitter_us?: number; missed_ticks?: number; slave_wkc: ({ actual: number; expected: number; errors: number } | null)[] }
+export interface CycleSnapshot { cycle_run_id: number; inputs: string[]; outputs: string[]; input_valid?: boolean[]; actual_wkc: number; expected_wkc: number; cycle_count: number; timeout_count: number; lost_frames: number; wkc_error_count: number; consecutive_errors: number; period_us?: number; late_count?: number; max_interval_us?: number; max_jitter_us?: number; missed_ticks?: number; slave_wkc: ({ actual: number; expected: number; errors: number } | null)[] }
 
 export interface CoeEntry {
   subindex: number;
