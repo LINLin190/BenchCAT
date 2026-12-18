@@ -9,7 +9,7 @@ An EtherCAT slave debugging and diagnostics workbench for Windows. The desktop a
 EtherCAT master communication is implemented by the in-repository Rust bus process benchcat-bus (`bus/`). Hardware communication on Windows depends on the official [Npcap](https://npcap.com/) driver; Npcap is not included in this repository or application.
 
 > [!WARNING]
-> Startup enumerates adapters and attempts connection and bus scanning. Discovery uses EtherCAT read frames and only the EEPROM controller writes required for an EEPROM read; it does not request PRE-OP, map PDOs, enter OP, or start cyclic communication. State transitions, register writes, and EEPROM operations can affect machinery or make a slave temporarily unavailable. Use an isolated, recoverable test setup.
+> Startup enumerates adapters and attempts connection and bus scanning. Discovery uses EtherCAT read frames and the EEPROM controller writes required for an EEPROM read, and assigns each slave a station address (0x0010, from 0x1001) as TwinCAT does; it does not request PRE-OP, map PDOs, enter OP, or start cyclic communication. State transitions, register writes, and EEPROM operations can affect machinery or make a slave temporarily unavailable. Use an isolated, recoverable test setup.
 
 ## Why BenchCAT
 
