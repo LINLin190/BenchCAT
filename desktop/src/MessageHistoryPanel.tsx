@@ -14,7 +14,6 @@ export const MessageHistoryPanel = memo(function MessageHistoryPanel({ messages,
   const [atLatest, setAtLatest] = useState(true);
   const [seenEvent, setSeenEvent] = useState(0);
   const trigger = useRef<HTMLButtonElement>(null);
-  const dock = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
   const pendingRecord = useRef<number | undefined>(undefined);
@@ -36,9 +35,8 @@ export const MessageHistoryPanel = memo(function MessageHistoryPanel({ messages,
     if (!open) return;
     const clickAway = (event: PointerEvent) => {
       const target = event.target as Node;
-      if (panel.current?.contains(target) || dock.current?.contains(target)) return;
-      // Keep the outside click available to the control the user actually selected.
-      restoreFocus.current = false; setOpen(false); setCopyResult(undefined);
+      if (panel.current?.contains(target) || trigger.current?.contains(target)) return;
+      close();
     };
     document.addEventListener("pointerdown", clickAway, true);
     return () => document.removeEventListener("pointerdown", clickAway, true);
@@ -85,8 +83,14 @@ export const MessageHistoryPanel = memo(function MessageHistoryPanel({ messages,
 
   const close = () => { restoreFocus.current = true; setOpen(false); setCopyResult(undefined); };
   const historySettled = (isOpen: boolean) => {
-    if (isOpen && !panel.current?.contains(document.activeElement)) panel.current?.focus();
-    else if (restoreFocus.current) { restoreFocus.current = false; trigger.current?.focus(); }
+    if (isOpen) {
+      restoreFocus.current = false;
+      if (!panel.current?.contains(document.activeElement)) panel.current?.focus();
+    } else if (restoreFocus.current) {
+      restoreFocus.current = false;
+      // Leave focus on the control selected by an outside click.
+      if (document.activeElement === document.body || panel.current?.contains(document.activeElement)) trigger.current?.focus();
+    }
   };
   const showRecord = (id: number) => { pendingRecord.current = id; setResult("all"); setOpen(true); };
   const showLatest = () => {
@@ -110,7 +114,18 @@ export const MessageHistoryPanel = memo(function MessageHistoryPanel({ messages,
   };
 
   return <>
-    <MessageDock entries={entries} unread={unread} unreadErrors={unreadErrors} messages={messages} onMessagesConsumed={onMessagesConsumed} progress={progress} open={open} triggerRef={trigger} dockRef={dock} onToggle={() => open ? close() : setOpen(true)} onShowRecord={showRecord} onHistorySettled={historySettled}>
+    <Tooltip title={open ? "" : unreadErrors ? "有未读错误" : unread ? "有未读警告" : "查看消息历史"}>
+      <Button className="status-bar-message" ref={trigger} aria-label="消息历史" aria-expanded={open} aria-controls="message-history-panel"
+        onClick={() => open ? close() : setOpen(true)} onKeyDown={event => {
+          if (open && event.key === "Escape") { event.stopPropagation(); close(); }
+        }}>
+        <span className="status-bar-message-icon">
+          <NotificationsNoneRounded />
+          {!!unread && <span className="status-bar-message-dot" data-error={Boolean(unreadErrors)} />}
+        </span>消息历史
+      </Button>
+    </Tooltip>
+    <MessageDock entries={entries} messages={messages} onMessagesConsumed={onMessagesConsumed} progress={progress} open={open} onShowRecord={showRecord} onHistorySettled={historySettled}>
     <Box id="message-history-panel" ref={panel} role="region" aria-labelledby="message-history-title" tabIndex={open ? -1 : undefined} onKeyDown={event => {
       if (event.key === "Escape") { event.stopPropagation(); close(); }
     }} sx={{ width: "100%", height: "100%", display: "flex", flexDirection: "column", overflow: "hidden", outline: "none" }}>

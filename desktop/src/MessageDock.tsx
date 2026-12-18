@@ -1,6 +1,6 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
-import { Box, Button, IconButton, LinearProgress, Paper, Tooltip, Typography, useTheme } from "@mui/material";
-import { CheckCircleOutlineRounded, CloseRounded, ErrorOutlineRounded, InfoOutlined, NotificationsNoneRounded, WarningAmberRounded } from "@mui/icons-material";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Box, Button, IconButton, LinearProgress, Paper, Portal, Typography, useMediaQuery, useTheme } from "@mui/material";
+import { CheckCircleOutlineRounded, CloseRounded, ErrorOutlineRounded, InfoOutlined, WarningAmberRounded } from "@mui/icons-material";
 import { tokens } from "./theme";
 import type { HistoryMessage } from "./messageHistory";
 
@@ -19,73 +19,15 @@ export interface DockProgress {
 }
 interface Notice { key: string; title: string; detail: string; severity: Severity; historyId?: number }
 interface ContentFrame extends Notice { width: number; progress?: DockProgress }
-const dockSize = { collapsed: 108, minExpanded: 352, maxExpanded: 520, height: 36, noticeHeight: 64, progressHeight: 72 };
+const noticeSize = { minWidth: 352, maxWidth: 520, noticeHeight: 64, progressHeight: 72 };
 const minimumVisibleTime = 400;
 const contentFadeTime = 220;
-const dockEase = "cubic-bezier(.22,.8,.24,1)";
+const enterTime = 160;
+const exitTime = 120;
 const priority = { info: 0, success: 0, warning: 1, error: 2 };
 const duration = { info: 3000, success: 3000, warning: 6000, error: 8000 };
 const colors = { info: tokens.accent, success: tokens.ok, warning: tokens.warn, error: tokens.err };
 const icon = { info: InfoOutlined, success: CheckCircleOutlineRounded, warning: WarningAmberRounded, error: ErrorOutlineRounded };
-
-type DockMode = "idle" | "notice" | "history";
-
-function useDockMorph(ref: RefObject<HTMLDivElement | null>, mode: DockMode, width: number, height: number, onSettled: (open: boolean) => void) {
-  const [settled, setSettled] = useState(true);
-  const motion = useRef({ size: [dockSize.collapsed, dockSize.height, 6], velocity: [0, 0, 0], mode: "idle" as DockMode,
-    holdUntil: 0, leavingHistory: false });
-  const completion = useRef(onSettled);
-  completion.current = onSettled;
-  useLayoutEffect(() => {
-    const element = ref.current;
-    if (!element) return;
-    const state = motion.current;
-    const entering = mode !== "idle" && state.mode === "idle" && state.size[0] < dockSize.collapsed + 8;
-    const leavingHistory = mode !== "history" && state.mode === "history";
-    const retracting = (mode === "idle" && state.mode !== "idle") || leavingHistory;
-    if (mode !== state.mode) {
-      state.holdUntil = retracting ? performance.now() + 100 : 0;
-      state.leavingHistory = leavingHistory;
-    }
-    state.mode = mode;
-    const target = mode === "idle" ? [dockSize.collapsed, dockSize.height, 6] : [width, height, 8];
-    const stiffness = mode === "history" ? 500 : state.leavingHistory ? 640 : 280;
-    const damping = mode === "history" ? 42 : state.leavingHistory ? 48 : 28;
-    const paint = () => ["width", "height", "radius"].forEach((name, index) => element.style.setProperty(`--dock-${name}`, `${state.size[index]}px`));
-    if (!entering && !retracting && target.every((value, axis) => value === state.size[axis] && state.velocity[axis] === 0)) {
-      state.size = target; state.velocity = [0, 0, 0]; state.leavingHistory = false;
-      paint(); setSettled(true); completion.current(mode === "history"); return;
-    }
-    setSettled(false);
-    const started = performance.now();
-    let previous = started, frame = 0;
-    const step = (now: number) => {
-      const elapsed = now - started;
-      const delta = Math.min(32, now - previous) / 1000;
-      previous = now;
-      // Fade the contents before retraction; an interrupted spring keeps its velocity.
-      if (now >= state.holdUntil) {
-        const goal = entering && elapsed < 70 ? [dockSize.collapsed + 4, dockSize.height + 2, 7] : target;
-        const slices = Math.max(1, Math.ceil(delta / 0.008)), dt = delta / slices;
-        for (let slice = 0; slice < slices; slice++) {
-          for (let axis = 0; axis < 3; axis++) {
-            state.velocity[axis] += (stiffness * (goal[axis] - state.size[axis]) - damping * state.velocity[axis]) * dt;
-            state.size[axis] += state.velocity[axis] * dt;
-          }
-        }
-        paint();
-        if (elapsed > 100 && target.every((value, axis) => Math.abs(value - state.size[axis]) < 0.08 && Math.abs(state.velocity[axis]) < 0.2)) {
-          state.size = target; state.velocity = [0, 0, 0]; state.leavingHistory = false;
-          paint(); setSettled(true); completion.current(mode === "history"); return;
-        }
-      }
-      frame = requestAnimationFrame(step);
-    };
-    paint(); frame = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(frame);
-  }, [ref, mode, width, height]);
-  return settled;
-}
 
 function fromHistory(entry: HistoryMessage): Notice {
   const diagnostics = entry.wkc?.map(value => `${value.label} ${value.actual} / ${value.expected}`).join(" · ");
@@ -93,13 +35,13 @@ function fromHistory(entry: HistoryMessage): Notice {
     severity: entry.result === "error" ? "error" : entry.result === "recovered" ? "success" : "warning", historyId: entry.id };
 }
 
-export function MessageDock({ entries, unread, unreadErrors, messages, onMessagesConsumed, progress, open, triggerRef, dockRef, onToggle, onShowRecord, children, onHistorySettled }: {
-  entries: readonly HistoryMessage[]; unread: number; unreadErrors: number; messages: readonly DockMessage[]; onMessagesConsumed?: (throughId: number) => void; progress?: DockProgress; open: boolean;
-  triggerRef: RefObject<HTMLButtonElement | null>; dockRef: RefObject<HTMLDivElement | null>;
-  onToggle: () => void; onShowRecord: (id: number) => void;
+export function MessageDock({ entries, messages, onMessagesConsumed, progress, open, onShowRecord, children, onHistorySettled }: {
+  entries: readonly HistoryMessage[]; messages: readonly DockMessage[]; onMessagesConsumed?: (throughId: number) => void; progress?: DockProgress; open: boolean;
+  onShowRecord: (id: number) => void;
   children: ReactNode; onHistorySettled: (open: boolean) => void;
 }) {
   const theme = useTheme();
+  const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const measure = useRef<CanvasRenderingContext2D | null>(null);
   const [notice, setNotice] = useState<Notice>();
   const [pending, setPending] = useState<Notice[]>([]);
@@ -171,16 +113,30 @@ export function MessageDock({ entries, unread, unreadErrors, messages, onMessage
       return context.measureText(text).width;
     };
     const actionWidth = showingProgress && visibleProgress?.onAction ? textWidth(visibleProgress.actionLabel ?? "", 11, 650) + 14 : 0;
-    // Include the actual font metrics, icon, padding, and both right-side controls.
+    // Preserve the notice width based on the text and action label.
     const width = Math.ceil(Math.max(textWidth(content.title, 12, 600), textWidth(content.detail, 11, 400)) + 136 + actionWidth);
-    return { ...content, width: Math.max(dockSize.minExpanded, Math.min(dockSize.maxExpanded, width)) };
+    return { ...content, width: Math.max(noticeSize.minWidth, Math.min(noticeSize.maxWidth, width)) };
   }, [showingProgress, visibleProgress, notice, theme.typography.fontFamily]);
   const [displayed, setDisplayed] = useState<ContentFrame>();
   const [outgoing, setOutgoing] = useState<ContentFrame>();
   const readClock = useRef({ key: "", notBefore: 0, readyAt: 0 });
-  const settled = useDockMorph(dockRef, open ? "history" : expanded ? "notice" : "idle",
-    open ? 520 : displayed?.width ?? dockSize.minExpanded,
-    open ? 580 : displayed?.progress ? dockSize.progressHeight : dockSize.noticeHeight, onHistorySettled);
+  const [settled, setSettled] = useState(false);
+  const historySettled = useRef(onHistorySettled);
+  historySettled.current = onHistorySettled;
+
+  useLayoutEffect(() => {
+    if (reducedMotion) { historySettled.current(open); return; }
+    const timer = window.setTimeout(() => historySettled.current(open), open ? enterTime : exitTime);
+    return () => window.clearTimeout(timer);
+  }, [open, reducedMotion]);
+
+  useLayoutEffect(() => {
+    setSettled(expanded && reducedMotion);
+    if (!expanded) { setHovered(false); setFocused(false); return; }
+    if (reducedMotion) return;
+    const timer = window.setTimeout(() => setSettled(true), enterTime);
+    return () => window.clearTimeout(timer);
+  }, [expanded, reducedMotion]);
 
   useLayoutEffect(() => {
     if (!expanded) { readClock.current = { key: "", notBefore: 0, readyAt: 0 }; return; }
@@ -190,12 +146,13 @@ export function MessageDock({ entries, unread, unreadErrors, messages, onMessage
   }, [expanded, settled, displayed?.key]);
 
   useLayoutEffect(() => {
-    // Retain the visible frame throughout retraction, including completed progress.
+    // Retain the visible frame while the card closes.
     if (!expanded || !frame) return;
-    if (displayed?.key === frame.key) { setDisplayed(frame); return; }
+    if (displayed?.key === frame.key && readClock.current.key === frame.key) { setDisplayed(frame); return; }
     const replace = () => {
-      if (displayed) setOutgoing(displayed);
-      readClock.current = { key: frame.key, notBefore: performance.now() + contentFadeTime, readyAt: 0 };
+      const crossFade = displayed && readClock.current.key && !reducedMotion;
+      setOutgoing(crossFade ? displayed : undefined);
+      readClock.current = { key: frame.key, notBefore: performance.now() + (crossFade ? contentFadeTime : 0), readyAt: 0 };
       setDisplayed(frame);
     };
     if (displayed && readClock.current.key === displayed.key) {
@@ -207,7 +164,7 @@ export function MessageDock({ entries, unread, unreadErrors, messages, onMessage
       }
     }
     replace();
-  }, [expanded, frame, settled]);
+  }, [expanded, frame, settled, reducedMotion]);
   useEffect(() => {
     if (!outgoing) return;
     const timer = window.setTimeout(() => setOutgoing(undefined), contentFadeTime);
@@ -257,14 +214,11 @@ export function MessageDock({ entries, unread, unreadErrors, messages, onMessage
     const frameColor = colors[content.severity];
     const interactive = expanded && !exiting;
     const showRecord = () => { if (interactive && content.historyId) { setShowNotice(false); onShowRecord(content.historyId); } };
-    return <Box key={`${exiting ? "out" : "in"}:${content.key}`} className={`dock-content${exiting ? " dock-outgoing" : ""}`}
+    return <Box key={`${exiting ? "out" : "in"}:${content.key}`} className={exiting ? "dock-message-out" : outgoing ? "dock-message-in" : undefined}
       role={interactive ? "status" : undefined} aria-hidden={exiting || !expanded} onClick={showRecord}
-      sx={{ position: "absolute", left: 0, top: 0, width: content.width - 2,
-        height: content.progress ? dockSize.progressHeight - 2 : dockSize.noticeHeight - 2,
-        display: "flex", alignItems: "center", gap: 1.25, pl: 2, pr: 10, boxSizing: "border-box", pointerEvents: exiting ? "none" : undefined,
-        animation: `${exiting ? "dock-message-out" : "dock-message-in"} 220ms ${dockEase} both`,
-        "@keyframes dock-message-in": { from: { opacity: 0, transform: "translateY(4px)" }, to: { opacity: 1, transform: "translateY(0)" } },
-        "@keyframes dock-message-out": { from: { opacity: 1, transform: "translateY(0)" }, to: { opacity: 0, transform: "translateY(-4px)" } } }}>
+      sx={{ position: "absolute", left: 0, top: 0, width: content.width - 2, maxWidth: "100%",
+        height: (content.progress ? noticeSize.progressHeight : noticeSize.noticeHeight) - 2,
+        display: "flex", alignItems: "center", gap: 1.25, pl: 2, pr: 5, pointerEvents: exiting ? "none" : undefined }}>
       <Box sx={{ display: "flex", alignItems: "center", justifyContent: "center", width: 28, height: 28, flexShrink: 0, borderRadius: "50%", bgcolor: `${frameColor}12` }}><Icon sx={{ fontSize: 18, color: frameColor }} /></Box>
       <Box sx={{ minWidth: 0, flex: 1 }}>
         <Typography component={content.historyId ? "button" : "div"} tabIndex={interactive && content.historyId ? 0 : -1}
@@ -278,47 +232,19 @@ export function MessageDock({ entries, unread, unreadErrors, messages, onMessage
     </Box>;
   };
 
-  return <Paper ref={dockRef} elevation={0} onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}
-    onFocus={() => setFocused(true)} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false); }}
-    sx={{ position: "fixed", bottom: 40, right: 24, width: `var(--dock-width, ${dockSize.collapsed}px)`, height: `var(--dock-height, ${dockSize.height}px)`,
-      maxWidth: "calc(100vw - 48px)", maxHeight: "calc(100vh - 32px)",
-      overflow: "hidden", border: 1, borderColor: "divider", borderRadius: "var(--dock-radius, 6px)",
-      bgcolor: "background.paper", boxShadow: open ? tokens.shadowDialog : tokens.shadowPop, zIndex: theme => theme.zIndex.drawer + 1,
-      transition: "box-shadow 320ms ease, border-color 180ms ease",
-      "& .dock-dismiss": { opacity: hovered || focused ? 1 : 0 },
-      }}>
-    {/* Keep the history layout fixed while its shared shell changes shape. */}
-    <Box className="dock-history" inert={!open} aria-hidden={!open} sx={{ position: "absolute", right: 0, bottom: 0,
-      width: 518, height: 578, maxWidth: "calc(100vw - 50px)", maxHeight: "calc(100vh - 34px)",
-      opacity: open ? 1 : 0, pointerEvents: open ? "auto" : "none",
-      transition: open ? "opacity 180ms ease 140ms" : "opacity 100ms ease",
-      "& > * > *": { opacity: open ? 1 : 0, transform: open ? "translateY(0)" : "translateY(4px)",
-        transition: open ? `opacity 180ms ease 160ms, transform 240ms ${dockEase} 160ms` : "opacity 80ms ease, transform 100ms ease" },
-      "& > * > :nth-of-type(2)": { transitionDelay: open ? "190ms" : "0ms" },
-      "& > * > :nth-of-type(3)": { transitionDelay: open ? "220ms" : "0ms" } }}>
-      {children}
-    </Box>
-    <Box className="dock-reveal" inert={!expanded} aria-hidden={!expanded} sx={{ position: "absolute", inset: 0, overflow: "hidden", opacity: expanded ? 1 : 0,
-      transform: expanded ? "translateY(0)" : "translateY(5px)",
-      transition: expanded ? `opacity 220ms ease 190ms, transform 300ms ${dockEase} 150ms` : "opacity 100ms ease, transform 120ms ease", pointerEvents: expanded ? "auto" : "none" }}>
+  return <Portal>
+    <Paper className="message-dock" data-open={expanded} inert={!expanded} aria-hidden={!expanded} elevation={0}
+      onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}
+      onFocus={() => setFocused(true)} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false); }}
+      sx={{ width: displayed?.width ?? noticeSize.minWidth, height: displayed?.progress ? noticeSize.progressHeight : noticeSize.noticeHeight,
+        boxShadow: tokens.shadowPop, zIndex: theme.zIndex.drawer + 1 }}>
       {outgoing && renderFrame(outgoing, true)}
       {displayed && renderFrame(displayed)}
-      {!displayed?.progress?.running && <IconButton className="dock-dismiss" aria-label="收起提示" tabIndex={expanded ? 0 : -1} onClick={dismiss} sx={{ position: "absolute", top: "50%", transform: "translateY(-50%)", right: 10, width: 24, height: 24, transition: "opacity 120ms" }}><CloseRounded sx={{ fontSize: 13 }} /></IconButton>}
-    </Box>
-    <Tooltip title={open ? "" : unreadErrors ? "有未读错误" : unread ? "有未读警告" : "查看消息历史"}>
-      <Button ref={triggerRef} aria-label="消息历史" aria-expanded={open} aria-controls="message-history-panel" tabIndex={open ? -1 : 0} aria-hidden={open} onClick={onToggle}
-        sx={{ position: "absolute", right: expanded ? 42 : 0, bottom: expanded ? displayed?.progress ? 21 : 17 : 0, height: expanded ? 28 : dockSize.height - 2,
-          width: expanded ? 28 : dockSize.collapsed - 2, minWidth: 0, minHeight: 0, p: 0, gap: expanded ? 0 : 0.875,
-          borderRadius: "6px", fontSize: 12, fontWeight: 600, whiteSpace: "nowrap", color: "text.primary", bgcolor: "transparent",
-          opacity: open ? 0 : 1, pointerEvents: open ? "none" : "auto",
-          transition: `width 260ms ${dockEase}, right 260ms ${dockEase}, height 220ms ease, gap 180ms ease, ${open ? "opacity 80ms ease" : "opacity 160ms ease 200ms"}`,
-          "&:hover": { bgcolor: "var(--bc-well)" }, "&.Mui-focusVisible": { outlineOffset: -3 },
-        }}>
-        <Box sx={{ position: "relative", display: "flex" }}><NotificationsNoneRounded sx={{ fontSize: 17, color: "text.secondary" }} />
-          {!!unread && <Box sx={{ position: "absolute", right: -2, top: -1, width: 5, height: 5, borderRadius: "50%", bgcolor: unreadErrors ? "error.main" : "warning.main", border: "1px solid white" }} />}
-        </Box><Box component="span" className="dock-label" sx={{ overflow: "hidden", maxWidth: expanded ? 0 : 48, opacity: expanded ? 0 : 1, flexShrink: 0, lineHeight: 1,
-          transition: expanded ? "opacity 80ms ease, max-width 180ms ease" : "opacity 160ms ease 200ms, max-width 200ms ease 120ms" }}>消息历史</Box>
-      </Button>
-    </Tooltip>
-  </Paper>;
+      {!displayed?.progress?.running && <IconButton className="dock-dismiss" aria-label="收起提示" tabIndex={expanded ? 0 : -1} onClick={dismiss} sx={{ position: "absolute", top: "50%", transform: "translateY(-50%)", right: 10, width: 24, height: 24, opacity: hovered || focused ? 1 : 0 }}><CloseRounded sx={{ fontSize: 13 }} /></IconButton>}
+    </Paper>
+    <Paper className="message-dock" data-open={open} inert={!open} aria-hidden={!open} elevation={0}
+      sx={{ width: 520, height: 580, maxHeight: "calc(100vh - 56px)", boxShadow: tokens.shadowDialog, zIndex: theme.zIndex.drawer + 2 }}>
+      {children}
+    </Paper>
+  </Portal>;
 }

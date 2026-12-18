@@ -513,18 +513,21 @@ function CoePage({ slave, run }: { slave?: SlaveInfo; run: Run }) {
 const byteSize = (value?: number | null) => value == null ? "—" : `${value} B`;
 
 /** Bus-wide cycle health on every page; TwinCAT keeps the same counters on the master's Online tab. */
-function CycleStatusBar({ running, snapshot }: { running: boolean; snapshot?: CycleSnapshot }) {
+function CycleStatusBar({ running, snapshot, children }: { running: boolean; snapshot?: CycleSnapshot; children: ReactNode }) {
   const wkcMismatch = snapshot && snapshot.actual_wkc !== snapshot.expected_wkc;
   return <Box className="status-bar">
-    <span className="status-bar-state"><span className="led" data-tone={!running ? undefined : wkcMismatch ? "warn" : "ok"} />{running ? `周期运行${snapshot?.period_us ? ` · ${snapshot.period_us / 1000} ms` : ""}` : "周期通信未运行"}</span>
-    {running && snapshot && <>
-      <span>WKC<b>{snapshot.actual_wkc} / {snapshot.expected_wkc}</b></span>
-      <span>周期计数<b>{snapshot.cycle_count}</b></span>
-      <span>WKC 错误<b>{snapshot.wkc_error_count}</b></span>
-      <span>超时<b>{snapshot.timeout_count}</b></span>
-      <span>抖动<b>{snapshot.max_jitter_us !== undefined ? `${snapshot.max_jitter_us} µs` : "—"}</b></span>
-      {snapshot.period_us !== undefined && <span>漏发<b>{snapshot.missed_ticks ?? 0}</b></span>}
-    </>}
+    <div className="status-bar-metrics">
+      <span className="status-bar-state"><span className="led" data-tone={!running ? undefined : wkcMismatch ? "warn" : "ok"} />{running ? `周期运行${snapshot?.period_us ? ` · ${snapshot.period_us / 1000} ms` : ""}` : "周期通信未运行"}</span>
+      {running && snapshot && <>
+        <span>WKC<b>{snapshot.actual_wkc} / {snapshot.expected_wkc}</b></span>
+        <span>周期计数<b>{snapshot.cycle_count}</b></span>
+        <span>WKC 错误<b>{snapshot.wkc_error_count}</b></span>
+        <span>超时<b>{snapshot.timeout_count}</b></span>
+        <span>抖动<b>{snapshot.max_jitter_us !== undefined ? `${snapshot.max_jitter_us} µs` : "—"}</b></span>
+        {snapshot.period_us !== undefined && <span>漏发<b>{snapshot.missed_ticks ?? 0}</b></span>}
+      </>}
+    </div>
+    {children}
   </Box>;
 }
 
@@ -1205,7 +1208,20 @@ export default function App() {
         <Box component="main" sx={{ flex: 1, minWidth: 0, minHeight: 0, overflow: fillPage ? "hidden" : "auto", p: 2 }}><Box sx={{ width: "100%", maxWidth: 1840, mx: "auto", ...(fillPage ? { height: "100%", minHeight: 0, display: "flex", flexDirection: "column" } : {}) }}>{content}</Box></Box>
         </Box>
       </Box>
-      <CycleStatusBar running={status.cycle_running} snapshot={snapshot} />
+      <CycleStatusBar running={status.cycle_running} snapshot={snapshot}>
+        <MessageHistoryPanel messages={messages} onMessagesConsumed={consumeMessages} progress={!updateDialogOpen && updating ? {
+          key: "online-update", title: UPDATE_STAGE_LABELS[updateState], severity: "info", running: true,
+          detail: updateState === "downloading" ? `${formatBytes(updateProgress.downloaded)}${updateProgress.total > 0 ? ` / ${formatBytes(updateProgress.total)}` : ""}`
+            : updateState === "installing" ? "即将退出并打开安装器" : "正在停止通信并断开设备",
+          percent: updateState === "downloading" && updateProgress.total > 0 ? Math.min(100, updateProgress.downloaded / updateProgress.total * 100) : undefined,
+          actionLabel: "详情", onAction: () => setUpdateDialogOpen(true),
+        } : progress && !isEepromOperation(progress.operation) ? {
+          key: `${progress.operation}:${progress.percent < 100 ? "running" : `finished:${progress.tone}`}`,
+          title: progress.stage, detail: progress.detail, severity: progress.tone ?? "info", percent: progress.percent, running: progress.percent < 100,
+          actionLabel: "取消", onAction: progress.percent < 100 && progress.cancellable !== false ? () => { void bridgeRequest("cancel"); } : undefined,
+          onDismiss: () => setProgress(undefined),
+        } : undefined} />
+      </CycleStatusBar>
     </Box>
     <Menu
       open={Boolean(slaveContextMenu)}
@@ -1239,17 +1255,5 @@ export default function App() {
       onRetry={() => { if (updateError?.stage === "checking") void checkUpdate(); else void installUpdate(); }}
       onDownloadPage={() => visit(DOWNLOAD_URL)}
     />
-    <MessageHistoryPanel messages={messages} onMessagesConsumed={consumeMessages} progress={!updateDialogOpen && updating ? {
-      key: "online-update", title: UPDATE_STAGE_LABELS[updateState], severity: "info", running: true,
-      detail: updateState === "downloading" ? `${formatBytes(updateProgress.downloaded)}${updateProgress.total > 0 ? ` / ${formatBytes(updateProgress.total)}` : ""}`
-        : updateState === "installing" ? "即将退出并打开安装器" : "正在停止通信并断开设备",
-      percent: updateState === "downloading" && updateProgress.total > 0 ? Math.min(100, updateProgress.downloaded / updateProgress.total * 100) : undefined,
-      actionLabel: "详情", onAction: () => setUpdateDialogOpen(true),
-    } : progress && !isEepromOperation(progress.operation) ? {
-      key: `${progress.operation}:${progress.percent < 100 ? "running" : `finished:${progress.tone}`}`,
-      title: progress.stage, detail: progress.detail, severity: progress.tone ?? "info", percent: progress.percent, running: progress.percent < 100,
-      actionLabel: "取消", onAction: progress.percent < 100 && progress.cancellable !== false ? () => { void bridgeRequest("cancel"); } : undefined,
-      onDismiss: () => setProgress(undefined),
-    } : undefined} />
   </Box>;
 }

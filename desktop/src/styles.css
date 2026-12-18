@@ -345,7 +345,27 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 /* ---------- Status bar ---------- */
 .status-bar { display: flex; align-items: center; gap: 20px; height: 28px; padding: 0 16px; flex-shrink: 0; border-top: 1px solid var(--bc-line); background: var(--bc-surface); font-size: 12px; color: var(--bc-ink-3); white-space: nowrap; overflow: hidden; }
 .status-bar b { margin-left: 6px; font-weight: 400; color: var(--bc-ink); font-family: var(--bc-mono); font-variant-numeric: tabular-nums; }
+.status-bar-metrics { display: flex; align-items: center; gap: inherit; min-width: 0; overflow: hidden; }
 .status-bar-state { display: flex; align-items: center; gap: 8px; color: var(--bc-ink-2); }
+.status-bar-message.MuiButton-root { margin-left: auto; margin-right: -8px; padding: 0 8px; gap: 7px; flex-shrink: 0; min-width: 0; min-height: 0; height: 24px; border: 0; border-radius: 4px; box-shadow: none; font-size: 12px; font-weight: 400; line-height: 1; color: var(--bc-ink-2); }
+.status-bar-message.MuiButton-root:hover { background: var(--bc-hover); }
+.status-bar-message.Mui-focusVisible { outline-offset: -2px; }
+.status-bar-message-icon { position: relative; display: flex; color: var(--bc-ink-3); }
+.status-bar-message-icon .MuiSvgIcon-root { font-size: 17px; }
+.status-bar-message-dot { position: absolute; top: -1px; right: -2px; width: 5px; height: 5px; border-radius: 50%; border: 1px solid white; background: var(--bc-warn); }
+.status-bar-message-dot[data-error="true"] { background: var(--bc-err); }
+
+.message-dock { position: fixed; bottom: 40px; right: 16px; max-width: calc(100vw - 32px); overflow: hidden; border: 1px solid var(--bc-line); border-radius: 8px; opacity: 0; transform: translateY(8px); visibility: hidden; pointer-events: none; transition: opacity 120ms ease-in, transform 120ms ease-in, visibility 0s 120ms; }
+.message-dock[data-open="true"] { opacity: 1; transform: translateY(0); visibility: visible; pointer-events: auto; transition: opacity 160ms ease-out, transform 160ms ease-out; }
+.dock-dismiss { transition: opacity 120ms; }
+.dock-message-in { animation: dock-message-in 220ms cubic-bezier(.22,.8,.24,1) both; }
+.dock-message-out { animation: dock-message-out 220ms cubic-bezier(.22,.8,.24,1) both; }
+@keyframes dock-message-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes dock-message-out { from { opacity: 1; transform: translateY(0); } to { opacity: 0; transform: translateY(-4px); } }
+@media (prefers-reduced-motion: reduce) {
+  .message-dock, .message-dock[data-open="true"], .message-dock .dock-dismiss { transition: none; }
+  .dock-message-in, .dock-message-out { animation: none; }
+}
 
 .operation-icon-spinning { animation: operation-icon-spin 0.9s linear infinite; }
 @keyframes operation-icon-spin { to { transform: rotate(360deg); } }
