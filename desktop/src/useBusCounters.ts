@@ -40,7 +40,8 @@ export function connectedPort(connections: ReturnType<typeof busPortConnections>
   return connections.get(portKey(position, port));
 }
 
-type CounterIncrements = ReadonlyMap<number, BusPortCounters[]>;
+export type CounterIncrement = { ports: BusPortCounters[]; processing_unit: number; pdi: number };
+type CounterIncrements = ReadonlyMap<number, CounterIncrement>;
 export const BUS_COUNTER_MAX = 0xff;
 type PortErrors = {
   port: SlavePort; receive: number; totalReceive: number; lostLink: number;
@@ -61,7 +62,7 @@ export function findSuspiciousLinks(
     slave.ports.forEach((current, port) => {
       const type = node?.ports[port]?.type;
       if (!type || type === "none" || type === "unconfigured") return;
-      const delta = stationIncrements?.[port];
+      const delta = stationIncrements?.ports[port];
       const receive = delta ? delta.invalid_frame + delta.rx_error : 0;
       const lostLink = delta?.lost_link ?? 0;
       const receiveSaturated = current.invalid_frame === BUS_COUNTER_MAX || current.rx_error === BUS_COUNTER_MAX;
@@ -90,7 +91,7 @@ export function appendBusCounterSample(samples: readonly CounterSample[], sample
 }
 
 export function counterIncrements(samples: readonly CounterSample[]) {
-  const increments = new Map<number, BusPortCounters[]>();
+  const increments = new Map<number, CounterIncrement>();
   const latest = samples.at(-1);
   if (!latest) return increments;
   for (const now of latest.slaves.values()) {
@@ -98,16 +99,26 @@ export function counterIncrements(samples: readonly CounterSample[]) {
     const readings = samples.map(sample => sample.slaves.get(now.position))
       .filter((slave): slave is CounterReading => Boolean(slave && !("error" in slave)));
     if (readings.length < 2) continue;
-    increments.set(now.position, now.ports.map((_, port) => {
-      const delta = { invalid_frame: 0, rx_error: 0, forwarded: 0, lost_link: 0 };
-      for (let i = 1; i < readings.length; i++) {
+    const delta: CounterIncrement = {
+      ports: now.ports.map(() => ({ invalid_frame: 0, rx_error: 0, forwarded: 0, lost_link: 0 })),
+      processing_unit: 0,
+      pdi: 0,
+    };
+    for (let i = 1; i < readings.length; i++) {
+      const current = readings[i];
+      const previous = readings[i - 1];
+      delta.ports.forEach((port, index) => {
         for (const field of counterFields) {
-          const change = readings[i].ports[port][field] - readings[i - 1].ports[port][field];
-          delta[field] = change < 0 ? 0 : delta[field] + change;
+          const change = current.ports[index][field] - previous.ports[index][field];
+          port[field] = change < 0 ? 0 : port[field] + change;
         }
+      });
+      for (const field of ["processing_unit", "pdi"] as const) {
+        const change = current[field] - previous[field];
+        delta[field] = change < 0 ? 0 : delta[field] + change;
       }
-      return delta;
-    }));
+    }
+    increments.set(now.position, delta);
   }
   return increments;
 }

@@ -603,9 +603,7 @@ export default function App() {
   const selectedSlaveKey = slaveIdentityKey(slave);
   const eepromReadCacheKey = `${status.host_generation}:${status.session_id}:${selectedSlaveKey}`;
   const registerProfile = slave ? registerProfileOverrides[selectedSlaveKey] ?? defaultRegisterProfile(slave.chip_model) : "ET1100";
-  const { stateRequestBusy: requestStateBusy, hardwareBusy, scanning, connecting, configSaveBusy, disconnectHardwareBusy } = useSyncExternalStore(operationStore.subscribeActivity, operationStore.activitySnapshot);
-  const [batchStateBusy, setBatchStateBusy] = useState(false);
-  const stateRequestBusy = requestStateBusy || batchStateBusy;
+  const { stateRequestBusy, hardwareBusy, scanning, connecting, configSaveBusy, disconnectHardwareBusy } = useSyncExternalStore(operationStore.subscribeActivity, operationStore.activitySnapshot);
   const eepromExclusive = isEepromOperation(progress?.operation) && progress!.percent < 100;
   const updating = isUpdateInProgress(updateState);
   const busy = hardwareBusy || updating;
@@ -1056,26 +1054,6 @@ export default function App() {
     () => bridgeRequest<SlaveInfo[]>("request_state", { position: 0, state, ...stateRequestParams(status.slaves, state, opCyclePeriodMs) }),
     undefined, status.slaves.map(item => item.position),
   );
-  const requestSelectedStates = useCallback(async (targets: SlaveInfo[], state: number) => {
-    const ordered = [...targets].sort((a, b) => a.position - b.position);
-    const clock = appliedClockRef.current;
-    setBatchStateBusy(true);
-    try {
-      await run(async () => {
-        for (const target of ordered) {
-          const current = appliedClockRef.current;
-          if (current?.hostGeneration !== clock?.hostGeneration || current?.sessionId !== clock?.sessionId) {
-            throw new BridgeRequestError({ code: "SESSION_CHANGED", message: "连接已变化，批量状态请求已停止。" });
-          }
-          await bridgeRequest<SlaveInfo[]>("request_state", {
-            position: target.position, state, ...stateRequestParams([target], state, opCyclePeriodMs),
-          });
-        }
-      }, `已请求 ${ordered.length} 个从站切换到 ${stateLabel(state)}`, ordered.map(target => target.position));
-    } finally {
-      setBatchStateBusy(false);
-    }
-  }, [run, opCyclePeriodMs]);
   const selectAdapter = (value: string) => {
     setAdapter(value);
     window.localStorage.setItem(PREFERRED_ADAPTER_KEY, value);
@@ -1175,7 +1153,7 @@ export default function App() {
     const countersKey = busMonitoring ? busSession : undefined;
     if (page === "bus") return <BusPage key={countersKey} slaves={status.slaves} topology={topology} topologyError={topologyError} connections={portConnections} levels={branchLevels}
       enabled={busMonitoring} adapterName={adapterName} running={status.cycle_running} snapshot={snapshot} selectedPosition={selectedPosition} alLanguage={alLanguage}
-      onSelect={setSelectedPosition} onOpenOverview={openBusSlave} onClear={clearBusCounters} onRefresh={refreshTopology} onRequestState={requestSelectedStates}
+      onSelect={setSelectedPosition} onOpenOverview={openBusSlave} onClear={clearBusCounters} onRefresh={refreshTopology}
       actionsHost={actionsHost} busy={busy || stateRequestBusy} />;
     if (page === "overview") return <OverviewPage {...props} status={status} busy={busy} stateRequestBusy={stateRequestBusy} refresh={refreshStates} registerProfile={registerProfile} alLanguage={alLanguage} opCyclePeriodMs={opCyclePeriodMs} onRegisterProfileChange={changeRegisterProfile} dc={slave ? dcStatus[slave.position - 1] : undefined}
       portsCard={slave && <SlavePortsCard key={`${countersKey}:${slave.position}`} position={slave.position} node={topology?.slaves.find(node => node.position === slave.position)}
@@ -1192,7 +1170,7 @@ export default function App() {
     }
     if (page === "registers") return <RegistersPage key={`${status.host_generation}:${status.session_id}:${selectedSlaveKey}:${registerProfile}`} {...props} onError={reportRegisterError} registerProfile={registerProfile} deviceOperationsBlocked={updating} sessionContext={`${status.host_generation}:${status.session_id}`} />;
     return <EepromPage key={eepromReadCacheKey} {...props} status={status} progress={progress} setProgress={setProgress} readResult={eepromReadCache[eepromReadCacheKey]} setReadResult={setSelectedEepromReadResult} initialSelection={eepromDetailSelection} onInitialSelectionConsumed={consumeEepromDetailSelection} autoResetEsc={eepromAutoReset} onAutoResetChange={changeEepromAutoReset} fileDropEnabled={!quickFlashOpen} deviceOperationsBlocked={updating} />;
-  }, [page, actionsHost, snapshot, pdoMappings, storePdoMapping, coeCache, updateCoeCache, dcStatus, changeRegisterProfile, registerProfile, selectedSlaveKey, selectedPosition, slave, status, progress, refreshStates, run, reportRegisterError, busy, stateRequestBusy, updating, alLanguage, opCyclePeriodMs, eepromAutoReset, changeEepromAutoReset, quickFlashOpen, eepromReadCache, eepromReadCacheKey, eepromDetailSelection, setSelectedEepromReadResult, consumeEepromDetailSelection, busSession, busMonitoring, topology, topologyError, portConnections, branchLevels, adapterName, openBusSlave, clearBusCounters, refreshTopology, requestSelectedStates]);
+  }, [page, actionsHost, snapshot, pdoMappings, storePdoMapping, coeCache, updateCoeCache, dcStatus, changeRegisterProfile, registerProfile, selectedSlaveKey, selectedPosition, slave, status, progress, refreshStates, run, reportRegisterError, busy, stateRequestBusy, updating, alLanguage, opCyclePeriodMs, eepromAutoReset, changeEepromAutoReset, quickFlashOpen, eepromReadCache, eepromReadCacheKey, eepromDetailSelection, setSelectedEepromReadResult, consumeEepromDetailSelection, busSession, busMonitoring, topology, topologyError, portConnections, branchLevels, adapterName, openBusSlave, clearBusCounters, refreshTopology]);
 
   const railItem = (key: string, label: string, icon: ReactNode, onClick: () => void, options: { tooltip?: string; selected?: boolean; disabled?: boolean } = {}) => {
     const button = <ListItemButton key={key} className="app-rail-item" aria-label={options.tooltip ?? label} disabled={options.disabled} selected={options.selected} onClick={onClick}>
@@ -1278,8 +1256,8 @@ export default function App() {
           {/* One header for every page: page name, selected slave, and page-level actions. */}
           <Box className="page-header">
             <Typography component="h1" className="page-header-title">{pageTitles[page]}</Typography>
-            {page === "bus" ? <Typography noWrap className="page-header-slave" title={status.connected ? adapterName : undefined}>
-              {status.slaves.length} 个从站{status.connected && adapterName ? ` · ${adapterName}` : ""}
+            {page === "bus" ? <Typography noWrap className="page-header-slave">
+              {status.slaves.length} 个从站
             </Typography> : slave && <>
               <Typography noWrap className="page-header-slave" onContextMenu={(event) => openSlaveContextMenu(event, slave.position)} title={slaveDisplayName(slave)}><EsiIcon icon={slaveIcon(slave)} />从站 {slave.position} · {slaveDisplayName(slave)}</Typography>
               {page !== "overview" && (isSlaveStateUnknown(slave) ? <UnknownStateChip /> : page === "registers" && slave.state === 1 ? null : <StateChip state={slave.state} error={Boolean((slave.raw_state ?? slave.state) & 0x10)} />)}

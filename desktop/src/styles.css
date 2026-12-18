@@ -411,17 +411,16 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .coe-read-failed, .data-row .coe-read-failed { color: var(--bc-err); }
 
 /* Bus topology and port counters */
-.bus-notice { min-height: 32px; height: auto; gap: 8px; margin-bottom: 12px; }
 .bus-card { min-width: 0; }
 .bus-card.MuiCard-root { overflow-x: auto; }
 .bus-card > .panel-head { margin: 0; }
 .bus-topology-card { margin-bottom: 12px; }
-.bus-topology-legend, .bus-slave-actions { display: flex; align-items: center; gap: 12px; color: var(--bc-ink-3); font-size: 12px; white-space: nowrap; }
-.bus-topology-legend > span { display: inline-flex; align-items: center; gap: 5px; }
-.bus-topology-legend i { width: 16px; height: 2px; border-top: 2px solid var(--bc-line-strong); }
-.bus-topology-legend [data-tone="warn"] i { border-color: var(--bc-warn); }
-.bus-topology-legend [data-tone="err"] i { border-color: var(--bc-err); }
-.bus-topology-legend [data-unknown="true"] i { border-top-style: dashed; }
+.bus-topology-card .panel-head-title { flex-shrink: 0; }
+.bus-link-status { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--bc-ink-3); font-size: 12px; white-space: nowrap; }
+.bus-link-status > :last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.bus-link-status[data-tone="ok"] { color: var(--bc-ink-2); }
+.bus-link-status[data-tone="warn"] { color: var(--bc-warn); }
+.bus-link-status[data-tone="err"] { color: var(--bc-err); }
 .bus-topology-scroll { padding: 16px; overflow-x: auto; }
 .bus-topology-empty { padding: 28px 16px; color: var(--bc-ink-3); text-align: center; font-size: 13px; }
 .bus-topology-graph { position: relative; }
@@ -430,7 +429,8 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .bus-topology-line[data-unknown="true"] { stroke-dasharray: 4 3; }
 .bus-topology-line[data-tone="warn"] { stroke: var(--bc-warn); }
 .bus-topology-line[data-tone="err"] { stroke: var(--bc-err); }
-.bus-topology-port { fill: var(--bc-ink-4); font: 10px var(--bc-mono); }
+.bus-topology-port { fill: var(--bc-ink-3); font: 11px var(--bc-mono); }
+.bus-topology-unknown { fill: var(--bc-ink-3); font-size: 11px; }
 .bus-topology-error > div { display: grid; height: 100%; place-items: center; }
 .bus-topology-error span { padding: 0 4px; border: 1px solid currentColor; border-radius: 3px; background: var(--bc-surface); color: var(--bc-err); font-size: 11px; line-height: 14px; }
 .bus-topology-node { position: absolute; left: 0; top: 0; display: flex; flex-direction: column; justify-content: center; align-items: stretch; gap: 4px; padding: 0 10px; border: 1px solid var(--bc-line-strong); border-radius: 4px; background: var(--bc-surface); color: var(--bc-ink); font: inherit; font-size: 13px; text-align: left; white-space: nowrap; }
@@ -446,14 +446,11 @@ button.bus-topology-node:focus-visible { outline: 2px solid var(--bc-accent); ou
 .bus-topology-name > :first-child { color: var(--bc-ink-3); font-size: 12px; }
 .bus-topology-state, .bus-topology-state .slave-item-state { font-size: 11.5px; }
 .bus-topology-al { color: var(--bc-err); }
+.bus-slave-actions { display: flex; align-items: center; gap: 12px; color: var(--bc-ink-3); font-size: 12px; white-space: nowrap; }
 .bus-slave-actions .MuiButton-root { font-size: 12px; }
-.bus-slave-actions .bus-state-selector { background: var(--bc-canvas); }
-.bus-state-selector .MuiButton-root { font-size: 11.5px; }
-.bus-state-selector .MuiButton-root.Mui-disabled { color: var(--bc-ink-4); }
-.bus-table { min-width: 1080px; }
-/* Checkbox box lines up with the 16px text edge of the card title. */
-.bus-table th.bus-check-cell, .bus-table td.bus-check-cell { padding: 0 0 0 8px; text-align: left; }
-.bus-check-cell .MuiCheckbox-root { padding: 5px; }
+.bus-saturated-hint { color: var(--bc-warn); }
+.bus-table { min-width: 900px; }
+.bus-table th:first-child, .bus-table td:first-child { padding-right: 8px; }
 .bus-slave-row { cursor: pointer; }
 .bus-slave-row[data-selected="true"] { background: var(--bc-accent-soft); }
 .bus-table td.bus-name { color: var(--bc-ink); font-size: 13px; }
@@ -462,11 +459,18 @@ button.bus-topology-node:focus-visible { outline: 2px solid var(--bc-accent); ou
 .bus-branch { flex-shrink: 0; margin-right: 4px; color: var(--bc-ink-4); font-size: 12px; }
 .bus-entry { flex-shrink: 0; margin-left: 8px; color: var(--bc-warn); font-size: 12px; }
 .bus-table .slave-item-state { font-size: 11.5px; }
+.bus-al { color: var(--bc-err); }
+/* LEDs sit at the left of each slot so the first one lines up with the column header text. */
+.bus-port-slot { display: inline-flex; align-items: center; width: 18px; vertical-align: middle; }
 .bus-port { display: inline-flex; align-items: center; gap: 6px; color: var(--bc-ink-2); font-size: 12px; }
 .bus-led.led[data-tone] { box-shadow: none; }
-.bus-port .bus-lost-link { color: var(--bc-warn); }
+.bus-table td.bus-counter { color: var(--bc-ink-2); }
+.bus-table td.bus-counter[data-tone="muted"] { color: var(--bc-ink-4); }
+.bus-table td.bus-counter[data-tone="warn"] { color: var(--bc-warn); }
+.bus-table td.bus-counter[data-tone="err"] { color: var(--bc-err); }
 .bus-table td.bus-muted, .bus-muted, .wkc-popover td.bus-muted { color: var(--bc-ink-4); }
-.bus-table td.bus-error, .bus-card [data-increased="true"], .bus-card [data-saturated="true"] { color: var(--bc-err); }
+.bus-card [data-saturated="true"] { color: var(--bc-warn); }
+.bus-table td.bus-error, .bus-card [data-increased="true"] { color: var(--bc-err); }
 .bus-card-foot { display: flex; align-items: center; gap: 12px; height: 32px; padding: 0 16px; border-top: 1px solid var(--bc-line-soft); color: var(--bc-ink-3); font-size: 12px; white-space: nowrap; }
 .bus-card-foot b { font-weight: 400; }
 .slave-ports-card { grid-column: 1 / -1; }
