@@ -164,6 +164,7 @@ class RegisterService:
             ],
             "processing_unit": data[12],
             "pdi": data[13],
+            "pdi_error_code": data[14] | (data[15] << 8),
         }
 
     def clear_bus_counters(self, position: int) -> None:

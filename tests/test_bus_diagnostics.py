@@ -50,6 +50,7 @@ def test_bus_counters_parse_and_isolate_failed_stations(tmp_path):
             ],
             "processing_unit": 12,
             "pdi": 13,
+            "pdi_error_code": 0x0F0E,
         }
         assert second == {"position": 2, "error": "应答超时"}
         assert third["position"] == 3 and "WKC=0" in third["error"]
@@ -57,6 +58,25 @@ def test_bus_counters_parse_and_isolate_failed_stations(tmp_path):
 
         assert runtime.dispatch("clear_counters", {"positions": [2]}) == {"cleared": [2]}
         assert backend.writes == [(2, address, b"\x00", 2000) for address in (0x0300, 0x0310, 0x030C, 0x030D)]
+    finally:
+        runtime.shutdown()
+
+
+def test_mock_bus_counters_preserve_raw_pdi_error_code(tmp_path):
+    backend = MockBackend()
+    runtime = BridgeRuntime(EventSink(), backend_factory=lambda: backend, audit_path=tmp_path / "audit.jsonl")
+    try:
+        runtime.dispatch("connect", {"adapter": "demo0"})
+        runtime.dispatch("scan", {})
+        assert runtime.dispatch("bus_counters", {"positions": [1]})["slaves"][0]["pdi_error_code"] == 0
+        backend.register_write(1, 0x030D, b"\x03\x34\x12", 2000)
+        result = runtime.dispatch("bus_counters", {"positions": [1]})["slaves"][0]
+        assert result["pdi"] == 3
+        assert result["pdi_error_code"] == 0x1234
+        runtime.dispatch("clear_counters", {"positions": [1]})
+        result = runtime.dispatch("bus_counters", {"positions": [1]})["slaves"][0]
+        assert result["pdi"] == 0
+        assert result["pdi_error_code"] == 0x1234
     finally:
         runtime.shutdown()
 
