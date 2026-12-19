@@ -111,7 +111,7 @@ describe("register interpretation", () => {
   it("summarizes the upper five EEPROM status bits without including command or configuration fields", () => {
     const eeprom = { ...status, address: 0x0502 };
     expect(registerMeaning(eeprom, "E1 04")).toBe("正常");
-    expect(registerMeaning(eeprom, "00 F8")).toBe("Busy · Write Enable Error · ACK/Command Error · EEPROM not loaded · Checksum error");
+    expect(registerMeaning(eeprom, "00 F8")).toBe("忙 · Write Enable Error · ACK/Command Error · 未加载 · 校验错误");
   });
 });
 

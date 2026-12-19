@@ -29,7 +29,7 @@ const PDI_TYPES: Record<number, string> = {
 };
 
 export function pdiMeaning(value: number): string {
-  return PDI_TYPES[value] ?? "含义未收录";
+  return PDI_TYPES[value] ?? "未知";
 }
 
 // Preserve the XML's actual configuration length, including extended bytes.
@@ -37,7 +37,7 @@ export function normalizeConfigData(value: string): { formatted?: string; bytes?
   const compact = value.replace(/[\s,_-]/g, "");
   if (!/^[0-9a-fA-F]*$/.test(compact)) return { error: "只能输入十六进制字节" };
   if (compact.length % 2) return { error: "每个字节需要两个十六进制字符" };
-  if (compact.length < 2 || compact.length > 28) return { error: `需要 1–14 byte，当前 ${compact.length / 2} byte` };
+  if (compact.length < 2 || compact.length > 28) return { error: `需要 1–14 B，当前 ${compact.length / 2} B` };
   const bytes = Array.from({ length: compact.length / 2 }, (_, index) => Number.parseInt(compact.slice(index * 2, index * 2 + 2), 16));
   return { bytes, formatted: bytes.map((item) => item.toString(16).toUpperCase().padStart(2, "0")).join(" ") };
 }

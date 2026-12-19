@@ -6,14 +6,14 @@ describe("EEPROM control/status decoding", () => {
     const result = decodeEepromStatus(0x40C0)!;
     expect(result.binary).toBe("0100 0000 1100 0000");
     expect(result.summary.map((field) => `${field.bits}|${field.name}|${field.binary}|${field.description}`)).toEqual([
-      "7|EEPROM Algorithm|1|2-byte address",
-      "5|EEPROM Emulation|0|Physical I²C EEPROM",
-      "3|EEPROM Availability|0|Present",
-      "11|Checksum Error|0|Checksum OK",
-      "12|Loading Status|0|EEPROM loaded",
+      "7|EEPROM Algorithm|1|2 B 地址",
+      "5|EEPROM Emulation|0|物理 I²C EEPROM",
+      "3|EEPROM Availability|0|存在",
+      "11|Checksum Error|0|校验正常",
+      "12|Loading Status|0|已加载",
     ]);
     // The capacity range belongs to the addressing algorithm itself.
-    expect(result.summary[0].detail).toBe("32 Kbit ~ 4 Mbit EEPROM");
+    expect(result.summary[0].detail).toBe("32 Kbit–4 Mbit EEPROM");
     expect(result.summary[1].detail).toBeUndefined();
   });
 
@@ -33,11 +33,11 @@ describe("EEPROM control/status decoding", () => {
 
   it("keeps loading status separate from busy and shows every command encoding", () => {
     const fields = decodeEepromStatus(0x1008)!.fields;
-    expect(fields.find((field) => field.bits === "12")?.description).toBe("EEPROM not loaded");
-    expect(fields.find((field) => field.bits === "15")?.description).toBe("Idle");
-    expect(fields.find((field) => field.bits === "3")?.description).toBe("Not present");
-    expect(fields.find((field) => field.bits === "7")?.description).toBe("1-byte address");
-    expect(fields.find((field) => field.bits === "7")?.detail).toBe("1 Kbit ~ 16 Kbit EEPROM");
+    expect(fields.find((field) => field.bits === "12")?.description).toBe("未加载");
+    expect(fields.find((field) => field.bits === "15")?.description).toBe("空闲");
+    expect(fields.find((field) => field.bits === "3")?.description).toBe("不存在");
+    expect(fields.find((field) => field.bits === "7")?.description).toBe("1 B 地址");
+    expect(fields.find((field) => field.bits === "7")?.detail).toBe("1 Kbit–16 Kbit EEPROM");
     for (let command = 0; command < 8; command++) {
       expect(decodeEepromStatus(command << 8)!.fields.find((field) => field.bits === "10:8")?.binary).toBe(command.toString(2).padStart(3, "0"));
     }
@@ -84,28 +84,28 @@ describe("EEPROM configuration prefix decoding", () => {
 
   it("names the SYNC driver polarity for both SYNC units", () => {
     const row = decodeEepromPrefix(PREFIX, "LAN9252")!.words[1];
-    expect(row.parse).toContain("0x44：SYNC0，Push-pull active low、SYNC1，Push-pull active low");
-    expect(row.parse).toContain("SYNC0/LATCH0=SYNC output");
-    expect(row.parse).toContain("SYNC1/LATCH1=SYNC output");
+    expect(row.parse).toContain("0x44：SYNC0，推挽低有效、SYNC1，推挽低有效");
+    expect(row.parse).toContain("SYNC0/LATCH0=SYNC 输出");
+    expect(row.parse).toContain("SYNC1/LATCH1=SYNC 输出");
   });
 
   it("converts the sync impulse length into a pulse width", () => {
-    expect(decodeEepromPrefix(PREFIX)!.words[2].parse).toBe("0x1388 = 5000，SYNC脉宽 50us");
+    expect(decodeEepromPrefix(PREFIX)!.words[2].parse).toBe("SYNC 脉宽：50 µs");
     const short = decodeEepromPrefix("00 00 00 00 64 00 00 00 00 00 00 00 00 00 00 00")!;
-    expect(short.words[2].parse).toBe("0x0064 = 100，SYNC脉宽 1us");
+    expect(short.words[2].parse).toBe("SYNC 脉宽：1 µs");
   });
 
   it("states when a zeroed word carries no configuration", () => {
     const words = decodeEepromPrefix(PREFIX)!.words;
-    expect(words[3].parse).toBe("扩展 PDI 配置为 0，无额外配置");
-    expect(words[4].parse).toBe("Station Alias = 0，未预设固定别名地址");
-    expect(words[5].parse).toBe("ESC 扩展配置，全部为默认值 0");
+    expect(words[3].parse).toBe("扩展 PDI 配置：0");
+    expect(words[4].parse).toBe("站别名：未设置（0）");
+    expect(words[5].parse).toBe("ESC 扩展配置：0");
     const aliased = decodeEepromPrefix("00 00 00 00 00 00 00 00 05 00 00 00 00 00 00 00")!;
-    expect(aliased.words[4].parse).toBe("Station Alias = 5");
+    expect(aliased.words[4].parse).toBe("站别名：5");
   });
 
   it("shows the checksum as read, without claiming a verdict", () => {
-    expect(decodeEepromPrefix(PREFIX)!.words[6]).toMatchObject({ word: "0x0007", value: "0x00E4", parse: "CRC校验 = 0xE4" });
+    expect(decodeEepromPrefix(PREFIX)!.words[6]).toMatchObject({ word: "0x0007", value: "0x00E4", parse: "CRC 校验：0xE4" });
   });
 
   it("never lists the fully reserved word 0x0006", () => {
@@ -114,8 +114,8 @@ describe("EEPROM configuration prefix decoding", () => {
 
   it("falls back to a neutral marker for an unpublished PDI type", () => {
     const unknown = decodeEepromPrefix(PREFIX.replace("8D", "7F"))!;
-    expect(unknown.rows[0].headline).toBe("含义未收录");
-    expect(unknown.words[0].parse).toContain("PDI = 含义未收录");
+    expect(unknown.rows[0].headline).toBe("未知");
+    expect(unknown.words[0].parse).toContain("PDI = 未知");
   });
 
   it("names enhanced link ports 1 and 2 only where the ESC family defines them", () => {
@@ -132,8 +132,8 @@ describe("EEPROM configuration prefix decoding", () => {
 
   it("keeps the PDI configuration drivers in the word 0x0001 decode", () => {
     const parse = decodeEepromPrefix(PREFIX)!.words[1].parse;
-    expect(parse).toContain("BUSY output driver / polarity = Open source (active high)");
-    expect(parse).toContain("Read BUSY delay = Delayed read BUSY output");
+    expect(parse).toContain("BUSY output driver / polarity = 开源（高有效）");
+    expect(parse).toContain("Read BUSY delay = 延迟读取 BUSY 输出");
   });
 
   it("rejects anything that is not the sixteen-byte prefix", () => {

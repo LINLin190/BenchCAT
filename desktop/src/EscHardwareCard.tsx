@@ -33,19 +33,19 @@ export function EscHardwareCard({ slave, profile, modelControl, modelNote, ident
         {decoded && <>
           <Typography className="section-label">{decoded.family === "ET1100" ? "Product ID" : "Chip ID"}</Typography>
           <Typography variant="body2" className="mono ov-strong">{decoded.chipId}</Typography>
-          <Typography className="section-label">硅版本</Typography>
+          <Typography className="section-label">芯片版本</Typography>
           <Typography variant="body2" className="mono ov-strong">{decoded.revision}</Typography>
           <Typography className="section-label">Strap</Typography>
           <Typography variant="body2" className="mono ov-strong">{decoded.strap}</Typography>
           {eepromSize && <>
-            <Typography className="section-label">EEPROM size strap</Typography>
+            <Typography className="section-label">EEPROM 容量引脚</Typography>
             <Typography variant="body2" className="mono ov-strong">{eepromSize.meaning.replace("EEPROM 容量范围 ", "")}</Typography>
           </>}
         </>}
       </Box>
       {modelNote}
       {!decoded ? <Alert severity={slave.esc_hardware_error ? "warning" : "info"} sx={{ mt: 1 }}>
-          {slave.esc_hardware_error ? "暂时无法读取硬件信息，可重新扫描。" : "当前扫描无可用数据"}
+          {slave.esc_hardware_error ? "无法读取硬件信息，可重新扫描" : "无硬件信息"}
         </Alert> : <>
         <Stack direction="row" className="ov-raw-row" sx={{ mt: 1.25 }}>
           <Typography variant="caption" className="mono">0x0E00–0x0E07</Typography>
@@ -59,7 +59,7 @@ export function EscHardwareCard({ slave, profile, modelControl, modelNote, ident
         <Collapse in={disclosure.expanded} id={disclosure.controls}>
           <TableContainer sx={{ mt: 0.75 }}>
             <Table size="small" className="overview-data-table">
-              <TableHead><TableRow>{["Address", "Name", "Value", "Description"].map((label) => <TableCell key={label} scope="col">{label}</TableCell>)}</TableRow></TableHead>
+              <TableHead><TableRow>{["地址", "名称", "值", "说明"].map((label) => <TableCell key={label} scope="col">{label}</TableCell>)}</TableRow></TableHead>
               <TableBody>
                 {decoded.fields.filter((field) => !field.reserved).map((field) => (
                   <TableRow key={`${field.location}-${field.name}`} hover>

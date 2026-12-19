@@ -37,7 +37,7 @@ describe("bridge history integration", () => {
     const { messageHistory } = await import("./messageHistory");
     await bridgeRequest("status");
     await expect(bridgeRequest("request_state", { position: 1, state: 8 })).rejects.toThrow(message);
-    expect(messageHistory.snapshot().entries[0].details).toContain("从站 1：AL Status 0x0130 = 0x1600");
+    expect(messageHistory.snapshot().entries[0].details).toContain("从站 1：AL 状态 0x0130 = 0x1600");
   });
   it("preserves a completed device command even if the history observer fails", async () => {
     native.invoke.mockResolvedValue(envelope({ success: true, result: { words_written: 1 } }));

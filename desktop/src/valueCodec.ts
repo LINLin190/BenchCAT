@@ -35,13 +35,13 @@ export function formatEntryValue(raw: bigint, entry: ValueSpec): { decimal?: str
 export function parseDraft(draft: string, entry: ValueSpec): { raw: bigint } | { error: string } {
   const text = draft.trim();
   const bits = entry.bit_length;
-  if (bits < 1 || bits > 64) return { error: "逐变量写入支持 1 ~ 64 位；请使用按字节写入。" };
+  if (bits < 1 || bits > 64) return { error: "仅支持 1–64 位数值" };
   const type = entryType(entry);
   const rawMax = (1n << BigInt(bits)) - 1n;
   if (/^0x[0-9a-f]+$/i.test(text)) {
     const raw = BigInt(text);
     if (text.length - 2 > Math.ceil(bits / 4) || raw > rawMax) {
-      return { error: `超出 ${bits} 位范围（0x0 ~ ${entryHex(rawMax, bits)}）` };
+      return { error: `超出 ${bits} 位范围（0x0–${entryHex(rawMax, bits)}）` };
     }
     return { raw };
   }
@@ -65,7 +65,7 @@ export function parseDraft(draft: string, entry: ValueSpec): { raw: bigint } | {
   const signed = bits > 1 && integerKind(entry) === "signed";
   const high = signed ? rawMax >> 1n : rawMax;
   const low = signed ? -high - 1n : 0n;
-  if (value < low || value > high) return { error: `超出 ${type || `${bits} 位`} 范围（${low} ~ ${high}）` };
+  if (value < low || value > high) return { error: `超出 ${type || `${bits} 位`} 范围（${low}–${high}）` };
   return { raw: BigInt.asUintN(bits, value) };
 }
 
@@ -104,9 +104,9 @@ export function formatSdoString(data: string, mode: StringMode): string {
 
 export function parseSdoString(text: string, mode: StringMode): { data: string } | { error: string } {
   if (mode === "ascii") {
-    if (/[^\x00-\x7F]/.test(text)) return { error: "请输入 ASCII 字符。" };
+    if (/[^\x00-\x7F]/.test(text)) return { error: "请输入 ASCII 字符" };
     return { data: Array.from(text, char => char.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")).join("") };
   }
-  if (!/^(?:[0-9a-f]{2}\s*)*$/i.test(text.trim())) return { error: "请输入完整的十六进制字节。" };
+  if (!/^(?:[0-9a-f]{2}\s*)*$/i.test(text.trim())) return { error: "请输入完整的十六进制字节" };
   return { data: text.replace(/\s+/g, "").toUpperCase() };
 }

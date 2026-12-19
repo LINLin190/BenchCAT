@@ -21,7 +21,7 @@ describe("hardware scan snapshot card", () => {
     expect(html).not.toContain("非实测");
     expect(html).not.toContain("不作状态判断");
     expect(html).not.toContain("不是 EEPROM Revision");
-    expect(html).toContain("Address");
+    expect(html).toContain("地址");
     expect(html).toContain("ChipMode");
     expect(html).toContain("展开详情");
   });
@@ -39,14 +39,14 @@ describe("hardware scan snapshot card", () => {
     ["LAN9253", "01 00 53 92 00 00 00 00", "1 Kbit ~ 16 Kbit"],
   ])("shows the scanned %s EEPROM capacity range", (profile, raw, capacity) => {
     const html = renderToStaticMarkup(<EscHardwareCard slave={{ ...slave, esc_hardware: raw }} profile={profile} />);
-    expect(html).toContain("EEPROM size strap");
+    expect(html).toContain("EEPROM 容量引脚");
     expect(html).toContain(capacity);
-    expect(html.indexOf(">Chip ID<")).toBeLessThan(html.indexOf(">硅版本<"));
+    expect(html.indexOf(">Chip ID<")).toBeLessThan(html.indexOf(">芯片版本<"));
   });
 
   it("keeps failures and unavailable scan data distinct from zero", () => {
     const html = renderToStaticMarkup(<EscHardwareCard slave={{ ...slave, esc_hardware: null, esc_hardware_error: "timeout" }} profile="LAN9253" />);
-    expect(html).toContain("暂时无法读取硬件信息");
+    expect(html).toContain("无法读取硬件信息");
     expect(html).not.toContain("timeout");
     expect(html).not.toContain("0x0000000000000000");
     expect(html).not.toContain("Product ID：");
@@ -57,10 +57,10 @@ describe("hardware scan snapshot card", () => {
     expect(etHtml).toContain("0x0E00–0x0E07");
     expect(etHtml).toContain("4C 24");
     expect(etHtml).toContain("Product ID");
-    expect(etHtml).toContain("硅版本");
+    expect(etHtml).toContain("芯片版本");
     expect(etHtml).not.toContain("Reserved");
-    expect(etHtml).not.toContain("EEPROM size strap");
-    expect(renderToStaticMarkup(<EscHardwareCard slave={{ ...et, esc_hardware: "4C 24" }} profile="LAN9253" />)).toContain("当前扫描无可用数据");
-    expect(renderToStaticMarkup(<EscHardwareCard slave={{ ...et, esc_hardware: null }} profile="ET1100" />)).toContain("当前扫描无可用数据");
+    expect(etHtml).not.toContain("EEPROM 容量引脚");
+    expect(renderToStaticMarkup(<EscHardwareCard slave={{ ...et, esc_hardware: "4C 24" }} profile="LAN9253" />)).toContain("无硬件信息");
+    expect(renderToStaticMarkup(<EscHardwareCard slave={{ ...et, esc_hardware: null }} profile="ET1100" />)).toContain("无硬件信息");
   });
 });

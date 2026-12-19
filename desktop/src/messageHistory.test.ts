@@ -116,7 +116,7 @@ describe("operation faults", () => {
     request?.finish({ success: false });
     expect(messageHistory.snapshot().entries).toHaveLength(1);
     expect(messageHistory.snapshot().entries[0]).toMatchObject({ result: "error", text: "烧录 XML失败", context: "从站 1 · device.xml", reason: "回读不一致" });
-    expect(messageHistory.snapshot().entries[0].details).toContain("设备：PDM");
+    expect(messageHistory.snapshot().entries[0].details).toContain("从站：PDM");
   });
   it("reports only failed batch members and preserves fresh invalid AL readings", () => {
     const failed = slave(2, { state: 2, raw_state: 0x1600, state_error: "invalid", observed_al_status: 0x1600, al_status: 0x1600 });
@@ -126,18 +126,18 @@ describe("operation faults", () => {
     const entry = messageHistory.snapshot().entries[0];
     expect(entry.reason).toBe("未达到 0 个 · 未确认 1 个");
     expect(entry.details?.join(" ")).not.toContain("从站 1");
-    expect(entry.details?.join(" ")).toContain("未知状态(0x00)");
-    expect(entry.details).toContain("从站 2：AL Status 0x0130 = 0x1600");
+    expect(entry.details?.join(" ")).toContain("未知状态（0x00）");
+    expect(entry.details).toContain("从站 2：AL 状态 0x0130 = 0x1600");
   });
   it("does not claim cached OP confirms a failed batch", () => {
     createHistoryRequest("request_state", { state: 8, position: 0 }, status([slave(1, { state: 8, raw_state: 8 })]))?.finish(undefined,
       { code: "STATE_REQUEST_FAILED", message: "无法确认请求结果", failure: { code: "STATE_REQUEST_FAILED", message: "write not acknowledged", operation_result: "unknown" } });
     expect(messageHistory.snapshot().entries[0]).toMatchObject({ result: "warning", text: "OP 状态请求未确认", reason: "未达到 0 个 · 未确认 1 个" });
-    expect(messageHistory.snapshot().entries[0].details?.join(" ")).not.toMatch(/已进入|AL Status/);
+    expect(messageHistory.snapshot().entries[0].details?.join(" ")).not.toMatch(/已进入|AL 状态/);
   });
   it("keeps an invalid state with a zero AL code distinct from an unread state", () => {
     createHistoryRequest("request_state", { position: 1, state: 8 })?.finish([slave(1, { state_error: "invalid", raw_state: 0x1606, observed_al_status: 0 })]);
-    expect(messageHistory.snapshot().entries[0].reason).toContain("未知状态(0x06)");
+    expect(messageHistory.snapshot().entries[0].reason).toContain("未知状态（0x06）");
     expect(messageHistory.snapshot().entries[0].reason).not.toContain("无法读取");
   });
   it("retains real WKC values separately for reading, writing, and readback", () => {

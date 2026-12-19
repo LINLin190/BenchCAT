@@ -12,7 +12,7 @@ const guides = {
       ["右键目标从站", "在左侧从站列表中，找到并右键需要烧录的从站。"],
       ["选择“烧录 EEPROM”", "点击右键菜单中的“烧录 EEPROM”，打开快速烧录窗口。"],
       ["选择烧录文件", "点击“选择 XML/BIN”，也可以将文件拖入快速烧录窗口。"],
-      ["确认从站与 XML Device", "对照当前从站和待烧录目标；XML 包含多个 Device 时，明确选择需要的设备。"],
+      ["确认从站与设备型号", "对照当前从站和待烧录目标；XML 包含多个设备型号时，选择所需型号。"],
       ["准备好后点击“烧录”", "确认目标和配置后点击“烧录”。也可以进入 EEPROM 详情查看数据。"],
     ],
   },
@@ -23,7 +23,7 @@ const guides = {
       ["找到设备 XML", "在 Windows 资源管理器中找到准备使用的 EtherCAT ESI XML 文件。"],
       ["右键 XML 文件", "安装 BenchCAT 后，XML 右键菜单会增加“烧录EEPROM”。Windows 11 中若未看到，可展开“显示更多选项”。"],
       ["选择“烧录EEPROM”", "菜单会打开 BenchCAT 并带入该 XML；软件已运行时，会交给现有窗口。"],
-      ["确认目标从站与 Device", "文件已自动带入。连接并扫描从站后，确认要烧录的从站和 XML Device。"],
+      ["确认目标从站与设备型号", "文件已自动带入。连接并扫描从站后，确认要烧录的从站和设备型号。"],
       ["准备好后点击“烧录”", "确认目标和配置后点击“烧录”。XML 右键入口只带入文件，不会自动烧录。"],
     ],
   },
@@ -33,8 +33,8 @@ const guides = {
     steps: [
       ["进入 EEPROM 页面", "选择目标从站，点击左侧“EEPROM”。XML 和 BIN 都可直接拖入此页面，也可拖入快速烧录窗口。"],
       ["按住 XML 文件", "在资源管理器中，用鼠标左键按住 XML 文件。"],
-      ["拖到 EEPROM 页面", "按住鼠标，将 XML 文件拖入 EEPROM 页面；待写入目标区会提示“松开以加载 XML/BIN”。"],
-      ["松开鼠标，加载 XML", "EEPROM 页面会显示待写入目标和 XML 配置。确认当前设备，并选择需要烧录的 Device。"],
+      ["拖到 EEPROM 页面", "按住鼠标，将 XML 文件拖入 EEPROM 页面；待烧录目标区会提示“松开以加载 XML/BIN”。"],
+      ["松开鼠标，加载 XML", "EEPROM 页面会显示待烧录目标和 XML 配置。确认当前从站，并选择需要烧录的设备型号。"],
       ["快速烧录窗口同样支持拖入", "也可以右键从站打开“快速烧录 EEPROM”，将 XML 或 BIN 拖入弹窗。下面以 BIN 为例。"],
       ["将 BIN 拖入快速烧录窗口", "按住 BIN 文件，将它拖入快速烧录窗口，再松开鼠标。"],
       ["查看 BIN 原始数据目标", "松开后显示 BIN 文件信息。BIN 按文件原始内容写入，确认目标后再点击“烧录”。"],
@@ -288,7 +288,7 @@ function QuickFlashModal({
     <rect x={x + 10} y={y + headH + 42} width={leftW - 20} height="26" rx="4" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
     <circle cx={x + 21} cy={y + headH + 54} r="3.8" fill="none" stroke="var(--bc-ink-4)" strokeWidth="1.2" />
     <path d={`M${x + 24} ${y + headH + 57}L${x + 27} ${y + headH + 60}`} stroke="var(--bc-ink-4)" strokeWidth="1.2" strokeLinecap="round" />
-    <text x={x + 33} y={y + headH + 59} fontSize="10.5" fill="var(--bc-ink-4)">搜索文件、Device…</text>
+    <text x={x + 33} y={y + headH + 59} fontSize="10.5" fill="var(--bc-ink-4)">搜索文件、设备型号、Product</text>
 
     {mode === "empty" && <g>
       <circle cx={x + leftW / 2} cy={y + headH + 138} r="13" fill="none" stroke="var(--bc-line-strong)" strokeWidth="1.6" />
@@ -300,7 +300,7 @@ function QuickFlashModal({
       <rect x={x + 10} y={y + headH + 76} width={leftW - 20} height="62" rx="4" fill="var(--bc-accent-soft)" stroke="var(--bc-accent)" />
       <EsiBadge x={x + 18} y={y + headH + 86} />
       <text x={x + 40} y={y + headH + 97} fontSize="11" fontWeight="600">Device.xml</text>
-      <text x={x + 40} y={y + headH + 113} fontSize="10" fill="var(--bc-ink-3)">Device：示例设备</text>
+      <text x={x + 40} y={y + headH + 113} fontSize="10" fill="var(--bc-ink-3)">设备型号：示例设备</text>
       <text className="guide-mono" x={x + 40} y={y + headH + 128} fontSize="9.5" fill="var(--bc-ink-3)">Product：0x26483052</text>
     </g>}
     {mode === "bin" && <g className="guide-appear">
@@ -323,14 +323,14 @@ function QuickFlashModal({
     {/* Right pane: current slave actual values */}
     <rect x={boxX} y={actualY} width={boxW} height={actualH} rx="6" fill="var(--bc-well)" stroke="var(--bc-line)" />
     <rect x={boxX} y={actualY + 4} width="3" height={actualH - 8} rx="1.5" fill="var(--bc-ink-4)" />
-    <text x={boxX + 12} y={actualY + 20} fontSize="11.5" fontWeight="600">当前从站 · 设备实际值</text>
+    <text x={boxX + 12} y={actualY + 20} fontSize="11.5" fontWeight="600">当前从站</text>
 
     <rect x={boxX + 12} y={actualY + 29} width={leftColW} height="76" rx="4" fill="var(--bc-surface)" stroke="var(--bc-line)" />
-    <text x={boxX + 20} y={actualY + 43} fontSize="9.5" fill="var(--bc-ink-3)">当前 Device</text>
+    <text x={boxX + 20} y={actualY + 43} fontSize="9.5" fill="var(--bc-ink-3)">目标从站</text>
     <rect x={boxX + 20} y={actualY + 48} width={leftColW - 16} height="22" rx="3" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
     <text x={boxX + 26} y={actualY + 63} fontSize="10">从站 1 · 示例从站</text>
     <text x={boxX + leftColW - 4} y={actualY + 63} textAnchor="end" fontSize="10" fill="var(--bc-ink-3)">▾</text>
-    <text x={boxX + 20} y={actualY + 85} fontSize="10" fontWeight="600">Device：示例从站</text>
+    <text x={boxX + 20} y={actualY + 85} fontSize="10" fontWeight="600">名称：示例从站</text>
     <text x={boxX + 20} y={actualY + 98} fontSize="9.5" fill="var(--bc-ink-3)">从站 1 · LAN9252</text>
 
     <rect x={rightColX} y={actualY + 29} width={rightColW} height="76" rx="4" fill="var(--bc-surface)" stroke="var(--bc-line)" />
@@ -358,14 +358,14 @@ function QuickFlashModal({
 
       <rect x={boxX + 12} y={targetY + 32} width={boxW - 24} height="28" rx="4" fill="var(--bc-surface)" stroke={highlightDevice ? "var(--bc-accent)" : "var(--bc-line-strong)"} strokeWidth={highlightDevice ? 1.8 : 1} />
       <EsiBadge x={boxX + 20} y={targetY + 39} />
-      <text x={boxX + 42} y={targetY + 50} fontSize="10.5" fontWeight="600">Device：示例设备 · 0x26483052 · Rev 0x00020111</text>
+      <text x={boxX + 42} y={targetY + 50} fontSize="10.5" fontWeight="600">设备型号：示例设备 · 0x26483052 · Rev 0x00020111</text>
       <text x={boxX + boxW - 22} y={targetY + 50} textAnchor="end" fontSize="10.5" fill="var(--bc-ink-3)">▾</text>
 
       <rect x={boxX + 12} y={targetY + 68} width={leftColW} height="74" rx="4" fill="var(--bc-surface)" stroke="var(--bc-line)" />
       <text x={boxX + 20} y={targetY + 83} fontSize="9.5" fill="var(--bc-ink-3)">XML 文件</text>
       <text x={boxX + 20} y={targetY + 102} fontSize="11" fontWeight="600">Device.xml</text>
       <EsiBadge x={boxX + 20} y={targetY + 112} />
-      <text x={boxX + 41} y={targetY + 123} fontSize="10" fill="var(--bc-ink-3)">Device：示例设备</text>
+      <text x={boxX + 41} y={targetY + 123} fontSize="10" fill="var(--bc-ink-3)">设备型号：示例设备</text>
 
       <rect x={rightColX} y={targetY + 68} width={rightColW} height="74" rx="4" fill="var(--bc-surface)" stroke="var(--bc-line)" />
       <text x={rightColX + 10} y={targetY + 83} fontSize="9.5" fill="var(--bc-ink-3)">XML ConfigData</text>
@@ -373,8 +373,8 @@ function QuickFlashModal({
       <text x={rightColX + 10} y={targetY + 124} fontSize="9.5" fill="var(--bc-ink-3)">0x80 · SPI-LAN9252 Compat</text>
 
       <path d={`M${boxX + 12} ${targetY + 153}H${boxX + boxW - 12}`} stroke="var(--bc-line-soft)" />
-      <text x={boxX + 12} y={targetY + 174} fontSize="10.5" fontWeight="600">XML ConfigData解析</text>
-      <text x={boxX + 132} y={targetY + 174} fontSize="10" fill="var(--bc-ink-3)">1–14 byte；可修改并保存至当前 XML Device</text>
+      <text x={boxX + 12} y={targetY + 174} fontSize="10.5" fontWeight="600">XML ConfigData 解析</text>
+      <text x={boxX + 132} y={targetY + 174} fontSize="10" fill="var(--bc-ink-3)">1–14 B，点“保存到 XML”写入文件</text>
     </g>}
 
     {mode === "bin" && <g className="guide-appear">
@@ -388,7 +388,7 @@ function QuickFlashModal({
       <text x={boxX + 102} y={targetY + 96} textAnchor="middle" fontSize="9.5">待写入 2048 B</text>
       <path d={`M${boxX + 14} ${targetY + 118}H${boxX + boxW - 14}`} stroke="var(--bc-line)" />
       <rect x={boxX + 14} y={targetY + 132} width={boxW - 28} height="34" rx="4" fill="var(--bc-accent-soft)" stroke="var(--bc-line)" />
-      <text x={boxX + 24} y={targetY + 153} fontSize="10" fill="var(--bc-ink-2)">从 EEPROM 地址 0 开始写入文件原始字节，不修改 ConfigData、CRC 或 SII 类别。</text>
+      <text x={boxX + 24} y={targetY + 153} fontSize="10" fill="var(--bc-ink-2)">按原始字节从地址 0 写入，不修改内容和校验</text>
     </g>}
 
     {/* Footer actions */}
@@ -470,9 +470,9 @@ function OverviewContent() {
     <text className="guide-mono" x="642" y="324" fontSize="10">80 0E 00 CC 88 13 F0 00 00 00 00 80 00 00</text>
     {([
       ["PDI Control (0x0140)", "0x80 · SPI-LAN9252 Compat"],
-      ["EEPROM Algorithm", "2-byte address"],
-      ["Checksum Error", "Checksum OK"],
-      ["Loading Status", "EEPROM loaded"],
+      ["EEPROM Algorithm", "2 B 地址"],
+      ["Checksum Error", "校验正常"],
+      ["Loading Status", "已加载"],
     ] as const).map(([k, v], i) => {
       const ry = 353 + i * 26;
       return <g key={k}>
@@ -509,13 +509,13 @@ function FileDropScene({ step }: { step: number }) {
     {quickFlash ? <QuickFlashModal x={248} y={42} width={696} height={462} mode={loaded ? "bin" : "empty"} dragOver={step === 5} highlightFlash={step === 6} /> : <WorkbenchShell x={248} y={42} width={696} height={462} compact activeNav="eeprom" pageTitle="EEPROM" showStateTag>
       {/* Current device card */}
       <rect x="470" y="126" width="214" height="222" rx="6" fill="var(--bc-surface)" stroke="var(--bc-line)" />
-      <text x="482" y="147" fontSize="11.5" fontWeight="600">当前设备</text>
+      <text x="482" y="147" fontSize="11.5" fontWeight="600">当前从站</text>
       <path d="M470 158H684" stroke="var(--bc-line-soft)" />
       {([
-        ["设备", "从站 1 · 示例从站"],
+        ["从站", "从站 1 · 示例从站"],
         ["Vendor ID", "0x00000009"],
         ["Product Code", "0x26483052"],
-        ["设备声明容量", "2048 B"],
+        ["声明容量", "2048 B"],
       ] as const).map(([k, v], i) => {
         const ry = 177 + i * 26;
         return <g key={k}>
@@ -532,19 +532,19 @@ function FileDropScene({ step }: { step: number }) {
 
       {/* Target write card */}
       <rect x="694" y="126" width="240" height="222" rx="6" fill={step === 2 ? "var(--bc-accent-soft)" : "var(--bc-surface)"} stroke={step >= 2 ? "var(--bc-accent)" : "var(--bc-line)"} />
-      <text x="706" y="147" fontSize="11.5" fontWeight="600">待写入目标</text>
+      <text x="706" y="147" fontSize="11.5" fontWeight="600">待烧录目标</text>
       {loaded && <>
         <rect x="768" y="135" width="28" height="16" rx="3" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
         <text className="guide-mono" x="782" y="146" textAnchor="middle" fontSize="8.5">XML</text>
         <text x="802" y="147" fontSize="9.5" fontWeight="600">Device.xml</text>
       </>}
       <rect x="850" y="132" width="76" height="20" rx="4" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
-      <text x="888" y="146" textAnchor="middle" fontSize="9">XML/BIN列表 ▾</text>
+      <text x="888" y="146" textAnchor="middle" fontSize="9">XML/BIN 列表 ▾</text>
       <path d="M694 158H934" stroke="var(--bc-line-soft)" />
 
       {step === 2 && <rect x="700" y="164" width="228" height="144" rx="5" fill="none" stroke="var(--bc-accent)" strokeWidth="1.8" strokeDasharray="6 5" />}
       {loaded ? <g className="guide-appear">
-        <text x="706" y="182" fontSize="9.5" fill="var(--bc-ink-3)">Device</text>
+        <text x="706" y="182" fontSize="9.5" fill="var(--bc-ink-3)">设备型号</text>
         <rect x="748" y="168" width="176" height="22" rx="3" fill="var(--bc-surface)" stroke="var(--bc-accent)" strokeWidth="1.5" />
         <EsiBadge x={754} y={172} />
         <text x="774" y="183" fontSize="9.5" fontWeight="600">示例设备 · 0x26483052</text>
@@ -561,8 +561,8 @@ function FileDropScene({ step }: { step: number }) {
       </g> : <g>
         {step === 2 ? <text x="814" y="226" textAnchor="middle" fontSize="11.5" fontWeight="600" fill="var(--bc-accent)">松开以加载 XML/BIN</text> : <>
           <rect x="758" y="206" width="112" height="24" rx="4" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
-          <text x="814" y="222" textAnchor="middle" fontSize="9.5" fontWeight="600">选择/拖入XML/BIN</text>
-          <text x="814" y="248" textAnchor="middle" fontSize="9.5" fill="var(--bc-ink-3)">选择或拖入文件后，显示待写入信息。</text>
+          <text x="814" y="222" textAnchor="middle" fontSize="9.5" fontWeight="600">选择 XML/BIN</text>
+          <text x="814" y="248" textAnchor="middle" fontSize="9.5" fill="var(--bc-ink-3)">选择或拖入 XML/BIN 文件</text>
         </>}
       </g>}
 
@@ -576,21 +576,21 @@ function FileDropScene({ step }: { step: number }) {
 
       {/* Bottom Hex Data card */}
       <rect x="470" y="356" width="464" height="116" rx="6" fill="var(--bc-surface)" stroke="var(--bc-line)" />
-      <text x="482" y="377" fontSize="11.5" fontWeight="600">Hex 数据</text>
+      <text x="482" y="377" fontSize="11.5" fontWeight="600">HEX 数据</text>
       <rect x="536" y="363" width="92" height="20" rx="4" fill="var(--bc-well)" stroke="var(--bc-line)" />
       <rect x="538" y="365" width="44" height="16" rx="3" fill="var(--bc-surface)" stroke="var(--bc-line)" />
-      <text x="560" y="376" textAnchor="middle" fontSize="8.5" fontWeight="600">设备读取</text>
+      <text x="560" y="376" textAnchor="middle" fontSize="8.5" fontWeight="600">从站读取</text>
       <text x="605" y="376" textAnchor="middle" fontSize="8.5" fill="var(--bc-ink-3)">目标镜像</text>
       <text x="724" y="377" fontSize="9" fill="var(--bc-ink-3)">读取范围</text>
       <rect x="764" y="363" width="78" height="20" rx="3" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
-      <text x="803" y="376" textAnchor="middle" fontSize="8.5">设备声明容量 ▾</text>
+      <text x="803" y="376" textAnchor="middle" fontSize="8.5">声明容量 ▾</text>
       <rect x="848" y="363" width="34" height="20" rx="3" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
       <text x="865" y="376" textAnchor="middle" fontSize="8.5">读取</text>
       <rect x="886" y="363" width="40" height="20" rx="3" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
       <text x="906" y="376" textAnchor="middle" fontSize="8.5">导出 BIN</text>
       <path d="M470 389H934" stroke="var(--bc-line-soft)" />
       <text x="702" y="424" textAnchor="middle" fontSize="10.5" fontWeight="600">尚未读取 EEPROM 数据</text>
-      <text x="702" y="444" textAnchor="middle" fontSize="9.5" fill="var(--bc-ink-3)">选择上方读取范围，点击“读取”查看原始字节。</text>
+      <text x="702" y="444" textAnchor="middle" fontSize="9.5" fill="var(--bc-ink-3)">选择上方读取范围，点“读取”查看数据</text>
     </WorkbenchShell>}
 
     {/* Keep the preview mounted so it follows the cursor; reveal it after the XML pickup movement. */}
@@ -606,7 +606,7 @@ function RegisterManualScene({ step }: { step: number }) {
   const reader = step >= 3;
   const tableW = details ? 336 : 644;
   const rows: [string, string, string, string, string][] = details ? [
-    ["0x0500", "EEPROM 配置", "0x00 00", "RO", "2 B"],
+    ["0x0500", "EEPROM 控制权", "0x00 00", "RO", "2 B"],
     ["0x0502", "EEPROM 控制 / 状态", "0x00 80", "DIRECT", "2 B"],
     ["0x0504", "EEPROM 地址", "0x00 00 00 00", "DIRECT", "4 B"],
   ] : [
@@ -692,7 +692,7 @@ function RegisterManualScene({ step }: { step: number }) {
         <text x="670" y="392" fontSize="9.8" fill="var(--bc-accent)" textDecoration={step === 2 ? "underline" : undefined}>microchip_lan9252_register_zh.pdf · PDF 第 261 页</text>
         <text x="670" y="418" fontSize="9.8" fill="var(--bc-accent)">microchip_lan9252_register_en.pdf · PDF 第 261 页</text>
 
-        <text x="666" y="463" fontSize="9.5" fill="var(--bc-ink-3)">读取时间: 14:16:31 · 耗时: 0.40 ms · WKC 1</text>
+        <text x="666" y="463" fontSize="9.5" fill="var(--bc-ink-3)">读取时间：14:16:31 · 耗时：0.40 ms · WKC 1</text>
       </g>}
     </WorkbenchShell>
 
@@ -779,7 +779,7 @@ function DemoScene({ topic, step }: { topic: GuideTopic; step: number }) {
       <text x="268" y="232" fontSize="13" fill="var(--bc-ink-2)">Device-backup.bin</text>
       <text x="648" y="232" fontSize="12" fill="var(--bc-ink-3)">BIN 文件</text>
       <text x="224" y="484" fontSize="11.5" fill="var(--bc-ink-3)">2 个项目　·　已选择 1 个项目</text>
-    </g> : <WorkbenchShell activeNav="overview" pageTitle="设备概览" headerAction="↻ 刷新状态">
+    </g> : <WorkbenchShell activeNav="overview" pageTitle="概览" headerAction="↻ 刷新状态">
       <OverviewContent />
     </WorkbenchShell>}
 

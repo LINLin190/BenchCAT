@@ -16,7 +16,7 @@ export const EepromDataView = memo(function EepromDataView({ read, targetId, ful
     void bridgeRequest<ImageSnapshot>("eeprom_target_data", { target_id: targetId }).then(image => {
       if (!cancelled) setSnapshot({ id: targetId, image });
     }).catch(error => {
-      if (!cancelled) setSnapshot({ id: targetId, error: error instanceof BridgeRequestError ? error.message : "无法读取目标镜像，请重新选择文件。" });
+      if (!cancelled) setSnapshot({ id: targetId, error: error instanceof BridgeRequestError ? error.message : "无法读取目标镜像，请重新选择文件" });
     });
     return () => { cancelled = true; };
   }, [targetId]);
@@ -27,9 +27,9 @@ export const EepromDataView = memo(function EepromDataView({ read, targetId, ful
 
   return <Card className={`eeprom-data${displayed?.data ? " eeprom-data-loaded" : ""}`} variant="outlined">
     <Stack direction="row" alignItems="center" gap={1} className="eeprom-data-heading" sx={{ pr: 2 }}>
-      <Typography component="h2" sx={{ flexShrink: 0 }}>Hex 数据</Typography>
-      <Stack direction="row" className="eeprom-data-switch" role="group" aria-label="Hex 数据来源" sx={{ height: 28, py: "1px", flexShrink: 0 }}>
-        <Button size="small" color="inherit" aria-pressed={source === "read"} onClick={() => setSource("read")}>设备读取</Button>
+      <Typography component="h2" sx={{ flexShrink: 0 }}>HEX 数据</Typography>
+      <Stack direction="row" className="eeprom-data-switch" role="group" aria-label="HEX 数据来源" sx={{ height: 28, py: "1px", flexShrink: 0 }}>
+        <Button size="small" color="inherit" aria-pressed={source === "read"} onClick={() => setSource("read")}>从站读取</Button>
         <Button size="small" color="inherit" aria-pressed={source === "target"} disabled={!target} onClick={() => setSource("target")}>目标镜像</Button>
       </Stack>
       {targetId && !target && !targetError && <CircularProgress size={14} />}
@@ -38,7 +38,7 @@ export const EepromDataView = memo(function EepromDataView({ read, targetId, ful
     </Stack>
     {displayed && <Stack className="eeprom-read-meta">
       <Typography variant="caption" color="text.secondary">{source === "read" && read
-        ? `${read.size} B · ${new Date(read.read_at).toLocaleString()} · SII：${read.sii_valid ? `${read.category_count ?? 0} 个 Category` : fullRead ? "无法解析" : "当前范围内未解析"}`
+        ? `${read.size} B · ${new Date(read.read_at).toLocaleString()} · SII：${read.sii_valid ? `${read.category_count ?? 0} 个 SII 类别` : fullRead ? "无法解析" : "当前范围内未解析"}`
         : `${target?.size} B · 当前待写入镜像`}</Typography>
     </Stack>}
     {targetError && <Alert severity="error">{targetError}</Alert>}

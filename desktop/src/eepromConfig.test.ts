@@ -35,7 +35,7 @@ describe("EEPROM ConfigData helpers", () => {
     expect(pdiMeaning(0x82)).toBe("SPI-ECAT DirectMap");
     expect(pdiMeaning(0x8D)).toBe("HBI Index 16bit");
     expect(pdiMeaning(0x95)).toBe("HBI Index 16bit DirectMap");
-    expect(pdiMeaning(0xFF)).toBe("含义未收录");
+    expect(pdiMeaning(0xFF)).toBe("未知");
   });
 
   // Keep extended ESC bytes visible while rejecting incomplete or oversized input.
@@ -45,7 +45,7 @@ describe("EEPROM ConfigData helpers", () => {
     expect(decodeConfigData("890e80cc88130000000000800000")?.pdiCode).toBe(0x89);
     expect(normalizeConfigData("050e0344102700").bytes).toHaveLength(7);
     expect(normalizeConfigData("05 0").error).toContain("两个");
-    expect(normalizeConfigData("00".repeat(15)).error).toContain("1–14 byte");
+    expect(normalizeConfigData("00".repeat(15)).error).toContain("1–14 B");
   });
 
   it("keeps the effective ConfigData in recent flash history", () => {

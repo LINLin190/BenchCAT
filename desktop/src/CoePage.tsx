@@ -42,7 +42,7 @@ const categories = [
 ];
 const addressKey = ({ index, subindex }: Address) => `${index}:${subindex}`;
 const addressText = ({ index, subindex }: Address) => `${hex(index)}:${hex(subindex, 2).slice(2)}`;
-const errorText = (error: unknown) => error instanceof BridgeRequestError ? error.message : "操作未完成，请检查当前连接和操作条件。";
+const errorText = (error: unknown) => error instanceof BridgeRequestError ? error.message : "操作未完成，请检查连接后重试";
 const typeName = (entry: CoeEntry) => entry.data_type >= 0x30 && entry.data_type <= 0x37 ? `BIT${entry.data_type - 0x2F}`
   : typeNames[entry.data_type] || entry.type_name || hex(entry.data_type);
 const stringMode = (entry: CoeEntry): StringMode | undefined => entry.data_type === 0x0A ? "octets"
@@ -57,8 +57,8 @@ function valueSpec(entry: CoeEntry): ValueSpec {
 }
 
 function accessInfo(access: number) {
-  const read = states.filter((_, bit) => access & (1 << bit)).join(" ");
-  const write = states.filter((_, bit) => access & (1 << (bit + 3))).join(" ");
+  const read = states.filter((_, bit) => access & (1 << bit)).join(" · ");
+  const write = states.filter((_, bit) => access & (1 << (bit + 3))).join(" · ");
   const flag = read && write ? "RW" : read ? "RO" : write ? "WO" : "—";
   return { flag: flag + (access & 0xC0 ? " P" : ""), title: `读：${read || "—"} · 写：${write || "—"}`, write };
 }
@@ -97,13 +97,13 @@ function AddressAccess({ position, run }: { position: number; run: Run }) {
         if (!result.verified) {
           const error = new BridgeRequestError({
             code: "SDO_WRITE_MISMATCH", message: "SDO readback mismatch",
-            user_message: `从站 ${position}：SDO 写入未完成；写入值与回读值不一致`,
+            user_message: `从站 ${position}：SDO 写入后回读不一致`,
           });
           error.historyRecorded = true;
           throw error;
         }
         return result;
-      }, "写入完成；回读一致");
+      }, "已写入，回读一致");
     } finally {
       setBusy(false);
     }
@@ -200,15 +200,15 @@ export function CoePage({ slave, run, actionsHost, cacheKey, cache, readAttempts
   const progress = cache?.progress;
   const query = search.trim().toLowerCase();
   const range = categories[category];
-  const empty = !slave ? "选择从站后查看其 CoE 对象"
-    : bit === undefined ? "从站处于 INIT，邮箱不可用。切换到 PREOP 后自动读取。"
+  const empty = !slave ? "在左侧选择从站后查看 CoE 对象"
+    : bit === undefined ? (isSlaveStateUnknown(slave) || (slave.state !== 1 && slave.state !== 3) ? "从站状态未知，请刷新状态" : `当前为 ${slave.state === 1 ? "INIT" : "BOOT"}，切换到 PREOP 后自动读取`)
     : cache?.dictionaryError ?? (!dictionary ? "正在读取对象字典…" : undefined);
 
   const actions = actionsHost && createPortal(<>
     <Button size="small" variant="outlined" disabled={bit === undefined || !dictionary || Boolean(progress)}
       onClick={() => { if (dictionary && bit !== undefined && position !== undefined) void readValues(dictionary, position, bit); }}>刷新值</Button>
     <Button size="small" variant="text" disabled={!slave || bit === undefined} aria-expanded={addressOpen}
-      onClick={() => setAddressOpen(!addressOpen)}>按地址访问</Button>
+      onClick={() => setAddressOpen(!addressOpen)}>按索引访问</Button>
   </>, actionsHost);
 
   const submit = async (event: FormEvent, address: Address, entry: CoeEntry, name: string, pending: Edit) => {
@@ -223,7 +223,7 @@ export function CoePage({ slave, run, actionsHost, cacheKey, cache, readAttempts
     }
     const data = "raw" in parsed ? littleEndianHex(parsed.raw, spec.bit_length) : parsed.data;
     const displayed = "raw" in parsed
-      ? `${formatEntryValue(parsed.raw, spec).decimal ?? parsed.raw} (${entryHex(parsed.raw, spec.bit_length)})`
+      ? `${formatEntryValue(parsed.raw, spec).decimal ?? parsed.raw}（${entryHex(parsed.raw, spec.bit_length)}）`
       : formatSdoString(data, mode!);
     const writing = { ...pending, writing: true, error: undefined };
     setEdit(writing);
@@ -239,7 +239,7 @@ export function CoePage({ slave, run, actionsHost, cacheKey, cache, readAttempts
     if (result?.verified) {
       update(previous => ({ ...previous, values: { ...previous.values, [pending.key]: { data: result.readback } } }));
     } else if (result) {
-      reason = `写入后回读不一致：回读 0x${result.readback.toUpperCase()}`;
+      reason = `写入后回读不一致（回读：${result.readback.toUpperCase()}）`;
     }
     setEdit(current => current !== writing ? current : result?.verified ? undefined : { ...pending, error: reason });
   };
@@ -335,7 +335,7 @@ export function CoePage({ slave, run, actionsHost, cacheKey, cache, readAttempts
       <div className="coe-status" aria-live="polite">
         {progress ? <><CircularProgress size={12} color="inherit" />正在读取值 {progress.done} / {progress.total}</>
           : dictionary && <>
-            {dictionary.source === "esi" ? <>来源：ESI 文件（从站不支持 SDO 信息）<span className="coe-source-warning">值仍从从站读取</span></>
+            {dictionary.source === "esi" ? <>目录来自 ESI<span className="coe-source-warning">（值从从站读取）</span></>
               : "来源：从站 SDO 信息"}
             <span>· {Object.keys(cache?.values ?? {}).length} 项{cache?.readAt ? ` · 读取于 ${new Date(cache.readAt).toLocaleTimeString("zh-CN", { hour12: false })}` : ""}</span>
           </>}

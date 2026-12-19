@@ -42,7 +42,7 @@ export function decodeEscHardware(profile: string, raw: string) {
       const port = bit === 4 && mode === 2 ? 3 : bit - 2;
       const active = bit === 5 ? mode === 3 : ports[mode].includes(port);
       const field = fields.find((field) => field.name === `P_CONF[${bit - 2}]`)!;
-      field.meaning = active ? `Port ${port} · ${field.meaning}` : "端口未启用";
+      field.meaning = active ? `端口 ${port} · ${field.meaning}` : "端口未启用";
     }
   }
   const chip = bytes[2] | (bytes[3] << 8);

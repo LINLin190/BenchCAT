@@ -107,7 +107,7 @@ describe("device initialization", () => {
     const callbacks = handlers();
     const startup = createBridgeStartup(callbacks);
     startup.ready(1); startup.subscribed();
-    await vi.waitFor(() => expect(callbacks.onError).toHaveBeenLastCalledWith("无法加载网卡，请重新加载网卡；如仍无法使用，请重启软件。"));
+    await vi.waitFor(() => expect(callbacks.onError).toHaveBeenLastCalledWith("无法加载网卡，请重试或重启软件"));
     expect(callbacks.onLoading).toHaveBeenLastCalledWith(false);
     expect(methods()).toEqual(["status", "auto_scan"]);
     startup.reloadAdapters();
@@ -122,7 +122,7 @@ describe("device initialization", () => {
     const callbacks = handlers();
     const startup = createBridgeStartup(callbacks);
     startup.ready(1); startup.subscribed();
-    await vi.waitFor(() => expect(callbacks.onError).toHaveBeenLastCalledWith("无法加载网卡，请重新加载网卡；如仍无法使用，请重启软件。"));
+    await vi.waitFor(() => expect(callbacks.onError).toHaveBeenLastCalledWith("无法加载网卡，请重试或重启软件"));
     expect(methods()).toEqual(["status"]);
     expect(callbacks.onLoading).toHaveBeenLastCalledWith(false);
   });

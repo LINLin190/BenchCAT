@@ -7,7 +7,7 @@ describe("ESC power-on decoding", () => {
     expect(result.value).toBe("0x621E");
     expect(result.bytes).toEqual(["1E", "62", "00", "00", "00", "00", "00", "00"]);
     expect(result.chipId).toBe("0x0000");
-    expect(result.fields.find((field) => field.name === "P_CONF[2]")?.meaning).toBe("Port 3 · MII");
+    expect(result.fields.find((field) => field.name === "P_CONF[2]")?.meaning).toBe("端口 3 · MII");
     expect(result.fields.find((field) => field.name === "P_CONF[3]")?.meaning).toBe("端口未启用");
     expect(result.fields.find((field) => field.name === "C25_SHI")?.meaning).toContain("20 ns");
     expect(result.fields.find((field) => field.name === "PHYAD_OFF")?.meaning).toContain("16");
@@ -41,7 +41,7 @@ describe("ESC power-on decoding", () => {
   it("decodes every ET1100 port mode without duplicating ports", () => {
     for (let mode = 0; mode < 4; mode++) {
       const result = decodeEscHardware("ET1100", `${(0x3C | mode).toString(16)} 00 00 00 00 00 00 00`)!;
-      expect(result.fields.filter((field) => field.meaning.startsWith("Port "))).toHaveLength([2, 3, 3, 4][mode]);
+      expect(result.fields.filter((field) => field.meaning.startsWith("端口 "))).toHaveLength([2, 3, 3, 4][mode]);
     }
   });
   it("uses chip-specific TX shift encodings for all four values", () => {

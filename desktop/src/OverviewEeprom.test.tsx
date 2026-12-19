@@ -22,12 +22,12 @@ describe("overview EEPROM card", () => {
     expect(html).toContain("0x03");
     // The full word decode is part of the expanded detail, not the default view.
     expect(html).not.toContain("0x0E8D");
-    expect(html).not.toContain("SYNC脉宽");
+    expect(html).not.toContain("SYNC 脉宽");
   });
 
   it("puts the raw register value and binary above the control/status table", () => {
     const html = renderToStaticMarkup(<OverviewEeprom slave={slave} profile="LAN9252" />);
-    const raw = html.indexOf("Value");
+    const raw = html.indexOf(">值<");
     const table = html.indexOf("EEPROM Algorithm");
     expect(raw).toBeGreaterThan(-1);
     expect(table).toBeGreaterThan(raw);
@@ -43,11 +43,11 @@ describe("overview EEPROM card", () => {
 
   it("keeps failures distinct from a zero prefix", () => {
     const html = renderToStaticMarkup(<OverviewEeprom slave={{ ...slave, eeprom_prefix: null, eeprom_prefix_error: "timeout" }} profile="LAN9252" />);
-    expect(html).toContain("暂时无法读取 EEPROM 配置信息");
+    expect(html).toContain("无法读取 EEPROM 配置区");
     expect(html).not.toContain("timeout");
     expect(html).not.toContain("0x8D");
     const statusHtml = renderToStaticMarkup(<OverviewEeprom slave={{ ...slave, eeprom_status: null, eeprom_status_error: "busy" }} profile="LAN9252" />);
-    expect(statusHtml).toContain("暂时无法读取 EEPROM 状态");
+    expect(statusHtml).toContain("无法读取 EEPROM 状态");
     expect(statusHtml).not.toContain("busy");
     expect(statusHtml).not.toContain("0000 0000 1100 0000");
   });
@@ -59,7 +59,7 @@ describe("overview EEPROM card", () => {
 
   it("keeps a readable blank image distinct from a read failure", () => {
     const html = renderToStaticMarkup(<OverviewEeprom slave={{ ...slave, sii_status: "blank", sii_error: "EEPROM 配置区空白", eeprom_prefix: "00 ".repeat(16).trim() }} profile="ET1100" />);
-    expect(html).toContain("EEPROM 未烧录，可读取原始数据或烧录");
+    expect(html).toContain("EEPROM 未烧录，可在“EEPROM”页读取或烧录");
     expect(html).not.toContain("role=\"alert\"");
     expect(html).not.toContain("无可用 EEPROM 数据");
   });

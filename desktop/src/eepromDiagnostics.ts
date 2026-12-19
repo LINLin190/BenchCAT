@@ -4,17 +4,17 @@ import { hexWord, pdiMeaning } from "./eepromConfig";
 // Only bits with a documented definition are listed: a reserved bit would add a row whose
 // Value and Description cells are both empty.
 const statusBits = [
-  [15, 1, "Busy", ["Idle", "Busy"]],
-  [14, 1, "Write Enable Error", ["No error", "Error"]],
-  [13, 1, "ACK/Command Error", ["No error", "Error"]],
-  [12, 1, "Loading Status", ["EEPROM loaded", "EEPROM not loaded"]],
-  [11, 1, "Checksum Error", ["Checksum OK", "Checksum error"]],
-  [8, 3, "Command", ["Idle / No command", "Read", "Write", "Reserved / Invalid", "Reload", "Reserved / Invalid", "Reserved / Invalid", "Reserved / Invalid"]],
-  [7, 1, "EEPROM Algorithm", ["1-byte address", "2-byte address"]],
-  [6, 1, "Read Size", ["4 bytes", "8 bytes"]],
-  [5, 1, "EEPROM Emulation", ["Physical I²C EEPROM", "PDI emulates EEPROM"]],
-  [3, 1, "EEPROM Availability", ["Present", "Not present"]],
-  [0, 1, "ECAT Write Enable", ["Writes disabled", "Writes enabled"]],
+  [15, 1, "Busy", ["空闲", "忙"]],
+  [14, 1, "Write Enable Error", ["无错误", "错误"]],
+  [13, 1, "ACK/Command Error", ["无错误", "错误"]],
+  [12, 1, "Loading Status", ["已加载", "未加载"]],
+  [11, 1, "Checksum Error", ["校验正常", "校验错误"]],
+  [8, 3, "Command", ["空闲 / 无命令", "读取", "写入", "保留 / 无效", "重新加载", "保留 / 无效", "保留 / 无效", "保留 / 无效"]],
+  [7, 1, "EEPROM Algorithm", ["1 B 地址", "2 B 地址"]],
+  [6, 1, "Read Size", ["4 B", "8 B"]],
+  [5, 1, "EEPROM Emulation", ["物理 I²C EEPROM", "PDI 模拟 EEPROM"]],
+  [3, 1, "EEPROM Availability", ["存在", "不存在"]],
+  [0, 1, "ECAT Write Enable", ["禁止写入", "允许写入"]],
 ] as const;
 
 /** Summary rows follow the documented bit order, so the card reads like the register. */
@@ -43,7 +43,7 @@ export interface EepromStatus {
 function statusField(shift: number, width: number, name: string, descriptions: readonly string[], value: number): StatusField {
   const raw = (value >> shift) & ((1 << width) - 1);
   // The capacity range is the actionable half of the addressing algorithm.
-  const detail = shift === 7 ? (raw ? "32 Kbit ~ 4 Mbit EEPROM" : "1 Kbit ~ 16 Kbit EEPROM") : undefined;
+  const detail = shift === 7 ? (raw ? "32 Kbit–4 Mbit EEPROM" : "1 Kbit–16 Kbit EEPROM") : undefined;
   return {
     bits: width === 1 ? `${shift}` : `${shift + width - 1}:${shift}`,
     shift,
@@ -113,7 +113,7 @@ function field(bits: string, name: string, descriptions: readonly string[], byte
     bits,
     name,
     value: width === 1 ? `${value}` : value.toString(2).padStart(width, "0"),
-    meaning: descriptions[value] ?? "含义未收录",
+    meaning: descriptions[value] ?? "未知",
   };
 }
 
@@ -124,32 +124,32 @@ const PDI_CONTROL_FIELDS = (pdiCode: number): EepromBitsField[] => [
 ];
 
 const ESC_CONFIGURATION_FIELDS = (value: number, extended: boolean): EepromBitsField[] => [
-  field("0", "Device emulation", ["AL status set by PDI", "AL status set to AL Control value"], value),
-  field("1", "Enhanced link detection", ["Disabled", "Enabled at all ports"], value),
-  field("2", "Distributed clocks SYNC unit", ["Disabled (power saving)", "Enabled"], value),
-  field("3", "Distributed clocks latch unit", ["Disabled (power saving)", "Enabled"], value),
-  field("4", "Enhanced link port 0", ["Disabled", "Enabled"], value),
+  field("0", "Device emulation", ["AL 状态由 PDI 设置", "AL 状态与 AL 控制值一致"], value),
+  field("1", "Enhanced link detection", ["禁用", "所有端口启用"], value),
+  field("2", "Distributed clocks SYNC unit", ["禁用（省电）", "启用"], value),
+  field("3", "Distributed clocks latch unit", ["禁用（省电）", "启用"], value),
+  field("4", "Enhanced link port 0", ["禁用", "启用"], value),
   // ET1100 documentation stops at bit 4; only the LAN925x family documents ports 1 and 2.
   ...(extended ? [
-    field("5", "Enhanced link port 1", ["Disabled", "Enabled"], value),
-    field("6", "Enhanced link port 2", ["Disabled", "Enabled"], value),
+    field("5", "Enhanced link port 1", ["禁用", "启用"], value),
+    field("6", "Enhanced link port 2", ["禁用", "启用"], value),
   ] : []),
 ];
 
 const PDI_CONFIGURATION_FIELDS = (value: number): EepromBitsField[] => [
-  field("1:0", "BUSY output driver / polarity", ["Push-pull active low", "Open drain (active low)", "Push-pull active high", "Open source (active high)"], value),
-  field("4", "BHE / byte enable polarity", ["Active low", "Active high"], value),
-  field("0", "Read BUSY delay", ["Normal read BUSY output", "Delayed read BUSY output"], value),
-  field("7", "RD polarity", ["Active low", "Active high"], value),
+  field("1:0", "BUSY output driver / polarity", ["推挽低有效", "开漏（低有效）", "推挽高有效", "开源（高有效）"], value),
+  field("4", "BHE / byte enable polarity", ["低有效", "高有效"], value),
+  field("0", "Read BUSY delay", ["正常读取 BUSY 输出", "延迟读取 BUSY 输出"], value),
+  field("7", "RD polarity", ["低有效", "高有效"], value),
 ];
 
 const SYNC_LATCH_FIELDS = (value: number): EepromBitsField[] => [
-  field("1:0", "SYNC0/2 output driver / polarity", ["Push-pull active low", "Open drain (active low)", "Push-pull active high", "Open source (active high)"], value),
-  field("2", "SYNC0/LATCH0 configuration", ["LATCH input", "SYNC output"], value),
-  field("3", "SYNC0/2 mapped to AL event", ["Disabled", "Enabled"], value),
-  field("5:4", "SYNC1/3 output driver / polarity", ["Push-pull active low", "Open drain (active low)", "Push-pull active high", "Open source (active high)"], value),
-  field("6", "SYNC1/LATCH1 configuration", ["LATCH input", "SYNC output"], value),
-  field("7", "SYNC1/3 mapped to AL event", ["Disabled", "Enabled"], value),
+  field("1:0", "SYNC0/2 output driver / polarity", ["推挽低有效", "开漏（低有效）", "推挽高有效", "开源（高有效）"], value),
+  field("2", "SYNC0/LATCH0 configuration", ["LATCH 输入", "SYNC 输出"], value),
+  field("3", "SYNC0/2 mapped to AL event", ["禁用", "启用"], value),
+  field("5:4", "SYNC1/3 output driver / polarity", ["推挽低有效", "开漏（低有效）", "推挽高有效", "开源（高有效）"], value),
+  field("6", "SYNC1/LATCH1 configuration", ["LATCH 输入", "SYNC 输出"], value),
+  field("7", "SYNC1/3 mapped to AL event", ["禁用", "启用"], value),
 ];
 
 /** ESC configuration A0 bit labels, in the order the public datasheets list them. */
@@ -210,12 +210,12 @@ export function decodeEepromPrefix(raw: string | null | undefined, family: Eepro
         `SYNC0/LATCH0=${syncFields.find((item) => item.bits === "2")?.meaning}，SYNC1/LATCH1=${syncFields.find((item) => item.bits === "6")?.meaning}`,
     },
     // Sync impulse length counts 10 ns units, so the pulse width is the value times 10 ns.
-    { word: hexWord(2), value: wordValue(2), parse: `${wordValue(2)} = ${word(2)}，SYNC脉宽 ${(word(2) * 10) / 1000}us` },
-    { word: hexWord(3), value: wordValue(3), parse: word(3) === 0 ? "扩展 PDI 配置为 0，无额外配置" : `扩展 PDI 配置 = ${wordValue(3)}` },
-    { word: hexWord(4), value: wordValue(4), parse: word(4) === 0 ? "Station Alias = 0，未预设固定别名地址" : `Station Alias = ${word(4)}` },
-    { word: hexWord(5), value: wordValue(5), parse: word(5) === 0 ? "ESC 扩展配置，全部为默认值 0" : `ESC 扩展配置 = ${wordValue(5)}` },
+    { word: hexWord(2), value: wordValue(2), parse: word(2) === 0 ? "SYNC 脉宽：ACK 模式" : `SYNC 脉宽：${(word(2) * 10) / 1000} µs` },
+    { word: hexWord(3), value: wordValue(3), parse: word(3) === 0 ? "扩展 PDI 配置：0" : `扩展 PDI 配置：${wordValue(3)}` },
+    { word: hexWord(4), value: wordValue(4), parse: word(4) === 0 ? "站别名：未设置（0）" : `站别名：${word(4)}` },
+    { word: hexWord(5), value: wordValue(5), parse: word(5) === 0 ? "ESC 扩展配置：0" : `ESC 扩展配置：${wordValue(5)}` },
     // The checksum is shown as read; verifying it would require the ESC CRC-8 definition.
-    { word: hexWord(7), value: wordValue(7), parse: `CRC校验 = ${byteText(14)}` },
+    { word: hexWord(7), value: wordValue(7), parse: `CRC 校验：${byteText(14)}` },
   ];
 
   return {

@@ -144,26 +144,26 @@ export function matchesRegisterSearch(definition: RegisterDefinition, input: str
 export function registerDisplayName(definition: RegisterDefinition): string {
   if (definition.address_space === "user_ram") return `用户 RAM ${definition.address_text ?? ""}`;
   // Inclusive range labels follow the actual read width, including four-byte RAM windows.
-  if (definition.address_space === "process_ram") return `RAM ${hex(definition.address)}-${hex(definition.address + registerWidth(definition) - 1)}`;
+  if (definition.address_space === "process_ram") return `RAM ${hex(definition.address)}–${hex(definition.address + registerWidth(definition) - 1)}`;
   if (definition.address_space !== "esc_core") return definition.name.replace(/\s+Register\s*$/i, "");
   const labels: Record<number, string> = {
     0x0000: "ESC 类型", 0x0001: "ESC 版本", 0x0002: "ESC 构建版本", 0x0004: "FMMU 数量",
     0x0005: "SyncManager 数量", 0x0006: "RAM 容量", 0x0007: "端口类型", 0x0008: "ESC 功能",
     0x0010: "配置站地址", 0x0012: "配置站别名", 0x0110: "链路状态", 0x0120: "AL 控制",
     0x0130: "AL 状态", 0x0134: "AL 状态码", 0x0200: "EtherCAT 事件掩码", 0x0204: "AL 事件掩码",
-    0x0210: "EtherCAT 事件请求", 0x0220: "AL 事件请求", 0x030C: "EtherCAT 处理错误计数",
+    0x0210: "EtherCAT 事件请求", 0x0220: "AL 事件请求", 0x030C: "处理单元错误计数",
     0x0300: "端口 0 接收错误计数", 0x0302: "端口 1 接收错误计数", 0x0304: "端口 2 接收错误计数", 0x0306: "端口 3 接收错误计数",
     0x0308: "端口 0 转发错误计数", 0x0309: "端口 1 转发错误计数", 0x030A: "端口 2 转发错误计数", 0x030B: "端口 3 转发错误计数",
     0x0310: "端口 0 链路丢失计数", 0x0311: "端口 1 链路丢失计数", 0x0312: "端口 2 链路丢失计数", 0x0313: "端口 3 链路丢失计数",
     0x030D: "PDI 错误计数", 0x030E: "PDI 错误码", 0x0400: "看门狗分频", 0x0410: "PDI 看门狗时间",
     0x0420: "过程数据看门狗时间", 0x0440: "过程数据看门狗状态", 0x0442: "过程数据看门狗计数",
-    0x0443: "PDI 看门狗计数", 0x0502: "EEPROM 控制／状态",
+    0x0443: "PDI 看门狗计数", 0x0502: "EEPROM 控制 / 状态",
     0x0020: "寄存器写使能", 0x0021: "寄存器写保护", 0x0030: "ESC 写使能", 0x0031: "ESC 写保护",
     0x0040: "ECAT 侧 ESC 复位", 0x0041: "PDI 侧 ESC 复位", 0x0100: "数据链路控制", 0x0108: "物理读写偏移",
     0x0138: "RUN 灯覆盖", 0x0139: "ERR 灯覆盖", 0x0140: "PDI 控制", 0x0141: "ESC 配置",
     0x0142: "ASIC 配置", 0x0150: "PDI 配置", 0x0151: "SYNC/LATCH 配置", 0x0152: "扩展 PDI 配置",
     0x0500: "EEPROM 控制权", 0x0501: "EEPROM PDI 访问状态", 0x0504: "EEPROM 地址", 0x0508: "EEPROM 数据",
-    0x0510: "MII 管理控制／状态", 0x0512: "PHY 地址", 0x0513: "PHY 寄存器地址", 0x0514: "PHY 数据",
+    0x0510: "MII 管理控制 / 状态", 0x0512: "PHY 地址", 0x0513: "PHY 寄存器地址", 0x0514: "PHY 数据",
     0x0516: "MII ECAT 访问状态", 0x0517: "MII PDI 访问状态",
     0x0900: "端口 0 接收时间", 0x0904: "端口 1 接收时间", 0x0908: "端口 2 接收时间", 0x090C: "端口 3 接收时间",
     0x0910: "系统时间", 0x0918: "处理单元接收时间", 0x0920: "系统时间偏移", 0x0928: "系统时间延迟",
@@ -194,7 +194,7 @@ export function registerAccessLabel(access?: string): string {
     "NOT APPLICABLE": "N/A", "not applicable": "N/A",
     "indirect via MII/PHY management when ECAT owns the management interface": "INDIRECT",
     "indirect via MII/PHY management when PDI owns the management interface": "INDIRECT" };
-  if (!access) return "not documented";
+  if (!access || access === "not documented") return "未注明";
   if (access.startsWith("mixed:")) return "MIXED";
   return labels[access] ?? access;
 }
@@ -210,7 +210,7 @@ export function registerAccessDescription(access?: string): string {
     "RW/W1C": "读写与写 1 清除语义并存，需要查看各字段定义", "N/A": "不适用",
     SELF_CLEARING: "写入触发命令，命令位由硬件自动清除", VOLATILE: "数值可能由硬件实时更新",
     DIRECT: "按输入值直接写入，访问条件和写入效果由寄存器决定",
-    "not documented": "文档未注明",
+    "未注明": "文档未注明",
   };
   if (access?.startsWith("indirect via")) return access.includes("ECAT owns")
     ? "主站取得 MII 管理权后，通过 MII/PHY 管理接口间接访问"

@@ -126,7 +126,7 @@ function BusLinkStatus({ warning, topologyError, topologyReady, counters, links,
     return status(`${details.join("；")}${links.length > 3 ? ` 等 ${links.length} 处` : ""}`, "err");
   }
   if (sampleCount < 2 || !topologyReady) return status("正在检查链路…");
-  if ([...(readings?.values() ?? [])].some(slave => "error" in slave)) return status("部分从站读取失败，原因见表格", "warn");
+  if ([...(readings?.values() ?? [])].some(slave => "error" in slave)) return status("部分从站读取失败", "warn");
   if (increments.size < slaveCount) return status("正在检查链路…");
   return status("链路正常", "ok");
 }
@@ -226,7 +226,7 @@ function TopologyGraph({ topology, slaves, connections, links, readings, adapter
       </svg>
       <div className="bus-topology-node bus-topology-master" style={{ width: nodeWidth, height: nodeHeight }} title={adapterName}>
         <span>主站</span>
-        <span>{running ? periodUs ? `运行中 · ${periodUs / 1000} ms` : "运行中" : "周期未运行"}</span>
+        <span>{running ? periodUs ? `周期通信 · ${periodUs / 1000} ms` : "周期通信运行中" : "周期通信未运行"}</span>
       </div>
       {graph.nodes.slice(1).map(({ position, column, row }) => {
         const slave = slavesByPosition.get(position);
@@ -310,7 +310,7 @@ function MasterStatsCard({ enabled, busy, running, snapshot, onClear }: {
         <colgroup><col style={{ width: 120 }} /><col style={{ width: 120 }} /></colgroup>
         <thead><tr><th>周期通信</th><th className="data-number bus-cycle-state">
           {running ? <span className="bus-cycle-status"><PortLed tone="ok" />
-            <span>{cycle?.period_us ? <><span className="mono">{cycle.period_us / 1000} ms</span> · </> : null}运行中</span>
+            <span>运行中{cycle?.period_us ? <> · <span className="mono">{cycle.period_us / 1000} ms</span></> : null}</span>
           </span> : <span data-tone="muted">未运行</span>}
         </th></tr></thead>
         <tbody>{cycleRows.map(({ label, value, kind }) => <tr className="data-row" key={label}>
@@ -382,7 +382,7 @@ export function BusPage({ slaves, topology, topologyError, connections, levels, 
             <th>{expandablePositions.length > 0 && <button className="coe-chevron bus-chevron" type="button" title={allExpanded ? "收起全部" : "展开全部"}
               aria-label={allExpanded ? "收起全部端口" : "展开全部端口"} aria-expanded={allExpanded}
               onClick={() => setExpanded(allExpanded ? new Set() : new Set(expandablePositions))}><ChevronRightRounded /></button>}</th>
-            <th className="data-number">位置</th><th className="data-number">地址</th><th>名称</th><th>状态</th><th>端口 0–3</th>
+            <th className="data-number">位置</th><th className="data-number">站地址</th><th>名称</th><th>状态</th><th>端口 0–3</th>
             {[...portCounterGroups.map(group => group.label), "处理单元错误", "PDI 错误"].map(label => <th key={label} className="data-number">{label}</th>)}<th />
           </tr></thead>
           <tbody>
@@ -413,9 +413,9 @@ export function BusPage({ slaves, topology, topologyError, connections, levels, 
                 <td className="mono data-number">{slave.configured_address == null ? "—" : hex(slave.configured_address)}</td>
                 <td className="bus-name">
                   <span className="bus-name-content" style={{ paddingLeft: nameIndent }}>
-                    {node && isBranchPort(node.parent_port) && <span className="mono bus-branch">端口{node.parent_port} → </span>}
+                    {node && isBranchPort(node.parent_port) && <span className="mono bus-branch">端口 {node.parent_port} → </span>}
                     <span className="bus-name-text" title={name}>{name}</span>
-                    {node && node.entry_port !== 0 && <span className="bus-entry" title={node.entry_port === null ? "没有处于通信状态的端口，无法判断从哪个端口接入" : entryHint}>
+                    {node && node.entry_port !== 0 && <span className="bus-entry" title={node.entry_port === null ? "无通信中端口，无法判断接入端口" : entryHint}>
                       {node.entry_port === null ? "接入端口不明" : `从端口 ${node.entry_port} 接入`}
                     </span>}
                   </span>
@@ -433,7 +433,7 @@ export function BusPage({ slaves, topology, topologyError, connections, levels, 
                   const tone = portTone(port, index, counts?.dl_status);
                   const peer = connectedPort(connections, slave.position, index);
                   const label = tone === "ok" ? "通信中" : tone === "warn" ? "有链路，未通信" : "无链路";
-                  return <span key={index} className="bus-port-slot" title={`端口 ${index}：${label}${peer === undefined ? "" : ` · 连接到 ${portLabel(peer)}`}`}>
+                  return <span key={index} className="bus-port-slot" title={`端口 ${index}：${label}${peer === undefined ? "" : ` · 连接到${portLabel(peer)}`}`}>
                     <PortLed tone={tone} />
                   </span>;
                 })}</td>
@@ -447,8 +447,8 @@ export function BusPage({ slaves, topology, topologyError, connections, levels, 
                   return <tr className="data-row bus-port-row" key={index} data-open={row < shown.length - 1}>
                     <td /><td /><td />
                     <td><span className="bus-port-name" style={{ paddingLeft: nameIndent + 16 }} title={label}>{label}</span></td>
-                    <td title={tone === "ok" ? "链路正常，端口在通信" : tone === "warn" ? "有链路，但端口没有在通信" : "端口没有链路"}>
-                      {tone === "ok" ? "通信中" : tone === "warn" ? "未通信" : "无链路"}</td>
+                    <td title={tone === "ok" ? "通信中" : tone === "warn" ? "有链路，未通信" : "无链路"}>
+                      {tone === "ok" ? "通信中" : tone === "warn" ? "有链路，未通信" : "无链路"}</td>
                     <td>{ports.map(slot => <span key={slot} className="bus-port-slot">{slot === index && <PortLed tone={tone} />}</span>)}</td>
                     <PortCounterCells counts={error === undefined ? counts?.ports[index] : undefined} delta={delta?.ports[index]} />
                     <td /><td /><td />

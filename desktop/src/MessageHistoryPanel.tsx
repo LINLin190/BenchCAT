@@ -100,7 +100,7 @@ export const MessageHistoryPanel = memo(function MessageHistoryPanel({ messages,
   };
   const copy = async (id: number, text: string) => {
     try { await navigator.clipboard.writeText(text); setCopyResult({ id, text: "已复制", error: false }); }
-    catch { setCopyResult({ id, text: "复制失败，可手动选取文字", error: true }); }
+    catch { setCopyResult({ id, text: "复制失败，请手动选中复制", error: true }); }
   };
 
 

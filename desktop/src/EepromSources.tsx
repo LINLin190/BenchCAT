@@ -66,7 +66,7 @@ export const EepromSources = memo(function EepromSources({ recent, current, disa
     <ListItemButton disableRipple={false} disabled={disabled} selected={Boolean(current && sameEepromSource(current, entry))} onClick={() => select(entry.path, recentRow ? undefined : entry.ordinal)} title={entry.path} sx={{ pr: 8, alignItems: "flex-start", gap: 1, "& > .esi-icon": { mt: "3px" } }}>
       <EsiIcon icon={binary ? undefined : icon || libraryIcons.get(fixedEsiKey(entry))} />
       <Box minWidth={0} flex={1}>
-        <Typography variant="body2" fontWeight={600} noWrap>{fileName(entry.path)}</Typography><Typography variant="caption" color="text.secondary" noWrap display="block">{binary ? `BIN${entry.byte_size ? ` · ${entry.byte_size} B` : " · 原始数据"}` : entry.type_name || entry.device_name || "XML · Device 配置"}</Typography>{!recentRow && !binary && entry.ordinal >= 0 && <Typography variant="caption" className="mono">Product {hex(entry.product_code, 8)}</Typography>}
+        <Typography variant="body2" fontWeight={600} noWrap>{fileName(entry.path)}</Typography><Typography variant="caption" color="text.secondary" noWrap display="block">{binary ? `BIN${entry.byte_size ? ` · ${entry.byte_size} B` : " · 原始数据"}` : entry.type_name || entry.device_name || "XML · 设备型号配置"}</Typography>{!recentRow && !binary && entry.ordinal >= 0 && <Typography variant="caption" className="mono">Product {hex(entry.product_code, 8)}</Typography>}
         {showPath && <Typography variant="caption" color="text.secondary" noWrap sx={{ display: "block", width: "100%", fontSize: 11 }}>{entry.path}</Typography>}
       </Box>
     </ListItemButton>
@@ -80,31 +80,31 @@ export const EepromSources = memo(function EepromSources({ recent, current, disa
   const openLocation = async () => {
     if (!current) return;
     try { await revealPath(current.path); }
-    catch { setError("无法打开文件位置，请检查文件是否存在。"); }
+    catch { setError("无法打开文件位置，请检查文件是否存在"); }
   };
 
   // Close the file panel before loading a source or opening the native picker.
   const select = (path: string, ordinal?: number) => { setAnchor(null); onSelect(path, ordinal); };
   const choose = () => { setAnchor(null); onChoose(); };
 
-  const listButton = <Button size="small" variant="outlined" disableRipple={false} startIcon={<ListAltRounded />} aria-label="XML/BIN列表" aria-haspopup="dialog" aria-expanded={Boolean(anchor)} endIcon={<ExpandMoreRounded />} disabled={disabled} onClick={event => setAnchor(event.currentTarget)} sx={{ flexShrink: 0 }}>XML/BIN列表</Button>;
+  const listButton = <Button size="small" variant="outlined" disableRipple={false} startIcon={<ListAltRounded />} aria-label="XML/BIN 列表" aria-haspopup="dialog" aria-expanded={Boolean(anchor)} endIcon={<ExpandMoreRounded />} disabled={disabled} onClick={event => setAnchor(event.currentTarget)} sx={{ flexShrink: 0 }}>XML/BIN 列表</Button>;
   const revealButton = current && <Tooltip title="在文件夹中显示"><span><IconButton size="small" aria-label="在文件夹中显示" title={current.path} disabled={disabled} onClick={() => void openLocation()}><FolderOpenRounded fontSize="small" /></IconButton></span></Tooltip>;
   const warning = error && !anchor && <Alert severity="warning" sx={{ mx: 2, mt: 1 }}>{error}</Alert>;
 
   return <>
     {children({ listButton, revealButton, warning })}
-    <Popover open={Boolean(anchor) && active && !disabled} anchorEl={anchor} onClose={() => setAnchor(null)} anchorOrigin={{ vertical: "bottom", horizontal: "left" }} transformOrigin={{ vertical: "top", horizontal: "left" }} slotProps={{ paper: { className: "eeprom-source-panel", role: "dialog", "aria-label": "XML/BIN列表" } }}>
+    <Popover open={Boolean(anchor) && active && !disabled} anchorEl={anchor} onClose={() => setAnchor(null)} anchorOrigin={{ vertical: "bottom", horizontal: "left" }} transformOrigin={{ vertical: "top", horizontal: "left" }} slotProps={{ paper: { className: "eeprom-source-panel", role: "dialog", "aria-label": "XML/BIN 列表" } }}>
     {/* The list opens directly on its tabs; closing stays beside the tab strip. */}
-    <Stack direction="row" alignItems="center" sx={{ pr: 0.5 }}><Tabs value={tab} onChange={(_, value) => setTab(value)} variant="fullWidth" aria-label="EEPROM 文件列表" sx={{ flex: 1, minWidth: 0 }}><Tab disableRipple={false} label={`最近烧录 ${recent.length}`} /><Tab disableRipple={false} label={`收藏列表 ${entries.length}`} /></Tabs><IconButton size="small" aria-label="关闭文件列表" onClick={() => setAnchor(null)}><CloseRounded fontSize="small" /></IconButton></Stack>
-    <Box sx={{ px: 1, pt: 1 }}><TextField fullWidth size="small" placeholder={tab === 0 ? "搜索文件名、路径" : "搜索文件、Device、Product"} value={query} onChange={event => setQuery(event.target.value)} inputProps={{ "aria-label": "搜索 EEPROM 文件" }} InputProps={{ startAdornment: <InputAdornment position="start"><SearchRounded sx={{ fontSize: 17 }} /></InputAdornment> }} /></Box>
+    <Stack direction="row" alignItems="center" sx={{ pr: 0.5 }}><Tabs value={tab} onChange={(_, value) => setTab(value)} variant="fullWidth" aria-label="EEPROM 文件列表" sx={{ flex: 1, minWidth: 0 }}><Tab disableRipple={false} label={`最近打开 ${recent.length}`} /><Tab disableRipple={false} label={`收藏列表 ${entries.length}`} /></Tabs><IconButton size="small" aria-label="关闭文件列表" onClick={() => setAnchor(null)}><CloseRounded fontSize="small" /></IconButton></Stack>
+    <Box sx={{ px: 1, pt: 1 }}><TextField fullWidth size="small" placeholder={tab === 0 ? "搜索文件名、路径" : "搜索文件、设备型号、Product"} value={query} onChange={event => setQuery(event.target.value)} inputProps={{ "aria-label": "搜索 EEPROM 文件" }} InputProps={{ startAdornment: <InputAdornment position="start"><SearchRounded sx={{ fontSize: 17 }} /></InputAdornment> }} /></Box>
     <List dense className="eeprom-source-list">
       {tab === 0 ? filteredRecent.map(path => renderEntry(recentEntry(path), true)) : filteredFixed.slice(0, visibleCount).map(entry => renderEntry(entry, false))}
       {tab === 1 && filteredFixed.length > visibleCount && <Button fullWidth size="small" onClick={() => setVisibleCount(count => count + 50)}>显示更多（{visibleCount} / {filteredFixed.length}）</Button>}
-      {!(tab === 0 ? filteredRecent.length : filteredFixed.length) && <Typography variant="body2" color="text.secondary" sx={{ p: 2, textAlign: "center" }}>{search ? "没有匹配的文件" : tab === 0 ? "打开 XML/BIN 后显示最近烧录" : "收藏列表为空，可在最近烧录中点击星标添加收藏"}</Typography>}
+      {!(tab === 0 ? filteredRecent.length : filteredFixed.length) && <Typography variant="body2" color="text.secondary" sx={{ p: 2, textAlign: "center" }}>{search ? "没有匹配的文件" : tab === 0 ? "打开 XML/BIN 后显示最近打开的文件" : "收藏列表为空，可在最近打开中点击星标添加收藏"}</Typography>}
     </List>
     {error && <Alert severity="warning" sx={{ m: 1 }}>{error}</Alert>}
     {tab === 1 && library.errors.length > 0 && <Typography variant="caption" color="warning.main" sx={{ px: 1.5 }}>{library.errors.length} 个文件无法加载</Typography>}
-    <Stack direction="row" justifyContent="space-between" sx={{ p: 1, borderTop: 1, borderColor: "divider" }}><Button variant="outlined" size="small" disableRipple={false} startIcon={<FolderOpenRounded />} disabled={disabled} onClick={choose}>选择/拖入XML/BIN</Button><Tooltip title="重新读取收藏列表目录中的 XML/BIN，更新外部修改的文件信息"><span><Button size="small" startIcon={<RefreshRounded />} disabled={disabled} onClick={() => { refreshRequested.current = true; setRevision(value => value + 1); }}>刷新收藏列表</Button></span></Tooltip></Stack>
+    <Stack direction="row" justifyContent="space-between" sx={{ p: 1, borderTop: 1, borderColor: "divider" }}><Button variant="outlined" size="small" disableRipple={false} startIcon={<FolderOpenRounded />} disabled={disabled} onClick={choose}>选择 XML/BIN</Button><Tooltip title="重新扫描收藏目录"><span><Button size="small" startIcon={<RefreshRounded />} disabled={disabled} onClick={() => { refreshRequested.current = true; setRevision(value => value + 1); }}>刷新收藏列表</Button></span></Tooltip></Stack>
     </Popover>
   </>;
 });

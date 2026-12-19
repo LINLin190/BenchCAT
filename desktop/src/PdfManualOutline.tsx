@@ -59,6 +59,6 @@ export const PdfManualOutline = memo(function PdfManualOutline({ outline, target
 
   return <Box component="nav" aria-label="手册目录" sx={{ width: 280, flexShrink: 0, overflowY: "auto", bgcolor: "background.paper", borderRight: 1, borderColor: "divider", px: 1, py: 1.25 }}>
     <Typography fontSize={13} fontWeight={600} sx={{ px: 1, pb: 1 }}>目录</Typography>
-    {error ? <Alert severity="info">{error}</Alert> : nodes.length ? render(nodes) : <Typography fontSize={12} color="text.secondary" sx={{ px: 1 }}>{loading ? "正在加载目录…" : "此手册未提供目录，请使用页码或搜索。"}</Typography>}
+    {error ? <Alert severity="info">{error}</Alert> : nodes.length ? render(nodes) : <Typography fontSize={12} color="text.secondary" sx={{ px: 1 }}>{loading ? "正在加载目录…" : "此手册无目录，请使用页码或搜索"}</Typography>}
   </Box>;
 });

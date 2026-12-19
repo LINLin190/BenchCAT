@@ -108,10 +108,10 @@ function isMemoryOverview(definition: RegisterDefinition): boolean {
 
 /** Explain the missing direct ECAT path without implying that indirect access is impossible. */
 function unavailableReason(definition: RegisterDefinition): string {
-  if (definition.address_space === "phy") return "本页不支持通过 ECAT 直接访问；需要通过 PHY 管理接口间接访问。";
-  if (definition.address_space === "lan925x_system_csr") return "CSR 寄存器属于芯片本地地址空间，需要通过 HBI 或 SPI/SQI 接口访问。";
-  if (definition.address_space === "hbi_local") return "HBI 寄存器属于本地主机接口窗口，需要通过对应 HBI 模式访问。";
-  return documentationText(definition.hardware_condition) || "此条目不适用于当前芯片，或不允许主站直接访问。";
+  if (definition.address_space === "phy") return "不能通过 EtherCAT 直接访问，须经 PHY 管理接口访问";
+  if (definition.address_space === "lan925x_system_csr") return "CSR 寄存器属于芯片本地地址空间，需要通过 HBI 或 SPI/SQI 接口访问";
+  if (definition.address_space === "hbi_local") return "HBI 寄存器属于本地主机接口窗口，需要通过对应 HBI 模式访问";
+  return documentationText(definition.hardware_condition) || "当前芯片不支持或主站不可直接访问";
 }
 
 /** Manual acquisition policy is distinct from event acknowledgement and buffer access. */
@@ -119,19 +119,19 @@ function readDescription(definition: RegisterDefinition): string {
   if (isMemoryOverview(definition)) return `进入 ${groupLabels[definition.group] ?? definition.group} 分类`;
   if (!ecatAccessible(definition)) return unavailableReason(definition);
   if (!requiresManualRead(definition)) return "";
-  if (definition.address_space === "user_ram") return "此区域不自动刷新。";
-  if (definition.address_space === "process_ram") return "此区域采用手动读取；访问已配置的 SyncManager 缓冲区可能影响事件或缓冲区状态。";
+  if (definition.address_space === "user_ram") return "不自动刷新";
+  if (definition.address_space === "process_ram") return "不自动刷新，读取已配置的 SyncManager 缓冲区可能影响事件或缓冲区状态";
   if (definition.address_space === "esc_core") {
-    if (definition.address === 0x0440) return "读取会清除过程数据看门狗事件。";
-    if ([0x09B0, 0x09B8, 0x09C0, 0x09C8].includes(definition.address)) return "读取可能确认对应 LATCH 事件，取决于锁存单元控制权配置。";
+    if (definition.address === 0x0440) return "读取会清除过程数据看门狗事件";
+    if ([0x09B0, 0x09B8, 0x09C0, 0x09C8].includes(definition.address)) return "读取可能确认对应 LATCH 事件，取决于锁存单元控制权配置";
   }
-  return definition.read_side_effects?.map(documentationText).filter(Boolean).join(" ") || "此寄存器不自动刷新；具体读取行为见操作说明。";
+  return definition.read_side_effects?.map(documentationText).filter(Boolean).join(" ") || "不自动刷新，具体读取行为见操作说明";
 }
 
 /** Read hints are shared by the value cell, refresh control, and detail panel. */
 function readHint(definition: RegisterDefinition): string {
   const description = readDescription(definition);
-  return canRead(definition) && requiresManualRead(definition) ? `${description} 请点击刷新图标手动读取。` : description;
+  return canRead(definition) && requiresManualRead(definition) ? `${description.replace(/。$/, "")}，在详情中点刷新图标读取` : description;
 }
 
 /** Translate reference text and omit metadata that the document does not specify. */
@@ -230,7 +230,7 @@ const RegisterTableRow = memo(function RegisterTableRow({ definition, index, val
     <TableCell title={name} sx={{ overflow: "hidden" }}><Tooltip title={<Stack spacing={0.25}><span>{name}</span>{name !== (definition.official_name ?? definition.name) && <span>{definition.official_name ?? definition.name}</span>}</Stack>}><Typography fontSize={12} fontWeight={400} noWrap>{name}</Typography></Tooltip></TableCell>
     <TableCell><Tooltip title={error || readHint(definition) || (monitor && change && value ? `${spaceHexValue(formatRegisterValue(change.previous, format))} → ${spaceHexValue(formatRegisterValue(value, format))}` : value ?? "")}>
       <Typography className="mono" fontSize={12} color={error ? "error.main" : "text.primary"} noWrap>
-        {isMemoryOverview(definition) ? readDescription(definition) : !ecatAccessible(definition) ? "ECAT不可访问" : value ? spaceHexValue(formatRegisterValue(value, format)) : error ? "读取失败" : definition.is_reserved ? "保留地址" : definition.access === "WO" ? "只写" : requiresManualRead(definition) ? "需手动读取" : definition.automatic_read_allowed === false ? "不适用" : reading ? "读取中…" : "未读取"}
+        {isMemoryOverview(definition) ? readDescription(definition) : !ecatAccessible(definition) ? "ECAT 不可访问" : value ? spaceHexValue(formatRegisterValue(value, format)) : error ? "读取失败" : definition.is_reserved ? "保留地址" : definition.access === "WO" ? "只写" : requiresManualRead(definition) ? "需手动读取" : definition.automatic_read_allowed === false ? "不适用" : reading ? "读取中…" : "未读取"}
         {value && meaning && <Box component="span" sx={{ color: "text.secondary", ml: 0.75, fontFamily: "inherit", fontSize: 11 }}>{meaning}</Box>}
         {value && error && <Box component="span" sx={{ color: "error.main", ml: 0.75, fontSize: 11 }}>旧值 · 读取失败</Box>}
         {monitor && change && <Box component="span" sx={{ color: "warning.main", ml: 0.75, fontSize: 11 }}>变化</Box>}
@@ -586,10 +586,10 @@ export const RegistersPage = memo(function RegistersPage({ slave, run, onError, 
   const documentationItems: [string, string | undefined][] = selected ? [
     ["主站权限", registerAccessLabel(selected.master_access ?? selected.access)],
     ["PDI 权限", registerAccessLabel(selected.pdi_access)],
-    ["复位／默认值", selected.reset_value],
+    ["复位 / 默认值", selected.reset_value],
     ["上电值", selected.power_on_default !== selected.reset_value ? selected.power_on_default : undefined],
     ["AL 状态限制", selected.state_restriction],
-    ["硬件／访问条件", selected.hardware_condition],
+    ["硬件 / 访问条件", selected.hardware_condition],
     ["保留位规则", selected.fields?.some((field) => field.reserved) || selected.field_variants?.some((variant) => variant.fields.some((field) => field.reserved)) ? selected.reserved_bits_rule : undefined],
     ["字节序", selected.byte_order],
   ] : [];
@@ -695,8 +695,8 @@ export const RegistersPage = memo(function RegistersPage({ slave, run, onError, 
           acceptValues(result.catalog ?? (readAll ? catalog : jobs.map((job) => job.definition)), result.values, requestedContext);
           setErrors((current) => ({ ...current, ...result.errors })); setSnapshotInfo(result);
           if (result.error || Object.keys(result.errors).length) {
-            if (notifyPartialFailure) setPageError("部分寄存器读取失败，请检查从站连接后刷新。");
-            else if (!readAll && jobs.some((job) => !job.automatic)) setPageError("寄存器读取失败，请检查从站连接后重试。");
+            if (notifyPartialFailure) setPageError("部分寄存器读取失败，请检查连接后点“刷新全部”");
+            else if (!readAll && jobs.some((job) => !job.automatic)) setPageError("寄存器读取失败，请检查连接后重试");
           }
           for (const job of jobs) attempted.current.add(definitionKey(job.definition));
           if (result.cancelled) { queue.current = []; fullReadQueued.current = false; fullReadNotify.current = false; break; }
@@ -813,9 +813,9 @@ export const RegistersPage = memo(function RegistersPage({ slave, run, onError, 
   };
   useEffect(() => {
     const active = monitor && watching && slave && !deviceOperationsBlocked && pinned.length > 0;
-    if (monitorSession.current && (!active || monitorSession.current.context !== context)) stopMonitorHistory(deviceOperationsBlocked ? "设备操作暂不可用" : "监视已暂停或目标已变化");
+    if (monitorSession.current && (!active || monitorSession.current.context !== context)) stopMonitorHistory(deviceOperationsBlocked ? "当前不可操作从站" : "监视已暂停或目标已变化");
     if (active && !monitorSession.current) {
-      const input: MessageInput = { operation: "寄存器监视", result: "started", text: `从站 ${slave.position}：寄存器监视已启动；监视 ${pinned.length} 项；间隔 ${intervalMs}ms`,
+      const input: MessageInput = { operation: "寄存器监视", result: "started", text: `从站 ${slave.position}：寄存器监视已启动；监视 ${pinned.length} 项；间隔 ${intervalMs} ms`,
         context: `从站 ${slave.position} · ${slave.name}`, operationId: `M-${crypto.randomUUID().slice(0, 8)}`,
         details: pinned.map(item => `地址 ${hex(item.address, 4)}；长度 ${registerWidth(item)} B；${item.name}`) };
       monitorSession.current = { context, signature: `${pollKey}:${intervalMs}`, started: Date.now(), input };
@@ -823,7 +823,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, run, onError, 
     } else if (active && monitorSession.current && monitorSession.current.signature !== `${pollKey}:${intervalMs}`) {
       monitorSession.current.signature = `${pollKey}:${intervalMs}`;
       monitorSession.current.input = { ...monitorSession.current.input, details: pinned.map(item => `地址 ${hex(item.address, 4)}；长度 ${registerWidth(item)} B；${item.name}`) };
-      messageHistory.append({ ...monitorSession.current.input, result: "info", text: `从站 ${slave.position}：监视参数已更新；监视 ${pinned.length} 项；间隔 ${intervalMs}ms` });
+      messageHistory.append({ ...monitorSession.current.input, result: "info", text: `从站 ${slave.position}：监视参数已更新；监视 ${pinned.length} 项；间隔 ${intervalMs} ms` });
     }
   }, [monitor, watching, context, deviceOperationsBlocked, pollKey, intervalMs]);
   useEffect(() => () => stopMonitorHistory("页面或从站已切换"), []);
@@ -848,7 +848,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, run, onError, 
           setSnapshotInfo(result);
           if (result.error || Object.keys(result.errors).length) {
             stopMonitorHistory(result.error || "部分寄存器读取失败", "error", Object.entries(result.errors).map(([address, error]) => `${address}：${error}`));
-            setWatching(false); setPageError("寄存器监视已暂停，请检查从站连接后重新开始监视。");
+            setWatching(false); setPageError("寄存器监视已暂停，请检查连接后点“开始监视”");
           } else if (result.cancelled) { stopMonitorHistory("读取已取消", "cancelled"); setWatching(false); }
         }
       } catch (error) {
@@ -889,7 +889,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, run, onError, 
         const failures = [result.write_error && `写入：${result.write_error}`, result.read_error && `读取：${result.read_error}`];
         if (result.write_wkc !== null && result.write_wkc !== 1) failures.push(`写入 WKC=${result.write_wkc}`);
         if (result.readback && result.readback.wkc !== 1) failures.push(`读取 WKC=${result.readback.wkc}，未取得有效值`);
-        setRawError(failures.some(Boolean) ? "直接写入或回读未完成，请先读取设备确认结果，再继续操作。" : "");
+        setRawError(failures.some(Boolean) ? "写入或回读未完成，请先读取从站确认" : "");
         // Remove overlapping cached values before accepting the new readback.
         const affected = catalog.filter((item) => ecatAccessible(item) && item.address < address + size && item.address + registerWidth(item) > address).map(definitionKey);
         const next = { ...valuesRef.current }; affected.forEach((key) => delete next[key]);
@@ -920,8 +920,8 @@ export const RegistersPage = memo(function RegistersPage({ slave, run, onError, 
             position: slave.position, address: target.address, size: target.width, data: writeBytes,
             semantics: target.access, known_register: Boolean(target.definition), definition_id: target.definition?.definition_id, profile: registerProfile,
           });
-          if (!mounted.current || contextRef.current !== requestedContext) throw new BridgeRequestError({ code: "SESSION_CHANGED", message: "目标从站已变化。", user_message: "目标从站已变化，请重新选择寄存器。" });
-          if (target.access === "RW" && target.current && registerNumber(prepared.plan.current) !== registerNumber(target.current)) throw new BridgeRequestError({ code: "REGISTER_CHANGED", message: "当前值已变化。", user_message: "当前值已变化，请刷新后再写入。" });
+          if (!mounted.current || contextRef.current !== requestedContext) throw new BridgeRequestError({ code: "SESSION_CHANGED", message: "目标从站已变化。", user_message: "目标从站已变化，请重新选择" });
+          if (target.access === "RW" && target.current && registerNumber(prepared.plan.current) !== registerNumber(target.current)) throw new BridgeRequestError({ code: "REGISTER_CHANGED", message: "当前值已变化。", user_message: "当前值已变化，请刷新此寄存器后再写入" });
           const result = await bridgeRequest<WriteResult>("register_execute_write", { plan_id: prepared.plan_id }, { position: slave.position, address: target.address, size: target.width, data: writeBytes });
           if (!mounted.current || contextRef.current !== requestedContext) return;
           dirtyRef.current = false;
@@ -964,7 +964,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, run, onError, 
         if (result.wkc === 1) {
           setRawResult(result);
           if (rawDefinition && registerWidth(rawDefinition) === rawSize) acceptValues([rawDefinition], [result], requestedContext);
-        } else setRawError("未能读取寄存器，请检查从站连接后重试。");
+        } else setRawError("读取寄存器失败，请检查连接后重试");
       }
     } catch (error) { if (contextRef.current === requestedContext) { setRawReadWkc(null); setRawError(failureText(error)); } }
     finally { busyRef.current = false; if (mounted.current && contextRef.current === requestedContext) setReading(false); void drainRef.current(); }
@@ -988,7 +988,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, run, onError, 
     try {
       await navigator.clipboard.writeText(formatRegisterValue(selectedValue.data, format));
       if (mounted.current && contextRef.current === requestedContext && requestSequence.current === requestedSequence) setCopied(true);
-    } catch { onError("无法复制寄存器值，请选中文字后手动复制。"); }
+    } catch { onError("复制失败，请手动选中复制"); }
   };
 
   /** Keep invalid drafts intact when changing numeric presentation. */
@@ -1004,14 +1004,14 @@ export const RegistersPage = memo(function RegistersPage({ slave, run, onError, 
     setManualOpen(true);
   };
 
-  if (!slave) return <Box sx={{ py: 8, textAlign: "center", color: "text.secondary" }}>请先选择从站</Box>;
+  if (!slave) return <Box sx={{ py: 8, textAlign: "center", color: "text.secondary" }}>在左侧选择从站</Box>;
 
   /** Edit catalog registers with their documented write semantics. */
   const renderEditor = () => <Stack spacing={1.25} useFlexGap>
     {writeContext?.access === "WAC" ? <Typography fontSize={12} color="text.secondary">写入后清零此计数器</Typography> : <Stack direction="row" spacing={0.75}>
       <TextField fullWidth size="small" label={writeContext?.access === "W1C" ? "清除位掩码" : writeContext?.access === "W1S" ? "置位掩码" : writeFormat === "bytes" ? "写入值（HEX）" : "写入值"} value={writeInput}
         onChange={(event) => { dirtyRef.current = true; setWatching(false); setWriteInput(event.target.value); setWriteMessage(""); }}
-        helperText={writeFormat === "bytes" ? `按地址顺序输入 ${writeContext?.width} 字节十六进制数据，低地址在前。` : undefined}
+        helperText={writeFormat === "bytes" ? `按低地址在前输入 ${writeContext?.width} B 十六进制数据` : undefined}
         disabled={controlsBlocked} error={Boolean(writeInput && !writeBytes)} inputProps={{ className: "mono", style: { fontSize: 13 } }} />
       {writeFormat === "bytes" ? <Typography fontSize={12} color="text.secondary" sx={{ pt: 1 }}>HEX</Typography> : <FormControl size="small" sx={{ width: 87, flexShrink: 0 }}><Select value={writeFormat} inputProps={{ "aria-label": "写入值格式" }} disabled={controlsBlocked} onChange={(event) => changeWriteFormat(event.target.value as ValueFormat)} sx={{ fontSize: 12 }}>
         <MenuItem value="hex">HEX</MenuItem><MenuItem value="decimal">DEC</MenuItem>
@@ -1077,7 +1077,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, run, onError, 
       </>}
       <Button size="small" variant="outlined" sx={{ flexShrink: 0 }} disabled={writing} onClick={() => { setRawOpen(true); setWatching(false); }}>原始地址访问</Button>
       <Tooltip title="刷新整个目录中可自动读取的寄存器"><span><Button size="small" color="inherit" sx={{ flexShrink: 0 }} startIcon={reading ? <CircularProgress size={14} color="inherit" /> : <RefreshRounded sx={{ fontSize: 17 }} />} disabled={controlsBlocked || !catalog.length} onClick={refresh}>刷新全部</Button></span></Tooltip>
-      {!monitor && <Button size="small" color="inherit" disabled={writing} onClick={() => { setMonitor(true); setWatching(false); }}>监视{pinned.length ? ` (${pinned.length})` : ""}</Button>}
+      {!monitor && <Button size="small" color="inherit" disabled={writing} onClick={() => { setMonitor(true); setWatching(false); }}>监视{pinned.length ? `（${pinned.length}）` : ""}</Button>}
       <IconButton size="small" aria-label="更多操作" disabled={writing} onClick={(event) => setMoreAnchor(event.currentTarget)}><MoreHorizRounded sx={{ fontSize: 21 }} /></IconButton>
     </Stack>
     <Box sx={{ display: "flex", flex: 1, minHeight: 380 }}>
@@ -1098,7 +1098,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, run, onError, 
           <Typography fontSize={14} fontWeight={600} sx={{ overflowWrap: "anywhere" }}>{registerDisplayName(selected)}</Typography>
           {registerDisplayName(selected) !== registerLabel(selected.name) && <Typography fontSize={11} color="text.secondary" sx={{ mt: 0.25 }}>{registerLabel(selected.name)}</Typography>}
           <Typography fontSize={12} color="text.secondary" sx={{ mt: 0.5 }}><Box component="span" className="mono" sx={{ fontWeight: 600, color: "text.primary" }}>{selected.address_text ?? hex(selected.address)}</Box> · {registerWidth(selected)} B · <RegisterAccess access={selected.master_access ?? selected.access} /></Typography>
-          {(!ecatAccessible(selected) || selected.address_space !== "esc_core") && <Typography fontSize={11} color="text.secondary">{groupLabels[functionGroup(selected)] ?? selected.address_space_label}{!ecatAccessible(selected) ? <Tooltip title={unavailableReason(selected)}><Box component="span"> · ECAT不可访问</Box></Tooltip> : " · 手动读取"}</Typography>}
+          {(!ecatAccessible(selected) || selected.address_space !== "esc_core") && <Typography fontSize={11} color="text.secondary">{groupLabels[functionGroup(selected)] ?? selected.address_space_label}{!ecatAccessible(selected) ? <Tooltip title={unavailableReason(selected)}><Box component="span"> · ECAT 不可访问</Box></Tooltip> : " · 手动读取"}</Typography>}
         </Box><IconButton size="small" aria-label="关闭寄存器详情" disabled={writing} onClick={() => { setAnimateDetails(true); requestSequence.current += 1; setSelected(undefined); setWriteContext(undefined); }}><CloseRounded sx={{ fontSize: 17 }} /></IconButton></Stack>
         <Box className="register-value-well">
           <Stack direction="row" alignItems="center" justifyContent="space-between"><Typography fontSize={11} color="text.secondary">{errors[selectedKey] ? "上次读取值" : "当前值"}</Typography><Stack direction="row" spacing={0.25}>
@@ -1116,15 +1116,15 @@ export const RegistersPage = memo(function RegistersPage({ slave, run, onError, 
         </Box>
         <Box>
           {writable && !rawOpen && renderEditor()}
-          {selected.address_space === "esc_core" && selected.address === 0x0040 && <Button size="small" color="error" variant="outlined" disabled={controlsBlocked} onClick={() => setResetConfirm(true)}>复位 EtherCAT 控制器</Button>}
+          {selected.address_space === "esc_core" && selected.address === 0x0040 && <Button size="small" color="error" variant="outlined" disabled={controlsBlocked} onClick={() => setResetConfirm(true)}>复位 ESC</Button>}
           <Disclosure key={`${selectedKey}-fields`} title="位字段解析" defaultExpanded={[0x0110, 0x0130, 0x0134, 0x0440].includes(selected.address)}><Stack spacing={1}>
             {Boolean(selected.field_variants?.length) && <TextField select size="small" label="字段适用条件" value={fieldVariant} onChange={(event) => setFieldVariant(event.target.value)}>
-              <MenuItem value="">请选择实际 PDI 模式／操作</MenuItem>
+              <MenuItem value="">请选择实际 PDI 模式 / 操作</MenuItem>
               {selected.field_variants?.map((variant) => <MenuItem key={variant.name} value={variant.name}>{variant.name}</MenuItem>)}
             </TextField>}
             {selectedFields.length ? <Table size="small" sx={{ "& td": { px: 0.5, py: 0.75, fontSize: 11, verticalAlign: "top", borderColor: "var(--bc-line-soft)" } }}><TableBody>{selectedFields.map((field, index) => <TableRow key={`${field.bits}-${index}`}>
               <TableCell sx={{ width: 34 }} className="mono">{field.bits}</TableCell><TableCell><Typography fontSize={11} fontWeight={600}>{field.name}</Typography><Typography fontSize={11} color="text.secondary">{field.meaning}</Typography></TableCell><TableCell align="right" className="mono">{field.value.toString()}</TableCell>
-            </TableRow>)}</TableBody></Table> : <Typography fontSize={11} color="text.secondary">{selected.field_variants?.length && !fieldVariant ? "先选择与设备相符的字段适用条件。" : selectedValue ? "此寄存器没有位字段定义" : "获取当前值后显示字段解析"}</Typography>}
+            </TableRow>)}</TableBody></Table> : <Typography fontSize={11} color="text.secondary">{selected.field_variants?.length && !fieldVariant ? "请先选择字段适用条件" : selectedValue ? "此寄存器没有位字段定义" : "获取当前值后显示字段解析"}</Typography>}
             {writable && writeContext?.definition && definitionKey(writeContext.definition) === selectedKey && writeContext.access === "RW" && writeContext.width <= 8 && writeFields.filter((field) => !field.reserved && field.access === "RW").map((field, index) => <TextField key={index} size="small" label={`${field.bits} · ${field.name}（HEX）`} disabled={controlsBlocked || !writeBytes} value={writeBytes ? ((registerNumber(writeBytes.match(/../g)!.join(" ")) >> BigInt(field.shift)) & ((1n << BigInt(field.width)) - 1n)).toString(16).toUpperCase() : ""} onChange={(event) => editField(field.shift, field.width, event.target.value)} />)}
             {writable && writeContext?.definition && definitionKey(writeContext.definition) === selectedKey && ["W1C", "W1S"].includes(writeContext.access) && writeContext.width <= 8 && writeFields.filter((field) => !field.reserved && field.access === writeContext.access).map((field, index) => {
               const mask = ((1n << BigInt(field.width)) - 1n) << BigInt(field.shift), current = writeBytes ? registerNumber(writeBytes.match(/../g)!.join(" ")) : 0n;
@@ -1149,7 +1149,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, run, onError, 
           </Stack>}</Disclosure>
           <Box sx={{ borderTop: 1, borderColor: "divider", py: 1.5 }}>
             {/* Selectable filenames preserve document names when copying the reference text. */}
-            <DocumentationSection title={<>参考手册<Typography component="span" fontSize={10} color="text.secondary" sx={{ ml: 0.5, fontWeight: 400 }}>(点击打开文档)</Typography></>}>
+            <DocumentationSection title={<>参考手册<Typography component="span" fontSize={10} color="text.secondary" sx={{ ml: 0.5, fontWeight: 400 }}>（点击打开文档）</Typography></>}>
               {registerManuals(selected).map((manual) => <Link key={manual.filename} component="button" type="button" title={`${manual.title}${manual.section ? ` · 章节 ${manual.section}` : ""}`}
                   disabled={detailLoading || Boolean(detailError)}
                   sx={{ display: "block", alignSelf: "flex-start", maxWidth: "100%", color: "primary.main", fontSize: 11, lineHeight: 1.7, textAlign: "left", overflowWrap: "anywhere", userSelect: "text", "&:disabled": { color: "text.disabled", cursor: "default" } }}
@@ -1194,7 +1194,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, run, onError, 
             onChange={(event) => { setRawAddress(event.target.value); setRawResult(undefined); setRawError(""); setRawWriteWkc(undefined); setRawReadWkc(undefined); }}
             onKeyDown={(event) => { if (event.key === "Enter") void readRaw(); }} inputProps={{ className: "mono" }} sx={{ flex: 1 }} />
           <TextField label="长度（B）" size="small" type="number" value={rawSize || ""} disabled={controlsBlocked} error={!rawValid && rawNumericAddress !== undefined}
-            helperText={!rawValid && rawNumericAddress !== undefined ? "须为 1–256B，地址不能越界" : undefined}
+            helperText={!rawValid && rawNumericAddress !== undefined ? "须为 1–256 B，地址不能越界" : undefined}
             onChange={(event) => { setRawSize(Number(event.target.value)); setRawResult(undefined); setRawError(""); setRawWriteWkc(undefined); setRawReadWkc(undefined); }} inputProps={{ min: 1, max: 256, step: 1 }} sx={{ width: 112 }} />
         </Stack>
         <Typography fontSize={11} color="text.secondary">{rawDefinition ? registerDisplayName(rawDefinition) : "ESC 直接读写"}</Typography>
@@ -1205,11 +1205,11 @@ export const RegistersPage = memo(function RegistersPage({ slave, run, onError, 
         </Stack>
         <Stack direction="row" spacing={1.25} alignItems="flex-start">
           <TextField label="写入值" size="small" multiline maxRows={4} value={rawWriteInput} disabled={controlsBlocked} placeholder={rawFormat === "hex" ? "例如：0x12" : "例如：18"}
-            error={Boolean(rawWriteInput && !rawWriteBytes)} helperText={rawWriteInput && !rawWriteBytes ? `请输入 ${rawSize || "指定长度的"}B 范围内的${rawFormat === "hex" ? "十六" : "十"}进制无符号整数` : undefined}
+            error={Boolean(rawWriteInput && !rawWriteBytes)} helperText={rawWriteInput && !rawWriteBytes ? `请输入 ${rawSize ? `${rawSize} B` : "有效长度"} 范围内的${rawFormat === "hex" ? "十六" : "十"}进制无符号整数` : undefined}
             onChange={(event) => { setRawWriteInput(event.target.value); setRawError(""); setRawWriteWkc(undefined); }}
             onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) { event.preventDefault(); if (!event.repeat) void writeRaw(); } }}
             inputProps={{ className: "mono", style: { fontSize: 13 } }} sx={{ flex: 1 }} />
-          <Button variant="contained" sx={{ minWidth: 76, height: 30, flexShrink: 0 }} disabled={controlsBlocked || !rawValid || !rawWriteBytes} onClick={() => void writeRaw()}>{writing ? "处理中…" : "写入"}</Button>
+          <Button variant="contained" sx={{ minWidth: 76, height: 30, flexShrink: 0 }} disabled={controlsBlocked || !rawValid || !rawWriteBytes} onClick={() => void writeRaw()}>{writing ? "写入中…" : "写入"}</Button>
         </Stack>
         {rawWriteBytes && <Typography fontSize={11} color="text.secondary" className="mono" sx={{ overflowWrap: "anywhere", maxHeight: 64, overflowY: "auto" }}>发送字节：{rawWriteBytes.match(/../g)!.join(" ")}</Typography>}
         <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1} sx={{ pt: 1.25, borderTop: 1, borderColor: "divider" }}>
@@ -1218,13 +1218,13 @@ export const RegistersPage = memo(function RegistersPage({ slave, run, onError, 
         </Stack>
       </Stack></DialogContent>
     </Dialog>
-    <Dialog open={Boolean(watchConfirm)} onClose={() => setWatchConfirm(undefined)} fullWidth maxWidth="xs"><DialogTitle>加入持续监视</DialogTitle><DialogContent><Typography fontSize={13}>{watchConfirm && `${registerDisplayName(watchConfirm)}：${readDescription(watchConfirm)}`} 开始监视后会按所选周期重复读取。</Typography></DialogContent><DialogActions><Button onClick={() => setWatchConfirm(undefined)}>取消</Button><Button variant="contained" onClick={() => { if (watchConfirm && canRead(watchConfirm)) setPinned((current) => current.some((item) => definitionKey(item) === definitionKey(watchConfirm)) ? current : [...current, watchConfirm]); setWatchConfirm(undefined); }}>加入监视</Button></DialogActions></Dialog>
-    <Dialog open={resetConfirm} onClose={() => { if (!writing) setResetConfirm(false); }}><DialogTitle>复位 EtherCAT 控制器</DialogTitle><DialogContent><Alert severity="error">复位会中断从站通信。</Alert></DialogContent><DialogActions><Button disabled={writing} onClick={() => setResetConfirm(false)}>取消</Button><Button color="error" variant="contained" disabled={controlsBlocked} onClick={async () => {
+    <Dialog open={Boolean(watchConfirm)} onClose={() => setWatchConfirm(undefined)} fullWidth maxWidth="xs"><DialogTitle>加入监视</DialogTitle><DialogContent><Typography fontSize={13}>{watchConfirm && `${registerDisplayName(watchConfirm)}：${readDescription(watchConfirm)}`} 开始监视后会按所选周期重复读取。</Typography></DialogContent><DialogActions><Button onClick={() => setWatchConfirm(undefined)}>取消</Button><Button variant="contained" onClick={() => { if (watchConfirm && canRead(watchConfirm)) setPinned((current) => current.some((item) => definitionKey(item) === definitionKey(watchConfirm)) ? current : [...current, watchConfirm]); setWatchConfirm(undefined); }}>加入监视</Button></DialogActions></Dialog>
+    <Dialog open={resetConfirm} onClose={() => { if (!writing) setResetConfirm(false); }}><DialogTitle>复位 ESC</DialogTitle><DialogContent><Alert severity="error">复位会中断该从站通信</Alert></DialogContent><DialogActions><Button disabled={writing} onClick={() => setResetConfirm(false)}>取消</Button><Button color="error" variant="contained" disabled={controlsBlocked} onClick={async () => {
       const requestedContext = context; setWriting(true); setWatching(false);
       try { const value = await run(() => bridgeRequest("register_reset", { position: slave.position, profile: registerProfile })); if (value && contextRef.current === requestedContext) setResetConfirm(false); }
       finally { if (mounted.current && contextRef.current === requestedContext) setWriting(false); }
     }}>复位</Button></DialogActions></Dialog>
-    {manualTarget && <Suspense fallback={<Dialog open={manualOpen} onClose={() => setManualOpen(false)}><DialogContent><CircularProgress size={24} /> 正在加载查看器…</DialogContent></Dialog>}>
+    {manualTarget && <Suspense fallback={<Dialog open={manualOpen} onClose={() => setManualOpen(false)}><DialogContent><CircularProgress size={24} /> 正在加载手册…</DialogContent></Dialog>}>
       <PdfManualViewer target={manualTarget} open={manualOpen} onClose={closeManual} />
     </Suspense>}
   </Stack></ThemeProvider>;

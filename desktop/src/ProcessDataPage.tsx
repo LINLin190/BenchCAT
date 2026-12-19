@@ -79,8 +79,8 @@ function PdoTable({ entries, image, writeEntry }: { entries: PdoEntry[]; image?:
         </tr>}
         <tr className={gap ? "data-row pdo-gap" : "data-row"} tabIndex={editable ? 0 : undefined}
           onKeyDown={editable ? (event) => { if (event.key === "Enter") { event.preventDefault(); open(); } } : undefined}>
-          {described ? <td className="data-name" title={gap ? undefined : entry.name}>{gap ? "(填充)" : name}</td>
-            : <td className={gap ? "pdo-index" : "mono pdo-index"}>{gap ? "(填充)" : index}</td>}
+          {described ? <td className="data-name" title={gap ? undefined : entry.name}>{gap ? "（填充）" : name}</td>
+            : <td className={gap ? "pdo-index" : "mono pdo-index"}>{gap ? "（填充）" : index}</td>}
           <td className="mono data-number data-decimal" data-editable={editable || undefined} data-editing={Boolean(pending) || undefined}
             data-missing={!gap && !value && !pending || undefined} onClick={editable ? open : undefined} title={decimal}>{decimal}</td>
           <td className="mono data-hex" title={value?.hex}>{value?.hex}</td>
@@ -139,8 +139,8 @@ export function ProcessDataPage({ slave, status, snapshot, run, actionsHost, map
   }, [canRead, mappingState, mappingKey, readAttempts, load]);
 
   const actions = actionsHost && createPortal(
-    <Button size="small" variant="outlined" disabled={!canRead || mappingState === "loading"} onClick={load}>重新读取映射</Button>, actionsHost);
-  if (!slave) return <>{actions}<EmptyState text="选择从站后查看其过程数据" /></>;
+    <Button size="small" variant="outlined" disabled={!canRead || mappingState === "loading"} onClick={load}>刷新映射</Button>, actionsHost);
+  if (!slave) return <>{actions}<EmptyState text="在左侧选择从站后查看过程数据" /></>;
 
   const inCycle = slaveInCycle(status, slave.position);
   const index = slave.position - 1;
@@ -149,9 +149,9 @@ export function ProcessDataPage({ slave, status, snapshot, run, actionsHost, map
   const rawOutput = snapshot?.outputs?.[index];
   const inputImage = inCycle && !inputInvalid ? imageBytes(rawInput) : undefined;
   const outputImage = inCycle ? imageBytes(rawOutput) : undefined;
-  const notice = !inCycle ? "从站未在周期通信中，没有在线值。在“概览”页将从站切换到 SAFEOP 或 OP 后显示。"
-    : inputInvalid ? "总线报告该从站的输入数据无效，在线值暂不显示。"
-    : knownState === 4 ? "从站处于 SAFEOP：输入值有效；输出可以写入，但从站在 OP 之前不会执行输出。" : undefined;
+  const notice = !inCycle ? "从站未在周期通信中，在“概览”页切换到 SAFEOP 或 OP 后显示在线值"
+    : inputInvalid ? "该从站输入数据无效，未显示在线值"
+    : knownState === 4 ? "当前为 SAFEOP：输入有效；输出可写入，切换到 OP 后生效" : undefined;
 
   const outputDigits = output.replace(/\s+/g, "");
   const outputBytes = /^([0-9a-fA-F]{2})+$/.test(outputDigits) ? outputDigits.length / 2 : undefined;
@@ -162,12 +162,12 @@ export function ProcessDataPage({ slave, status, snapshot, run, actionsHost, map
     const hexText = entryHex(raw, entry.bit_length);
     return run(() => bridgeRequest("set_output_entry", {
       position: slave.position, bit_offset: entry.bit_offset, bit_length: entry.bit_length, value: hexText.slice(2),
-    }), `从站 ${slave.position} · ${entry.name || entryIndex(entry)} 已写入 ${decimal} (${hexText})`);
+    }), `从站 ${slave.position} · ${entry.name || entryIndex(entry)} 已写入 ${decimal}（${hexText}）`);
   };
 
   const mapping = typeof mappingState === "object" ? mappingState : undefined;
   const mappingMessage = mappingState === "loading" ? "正在读取映射…"
-    : knownState === 1 ? "从站处于 INIT，无法读取映射。切换到 PREOP 后自动读取。"
+    : knownState === 1 ? "当前为 INIT，切换到 PREOP 后自动读取映射"
     : mappingState === "failed" ? "未能读取映射" : !mapping ? "尚未读取映射" : undefined;
   const body = (entries?: PdoEntry[], image?: Uint8Array, write?: WriteEntry) => mappingMessage || !entries?.length
     ? <Typography className="pdo-empty">{mappingMessage ?? "没有映射条目"}</Typography>
@@ -190,10 +190,10 @@ export function ProcessDataPage({ slave, status, snapshot, run, actionsHost, map
         </ProcessImage>
         {bytesExpanded && <div className="process-byte-editor">
           <TextField fullWidth size="small" placeholder="例如 0F 00 00 00 …" value={output} onChange={(e) => setOutput(e.target.value)}
-            error={lengthMismatch} helperText={lengthMismatch ? `长度不符：需要 ${slave.output_size} 字节，当前 ${outputBytes} 字节` : undefined}
+            error={lengthMismatch} helperText={lengthMismatch ? `长度不符：需要 ${slave.output_size} B，当前 ${outputBytes} B` : undefined}
             inputProps={{ className: "mono", "aria-label": "按字节写入输出" }} />
           <Button size="small" variant="contained" disabled={!inCycle || !slave.output_size || !output.trim() || lengthMismatch}
-            onClick={() => run(() => bridgeRequest("set_output", { position: slave.position, data: output }), `从站 ${slave.position} 的输出已发送`)}>写入</Button>
+            onClick={() => run(() => bridgeRequest("set_output", { position: slave.position, data: output }), `从站 ${slave.position} 输出已写入`)}>写入</Button>
         </div>}
       </Card>
     </div>

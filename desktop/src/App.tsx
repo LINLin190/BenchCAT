@@ -139,7 +139,7 @@ interface SlaveContextMenu {
   position: number;
 }
 
-const pageTitles: Record<PageKey, string> = { bus: "总线", overview: "设备概览", registers: "寄存器", eeprom: "EEPROM", process: "过程数据", coe: "CoE" };
+const pageTitles: Record<PageKey, string> = { bus: "总线", overview: "概览", registers: "寄存器", eeprom: "EEPROM", process: "过程数据", coe: "CoE" };
 const pages: { key: PageKey; label: string; icon: ReactNode }[] = [
   { key: "bus", label: "总线", icon: <AccountTreeRounded /> },
   { key: "overview", label: "概览", icon: <DashboardRounded /> },
@@ -195,9 +195,9 @@ const UPDATE_ERROR_LABELS: Record<UpdateStage, string> = {
 function updateFailureMessage(error: UpdateFailure): string {
   const requestStage = error.stage === "checking" || error.stage === "downloading";
   if (requestStage && /error sending request/i.test(error.message)) {
-    return `${UPDATE_ERROR_LABELS[error.stage]}。请检查网络连接并稍后重试，或前往 GitHub 手动下载。`;
+    return `${UPDATE_ERROR_LABELS[error.stage]}，请检查网络后重试，或前往 GitHub 下载`;
   }
-  return `${UPDATE_ERROR_LABELS[error.stage]}：${error.message}${requestStage ? "。可稍后重试，或前往 GitHub 手动下载。" : ""}`;
+  return `${UPDATE_ERROR_LABELS[error.stage]}${requestStage ? "，请重试或前往 GitHub 下载" : ""}`;
 }
 
 function isUpdateInProgress(state: UpdateState): state is "preparing" | "downloading" | "installing" {
@@ -250,9 +250,9 @@ function UpdateDialog({
         <Stack spacing={1.5}>
           {update && <Typography fontWeight={700}>当前 v{packageInfo.version} → 新版本 v{update.version}</Typography>}
           {!updating && update?.date && Number.isFinite(Date.parse(update.date)) && <Typography variant="body2" color="text.secondary">发布时间：{new Date(update.date).toLocaleString("zh-CN")}</Typography>}
-          {!updating && update && <Box sx={{ maxHeight: 320, overflow: "auto", whiteSpace: "pre-wrap", overflowWrap: "anywhere", p: 1.5, bgcolor: "action.hover", borderRadius: 1 }}>{update.notes?.trim() || "此版本未提供更新说明。"}</Box>}
+          {!updating && update && <Box sx={{ maxHeight: 320, overflow: "auto", whiteSpace: "pre-wrap", overflowWrap: "anywhere", p: 1.5, bgcolor: "action.hover", borderRadius: 1 }}>{update.notes?.trim() || "此版本无更新说明"}</Box>}
           {(updating || state === "checking") && <>
-            <Typography role="status" variant="body2">{UPDATE_STAGE_LABELS[state]}{state === "installing" ? "，随后由 Windows 安装器接管…" : "…"}</Typography>
+            <Typography role="status" variant="body2">{UPDATE_STAGE_LABELS[state]}{state === "installing" ? "，即将启动安装程序…" : "…"}</Typography>
             <LinearProgress aria-label={UPDATE_STAGE_LABELS[state]} variant={downloading && percentage !== undefined ? "determinate" : "indeterminate"} value={downloading ? percentage : undefined} />
           </>}
           {downloading && <>
@@ -267,12 +267,12 @@ function UpdateDialog({
       </DialogContent>
       <Box sx={{ px: 3, pt: 1.5 }}>
         <Typography variant="caption" color="text.secondary">{updating
-          ? "关闭此弹窗后继续更新，请保持软件运行；安装时软件将退出并自动重新启动。"
-          : "更新会停止通信并断开设备，安装时软件将自动重启。忽略本次更新仅关闭该版本的自动提醒。"}</Typography>
+          ? "关闭窗口后会在后台继续更新，安装时自动重启。"
+          : "更新会停止通信并断开网卡，安装时自动重启。忽略后不再提醒此版本。"}</Typography>
       </Box>
       <DialogActions sx={{ px: 3, pb: 2, pt: 1.5, gap: 0.5 }}>
         {state === "available" && <Button onClick={onIgnore} sx={{ mr: "auto" }}>忽略本次更新</Button>}
-        {state === "error" && <Button startIcon={<GitHubIcon />} onClick={onDownloadPage} sx={{ mr: "auto" }}>GitHub 手动下载</Button>}
+        {state === "error" && <Button startIcon={<GitHubIcon />} onClick={onDownloadPage} sx={{ mr: "auto" }}>前往 GitHub 下载</Button>}
         <Button onClick={onClose}>{updating ? "后台运行" : state === "available" ? "取消" : "关闭"}</Button>
         {state === "available" && <Button variant="contained" disabled={Boolean(blockedReason) || !update} onClick={onInstall}>立即更新</Button>}
         {state === "error" && <Button variant="contained" disabled={error?.stage !== "checking" && Boolean(blockedReason)} onClick={onRetry}>{error?.stage === "checking" ? "重新检查" : "重试更新"}</Button>}
@@ -360,7 +360,7 @@ function SyncSettingsRow({ slave, periodMs, disabled, dc }: { slave: SlaveInfo; 
   const selectedIndex = modes.findIndex(([mode]) => mode === settings.mode);
   return <Box className="ov-sync">
     <Typography className="section-label">同步方式</Typography>
-    <Tooltip title={locked && !disabled ? "请先将该从站切换到 PREOP，再修改同步设置。" : ""}>
+    <Tooltip title={locked && !disabled ? "请先将该从站切换到 PREOP，再修改同步设置" : ""}>
       <Box role="group" aria-label="同步方式" className="state-selector state-selector-two">
         <Box aria-hidden="true" className="state-selector-thumb" sx={{ transform: `translateX(${selectedIndex * 100}%)` }} />
         {modes.map(([mode, label]) => <Button key={mode} size="small" disableRipple aria-pressed={settings.mode === mode} disabled={locked} onClick={() => update({ mode })}>{label}</Button>)}
@@ -410,9 +410,9 @@ const OverviewPage = memo(function OverviewPage({ slave, status, busy, stateRequ
   const alInfo = alStatusInfo(alCode ?? 0, alLanguage);
   return (
     <>
-      {!slave ? <EmptyState text="连接并扫描后，在左侧选择一个从站" /> : (
+      {!slave ? <EmptyState text="连接网卡并扫描后，在左侧选择从站" /> : (
         <Stack spacing={1.5} className="overview-cards">
-          {slave.scan_errors?.some(error => !error.includes("0x0130") && !error.includes("0x0134") && !error.includes("AL 状态值")) && <Alert severity="warning">部分设备信息未能读取，可重新扫描。</Alert>}
+          {slave.scan_errors?.some(error => !error.includes("0x0130") && !error.includes("0x0134") && !error.includes("AL 状态值")) && <Alert severity="warning">部分从站信息读取失败，可重新扫描</Alert>}
           <Box className="overview-grid">
             <Card sx={cardSx} className="ov-runtime"><CardContent className="ov-card-body">
               <CardHeading title="状态" />
@@ -420,19 +420,19 @@ const OverviewPage = memo(function OverviewPage({ slave, status, busy, stateRequ
                 <Typography className="section-label">当前状态</Typography>
                 {isSlaveStateUnknown(slave) ? <UnknownStateChip /> : <StateChip state={slave.state} error={Boolean((slave.raw_state ?? slave.state) & 0x10)} />}
                 <Typography className="section-label">AL 状态码</Typography>
-                <Typography className="mono ov-strong">{alCode === undefined ? "未取得有效读数" : `${hex(alCode)} · ${alInfo.name}`}</Typography>
+                <Typography className="mono ov-strong">{alCode === undefined ? "—" : `${hex(alCode)} · ${alInfo.name}`}</Typography>
                 <Typography className="ov-pdo-label">过程数据 输入 <b className="mono">{slave.input_size == null ? "—" : `${slave.input_size} B`}</b> · 输出 <b className="mono">{slave.output_size == null ? "—" : `${slave.output_size} B`}</b></Typography>
               </Box>
               <Box className="ov-runtime-actions">
                 <Typography className="section-label">状态请求</Typography>
                 <StateSelector key={`${status.session_id}:${slaveIdentityKey(slave)}`} state={isSlaveStateUnknown(slave) ? undefined : slave.state} disabled={busy || stateRequestBusy} onRequest={requestState} label="从站状态请求" className="overview-state-buttons" />
-                <Tooltip title={clearErrorBlocked ? "请先请求 SAFEOP，再清除从站状态错误。" : "确认当前从站的状态错误，保持当前状态"}>
-                  <span><Button className="overview-clear-error" size="small" variant="outlined" disabled={busy || clearErrorBlocked} onClick={() => run(() => bridgeRequest<SlaveInfo[]>("clear_error", { position: slave.position }), result => result.some(item => item.position === slave.position && isSlaveStateHealthy(item)) ? "已确认从站状态错误" : undefined)}>清除错误</Button></span>
+                <Tooltip title={clearErrorBlocked ? "请先切换到 SAFEOP，再清除错误" : "清除当前从站的状态错误，保持当前状态"}>
+                  <span><Button className="overview-clear-error" size="small" variant="outlined" disabled={busy || clearErrorBlocked} onClick={() => run(() => bridgeRequest<SlaveInfo[]>("clear_error", { position: slave.position }), result => result.some(item => item.position === slave.position && isSlaveStateHealthy(item)) ? "已清除状态错误" : undefined)}>清除错误</Button></span>
                 </Tooltip>
                 <Box className="ov-action-divider" />
-                <Tooltip title={stationInCycle ? (status.cycle_positions ? "请先将该从站切换到 SAFEOP，再执行故障恢复。" : "请先请求 SAFEOP；停止周期通信将影响整条总线。") : busy ? "操作进行中" : ""}>
+                <Tooltip title={stationInCycle ? (status.cycle_positions ? "请先将该从站切换到 SAFEOP" : "请先切换到 SAFEOP（停止周期通信会影响整条总线）") : busy ? "操作进行中" : ""}>
                 <Stack direction="row" gap={0.75} className="ov-repair-actions">
-                  <Button disabled={busy || stationInCycle} size="small" color="warning" variant="outlined" onClick={() => repair("recover", "恢复并通过状态复核")}>故障恢复</Button>
+                  <Button disabled={busy || stationInCycle} size="small" color="warning" variant="outlined" onClick={() => repair("recover", "从站已恢复")}>故障恢复</Button>
                 </Stack>
                 </Tooltip>
               </Box>
@@ -446,25 +446,25 @@ const OverviewPage = memo(function OverviewPage({ slave, status, busy, stateRequ
               slave={slave}
               profile={registerProfile}
               identity={<>
-                <Typography className="ov-section-title">设备身份</Typography>
+                <Typography className="ov-section-title">从站标识</Typography>
               <Box>
                 {([
                   ["站地址", slave.configured_address == null ? "—" : hex(slave.configured_address)],
-                  ["Vendor ID", slave.identity_valid === false ? "未知" : hex(slave.identity.vendor_id, 8)],
-                  ["Product Code", slave.identity_valid === false ? "未知" : hex(slave.identity.product_code, 8)],
-                  ["Revision", slave.identity_valid === false ? "未知" : hex(slave.identity.revision, 8)],
+                  ["Vendor ID", slave.identity_valid === false ? "—" : hex(slave.identity.vendor_id, 8)],
+                  ["Product Code", slave.identity_valid === false ? "—" : hex(slave.identity.product_code, 8)],
+                  ["Revision", slave.identity_valid === false ? "—" : hex(slave.identity.revision, 8)],
                   ["类型", slave.product_type || "—"],
                 ] as const).map(([label, value]) => <Box className="kv-identity" key={label}><Typography className="section-label">{label}</Typography><Typography variant="body2" className="mono ov-strong">{value}</Typography></Box>)}
               </Box>
                 <Divider sx={{ my: 1.5 }} />
               </>}
-              modelControl={<Tooltip title={stationInCycle ? (status.cycle_positions ? "请先将该从站切换到 SAFEOP，再切换 ESC 型号。" : "请先请求 SAFEOP，再切换 ESC 型号；停止周期通信将影响整条总线。") : ""}><FormControl size="small" sx={{ width: 140, maxWidth: "100%" }}>
+              modelControl={<Tooltip title={stationInCycle ? (status.cycle_positions ? "请先将该从站切换到 SAFEOP，再切换 ESC 型号" : "请先切换到 SAFEOP，再切换 ESC 型号（停止周期通信会影响整条总线）") : ""}><FormControl size="small" sx={{ width: 140, maxWidth: "100%" }}>
                 <Select inputProps={{ "aria-label": "ESC 型号" }} value={registerProfile} onChange={(event) => void changeEscModel(String(event.target.value))} disabled={busy || stationInCycle || Boolean(switchingProfile)}>
                   {registerProfiles.map((profile) => <MenuItem key={profile} value={profile}>{escModelLabel(slave.chip_model, profile)}</MenuItem>)}
                 </Select>
               </FormControl></Tooltip>}
               modelNote={switchingProfile && <Typography variant="caption" color="text.secondary" className="ov-state-flow">
-                {`正在应用 ${switchingProfile} 并重配置从站…`}
+                {`正在切换为 ${switchingProfile} 并重新配置…`}
               </Typography>}
             />
             <OverviewEeprom key={`eeprom-${slave.position}`} slave={slave} profile={registerProfile} />
@@ -486,7 +486,7 @@ function CycleStatusBar({ running, snapshot, slaves, busy, onStop, onOpenBus, ch
     <div className="status-bar-metrics">
       <span className="status-bar-state">
         <span className="led" data-tone={!running ? undefined : wkcMismatch ? "warn" : "ok"} />
-        <span>{running ? `周期运行${snapshot?.period_us ? ` · ${snapshot.period_us / 1000} ms` : ""}` : "周期通信未运行"}</span>
+        <span>{running ? `周期通信${snapshot?.period_us ? ` · ${snapshot.period_us / 1000} ms` : "运行中"}` : "周期通信未运行"}</span>
         {running && <Tooltip title="停止全部从站的周期通信">
           <span><Button className="status-bar-stop" size="small" variant="text" disabled={busy} onClick={onStop}><StopRounded />停止</Button></span>
         </Tooltip>}
@@ -610,8 +610,8 @@ export default function App() {
   // A disconnect cancels pending register frames before closing the same Worker.
   const disconnectBusy = disconnecting || updating || disconnectHardwareBusy;
   const updateBlockedReason = eepromExclusive
-    ? "EEPROM 操作进行中，完成后即可更新。"
-    : hardwareBusy || stateRequestBusy ? "设备操作进行中，完成后即可更新。" : "";
+    ? "EEPROM 操作进行中，完成后可更新"
+    : hardwareBusy || stateRequestBusy ? "从站操作进行中，完成后可更新" : "";
   const busState = status.slaves.some(isSlaveStateUnknown) ? undefined : minimumBusState(status.slaves);
   const linkDisconnected = status.slaves.some((item) => item.state_error_kind === "link_disconnected");
   useEffect(() => {
@@ -621,7 +621,7 @@ export default function App() {
     }
   }, [status.cycle_running]);
   const connectionObservation = useRef<{ service?: boolean; link?: boolean; adapter?: string; session?: number }>({});
-  const serviceFault = useRef<{ text: string; details: string[] }>({ text: "通信服务不可用，请重新启动软件。", details: [] });
+  const serviceFault = useRef<{ text: string; details: string[] }>({ text: "通信服务不可用，请重启软件", details: [] });
   useEffect(() => {
     const previous = connectionObservation.current;
     if (!bridgeStarting) {
@@ -666,7 +666,7 @@ export default function App() {
       setQuickFlashOpen(true);
       setPendingFlashSource({ path });
     }).then((stop) => { if (active) unlisten = stop; else stop(); })
-      .catch(() => { if (active) setMessage({ text: "无法接收 XML 右键烧录请求，请重新打开软件。", severity: "error" }); });
+      .catch(() => { if (active) setMessage({ text: "无法接收 XML 右键烧录请求，请重启软件", severity: "error" }); });
     return () => { active = false; unlisten?.(); };
   }, []);
 
@@ -720,7 +720,7 @@ export default function App() {
       if (completion) setMessage({ text: completion, severity: "success", record: false });
       return result;
     } catch (error) {
-      const text = error instanceof BridgeRequestError ? error.message : "操作未完成，请检查当前连接和操作条件。";
+      const text = error instanceof BridgeRequestError ? error.message : "操作未完成，请检查连接后重试";
       const cancelled = error instanceof BridgeRequestError && error.code === "CANCELLED";
       const severity = error instanceof BridgeRequestError ? error.severity : "error";
       setMessage({ text: cancelled ? `已取消：${text}` : text, severity: cancelled ? "info" : severity, record: !(error instanceof BridgeRequestError && error.historyRecorded) });
@@ -742,14 +742,14 @@ export default function App() {
     const result = await bridgeRequest("stop_cycle", {});
     void run(refreshStates);
     return result;
-  }, "周期通信已安全停止");
+  }, "周期通信已停止");
 
   const applyAdapters = useCallback((items: AdapterInfo[], selected?: string) => {
     const ordered = orderAdapters(items);
     const preferred = selected || window.localStorage.getItem(PREFERRED_ADAPTER_KEY) || "";
     setAdapters(ordered);
     setAdapter(ordered.some((item) => item.name === preferred) ? preferred : ordered[0]?.name ?? "");
-    setAdapterLoadError(items.length ? undefined : "未找到可用网卡。请确认网卡已启用，然后重新加载网卡。");
+    setAdapterLoadError(items.length ? undefined : "未找到可用网卡，请确认已启用后点“重新加载网卡”");
   }, []);
 
   const applyAutoScan = useCallback((result: AutoScanResult) => {
@@ -798,7 +798,7 @@ export default function App() {
       }
       if (event.kind === "host_restart_failed") {
         const data = event.data as { message?: string; reason?: string } | undefined;
-        serviceFault.current = { text: "通信服务未能启动，请重新启动软件。", details: [data?.message, data?.reason].filter((text): text is string => Boolean(text)) };
+        serviceFault.current = { text: "通信服务未能启动，请重启软件", details: [data?.message, data?.reason].filter((text): text is string => Boolean(text)) };
         startup.unavailable();
         setAdapters([]);
         setAdapter("");
@@ -822,7 +822,7 @@ export default function App() {
       }
       // Background observations update the snapshot without replacing operation notifications.
       if (event.kind === "worker_fatal") {
-        const text = "通信服务已停止，请重新启动软件。";
+        const text = "通信服务已停止，请重启软件";
         const data = event.data as { message?: string; reason?: string } | undefined;
         serviceFault.current = { text, details: (typeof event.data === "string" ? [event.data] : [data?.message, data?.reason]).filter((text): text is string => Boolean(text)) };
         console.error("Bridge worker stopped", event.data);
@@ -854,7 +854,7 @@ export default function App() {
           setSelectedPosition((current) => current !== undefined && discovered.some((item) => item.position === current)
             ? current
             : discovered[0].position);
-          setMessage({ text: `已发现 ${discovered.length} 个从站，正在读取设备信息…`, severity: "info", record: false });
+          setMessage({ text: `已发现 ${discovered.length} 个从站，正在读取信息…`, severity: "info", record: false });
         }
       }
       if (event.kind === "progress") {
@@ -876,12 +876,12 @@ export default function App() {
       }
       if (event.kind === "error" && !operationStore.active() && !backgroundErrorRecorded.current) {
         backgroundErrorRecorded.current = true;
-        setMessage({ text: "后台操作遇到问题。请刷新状态；如果反复出现，请记录操作步骤并反馈。", severity: "error" });
+        setMessage({ text: "后台通信异常，请刷新状态", severity: "error" });
       }
     }).then((value) => { if (active) unlisten = value; else value(); });
     const exitReady = onBridgeExited((info) => {
       if (!active) return;
-      serviceFault.current = { text: "通信服务已停止，请重新启动软件。", details: [info.message, info.reason,
+      serviceFault.current = { text: "通信服务已停止，请重启软件", details: [info.message, info.reason,
         info.exit_code !== undefined ? `退出码：${info.exit_code}` : undefined, info.log_path ? `日志路径：${info.log_path}` : undefined].filter((text): text is string => Boolean(text)) };
       startup.unavailable();
       setAdapters([]);
@@ -895,7 +895,7 @@ export default function App() {
         completed: previous.total,
         percent: 100,
         stage: "通信服务已停止",
-        detail: "写入结果尚未确认，请先读取设备确认结果，再继续操作。",
+        detail: "写入结果未确认，请先读取从站确认",
         tone: "error",
         cancellable: false,
       } : previous);
@@ -958,7 +958,7 @@ export default function App() {
         if (!ignored && autoCheckUpdatesRef.current) {
           setPendingUpdateReminder(true);
         } else if (!ignored) {
-          setMessage({ text: `发现 v${update.version} 更新，可在“关于”页面查看。`, severity: "info" });
+          setMessage({ text: `发现新版本 v${update.version}，可在“设置 → 关于”查看`, severity: "info" });
         }
       } else {
         setUpdateDialogOpen(true);
@@ -999,7 +999,7 @@ export default function App() {
       setIgnoredUpdateVersion(availableUpdate.version);
       closeUpdateDialog();
     } catch {
-      setMessage({ text: "无法保存忽略设置，请使用“取消”关闭本次提醒。", severity: "error" });
+      setMessage({ text: "无法保存设置，请点“取消”关闭", severity: "error" });
     }
   };
   const installUpdate = async () => {
@@ -1092,7 +1092,7 @@ export default function App() {
 
   const visit = (url: string) => {
     openExternal(url).catch((_error) => setMessage({
-      text: "无法打开链接，请稍后重试。",
+      text: "无法打开链接，请重试",
       severity: "error",
     }));
   };
@@ -1207,8 +1207,8 @@ export default function App() {
         <Toolbar sx={{ flexWrap: "wrap", rowGap: 0.75, "&:hover .connection-disconnect:not(.Mui-disabled)": { color: "error.main", borderColor: "error.main", transitionDelay: "300ms, 300ms, 0s" } }}>
           <Box className="connection-status">
             <span className="led" data-tone={connectionTone} />
-            <Typography className="connection-status-label">{!bridgeAvailable ? bridgeStarting ? "正在启动" : "连接暂不可用" : status.connected ? "网卡已连接" : "网卡未连接"}</Typography>
-            {!(bridgeAvailable && status.connected) && <Typography className="connection-status-detail">{!bridgeAvailable ? bridgeStarting ? "正在准备连接，请稍候" : "请重启软件后重试" : "检测网卡并自动扫描 EtherCAT 从站"}</Typography>}
+            <Typography className="connection-status-label">{!bridgeAvailable ? bridgeStarting ? "正在启动" : "通信服务不可用" : status.connected ? "网卡已连接" : "网卡未连接"}</Typography>
+            {!(bridgeAvailable && status.connected) && <Typography className="connection-status-detail">{!bridgeAvailable ? bridgeStarting ? "正在启动通信服务…" : "请重启软件" : "检测网卡并自动扫描 EtherCAT 从站"}</Typography>}
             {previewMode && <Chip size="small" variant="outlined" label="预览" />}
           </Box>
           {status.connected && status.slaves.length > 0 && status.slaves.length !== 1 && <>
@@ -1231,7 +1231,7 @@ export default function App() {
       </AppBar>
       {bridgeAvailable && adapterLoadError && <Alert severity="error" sx={{ borderRadius: 0, flexShrink: 0 }} action={<Button color="inherit" size="small" disabled={!bridgeAvailable || adaptersLoading || eepromExclusive || busy} onClick={() => reloadAdaptersRef.current()}>重新加载网卡</Button>}>{adapterLoadError}</Alert>}
       {bridgeAvailable && linkDisconnected && <Alert severity="error" sx={{ borderRadius: 0, flexShrink: 0 }}>网卡没有链路，请检查网线和从站电源</Alert>}
-      {!bridgeStarting && !bridgeAvailable && <Alert severity="error" sx={{ borderRadius: 0, flexShrink: 0 }}>{bridgeExit ? "通信服务已停止" : "通信服务不可用"}，请重新启动软件。</Alert>}
+      {!bridgeStarting && !bridgeAvailable && <Alert severity="error" sx={{ borderRadius: 0, flexShrink: 0 }}>{bridgeExit ? "通信服务已停止" : "通信服务不可用"}，请重启软件</Alert>}
       <Box sx={{ display: "flex", minHeight: 0, flex: 1 }}>
         {status.slaves.length > 0 && <Box component="aside" className="slave-list">
           <Box className="slave-list-head"><span>从站 · {status.slaves.length}</span>
@@ -1277,7 +1277,7 @@ export default function App() {
         <MessageHistoryPanel messages={messages} onMessagesConsumed={consumeMessages} progress={!updateDialogOpen && updating ? {
           key: "online-update", title: UPDATE_STAGE_LABELS[updateState], severity: "info", running: true,
           detail: updateState === "downloading" ? `${formatBytes(updateProgress.downloaded)}${updateProgress.total > 0 ? ` / ${formatBytes(updateProgress.total)}` : ""}`
-            : updateState === "installing" ? "即将退出并打开安装器" : "正在停止通信并断开设备",
+            : updateState === "installing" ? "即将退出并打开安装器" : "正在停止通信并断开网卡",
           percent: updateState === "downloading" && updateProgress.total > 0 ? Math.min(100, updateProgress.downloaded / updateProgress.total * 100) : undefined,
           actionLabel: "详情", onAction: () => setUpdateDialogOpen(true),
         } : progress && !isEepromOperation(progress.operation) ? {

@@ -50,14 +50,14 @@ export const EepromHexView = memo(function EepromHexView({ data, comparisonData 
   /** Copy only the displayed byte range and report clipboard errors locally. */
   const copyPage = async () => {
     try { await navigator.clipboard.writeText(bytes.slice(start, end).join(" ")); setCopyMessage("已复制当前页"); }
-    catch { setCopyMessage("复制失败，可直接选中表格内容复制"); }
+    catch { setCopyMessage("复制失败，请手动选中复制"); }
   };
 
-  if (!bytes.length) return <Box className="eeprom-hex-empty"><Typography fontWeight={600}>尚未读取 EEPROM 数据</Typography><Typography variant="body2" color="text.secondary">选择上方读取范围，点击“读取”查看原始字节。</Typography></Box>;
+  if (!bytes.length) return <Box className="eeprom-hex-empty"><Typography fontWeight={600}>尚未读取 EEPROM 数据</Typography><Typography variant="body2" color="text.secondary">选择上方读取范围，点“读取”查看数据</Typography></Box>;
 
   return <Box className="eeprom-hex-view">
     <Stack direction="row" alignItems="center" gap={1} className="eeprom-hex-tools">
-      <TextField size="small" label="字节地址（Hex）" value={address} error={Boolean(addressError)} onChange={(event) => { setAddress(event.target.value); setAddressError(""); }} onKeyDown={(event) => { if (event.key === "Enter") jump(); }} inputProps={{ className: "mono" }} sx={{ width: 140 }} />
+      <TextField size="small" label="字节地址（HEX）" value={address} error={Boolean(addressError)} onChange={(event) => { setAddress(event.target.value); setAddressError(""); }} onKeyDown={(event) => { if (event.key === "Enter") jump(); }} inputProps={{ className: "mono" }} sx={{ width: 140 }} />
       <Button size="small" variant="outlined" className="eeprom-hex-jump" onClick={jump}>跳转</Button>
       <Typography variant="caption" color={addressError ? "error" : "text.secondary"} sx={{ flex: 1 }}>{addressError || copyMessage}</Typography>
       <Button size="small" className="text-action-end" onClick={() => void copyPage()}>复制当前页</Button>

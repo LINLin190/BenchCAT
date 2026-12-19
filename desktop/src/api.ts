@@ -106,17 +106,17 @@ export function subscribeBusSnapshot(handler: SnapshotHandler): () => void {
 }
 
 const connectionErrorMessages: Record<string, string> = {
-  BRIDGE_STARTING: "通信服务正在启动，请稍候。",
-  BRIDGE_START_FAILED: "通信服务未能启动，请重新启动软件。",
-  BRIDGE_UNAVAILABLE: "通信服务不可用，请重新启动软件。",
-  PROTOCOL: "通信服务返回的信息不完整，请重新启动软件。",
-  PROCESS_EXITED: "通信服务已停止，请重新启动软件。",
-  TRANSPORT_WRITE: "无法向通信服务发送请求，请重新启动软件。",
-  HOST_TIMEOUT: "通信服务响应超时，请重新启动软件。",
-  WORKER_STALLED: "通信服务无响应，请重新启动软件。",
-  WORKER_FATAL: "通信服务已停止，请重新启动软件。",
-  GENERATION_CHANGED: "连接状态已变化，请重新连接网卡后再操作。",
-  GENERATION_SUPERSEDED: "连接状态已变化，请重新连接网卡后再操作。",
+  BRIDGE_STARTING: "通信服务正在启动",
+  BRIDGE_START_FAILED: "通信服务未能启动，请重启软件",
+  BRIDGE_UNAVAILABLE: "通信服务不可用，请重启软件",
+  PROTOCOL: "通信服务返回的信息不完整，请重启软件",
+  PROCESS_EXITED: "通信服务已停止，请重启软件",
+  TRANSPORT_WRITE: "无法向通信服务发送请求，请重启软件",
+  HOST_TIMEOUT: "通信服务响应超时，请重启软件",
+  WORKER_STALLED: "通信服务无响应，请重启软件",
+  WORKER_FATAL: "通信服务已停止，请重启软件",
+  GENERATION_CHANGED: "连接状态已变化，请重新连接网卡后再操作",
+  GENERATION_SUPERSEDED: "连接状态已变化，请重新连接网卡后再操作",
 };
 
 export class BridgeRequestError extends Error {
@@ -131,8 +131,8 @@ export class BridgeRequestError extends Error {
   constructor(failure: ReturnType<typeof normalizeBridgeFailure>) {
     const connectionMessage = connectionErrorMessages[failure.code];
     super(connectionMessage
-      ? connectionMessage + (failure.operation_result === "unknown" ? " 写入结果尚未确认，请先读取设备确认结果，再继续操作。" : "")
-      : failure.user_message ?? (failure.code === "CANCELLED" ? "操作已取消" : "操作未完成，请检查当前连接和操作条件。"));
+      ? connectionMessage + (failure.operation_result === "unknown" ? "；写入结果未确认，请先读取从站确认" : "")
+      : failure.user_message ?? (failure.code === "CANCELLED" ? "操作已取消" : "操作未完成，请检查连接后重试"));
     this.name = "BridgeRequestError";
     this.code = failure.code;
     this.failure = failure;
@@ -157,7 +157,7 @@ async function fetchJson<T>(path: string, body: Record<string, unknown>): Promis
       await new Promise((resolve) => window.setTimeout(resolve, 100));
     }
   }
-  throw lastError ?? new Error("独立浏览器通信核心不可用");
+  throw lastError ?? new Error("通信服务不可用");
 }
 
 async function browserBridgeRequest<T>(
@@ -273,7 +273,7 @@ export async function onBridgeExited(handler: (info: BridgeExitInfo) => void): P
   if (!isTauri) return () => undefined;
   const receive = (payload: BridgeExitInfo | string) => {
     const info = typeof payload === "string"
-      ? { message: payload, reason: "旧版桥接未提供退出详情" }
+      ? { message: payload, reason: "未提供退出详情" }
       : payload;
     operationStore.invalidate("PROCESS_EXITED", info.message);
     publishHostFault(info.message, info.host_generation);
@@ -281,7 +281,7 @@ export async function onBridgeExited(handler: (info: BridgeExitInfo) => void): P
   };
   const exited = await listen<BridgeExitInfo | string>("bridge-exited", (event) => receive(event.payload));
   try {
-    const stalled = await listen<{ message: string }>("bridge-stalled", (event) => receive({ ...event.payload, reason: "heartbeat_timeout" }));
+    const stalled = await listen<{ message: string }>("bridge-stalled", (event) => receive({ ...event.payload, reason: "通信服务无响应（心跳超时）" }));
     return () => { exited(); stalled(); };
   } catch (error) {
     exited();

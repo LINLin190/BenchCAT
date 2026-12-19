@@ -90,7 +90,7 @@ export const operationStore = {
     if (generationChanged) {
       this.invalidate(
         "GENERATION_CHANGED",
-        "通信服务已重新启动，请重新连接设备",
+        "通信服务已重启，请重新连接网卡",
         (op) => op.id !== sourceOperationId,
       );
     } else if (sessionChanged) {
@@ -112,7 +112,7 @@ export const operationStore = {
     if (!spec) throw new Error(`未注册前端命令：${method}`);
     // The updater still needs to stop communication and disconnect safely.
     if (updateInProgress && spec.lane === "hardware" && !["stop_cycle", "disconnect"].includes(method)) {
-      throw new Error("软件正在更新，设备操作暂不可用");
+      throw new Error("软件更新中，不可操作从站");
     }
     const id = `ui-${Date.now()}-${++sequence}`;
     if (operations.size > 200) operations = new Map([...operations].filter(([, op]) => !terminal.has(op.phase)).slice(-100));

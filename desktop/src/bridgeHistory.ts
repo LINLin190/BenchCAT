@@ -19,14 +19,14 @@ export interface HistoryOptions {
   operationId?: string;
 }
 const operations: Record<string, string> = {
-  auto_scan: "扫描从站", scan: "扫描从站", enumerate_adapters: "刷新网卡", connect: "连接网卡", disconnect: "断开连接",
-  read_states: "刷新状态", request_state: "状态请求", clear_error: "清除状态错误", recover: "故障恢复", reconfig: "重新配置",
+  auto_scan: "扫描从站", scan: "扫描从站", enumerate_adapters: "重新加载网卡", connect: "连接网卡", disconnect: "断开连接",
+  read_states: "刷新状态", request_state: "状态请求", clear_error: "清除错误", recover: "故障恢复", reconfig: "重新配置",
   esi_load: "打开 XML", eeprom_bin_load: "打开 BIN", esi_config_save: "保存 XML", sii_generate: "准备烧录目标",
   eeprom_flash: "烧录 EEPROM", eeprom_restore: "恢复 EEPROM", eeprom_read: "读取 EEPROM", eeprom_backup: "导出 BIN",
   sdo_read: "SDO 读取", sdo_write: "SDO 写入", coe_dictionary: "读取对象字典", pdo_mapping: "读取 PDO 映射",
   register_read: "寄存器读取", register_raw_read: "寄存器读取", register_raw_write: "寄存器写入",
   register_prepare_write: "寄存器写入", register_execute_write: "寄存器写入", register_snapshot: "寄存器读取",
-  register_reset: "设备复位", stop_cycle: "周期通信", set_output: "设置输出", set_output_entry: "写入输出变量",
+  register_reset: "复位 ESC", stop_cycle: "周期通信", set_output: "写入输出", set_output_entry: "写入输出变量",
   clear_counters: "清零错误计数",
   clear_frame_stats: "清零主站帧统计",
 };
@@ -40,7 +40,7 @@ const reading = (label: string, actual: unknown, expected = 1): NonNullable<Mess
   typeof actual === "number" && Number.isFinite(actual) ? [{ label, actual, expected }] : [];
 
 export function observedStateLabel(slave: SlaveInfo): string {
-  return isSlaveStateUnknown(slave) ? `未知状态${slave.raw_state == null ? "" : `(${hex(slave.raw_state & 0x0F, 2)})`}` : stateLabel(slave.state);
+  return isSlaveStateUnknown(slave) ? `未知状态${slave.raw_state == null ? "" : `（${hex(slave.raw_state & 0x0F, 2)}）`}` : stateLabel(slave.state);
 }
 function stateText(slave: SlaveInfo): string {
   const code = currentAlCode(slave);
@@ -48,8 +48,8 @@ function stateText(slave: SlaveInfo): string {
   return `从站 ${slave.position} · ${state}${code ? ` · AL ${hex(code)}（${alStatusInfo(code).name}）` : ""}`;
 }
 function alReadings(slave: SlaveInfo): string[] {
-  return [slave.raw_state != null ? `从站 ${slave.position}：AL Status 0x0130 = ${hex(slave.raw_state)}` : undefined,
-    currentAlCode(slave) !== undefined ? `从站 ${slave.position}：AL Status Code 0x0134 = ${hex(currentAlCode(slave)!)}` : undefined].filter((item): item is string => Boolean(item));
+  return [slave.raw_state != null ? `从站 ${slave.position}：AL 状态 0x0130 = ${hex(slave.raw_state)}` : undefined,
+    currentAlCode(slave) !== undefined ? `从站 ${slave.position}：AL 状态码 0x0134 = ${hex(currentAlCode(slave)!)}` : undefined].filter((item): item is string => Boolean(item));
 }
 interface HistoryError { message: string; code: string; failure?: BridgeFailure }
 
@@ -69,10 +69,10 @@ export function createHistoryRequest(method: string, params: Data, before?: Work
     params.index !== undefined ? `对象 ${hex(Number(params.index))}:${hex(Number(params.subindex ?? 0), 2)}` : undefined,
     ["connect", "disconnect", "scan", "auto_scan", "enumerate_adapters"].includes(method) && adapter ? options.adapterLabel || adapter : undefined,
   ].filter(Boolean).join(" · ") || undefined;
-  const baseDetails = [selected?.name ? `设备：${selected.name}` : undefined,
-    path ? `文件路径：${path}` : undefined, options.device ? `Device：${options.device}` : undefined,
+  const baseDetails = [selected?.name ? `从站：${selected.name}` : undefined,
+    path ? `文件路径：${path}` : undefined, options.device ? `设备型号：${options.device}` : undefined,
     options.size !== undefined || params.size !== undefined ? `长度：${options.size ?? params.size} B` : undefined,
-    options.profileChange ? `寄存器型号：${options.profileChange.from} → ${options.profileChange.to}` : undefined,
+    options.profileChange ? `ESC 型号：${options.profileChange.from} → ${options.profileChange.to}` : undefined,
   ].filter((item): item is string => Boolean(item));
   const repeatKey = options.automatic ? `${before?.host_generation}:${before?.session_id}:${method}:${position}:${path}:${params.ordinal}` : undefined;
   const record = (input: Omit<MessageInput, "operation" | "context">, finalContext = context) => messageHistory.append({
@@ -150,11 +150,11 @@ export function createHistoryRequest(method: string, params: Data, before?: Work
         const flash = object(value.result), comparison = object(flash.comparison);
         const reasons = [value.success === false ? textOf(flash.image_verification) || "回读与目标镜像不一致" : "",
           flash.reload_verified === false ? "复位后重新加载未确认" : "", flash.sii_valid === false ? "镜像 SII 解析异常" : "",
-          flash.semantic_valid === false ? "镜像设备信息与所选 Device 不一致" : "",
+          flash.semantic_valid === false ? "镜像设备信息与所选设备型号不一致" : "",
           params.auto_reset === false ? "未复位 ESC，未确认新内容已加载" : ""].filter(Boolean);
         if (reasons.length) {
           record({ result: value.success === false ? "error" : "warning", text: value.success === false ? `${operation}失败` : "EEPROM 写入后存在异常", reason: reasons.join("；"),
-            details: [textOf(flash.reload_error), comparison.equal === false ? `差异 ${comparison.differing_bytes} B；首次差异 ${comparison.first_difference}` : ""].filter(Boolean) });
+            details: [textOf(flash.reload_error), comparison.equal === false ? `差异 ${comparison.differing_bytes} B；首个差异地址 ${comparison.first_difference == null ? "—" : hex(Number(comparison.first_difference), 5)}` : ""].filter(Boolean) });
           return;
         }
       } else if (method === "eeprom_read") {
@@ -203,7 +203,7 @@ export function createHistoryRequest(method: string, params: Data, before?: Work
         }
         if (method === "reconfig" && options.profileChange && options.profileChange.from !== options.profileChange.to) {
           record({ result: "warning", text: `ESC 型号切换为 ${options.profileChange.to}`,
-            reason: `已完成重配置 · 原型号 ${options.profileChange.from}` });
+            reason: `已完成重新配置 · 原型号 ${options.profileChange.from}` });
           return;
         }
       }

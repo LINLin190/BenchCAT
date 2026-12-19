@@ -152,7 +152,7 @@ const PdfManualViewer = memo(function PdfManualViewer({ target, open, onClose }:
     active.events.dispatch("findbarclose", { source: active });
     if (active.documentKey === documentKey && active.document) {
       if (manual.pdf_page != null && (!Number.isInteger(manual.pdf_page) || manual.pdf_page < 1 || manual.pdf_page > active.document.numPages)) {
-        setError("手册定位页码超出文档范围。");
+        setError("手册定位页码超出文档范围");
         return;
       }
       setError("");
@@ -183,7 +183,7 @@ const PdfManualViewer = memo(function PdfManualViewer({ target, open, onClose }:
         if (manual.sha256) {
           const digest = await crypto.subtle.digest("SHA-256", bytes);
           const hash = Array.from(new Uint8Array(digest), (value) => value.toString(16).padStart(2, "0")).join("");
-          if (hash !== manual.sha256) throw new Error("手册版本与页码索引不一致，请更新索引或重新安装完整应用。");
+          if (hash !== manual.sha256) throw new Error("手册文件与内置索引不一致，请重新安装软件");
         }
         if (cancelled) return;
         const assetBase = new URL(`${import.meta.env.BASE_URL}pdfjs/`, window.location.href).href;
@@ -193,9 +193,9 @@ const PdfManualViewer = memo(function PdfManualViewer({ target, open, onClose }:
         active.task = task;
         const document = await task.promise;
         if (cancelled) return;
-        if (manual.page_count && document.numPages !== manual.page_count) throw new Error("手册页数与索引不一致。");
+        if (manual.page_count && document.numPages !== manual.page_count) throw new Error("手册页数与索引不一致");
         if (manual.pdf_page != null && (!Number.isInteger(manual.pdf_page) || manual.pdf_page < 1 || manual.pdf_page > document.numPages)) {
-          throw new Error("手册定位页码超出文档范围。");
+          throw new Error("手册定位页码超出文档范围");
         }
         active.documentKey = documentKey;
         active.document = document;
@@ -223,7 +223,7 @@ const PdfManualViewer = memo(function PdfManualViewer({ target, open, onClose }:
     void document.getOutline().then((items) => {
       if (session.current === active && active.document === document) { setOutline(items ?? []); setOutlineLoading(false); }
     }).catch(() => {
-      if (session.current === active && active.document === document) { setOutlineError("无法加载手册目录，请使用页码或搜索。"); setOutlineLoading(false); }
+      if (session.current === active && active.document === document) { setOutlineError("无法加载手册目录，请使用页码或搜索"); setOutlineLoading(false); }
     });
   }, [open, outlineOpen, loading, outline, outlineError]);
 
@@ -275,7 +275,7 @@ const PdfManualViewer = memo(function PdfManualViewer({ target, open, onClose }:
         <Button disabled={disabled || !search.trim()} onClick={() => find(true)}>上一个</Button>
         <Button disabled={disabled || !search.trim()} onClick={() => find()}>下一个</Button>
       </Stack>
-      {target.manual.pdf_page == null && <Alert severity="info">未提供可靠页码，可搜索 {target.name} 或 {target.address}。</Alert>}
+      {target.manual.pdf_page == null && <Alert severity="info">无对应页码，可搜索 {target.name} 或 {target.address}</Alert>}
       {error && <Alert severity="error">{error}</Alert>}
     </Stack>
     <Box className="benchcat-manual" sx={{ display: "flex", flex: 1, minHeight: 0, bgcolor: "#525659", borderTop: 1, borderColor: "divider" }}
