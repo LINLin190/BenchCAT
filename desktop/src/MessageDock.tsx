@@ -32,7 +32,7 @@ const icon = { info: InfoOutlined, success: CheckCircleOutlineRounded, warning: 
 function fromHistory(entry: HistoryMessage): Notice {
   const diagnostics = entry.wkc?.map(value => `${value.label} ${value.actual} / ${value.expected}`).join(" · ");
   return { key: `history:${entry.id}`, title: entry.text, detail: [entry.context, diagnostics || entry.reason].filter(Boolean).join(" · "),
-    severity: entry.result === "error" ? "error" : entry.result === "recovered" ? "success" : "warning", historyId: entry.id };
+    severity: entry.result === "error" ? "error" : entry.result === "recovered" || entry.result === "success" ? "success" : "warning", historyId: entry.id };
 }
 
 export function MessageDock({ entries, messages, onMessagesConsumed, progress, open, onShowRecord, children, onHistorySettled }: {
@@ -59,8 +59,8 @@ export function MessageDock({ entries, messages, onMessagesConsumed, progress, o
   useEffect(() => {
     const previous = current.current;
     const incoming = entries.filter(entry => entry.lastEvent > consumed.current.event);
-    const candidates = incoming.filter(entry => !announced.current.has(entry.id) || entry.id === previous.notice?.historyId
-      || previous.pending.some(item => item.historyId === entry.id));
+    const candidates = incoming.filter(entry => entry.result !== "success" && (!announced.current.has(entry.id) || entry.id === previous.notice?.historyId
+      || previous.pending.some(item => item.historyId === entry.id)));
     incoming.forEach(entry => announced.current.add(entry.id));
     const retained = new Set(entries.map(entry => entry.id));
     announced.current.forEach(id => { if (!retained.has(id)) announced.current.delete(id); });

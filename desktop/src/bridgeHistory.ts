@@ -6,6 +6,7 @@ import { stateLabel, type SlaveInfo, type WorkbenchStatus } from "./types";
 
 export interface HistoryOptions {
   history?: boolean;
+  successText?: string;
   automatic?: boolean;
   file?: string;
   device?: string;
@@ -80,7 +81,7 @@ export function createHistoryRequest(method: string, params: Data, before?: Work
     reason: finalContext && input.reason?.startsWith(`${finalContext} · `) ? input.reason.slice(finalContext.length + 3) : input.reason,
     details: [...new Set([...baseDetails, ...(input.reason && input.reason.length > 60 ? [input.reason] : []), ...(input.details ?? [])])]
       .filter(detail => detail !== input.reason || detail.length > 60),
-  });
+  }, Boolean(options.successText));
   let finished = false;
   return {
     finish(result?: unknown, error?: HistoryError, after?: WorkbenchStatus) {
@@ -208,6 +209,7 @@ export function createHistoryRequest(method: string, params: Data, before?: Work
         }
       }
       if (repeatKey) messageHistory.endRepeat(repeatKey);
+      if (options.successText) record({ result: "success", text: options.successText });
     },
   };
 }

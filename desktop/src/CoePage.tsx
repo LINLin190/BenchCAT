@@ -1,21 +1,21 @@
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Button, Card, CircularProgress, Tab, Tabs, TextField } from "@mui/material";
 import { ChevronRight, SearchRounded } from "@mui/icons-material";
 import { BridgeRequestError, bridgeRequest } from "./api";
+import { cia402Index, isCia402 } from "./cia402";
 import { isSlaveStateUnknown } from "./slaveState";
 import { hex, type CoeDictionary, type CoeEntry, type CoeObject, type SlaveInfo } from "./types";
-import { ValueEditor } from "./ValueEditor";
+import { ValueEditor, type CellEdit, type EditorValue } from "./ValueEditor";
 import {
   entryHex, formatEntryValue, formatSdoString, integerKind, littleEndianHex, littleEndianValue,
-  parseDraft, parseSdoString, type StringMode, type ValueSpec,
+  type StringMode, type ValueSpec,
 } from "./valueCodec";
 
 type SdoValue = { data: string } | { error: string };
 type SdoWrite = { verified: boolean; readback: string };
 type Run = <T>(operation: () => Promise<T>, success?: string | ((result: T) => string | undefined)) => Promise<T | undefined>;
 type Address = { index: number; subindex: number };
-type Edit = { key: string; draft: string; error?: string; writing?: boolean };
 
 export interface CoeCache {
   dictionary?: CoeDictionary;
@@ -23,6 +23,7 @@ export interface CoeCache {
   values?: Record<string, SdoValue>;
   progress?: { done: number; total: number };
   readAt?: number;
+  changedValues?: string[];
   readError?: string;
 }
 
@@ -41,7 +42,6 @@ const categories = [
   { label: "设备", from: 0x6000, to: 0x9FFF },
 ];
 const addressKey = ({ index, subindex }: Address) => `${index}:${subindex}`;
-const addressText = ({ index, subindex }: Address) => `${hex(index)}:${hex(subindex, 2).slice(2)}`;
 const errorText = (error: unknown) => error instanceof BridgeRequestError ? error.message : "操作未完成，请检查连接后重试";
 const typeName = (entry: CoeEntry) => entry.data_type >= 0x30 && entry.data_type <= 0x37 ? `BIT${entry.data_type - 0x2F}`
   : typeNames[entry.data_type] || entry.type_name || hex(entry.data_type);
@@ -60,7 +60,7 @@ function accessInfo(access: number) {
   const read = states.filter((_, bit) => access & (1 << bit)).join(" · ");
   const write = states.filter((_, bit) => access & (1 << (bit + 3))).join(" · ");
   const flag = read && write ? "RW" : read ? "RO" : write ? "WO" : "—";
-  return { flag: flag + (access & 0xC0 ? " P" : ""), title: `读：${read || "—"} · 写：${write || "—"}`, write };
+  return { flag: flag + (access & 0xC0 ? " P" : ""), title: `读：${read || "—"} · 写：${write || "—"}${access & 0xC0 ? " · P：可映射到 PDO" : ""}`, write };
 }
 
 function matchesIndex(index: number, query: string) {
@@ -134,7 +134,8 @@ export function CoePage({ slave, run, actionsHost, cacheKey, cache, readAttempts
   const [search, setSearch] = useState("");
   const [expanded, setExpanded] = useState<Set<number>>(() => new Set());
   const [addressOpen, setAddressOpen] = useState(false);
-  const [edit, setEdit] = useState<Edit>();
+  const [edit, setEdit] = useState<CellEdit>();
+  const [collapsedSearch, setCollapsedSearch] = useState<Set<number>>(() => new Set());
   const position = slave?.position;
   const bit = slave && !isSlaveStateUnknown(slave) ? readingBit[slave.state] : undefined;
   const activeBit = useRef<number>(undefined);
@@ -145,24 +146,33 @@ export function CoePage({ slave, run, actionsHost, cacheKey, cache, readAttempts
   }, [bit]);
 
   const update = useCallback((change: (previous: CoeCache) => CoeCache) => onCache(cacheKey, change), [cacheKey, onCache]);
-  const readValues = useCallback(async (dictionary: CoeDictionary, target: number, readBit: number) => {
+  const readValues = useCallback(async (dictionary: CoeDictionary, target: number, readBit: number, baseline?: Record<string, SdoValue>) => {
     if (activeBit.current !== readBit) return;
     const items = dictionary.objects.flatMap(object => object.entries
       .filter(entry => entry.data_type !== 0x0F && (entry.access & (1 << readBit)))
       .map(entry => ({ index: object.index, subindex: entry.subindex })));
     update(previous => ({ ...previous, readError: undefined, progress: { done: 0, total: items.length } }));
+    const changed: string[] = [];
     try {
       for (let offset = 0; offset < items.length && activeBit.current === readBit; offset += 32) {
         const batch = items.slice(offset, offset + 32);
         const { values } = await bridgeRequest<{ values: SdoValue[] }>("sdo_read_batch", { position: target, items: batch }, { history: false });
         const returned = Object.fromEntries(batch.map((item, i) => [addressKey(item), values[i]]));
+        if (baseline) {
+          for (const [key, value] of Object.entries(returned)) {
+            const before = baseline[key];
+            if (before && "data" in before && value && "data" in value
+              && before.data.replace(/\s+/g, "").toUpperCase() !== value.data.replace(/\s+/g, "").toUpperCase()) changed.push(key);
+          }
+        }
         const done = offset + batch.length;
         update(previous => ({
           ...previous, values: { ...previous.values, ...returned },
           progress: { done, total: items.length }, readAt: done === items.length ? Date.now() : previous.readAt,
+          changedValues: baseline && done === items.length ? changed : previous.changedValues,
         }));
       }
-      if (!items.length) update(previous => ({ ...previous, readAt: Date.now() }));
+      if (!items.length) update(previous => ({ ...previous, readAt: Date.now(), changedValues: baseline ? [] : previous.changedValues }));
     } catch (error) {
       if (!(error instanceof BridgeRequestError && error.code === "PAGE_CHANGED")) {
         const message = errorText(error);
@@ -205,44 +215,50 @@ export function CoePage({ slave, run, actionsHost, cacheKey, cache, readAttempts
     : cache?.dictionaryError ?? (!dictionary ? "正在读取对象字典…" : undefined);
 
   const actions = actionsHost && createPortal(<>
-    <Button size="small" variant="outlined" disabled={bit === undefined || !dictionary || Boolean(progress)}
-      onClick={() => { if (dictionary && bit !== undefined && position !== undefined) void readValues(dictionary, position, bit); }}>刷新值</Button>
+    <Button size="small" variant="outlined" disabled={bit === undefined || !dictionary || Boolean(progress) || Boolean(edit?.writing)}
+      onClick={() => {
+        setEdit(undefined);
+        if (dictionary && bit !== undefined && position !== undefined) void readValues(dictionary, position, bit, cache?.values ?? {});
+      }}>刷新值</Button>
     <Button size="small" variant="text" disabled={!slave || bit === undefined} aria-expanded={addressOpen}
       onClick={() => setAddressOpen(!addressOpen)}>按索引访问</Button>
   </>, actionsHost);
 
-  const submit = async (event: FormEvent, address: Address, entry: CoeEntry, name: string, pending: Edit) => {
-    event.preventDefault();
-    if (position === undefined || bit === undefined || pending.writing || !(entry.access & (1 << (bit + 3)))) return;
+  const submit = async (address: Address, entry: CoeEntry, name: string, parsed: EditorValue) => {
+    if (position === undefined || bit === undefined || !(entry.access & (1 << (bit + 3)))) return "当前状态不可写";
     const mode = stringMode(entry);
     const spec = valueSpec(entry);
-    const parsed = mode ? parseSdoString(pending.draft, mode) : parseDraft(pending.draft, spec);
-    if ("error" in parsed) {
-      setEdit({ ...pending, error: parsed.error });
-      return;
-    }
     const data = "raw" in parsed ? littleEndianHex(parsed.raw, spec.bit_length) : parsed.data;
     const displayed = "raw" in parsed
       ? `${formatEntryValue(parsed.raw, spec).decimal ?? parsed.raw}（${entryHex(parsed.raw, spec.bit_length)}）`
       : formatSdoString(data, mode!);
-    const writing = { ...pending, writing: true, error: undefined };
-    setEdit(writing);
-    let reason: string | undefined;
+    let reason = "未能写入对象";
     const result = await run(async () => {
       try {
-        return await bridgeRequest<SdoWrite>("sdo_write", { position, ...address, data });
+        return await bridgeRequest<SdoWrite>("sdo_write", { position, ...address, data },
+          { successText: `${name} 已写入 ${displayed}` });
       } catch (error) {
         reason = errorText(error);
         throw error;
       }
-    }, response => response.verified ? `从站 ${position} · ${addressText(address)} ${name} 已写入 ${displayed}` : undefined);
+    });
     if (result?.verified) {
-      update(previous => ({ ...previous, values: { ...previous.values, [pending.key]: { data: result.readback } } }));
-    } else if (result) {
-      reason = `写入后回读不一致（回读：${result.readback.toUpperCase()}）`;
+      update(previous => ({ ...previous, values: { ...previous.values, [addressKey(address)]: { data: result.readback } } }));
+      return undefined;
     }
-    setEdit(current => current !== writing ? current : result?.verified ? undefined : { ...pending, error: reason });
+    return result ? `写入后回读不一致（回读：${result.readback.toUpperCase()}）` : reason;
   };
+
+  const cachedRaw = (index: number, bits: number) => {
+    const value = cache?.values?.[addressKey({ index, subindex: 0 })];
+    return value && "data" in value ? littleEndianValue(value.data, bits) : undefined;
+  };
+  const deviceType = cachedRaw(0x1000, 32);
+  const cia402 = isCia402(deviceType === undefined ? null : Number(deviceType),
+    dictionary?.objects.flatMap(object => object.entries.map(entry => ({
+      index: object.index, subindex: entry.subindex, bit_length: entry.bit_length,
+    }))));
+  const changed = new Set(cache?.changedValues);
 
   const entryRow = (object: CoeObject, entry: CoeEntry | undefined, child: boolean) => {
     const name = (child ? entry?.name || object.name : object.name || entry?.name) || "—";
@@ -254,82 +270,79 @@ export function CoePage({ slave, run, actionsHost, cacheKey, cache, readAttempts
     const domain = entry?.data_type === 0x0F;
     const access = accessInfo(entry?.access ?? 0);
     const writableNow = Boolean(entry && bit !== undefined && (entry.access & (1 << (bit + 3))));
-    const editable = Boolean(writableNow && entry && spec && !domain && (mode || integerKind(spec) || entry.data_type === 8 || entry.data_type === 0x11));
+    const editable = Boolean(writableNow && entry && spec && !domain && (mode || spec.bit_length === 1 || integerKind(spec) || entry.data_type === 8 || entry.data_type === 0x11));
     const blocked = !writableNow && access.write ? `当前状态不可写（可在 ${access.write} 写入）` : undefined;
     const data = value && "data" in value ? value.data : undefined;
     const readError = value && "error" in value ? value.error : undefined;
     const raw = data !== undefined && spec && !mode && !domain ? littleEndianValue(data, spec.bit_length) : undefined;
-    const formatted = raw !== undefined && spec ? formatEntryValue(raw, spec) : undefined;
-    const text = mode && data !== undefined ? formatSdoString(data, mode) : undefined;
-    const pending = editable && edit?.key === id ? edit : undefined;
-    const decimal = pending ? pending.draft : formatted ? formatted.decimal ?? "" : "—";
-    const open = () => {
-      if (!pending && !edit?.writing) setEdit({ key: id, draft: text ?? formatted?.decimal ?? formatted?.hex ?? "" });
-    };
+    const text = domain ? "域对象" : mode && data !== undefined ? formatSdoString(data, mode) : undefined;
+    const ciaIndex = cia402Index(address.index, address.subindex, cia402);
+    const actualMode = ciaIndex === undefined ? undefined : cachedRaw(address.index - ciaIndex + 0x6061, 8);
 
-    return <Fragment key={id}>
-      <tr className="data-row" tabIndex={editable ? 0 : undefined}
-        onKeyDown={editable ? event => { if (event.key === "Enter") { event.preventDefault(); open(); } } : undefined}>
+    return <ValueEditor key={id} id={id} edit={edit} setEdit={setEdit} spec={domain ? undefined : spec}
+      mode={mode} raw={raw} text={text} label={`写入 ${name}`} readError={readError} hint={blocked}
+      ciaIndex={ciaIndex} currentMode={actualMode === undefined ? undefined : Number(BigInt.asIntN(8, actualMode))}
+      toggle={Boolean(access.write)} changed={changed.has(id)}
+      write={editable && entry && !progress ? parsed => submit(address, entry, name, parsed) : undefined}
+      before={<>
         <td className="mono coe-index">{child ? <><span>{hex(object.index)}</span>:{hex(address.subindex, 2).slice(2)}</> : hex(object.index)}</td>
         <td className="data-name" title={name}><span className="coe-name" data-child={child}>{name}</span></td>
         <td className="mono coe-access" title={access.title}>{entry ? access.flag : "—"}</td>
         <td title={spec?.data_type}>{spec?.data_type ?? "—"}</td>
-        {domain ? <td className="coe-muted" colSpan={2}>域对象</td>
-          : mode && (!readError || pending)
-            ? <td colSpan={2} className={mode === "octets" ? "mono data-decimal" : "data-decimal"}
-              data-editable={editable || undefined} data-editing={Boolean(pending) || undefined} onClick={editable ? open : undefined}
-              data-missing={text === undefined && !pending || undefined} title={blocked ?? text}>{pending?.draft ?? text ?? "—"}</td>
-            : <>
-              <td className={readError && !pending ? "data-number data-decimal coe-read-failed" : "mono data-number data-decimal"}
-                data-editable={editable || undefined} data-editing={Boolean(pending) || undefined}
-                data-missing={!readError && !formatted && !pending || undefined} onClick={editable ? open : undefined}
-                title={readError ?? blocked ?? decimal}>{readError && !pending ? "读取失败" : decimal}</td>
-              <td className="mono data-hex" title={formatted?.hex}>{formatted?.hex}</td>
-            </>}
-        <td />
-      </tr>
-      {pending && entry && <tr className="data-editor"><td colSpan={7}>
-        <ValueEditor spec={mode ? undefined : spec} draft={pending.draft} error={pending.error} writing={pending.writing}
-          hint={mode === "octets" ? "十六进制字节 · Enter 写入 · Esc 取消"
-            : mode === "ascii" ? "ASCII 文本 · Enter 写入 · Esc 取消" : undefined}
-          label={`写入 ${name}`} onChange={draft => setEdit({ key: id, draft })}
-          onWrite={event => void submit(event, address, entry, name, pending)} onCancel={() => setEdit(undefined)} />
-      </td></tr>}
-    </Fragment>;
+      </>} />;
   };
 
-  const rows = dictionary?.objects.filter(object => object.index >= range.from && object.index <= range.to).flatMap(object => {
+  const visibleObjects = dictionary?.objects.filter(object => object.index >= range.from && object.index <= range.to).flatMap(object => {
     const parentMatches = !query || object.name.toLowerCase().includes(query) || matchesIndex(object.index, query);
     const hits = query ? object.entries.filter(entry => matchesChild(object, entry, query)) : [];
     if (!parentMatches && !hits.length) return [];
     const group = object.entries.length > 0 && (object.object_code === 8 || object.object_code === 9 || object.entries.length > 1);
+    return [{ object, parentMatches, hits, group, open: expanded.has(object.index) || (hits.length > 0 && !collapsedSearch.has(object.index)) }];
+  }) ?? [];
+  const groups = visibleObjects.filter(item => item.group);
+  const groupIndexes = groups.map(item => item.object.index);
+  const allExpanded = groups.length > 0 && groups.every(item => item.open);
+  const toggleAll = () => {
+    setEdit(undefined);
+    setExpanded(allExpanded ? new Set() : new Set(groupIndexes));
+    setCollapsedSearch(allExpanded ? new Set(groupIndexes) : new Set());
+  };
+
+  const rows = visibleObjects.flatMap(({ object, parentMatches, hits, group, open }) => {
     if (!group) return [entryRow(object, object.entries[0], false)];
 
-    const open = expanded.has(object.index) || hits.length > 0;
-    const toggle = () => setExpanded(previous => {
-      const next = new Set(previous);
-      if (next.has(object.index)) next.delete(object.index);
-      else next.add(object.index);
-      return next;
-    });
+    const toggle = () => {
+      setEdit(undefined);
+      setExpanded(previous => {
+        const next = new Set(previous);
+        if (open) next.delete(object.index);
+        else next.add(object.index);
+        return next;
+      });
+      setCollapsedSearch(previous => {
+        const next = new Set(previous);
+        if (open) next.add(object.index);
+        else next.delete(object.index);
+        return next;
+      });
+    };
     return [<tr key={object.index} className="data-row">
       <td className="mono coe-index">{hex(object.index)}</td>
-      <td className="data-name"><button type="button" className="coe-expand" aria-expanded={open} onClick={toggle} title={object.name}>
+      <td className="data-name"><button type="button" className="coe-expand" aria-expanded={open} onClick={toggle} title={object.name} disabled={edit?.writing}>
         <span className="coe-chevron"><ChevronRight /></span><span>{object.name || "—"}</span>
       </button></td>
       <td /><td />
-      <td className="data-number coe-muted" colSpan={2}>{object.max_subindex} 项</td>
-      <td />
+      <td className="coe-muted value-cell"><div className="cell-value">{object.max_subindex} 项</div></td>
     </tr>, ...(open ? (parentMatches ? object.entries : hits).map(entry => entryRow(object, entry, true)) : [])];
-  }) ?? [];
+  });
 
   return <>
     {actions}
     <div className="coe-toolbar">
-      <Tabs className="register-view-tabs" value={category} onChange={(_, value: number) => setCategory(value)} aria-label="CoE 对象分类">
+      <Tabs className="register-view-tabs" value={category} onChange={(_, value: number) => { if (!edit?.writing) { setEdit(undefined); setCategory(value); } }} aria-label="CoE 对象分类">
         {categories.map((item, i) => <Tab key={item.label} value={i} label={item.label} title={`${hex(item.from)}–${hex(item.to)}`} />)}
       </Tabs>
-      <TextField className="register-search" size="small" value={search} onChange={event => setSearch(event.target.value)}
+      <TextField className="register-search" size="small" value={search} onChange={event => { setEdit(undefined); setSearch(event.target.value); setCollapsedSearch(new Set()); }} disabled={edit?.writing}
         placeholder="搜索名称或索引，例如 6041" inputProps={{ "aria-label": "搜索名称或索引" }}
         InputProps={{ startAdornment: <SearchRounded sx={{ fontSize: 18, color: "text.secondary", mr: 0.75 }} /> }} />
       <div className="coe-status" aria-live="polite">
@@ -347,13 +360,16 @@ export function CoePage({ slave, run, actionsHost, cacheKey, cache, readAttempts
       {empty ? <div className="pdo-empty">{empty}
         {bit !== undefined && cache?.dictionaryError && <div><Button size="small" variant="text" onClick={loadDictionary}>重试</Button></div>}
       </div> : <table className="data-table coe-table">
-        <colgroup><col style={{ width: 112 }} /><col /><col style={{ width: 64 }} /><col style={{ width: 116 }} />
-          <col style={{ width: 184 }} /><col style={{ width: 160 }} /><col style={{ width: 24 }} /></colgroup>
+        <colgroup><col style={{ width: 106 }} /><col /><col style={{ width: 68 }} /><col style={{ width: 116 }} />
+          <col style={{ width: "42%" }} /></colgroup>
         <thead><tr>
-          <th scope="col">索引</th><th scope="col">名称</th><th scope="col">标志</th><th scope="col">类型</th>
-          <th scope="col" className="data-number">值</th><th scope="col" /><th scope="col" />
+          <th scope="col">索引</th><th scope="col"><div className="coe-name-head">
+            <button type="button" className="coe-chevron bus-chevron" title={allExpanded ? "收起全部" : "展开全部"}
+              aria-label={allExpanded ? "收起全部" : "展开全部"} aria-expanded={allExpanded} disabled={!groups.length || edit?.writing}
+              onClick={toggleAll}><ChevronRight /></button>名称
+          </div></th><th scope="col">标志</th><th scope="col">类型</th><th scope="col">值</th>
         </tr></thead>
-        <tbody>{rows.length ? rows : <tr><td className="pdo-empty" colSpan={7}>没有匹配的对象</td></tr>}</tbody>
+        <tbody>{rows.length ? rows : <tr><td className="pdo-empty" colSpan={5}>没有匹配的对象</td></tr>}</tbody>
       </table>}
     </Card>
   </>;

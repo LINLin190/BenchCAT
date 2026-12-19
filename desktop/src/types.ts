@@ -186,6 +186,12 @@ export interface PdoEntry {
   pdo_name?: string;
 }
 
+export interface PdoMapping {
+  rx: PdoEntry[];
+  tx: PdoEntry[];
+  device_type?: number | null;
+}
+
 export interface RegisterManualReference {
   filename: string;
   title: string;
