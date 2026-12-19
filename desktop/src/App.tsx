@@ -634,7 +634,7 @@ export default function App() {
       previous.adapter = status.adapter ?? undefined;
       previous.session = status.session_id;
       const context = status.adapter ? `网卡：${adapters.find(adapter => adapter.name === status.adapter)?.description || status.adapter}` : undefined;
-      if (linkDisconnected && previous.link !== false) messageHistory.append({ operation: "网卡链路", result: "error", text: "网卡链路未连接", context });
+      if (linkDisconnected && previous.link !== false) messageHistory.append({ operation: "网卡链路", result: "error", text: "网卡链路已断开", context });
       // Missing state responses cannot establish that a disconnected link recovered.
       const linkResponding = status.slaves.some(slave => !slave.state_error && slave.state !== 0 || slave.state_error_kind === "invalid_state");
       if (linkDisconnected) previous.link = false;
@@ -645,7 +645,7 @@ export default function App() {
     } else previous.link = undefined;
   }, [bridgeStarting, bridgeAvailable, status.connected, status.adapter, status.session_id, status.slaves, linkDisconnected, adapters]);
   const busStateBlockedReason = !bridgeAvailable
-    ? "暂时无法连接设备，请重启软件后重试。"
+    ? "通信服务不可用，请重启软件"
     : !status.connected
       ? "请先连接 EtherCAT 网卡"
       : !status.slaves.length
@@ -794,7 +794,7 @@ export default function App() {
         setBridgeStarting(false);
         setBridgeExit(undefined);
         backgroundErrorRecorded.current = false;
-        setMessages(queue => queue.filter(message => message.text !== "暂时无法连接设备，请重启软件后重试。"));
+        setMessages(queue => queue.filter(message => message.text !== "通信服务不可用，请重启软件"));
       }
       if (event.kind === "host_restart_failed") {
         const data = event.data as { message?: string; reason?: string } | undefined;
@@ -817,7 +817,7 @@ export default function App() {
         if (stationText || !cycleFaultRecorded.current) {
           if (!stationText) cycleFaultRecorded.current = true;
           const fault = messageHistory.append(cycleFaultHistory(event.data));
-          setMessage({ text: stationText ?? "周期通信已中断，无法继续交换数据。请刷新从站状态后再操作。", severity: "error", record: false, historyId: fault?.id });
+          setMessage({ text: stationText ?? "周期通信已中断，请刷新状态", severity: "error", record: false, historyId: fault?.id });
         }
       }
       // Background observations update the snapshot without replacing operation notifications.
@@ -1230,7 +1230,7 @@ export default function App() {
         </Toolbar>
       </AppBar>
       {bridgeAvailable && adapterLoadError && <Alert severity="error" sx={{ borderRadius: 0, flexShrink: 0 }} action={<Button color="inherit" size="small" disabled={!bridgeAvailable || adaptersLoading || eepromExclusive || busy} onClick={() => reloadAdaptersRef.current()}>重新加载网卡</Button>}>{adapterLoadError}</Alert>}
-      {bridgeAvailable && linkDisconnected && <Alert severity="error" sx={{ borderRadius: 0, flexShrink: 0 }}>网卡链路未连接，请检查网卡连接。</Alert>}
+      {bridgeAvailable && linkDisconnected && <Alert severity="error" sx={{ borderRadius: 0, flexShrink: 0 }}>网卡没有链路，请检查网线和从站电源</Alert>}
       {!bridgeStarting && !bridgeAvailable && <Alert severity="error" sx={{ borderRadius: 0, flexShrink: 0 }}>{bridgeExit ? "通信服务已停止" : "通信服务不可用"}，请重新启动软件。</Alert>}
       <Box sx={{ display: "flex", minHeight: 0, flex: 1 }}>
         {status.slaves.length > 0 && <Box component="aside" className="slave-list">

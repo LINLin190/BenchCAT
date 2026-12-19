@@ -279,7 +279,7 @@ class EthercatBackend:
         logger.info("Passive scan started: adapter=%s", self._adapter_name)
         try:
             if self._passive is None or self._adapter_name is None:
-                raise CommunicationError("被动发现通道不可用，请重新连接网卡")
+                raise CommunicationError("网卡未打开，请重新连接网卡")
             self._slaves = []
             self._sync_rust_slaves()
             stage = "discovery"
@@ -389,8 +389,7 @@ class EthercatBackend:
                             al_code = int.from_bytes(code, "little") if code_wkc == 1 and len(code) == 2 else None
                             if raw_wkc != 1 or code_wkc != 1 or len(raw) != 2 or len(code) != 2:
                                 error_type = PassiveNoResponse if raw_wkc == 0 or code_wkc == 0 else StateRegisterReadError
-                                raise error_type(f"状态读取响应无效：AL Status WKC={raw_wkc}, 长度={len(raw)}/2；"
-                                                 f"AL Code WKC={code_wkc}, 长度={len(code)}/2")
+                                raise error_type(f"读取从站状态无应答（AL 状态 WKC={raw_wkc}，AL 代码 WKC={code_wkc}）")
                             if (raw_state & 0x0F) not in {1, 2, 3, 4, 8}:
                                 raise StateValueError(f"AL 状态值无效：0x{raw_state:04X}")
                             break
@@ -422,7 +421,7 @@ class EthercatBackend:
                 raise
             except Exception as exc:
                 raise CommunicationError(f"读取从站状态失败：{exc}") from exc
-        raise CommunicationError("无法读取从站状态：原始通道不可用")
+        raise CommunicationError("无法读取从站状态：网卡未打开")
 
     def probe_states(self) -> list[SlaveInfo]:
         self._require_connection()
@@ -442,8 +441,7 @@ class EthercatBackend:
                 code = int.from_bytes(values[1][0], "little") if values[1][1] == 1 and len(values[1][0]) == 2 else None
                 if any(wkc != 1 or len(data) != 2 for data, wkc in values):
                     error_type = PassiveNoResponse if any(wkc == 0 for _, wkc in values) else StateRegisterReadError
-                    raise error_type(f"状态探测响应无效：WKC={[wkc for _, wkc in values]}，"
-                                     f"长度={[len(data) for data, _ in values]}")
+                    raise error_type(f"读取从站状态无应答（WKC={[wkc for _, wkc in values]}）")
                 states.append(_state_observation(info, raw, code))
             except (CommunicationError, PassiveDiscoveryError, OSError) as exc:
                 states.append(_state_observation(info, raw, code, exc))
@@ -723,7 +721,7 @@ class EthercatBackend:
 
     def clear_error(self, position: int, timeout_us: int) -> list[SlaveInfo]:
         if self._passive is None or not self._slaves:
-            raise CommunicationError(f"从站 {position} 的原始通道不可用，请先扫描总线")
+            raise CommunicationError("网卡未打开，请先扫描总线")
         if not 1 <= position <= len(self._slaves):
             raise CommunicationError(f"从站 {position} 不可用")
         deadline = time.monotonic() + timeout_us / 1_000_000
@@ -809,7 +807,7 @@ class EthercatBackend:
         if isinstance(exc, RustStationAddressError):
             position = getattr(exc, "position", None)
             if position is not None:
-                return TopologyChangedError(f"无法确认从站 {position} 的通信地址，请重新扫描。")
+                return TopologyChangedError(f"无法确认从站 {position} 的站地址，请重新扫描")
             return TopologyChangedError(str(exc))
         abort = getattr(exc, "abort_code", None)
         desc = getattr(exc, "desc", None) or getattr(exc, "message", None) or str(exc)

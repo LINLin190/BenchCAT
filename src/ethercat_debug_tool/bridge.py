@@ -77,7 +77,7 @@ PROCESS_DATA_UI_INTERVAL_S = 0.1
 EEPROM_PROGRESS_UI_INTERVAL_S = 0.1
 MANUAL_STATE_REQUEST_TIMEOUT_US = 2_000_000
 RUST_STOP_FOR_SAFE_OP = "请先将该从站切换到 SAFEOP"
-RUST_WHOLE_CYCLE_FAULT = "周期通信已中断，无法继续交换数据。请刷新从站状态后再操作。"
+RUST_WHOLE_CYCLE_FAULT = "周期通信已中断，请刷新状态"
 logger = logging.getLogger(__name__)
 
 
@@ -125,7 +125,7 @@ def _rust_cycle_fault_message(payload: Any) -> str:
             return " ".join(f"从站 {int(position)}：时钟同步已中断。请刷新从站状态后再操作。" for position in positions)
         if positions:
             return "；".join(
-                f"从站 {int(position)} 的周期通信已中断，其他从站继续运行。请刷新从站状态后再操作。"
+                f"从站 {int(position)} 周期通信已中断，其他从站仍在运行，请刷新状态"
                 for position in positions
             )
         return RUST_WHOLE_CYCLE_FAULT
@@ -385,7 +385,7 @@ def _user_error_message(exc: BaseException, code: str, method: str, mutating: bo
     if isinstance(exc, RustStationAddressError):
         position = getattr(exc, "position", None)
         return (
-            f"无法确认从站 {position} 的通信地址，请重新扫描。"
+            f"无法确认从站 {position} 的站地址，请重新扫描"
             if position is not None else str(exc)
         )
     if isinstance(exc, (StateRequestDisplayError, TopologyChangedError)):
@@ -406,7 +406,7 @@ def _user_error_message(exc: BaseException, code: str, method: str, mutating: bo
     if code == "EEPROM_BUSY":
         return "EEPROM 操作正在进行，请等待完成后再操作"
     if code == "SESSION_CHANGED":
-        return "拓扑已更新，请重新操作"
+        return "从站列表已更新，请重新操作"
     if code == "QUEUE_FULL":
         return "当前操作较多，请稍后再试"
     if code == "WORKER_STALLED":
@@ -813,7 +813,7 @@ class BridgeRuntime:
 
             def checked_write(backend: Any, *args: Any, **kwargs: Any) -> Any:
                 if write_session != self.session_id:
-                    raise StaleMasterSession("拓扑已更新，请重新操作")
+                    raise StaleMasterSession("从站列表已更新，请重新操作")
                 if write_position is not None and isinstance(backend, EthercatBackend):
                     backend.check_write_topology(write_position or None)
                 if callable(action):
@@ -1268,7 +1268,7 @@ class BridgeRuntime:
             return {"stopped": True}
         admitted_session = self.session_id
         if session_id is not None and session_id != admitted_session:
-            raise StaleMasterSession("拓扑已更新，请重新操作")
+            raise StaleMasterSession("从站列表已更新，请重新操作")
         exclusive_owner = method in {"eeprom_flash", "eeprom_restore"}
         with self._admission_lock:
             if method in {"disconnect", "scan", "auto_scan"}:

@@ -9,7 +9,7 @@ An EtherCAT slave debugging and diagnostics workbench for Windows. The desktop a
 EtherCAT master communication is implemented by the in-repository Rust bus process benchcat-bus (`bus/`). Hardware communication on Windows depends on the official [Npcap](https://npcap.com/) driver; Npcap is not included in this repository or application.
 
 > [!WARNING]
-> Startup enumerates adapters and attempts connection and bus scanning. Discovery uses EtherCAT read frames and the EEPROM controller writes required for an EEPROM read, and assigns each slave a station address (0x0010, from 0x1001) as TwinCAT does; it does not request PRE-OP, map PDOs, enter OP, or start cyclic communication. State transitions, register writes, and EEPROM operations can affect machinery or make a slave temporarily unavailable. Use an isolated, recoverable test setup.
+> Startup enumerates adapters and attempts connection and bus scanning. Discovery uses EtherCAT read frames and the EEPROM controller writes required for an EEPROM read, and assigns each slave a station address (0x0010, from 0x1001) as TwinCAT does; it does not request PREOP, map PDOs, enter OP, or start cyclic communication. State transitions, register writes, and EEPROM operations can affect machinery or make a slave temporarily unavailable. Use an isolated, recoverable test setup.
 
 ## Why BenchCAT
 
@@ -17,7 +17,7 @@ BenchCAT brings bus discovery, state diagnostics, ESC register inspection, and E
 
 | Concern | Implementation |
 | --- | --- |
-| Safe first contact | Startup performs passive register/SM discovery; it does not request PRE-OP, map PDOs, enter OP, or start cyclic communication |
+| Safe first contact | Startup performs passive register/SM discovery; it does not request PREOP, map PDOs, enter OP, or start cyclic communication |
 | Responsive UI | The WebView never accesses hardware; hardware work runs asynchronously in the Python bridge and benchcat-bus |
 | Request consistency | One Worker serializes requests for one Master |
 | Write control | Registers use two-stage plans and readback; EEPROM uses capacity, structure, semantic, and full-image verification |
@@ -156,8 +156,8 @@ Current visual acceptance targets are `2560 x 1440` (default), `1920 x 1080`, an
 > [!CAUTION]
 > Passing Mock tests does not establish physical EtherCAT hardware verification.
 
-- One E252-EVB-SPI slave has verified PRE-OP mapping of 6 B input and 2 B output, short PDO cyclic communication, and several state-change rounds. Twenty rounds and multi-slave topologies still require isolated-device validation;
-- the firmware/PDI paths behind INIT-to-PRE-OP `0x0050`/`0x0051` require device documentation or captures;
+- One E252-EVB-SPI slave has verified PREOP mapping of 6 B input and 2 B output, short PDO cyclic communication, and several state-change rounds. Twenty rounds and multi-slave topologies still require isolated-device validation;
+- the firmware/PDI paths behind INIT-to-PREOP `0x0050`/`0x0051` require device documentation or captures;
 - vendor bit fields, private registers, and exact chip encodings for E101/E252/E253 require datasheets or hardware captures;
 - vendor-private SII Categories and arbitrary complete ESI Schema conversion are outside the current support claim;
 - CoE, PDO mapping, and online I/O pages are hidden in this release; the standard register catalog does not claim complete coverage of every vendor extension.

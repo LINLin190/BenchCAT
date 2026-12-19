@@ -99,7 +99,7 @@ impl Topology {
 }
 
 pub(super) fn address_error(position: i64) -> TransportError {
-    TransportError::new("station_address", format!("无法确认从站 {position} 的通信地址，请重新扫描。"))
+    TransportError::new("station_address", format!("无法确认从站 {position} 的站地址，请重新扫描"))
 }
 
 fn assignment_error(position: i64, reason: impl std::fmt::Display) -> TransportError {

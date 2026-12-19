@@ -761,7 +761,7 @@ def test_rust_coe_normalizes_errors_and_leaves_topology_checks_to_rust():
             raise ValueError("bad argument")
 
         def sdo_write(self, position, index, subindex, data):
-            raise RustStationAddressError(f"无法确认从站 {position} 的通信地址，请重新扫描。")
+            raise RustStationAddressError(f"无法确认从站 {position} 的站地址，请重新扫描")
 
         def read_coe_dictionary(self, position):
             raise ValueError("bad argument")
@@ -781,7 +781,7 @@ def test_rust_coe_normalizes_errors_and_leaves_topology_checks_to_rust():
         device.read_coe_dictionary(1)
     assert channel.topology_calls == []
 
-    with pytest.raises(TopologyChangedError, match="^无法确认从站 1 的通信地址，请重新扫描。$"):
+    with pytest.raises(TopologyChangedError, match="^无法确认从站 1 的站地址，请重新扫描$"):
         device.sdo_write(1, 0x1000, 0, b"\x01")
     assert channel.topology_calls == []
 

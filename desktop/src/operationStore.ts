@@ -94,7 +94,7 @@ export const operationStore = {
         (op) => op.id !== sourceOperationId,
       );
     } else if (sessionChanged) {
-      this.invalidate("SESSION_CHANGED", "连接状态已变化，请刷新从站状态", (op) =>
+      this.invalidate("SESSION_CHANGED", "连接状态已变化，请刷新状态", (op) =>
         op.id !== sourceOperationId
         && op.sessionId !== undefined
         && op.sessionId !== value

@@ -62,7 +62,7 @@ function statusSnapshot(envelope: BridgeEnvelope<unknown>): WorkbenchStatus {
     || !(snapshot.adapter === null || typeof snapshot.adapter === "string")
     || !(snapshot.last_error === null || typeof snapshot.last_error === "string")) {
     throw { code: "PROTOCOL", message: "Status snapshot is incomplete or inconsistent with its envelope",
-      user_message: "暂时无法连接设备，请重新加载网卡或重启软件。",
+      user_message: "通信服务状态异常，请重新加载网卡或重启软件",
       method: "status", operation_result: "failed" };
   }
   return snapshot;

@@ -245,7 +245,7 @@ fn dispatch(
     };
     let channel = channel
         .as_mut()
-        .ok_or_else(|| TransportError::failed("被动发现通道不可用，请重新连接网卡"))?;
+        .ok_or_else(|| TransportError::failed("网卡未打开，请重新连接网卡"))?;
     let deadline = match &request {
         Request::ReadMailboxSmConfig { timeout_us, .. } => {
             Some(arrival + Duration::from_micros((*timeout_us).max(0) as u64))

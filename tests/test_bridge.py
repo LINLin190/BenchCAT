@@ -850,7 +850,7 @@ def test_queued_sdo_write_is_rejected_after_rescan(monkeypatch, include_session)
         assert not writes
         error = writer.messages[-1]["error"]
         assert error["code"] == "SESSION_CHANGED"
-        assert error["user_message"] == "拓扑已更新，请重新操作"
+        assert error["user_message"] == "从站列表已更新，请重新操作"
         assert error["operation_result"] == "failed"
     finally:
         runtime.shutdown()
@@ -1522,8 +1522,8 @@ def test_rust_bridge_cycle_fault_uses_approved_single_and_whole_link_texts(monke
     runtime._apply_worker_events([
         WorkerEvent("cycle_members", {"period_ms": 10, "positions": [1, 2]}, runtime.session_id),
     ])
-    single = "从站 2 的周期通信已中断，其他从站继续运行。请刷新从站状态后再操作。"
-    whole = "周期通信已中断，无法继续交换数据。请刷新从站状态后再操作。"
+    single = "从站 2 周期通信已中断，其他从站仍在运行，请刷新状态"
+    whole = "周期通信已中断，请刷新状态"
     try:
         writer.events.clear()
         runtime._apply_worker_events([

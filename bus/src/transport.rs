@@ -96,12 +96,12 @@ impl TransportError {
     }
 
     pub fn not_sent() -> Self {
-        Self::new("not_sent", "EtherCAT 请求在发出前已到期")
+        Self::new("not_sent", "请求排队超时，未发出")
     }
 
     pub(crate) fn pcap(error: NpcapError, context: &str) -> Self {
         match error {
-            NpcapError::MediaDisconnected => Self::new("media_disconnected", "网卡链路未连接"),
+            NpcapError::MediaDisconnected => Self::new("media_disconnected", "网卡没有链路"),
             NpcapError::Library(_) => Self::failed("未检测到 Npcap/wpcap.dll"),
             NpcapError::ImmediateReceive(detail) => Self::failed(format!(
                 "无法设置 EtherCAT 即时接收：{}",

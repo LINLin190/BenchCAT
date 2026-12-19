@@ -259,7 +259,7 @@ impl FrameExchange for BusClient {
 }
 
 fn bus_closed() -> TransportError {
-    TransportError::failed("被动发现通道不可用，请重新连接网卡")
+    TransportError::failed("网卡未打开，请重新连接网卡")
 }
 
 fn owned_handle(handle: HANDLE) -> io::Result<OwnedHandle> {
@@ -336,7 +336,7 @@ fn run(
                     inactive_stats = FrameStats::default();
                     let result = (|| {
                         let mut io = Handle::open(&adapter).map_err(|err| {
-                            TransportError::pcap(err, "无法打开 EtherCAT 被动发现通道")
+                            TransportError::pcap(err, "无法打开网卡")
                         })?;
                         let capture = io.enable_ethercat_receive().map_err(|err| {
                             TransportError::pcap(err, "无法设置 EtherCAT 接收过滤器")

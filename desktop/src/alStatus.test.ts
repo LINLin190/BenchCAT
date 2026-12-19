@@ -21,7 +21,7 @@ describe("AL status catalog", () => {
     expect(alStatusInfo(0x0050, "en")).toMatchObject({ name: "EEPROM no access", known: true });
     expect(alStatusInfo(0x0050, "en").action).toContain("0x0501");
     expect(alStatusInfo(0x8001, "en").name).toBe("Vendor-specific AL status code");
-    expect(alStatusInfo(0x0022, "en").name).toBe("Slave needs PRE-OP");
+    expect(alStatusInfo(0x0022, "en").name).toBe("Slave needs PREOP");
     expect(alStatusInfo(0x0022, "zh").name).toBe("从站需要 PREOP");
   });
 });

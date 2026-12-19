@@ -319,7 +319,7 @@ class RustBusTransport:
                                 raise FrameError("benchcat-bus 响应编号不符")
                             future.set_result(message)
         except (EOFError, OSError, FrameError, ValueError, KeyError, TypeError) as exc:
-            error = PassiveDiscoveryError(f"benchcat-bus 通信失败：{exc}")
+            error = PassiveDiscoveryError(f"与通信服务通信出错：{exc}")
             with self._lock:
                 self._reader_error = error
                 for future in self._pending.values():
@@ -333,7 +333,7 @@ class RustBusTransport:
                 raise self._reader_error
             process = self._process
             if process is None or process.stdin is None:
-                raise PassiveDiscoveryError("benchcat-bus 通信失败：transport closed")
+                raise PassiveDiscoveryError("通信服务连接已断开")
             self._request_id += 1
             request_id = self._request_id
             self._pending[request_id] = future
@@ -341,7 +341,7 @@ class RustBusTransport:
                 write_frame(process.stdin, {"id": request_id, "method": method, "params": params}, MAX_FRAME_BYTES)
             except (OSError, FrameError, ValueError) as exc:
                 del self._pending[request_id]
-                raise PassiveDiscoveryError(f"benchcat-bus 通信失败：{exc}") from exc
+                raise PassiveDiscoveryError(f"与通信服务通信出错：{exc}") from exc
         response = future.result()
         if not response["ok"]:
             raise _build_error(response["error"])

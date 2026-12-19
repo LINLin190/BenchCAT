@@ -42,7 +42,7 @@ impl<T: FrameExchange> Transport<T> {
             .map_err(|_| TransportError::failed("主机时间早于 EtherCAT 时钟纪元。"))?.as_nanos() as u64;
         let latch = self.single(0x08, 0, 0x0900, vec![0; 4], SINGLE_TIMEOUT)?;
         if latch.adp != count || latch.wkc < clocks.len() as u16 || latch.wkc > count {
-            return Err(TransportError::failed("DC 端口锁存未获得有效应答。"));
+            return Err(TransportError::failed("读取 DC 端口接收时间无应答"));
         }
 
         for (station, width, ep) in &mut clocks {
@@ -64,7 +64,7 @@ impl<T: FrameExchange> Transport<T> {
             *ep = u64::from_le_bytes(time);
         }
         let delays = dc::propagation_delays(&nodes).map_err(|index| {
-            TransportError::failed(format!("从站 {} 的 DC 端口时间无法计算传播延时。", index + 1))
+            TransportError::failed(format!("从站 {} 的 DC 端口接收时间异常，无法计算传播延时", index + 1))
         })?;
         self.check_write_topology(None)?;
         for (station, width, ep) in &clocks {
@@ -111,7 +111,7 @@ impl<T: FrameExchange> Transport<T> {
                 Err(error) => return Err(error),
             };
             if reply.wkc != base.expected_wkc() {
-                return Err(TransportError::failed(format!("参考站 {} 的 FRMW WKC 为 {}，预期 {}。",
+                return Err(TransportError::failed(format!("DC 参考时钟应答异常（从站 {}，WKC {}，预期 {}）",
                     base.reference.position, reply.wkc, base.expected_wkc())));
             }
             let time = base.reference_time(&reply.data, sent);
