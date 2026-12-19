@@ -240,6 +240,39 @@ class MockBackend:
         })
         return objects
 
+    def read_coe_entry_descriptions(
+        self, position: int, entries: list[dict[str, int]], objects: list[int] | None = None,
+    ) -> dict[str, Any]:
+        self._check(position)
+        dictionary = self.read_coe_dictionary(position)
+        by_object = {int(obj["index"]): str(obj["name"]) for obj in dictionary}
+        by_object.setdefault(0x1600, "RxPDO-Map")
+        by_object.setdefault(0x1A00, "TxPDO-Map")
+        by_entry = {
+            (int(obj["index"]), int(entry["subindex"])): entry
+            for obj in dictionary
+            for entry in obj["entries"]
+        }
+        result_entries = []
+        for item in entries:
+            key = (int(item["index"]), int(item["subindex"]))
+            found = by_entry.get(key)
+            if found is not None:
+                result_entries.append({
+                    "index": key[0],
+                    "subindex": key[1],
+                    "name": found["name"],
+                    "data_type": found["data_type"],
+                    "bit_length": found["bit_length"],
+                    "access": found["access"],
+                })
+        result_objects = [
+            {"index": int(index), "name": by_object[int(index)]}
+            for index in (objects or ())
+            if int(index) in by_object
+        ]
+        return {"entries": result_entries, "objects": result_objects}
+
     def sdo_read_batch(self, position: int, items: list[dict[str, int]]) -> list[dict[str, bytes | str]]:
         self._check(position)
         objects = self._sdo[position - 1]
@@ -259,12 +292,12 @@ class MockBackend:
         self._check(position)
         if direction is PdoDirection.RX:
             return [
-                PdoEntry(direction, 0x1600, 0x6040, 0, 16, 0, "Controlword", "UNSIGNED16"),
-                PdoEntry(direction, 0x1600, 0x607A, 0, 32, 16, "Target position", "INTEGER32"),
+                PdoEntry(direction, 0x1600, 0x6040, 0, 16, 0, "Controlword", "UINT"),
+                PdoEntry(direction, 0x1600, 0x607A, 0, 32, 16, "Target position", "DINT"),
             ]
         return [
-            PdoEntry(direction, 0x1A00, 0x6041, 0, 16, 0, "Statusword", "UNSIGNED16"),
-            PdoEntry(direction, 0x1A00, 0x6064, 0, 32, 16, "Position actual", "INTEGER32"),
+            PdoEntry(direction, 0x1A00, 0x6041, 0, 16, 0, "Statusword", "UINT"),
+            PdoEntry(direction, 0x1A00, 0x6064, 0, 32, 16, "Position actual", "DINT"),
         ]
 
     def set_output(self, position: int, data: bytes) -> None:

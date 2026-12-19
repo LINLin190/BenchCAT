@@ -134,6 +134,33 @@ def _rust_cycle_fault_message(payload: Any) -> str:
     return RUST_WHOLE_CYCLE_FAULT
 
 
+_COE_TYPE_NAMES: dict[int, str] = {
+    0x0001: "BOOL",
+    0x0002: "SINT",
+    0x0003: "INT",
+    0x0004: "DINT",
+    0x0005: "USINT",
+    0x0006: "UINT",
+    0x0007: "UDINT",
+    0x0008: "REAL",
+    0x0009: "STRING",
+    0x000A: "OCTET_STRING",
+    0x000B: "WSTRING",
+    0x000F: "DOMAIN",
+    0x0010: "INT24",
+    0x0011: "LREAL",
+    0x0015: "LINT",
+    0x0016: "UINT24",
+    0x001B: "ULINT",
+}
+
+
+def _coe_data_type_name(data_type: int) -> str | None:
+    if 0x0030 <= data_type <= 0x0037:
+        return f"BIT{data_type - 0x002F}"
+    return _COE_TYPE_NAMES.get(data_type)
+
+
 def _enrich_pdo_entries(
     entries: list[PdoEntry], pdos: tuple[EsiPdo, ...], objects: tuple[EsiObjectEntry, ...],
 ) -> list[PdoEntry]:
@@ -153,12 +180,37 @@ def _enrich_pdo_entries(
         by_object.setdefault((item.index, item.subindex), item)
     enriched: list[PdoEntry] = []
     for entry in entries:
-        match = None if entry.index == 0 else (
-            exact.get((entry.pdo_index, entry.index, entry.subindex)) or by_object.get((entry.index, entry.subindex))
+        pdo_name = entry.pdo_name or pdo_names.get(entry.pdo_index)
+        if entry.index == 0:
+            enriched.append(dataclasses.replace(entry, pdo_name=pdo_name, name=None, data_type=None))
+            continue
+        match = (
+            exact.get((entry.pdo_index, entry.index, entry.subindex))
+            or by_object.get((entry.index, entry.subindex))
         )
+        name = entry.name or (match.name or None if match else None)
+        data_type = entry.data_type or (match.data_type or None if match else None)
+        enriched.append(dataclasses.replace(entry, pdo_name=pdo_name, name=name, data_type=data_type))
+    return enriched
+
+
+def _apply_sdo_info_to_pdo_entries(
+    entries: list[PdoEntry],
+    entry_info: dict[tuple[int, int], tuple[str | None, str | None]],
+    object_names: dict[int, str],
+) -> list[PdoEntry]:
+    enriched: list[PdoEntry] = []
+    for entry in entries:
+        pdo_name = entry.pdo_name or object_names.get(entry.pdo_index)
+        if entry.index == 0:
+            enriched.append(dataclasses.replace(entry, pdo_name=pdo_name))
+            continue
+        sdo_name, sdo_type = entry_info.get((entry.index, entry.subindex), (None, None))
         enriched.append(dataclasses.replace(
-            entry, pdo_name=pdo_names.get(entry.pdo_index),
-            name=match.name if match else None, data_type=match.data_type if match else None,
+            entry,
+            pdo_name=pdo_name,
+            name=entry.name or sdo_name,
+            data_type=entry.data_type or sdo_type,
         ))
     return enriched
 
@@ -1028,11 +1080,11 @@ class BridgeRuntime:
                     self._esi_doc_cache.pop(next(iter(self._esi_doc_cache)))
         return document
 
-    def _matching_esi_device(self, position: int) -> EsiDevice | None:
+    def _matching_esi_device_with_exact(self, position: int) -> tuple[EsiDevice | None, bool]:
         slave = self._slave(position)
         if slave.identity_valid is False:
             logger.info("Skipping ESI match for slave %s: identity is invalid", position)
-            return None
+            return None, False
         identity = slave.identity
         vendor_id = int(identity.vendor_id)
         product_code = int(identity.product_code)
@@ -1051,31 +1103,97 @@ class BridgeRuntime:
                     break
                 if fallback is None:
                     fallback = item
+            exact = selected is not None
             selected = selected or fallback
             if selected is None:
                 logger.info(
                     "No ESI match for slave %s (vendor=0x%08X product=0x%08X rev=0x%08X)",
                     position, vendor_id, product_code, revision,
                 )
-                return None
+                return None, False
             document = self._parse_esi_cached(Path(selected["path"]))
             ordinal = int(selected["ordinal"])
             device = next((item for item in document.devices if item.ordinal == ordinal), None)
             if device is None:
                 logger.info("ESI device ordinal %s not found in %s for slave %s", ordinal, selected["path"], position)
-            return device
+                return None, False
+            return device, exact
         except Exception as exc:
             logger.info("ESI lookup failed for slave %s: %s", position, exc)
-            return None
+            return None, False
+
+    def _matching_esi_device(self, position: int) -> EsiDevice | None:
+        return self._matching_esi_device_with_exact(position)[0]
+
+    def _enrich_pdo_from_sdo_info(
+        self, position: int, rx: list[PdoEntry], tx: list[PdoEntry]
+    ) -> tuple[list[PdoEntry], list[PdoEntry]]:
+        missing_entries: list[tuple[int, int]] = []
+        seen_entries: set[tuple[int, int]] = set()
+        missing_objects: list[int] = []
+        seen_objects: set[int] = set()
+        for entry in (*rx, *tx):
+            if entry.pdo_index and not entry.pdo_name and entry.pdo_index not in seen_objects:
+                seen_objects.add(entry.pdo_index)
+                missing_objects.append(entry.pdo_index)
+            if entry.index and (not entry.name or not entry.data_type):
+                key = (entry.index, entry.subindex)
+                if key not in seen_entries:
+                    seen_entries.add(key)
+                    missing_entries.append(key)
+        if not missing_entries and not missing_objects:
+            return rx, tx
+        try:
+            descriptions = self._submit(
+                "read_coe_entry_descriptions",
+                position,
+                [{"index": index, "subindex": subindex} for index, subindex in missing_entries],
+                missing_objects,
+            )
+        except (StaleMasterSession, TopologyChangedError):
+            raise
+        except Exception as exc:
+            logger.debug("SDO info enrichment skipped for slave %s: %s", position, exc)
+            return rx, tx
+        entry_info: dict[tuple[int, int], tuple[str | None, str | None]] = {}
+        for item in descriptions.get("entries", []):
+            name = str(item.get("name") or "").strip() or None
+            data_type = _coe_data_type_name(int(item.get("data_type") or 0))
+            entry_info[(int(item["index"]), int(item["subindex"]))] = (name, data_type)
+        object_names = {
+            int(item["index"]): str(item["name"]).strip()
+            for item in descriptions.get("objects", [])
+            if str(item.get("name") or "").strip()
+        }
+        return (
+            _apply_sdo_info_to_pdo_entries(rx, entry_info, object_names),
+            _apply_sdo_info_to_pdo_entries(tx, entry_info, object_names),
+        )
 
     def _enrich_pdo_mapping(
         self, position: int, rx: list[PdoEntry], tx: list[PdoEntry]
     ) -> tuple[list[PdoEntry], list[PdoEntry]]:
-        device = self._matching_esi_device(position)
-        if device is None:
-            return rx, tx
-        return (_enrich_pdo_entries(rx, device.rx_pdos, device.objects),
-                _enrich_pdo_entries(tx, device.tx_pdos, device.objects))
+        # Priority: exact (Vendor+Product+Revision) ESI > slave SDO Info > revision-fallback ESI.
+        device, exact = self._matching_esi_device_with_exact(position)
+        if device is not None and exact:
+            rx = _enrich_pdo_entries(rx, device.rx_pdos, device.objects)
+            tx = _enrich_pdo_entries(tx, device.tx_pdos, device.objects)
+            return self._enrich_pdo_from_sdo_info(position, rx, tx)
+        rx, tx = self._enrich_pdo_from_sdo_info(position, rx, tx)
+        if device is not None:
+            rx = _enrich_pdo_entries(rx, device.rx_pdos, device.objects)
+            tx = _enrich_pdo_entries(tx, device.tx_pdos, device.objects)
+        return rx, tx
+
+    def _read_device_type(self, position: int) -> int | None:
+        try:
+            data = self._submit("sdo_read", position, 0x1000, 0)
+        except (StaleMasterSession, TopologyChangedError):
+            raise
+        except Exception as exc:
+            logger.debug("Device type 0x1000:00 read skipped for slave %s: %s", position, exc)
+            return None
+        return int.from_bytes(data, "little") if data else None
 
     def _audited(self, action: str, details: dict[str, Any], operation: Any) -> Any:
         try:
@@ -1725,7 +1843,7 @@ class BridgeRuntime:
             rx = self._submit("read_pdo_mapping", position, PdoDirection.RX)
             tx = self._submit("read_pdo_mapping", position, PdoDirection.TX)
             rx, tx = self._enrich_pdo_mapping(position, rx, tx)
-            return {"rx": rx, "tx": tx}
+            return {"rx": rx, "tx": tx, "device_type": self._read_device_type(position)}
         if method == "set_output":
             data = bytes.fromhex(str(params["data"]))
             self._submit("set_output", int(params["position"]), data, bind_write=True)

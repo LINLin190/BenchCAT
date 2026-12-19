@@ -121,6 +121,12 @@ enum Request {
     CoeDictionary {
         position: i64,
     },
+    CoeEntryDescriptions {
+        position: i64,
+        entries: Vec<SdoAddress>,
+        #[serde(default)]
+        objects: Vec<u16>,
+    },
     SdoReadBatch {
         position: i64,
         items: Vec<SdoAddress>,
@@ -396,6 +402,21 @@ fn dispatch(
             coe_request(channel, sessions, position, false, |coe, bus| {
                 coe.read_object_dictionary(bus)
                     .map(|objects| json!(objects))
+            })
+        }
+        Request::CoeEntryDescriptions {
+            position,
+            entries,
+            objects,
+        } => {
+            channel.require_coe_info(position)?;
+            let pairs: Vec<(u16, u8)> = entries
+                .into_iter()
+                .map(|item| (item.index, item.subindex))
+                .collect();
+            coe_request(channel, sessions, position, false, |coe, bus| {
+                coe.read_entry_descriptions(bus, &pairs, &objects)
+                    .map(|descriptions| json!(descriptions))
             })
         }
         Request::SdoReadBatch { position, items } => {

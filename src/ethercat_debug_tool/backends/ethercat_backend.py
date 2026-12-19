@@ -850,6 +850,17 @@ class EthercatBackend:
         except (PassiveDiscoveryError, ValueError) as exc:
             raise self._normalize_error(exc, "读取对象字典") from exc
 
+    def read_coe_entry_descriptions(
+        self, position: int, entries: list[dict[str, int]], objects: list[int] | None = None,
+    ) -> dict[str, Any]:
+        channel = self._rust_coe_channel(position)
+        try:
+            return channel.read_coe_entry_descriptions(position, entries, objects)
+        except (RustCoeInfoUnavailable, RustCoeUnsupported):
+            raise
+        except (PassiveDiscoveryError, ValueError) as exc:
+            raise self._normalize_error(exc, "读取对象条目描述") from exc
+
     def sdo_read_batch(self, position: int, items: list[dict[str, int]]) -> list[dict[str, bytes | str]]:
         channel = self._rust_coe_channel(position)
         try:

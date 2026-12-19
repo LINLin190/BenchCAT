@@ -16,6 +16,7 @@ from ethercat_debug_tool.backends.rust_bus import (
     MAX_FRAME_BYTES,
     RustAlError,
     RustBusTransport,
+    RustCoeInfoUnavailable,
     RustLayoutError,
     RustNotConfigured,
     RustNotInCycle,
@@ -546,6 +547,7 @@ def test_rust_session_routes_allowed_write_commands_through_raw_channel(monkeypa
         mapping = runtime.dispatch("pdo_mapping", {"position": 1})
         assert mapping["tx"] == []
         assert [(entry.index, entry.bit_length, entry.bit_offset) for entry in mapping["rx"]] == [(0x6060, 8, 0)]
+        assert mapping["device_type"] == 0x00000192
 
         safes = runtime.dispatch("request_state", {"position": 1, "state": 4, "cycle_period_ms": 20})
         assert int(safes[0].state) == 4
@@ -607,6 +609,33 @@ def test_rust_dictionary_keeps_subindex_zero_and_full_name(monkeypatch):
     )
 
     assert _json_value(channel.read_coe_dictionary(2)) == [obj]
+
+
+def test_rust_coe_entry_descriptions_rpc_forwards_items_and_errors(monkeypatch):
+    payload = {
+        "entries": [{"index": 0x6000, "subindex": 1, "name": "Switch 1", "data_type": 1, "bit_length": 1, "access": 7}],
+        "objects": [{"index": 0x1A00, "name": "DI TxPDO-Map"}],
+    }
+    process = FramedProcess.scripted(
+        {"ok": True, "result": None},
+        {"ok": True, "result": {"data": payload, "emergencies": []}},
+        {"ok": False, "error": {"kind": "coe_info_unavailable", "message": "从站不支持 SDO 信息"}},
+    )
+    monkeypatch.setattr(RustBusTransport, "_start", staticmethod(lambda: process))
+    channel = RustBusTransport("adapter")
+    try:
+        result = channel.read_coe_entry_descriptions(1, [{"index": 0x6000, "subindex": 1}], [0x1A00])
+        assert result == payload
+        assert process.seen[1]["method"] == "coe_entry_descriptions"
+        assert process.seen[1]["params"] == {
+            "position": 1,
+            "entries": [{"index": 0x6000, "subindex": 1}],
+            "objects": [0x1A00],
+        }
+        with pytest.raises(RustCoeInfoUnavailable, match="从站不支持 SDO 信息"):
+            channel.read_coe_entry_descriptions(1, [{"index": 0x6000, "subindex": 1}], [])
+    finally:
+        channel.close()
 
 
 def test_rust_sdo_read_batch_preserves_item_order_and_raises_mailbox_error(monkeypatch):

@@ -7,8 +7,14 @@ from typing import Any
 import pytest
 
 from ethercat_debug_tool.backends.base import CommunicationError
+from ethercat_debug_tool.backends.mock import MockBackend
 from ethercat_debug_tool.backends.rust_bus import RustCoeInfoUnavailable, RustCoeUnsupported
-from ethercat_debug_tool.bridge import BridgeRuntime, _enrich_pdo_entries, _json_value
+from ethercat_debug_tool.bridge import (
+    BridgeRuntime,
+    _coe_data_type_name,
+    _enrich_pdo_entries,
+    _json_value,
+)
 from ethercat_debug_tool.esi import EsiObjectEntry
 from ethercat_debug_tool.esi.parser import EsiParser
 from ethercat_debug_tool.models import (
@@ -335,3 +341,212 @@ def test_object_dictionary_names_entries_when_esi_has_no_matching_pdo() -> None:
     status, gap = _enrich_pdo_entries(entries, (), objects)
     assert (status.name, status.data_type, status.pdo_name) == ("Status Word", "UINT", None)
     assert (gap.name, gap.data_type) == (None, None)
+
+
+def test_coe_data_type_names_match_frontend_conventions() -> None:
+    expected = {
+        0x0001: "BOOL",
+        0x0002: "SINT",
+        0x0003: "INT",
+        0x0004: "DINT",
+        0x0005: "USINT",
+        0x0006: "UINT",
+        0x0007: "UDINT",
+        0x0008: "REAL",
+        0x0009: "STRING",
+        0x000A: "OCTET_STRING",
+        0x0010: "INT24",
+        0x0011: "LREAL",
+        0x0015: "LINT",
+        0x0016: "UINT24",
+        0x001B: "ULINT",
+        0x0030: "BIT1",
+        0x0031: "BIT2",
+        0x0032: "BIT3",
+        0x0033: "BIT4",
+        0x0034: "BIT5",
+        0x0035: "BIT6",
+        0x0036: "BIT7",
+        0x0037: "BIT8",
+    }
+    for code, name in expected.items():
+        assert _coe_data_type_name(code) == name
+    assert _coe_data_type_name(0x0000) is None
+    assert _coe_data_type_name(0x0800) is None
+
+
+def test_pdo_mapping_priority_exact_esi_then_sdo_info_only_for_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    lib_dir = tmp_path / "esi"
+    lib_dir.mkdir()
+    (lib_dir / "device.xml").write_text(MINIMAL_ESI_XML, encoding="utf-8")
+    monkeypatch.setenv("BENCHCAT_ESI_LIBRARY", str(lib_dir))
+
+    sdo_info_calls: list[tuple[int, list[dict[str, int]], list[int]]] = []
+
+    class SdoInfoBackend(FakePdoBackend):
+        def read_coe_entry_descriptions(
+            self, position: int, entries: list[dict[str, int]], objects: list[int] | None = None,
+        ) -> dict[str, Any]:
+            sdo_info_calls.append((position, list(entries), list(objects or ())))
+            return {
+                "entries": [
+                    {"index": 0x6020, "subindex": 3, "name": "Limit 1", "data_type": 0x0031, "bit_length": 2, "access": 7},
+                ],
+                "objects": [
+                    {"index": 0x1A02, "name": "AI TxPDO-Map"},
+                ],
+            }
+
+        def sdo_read(self, position: int, index: int, subindex: int, size: int = 0) -> bytes:
+            assert (position, index, subindex) == (1, 0x1000, 0)
+            return (5001).to_bytes(4, "little")
+
+    rx = [PdoEntry(PdoDirection.RX, 0x1600, 0x7000, 1, 16, 0)]
+    tx = [
+        PdoEntry(PdoDirection.TX, 0x1A00, 0x6000, 1, 16, 0),
+        PdoEntry(PdoDirection.TX, 0x1A02, 0x6020, 3, 2, 16),
+        PdoEntry(PdoDirection.TX, 0x1A02, 0x0000, 0, 6, 18),
+    ]
+    runtime = BridgeRuntime(
+        RecordingWriter(),
+        backend_factory=lambda: SdoInfoBackend([_slave(revision=0x00020000)], rx, tx),
+        audit_path=tmp_path / "audit.jsonl",
+        library_index_path=tmp_path / "library-index.json",
+    )
+    runtime.dispatch("connect", {"adapter": "mock0"})
+    runtime.dispatch("scan", {})
+    try:
+        result = runtime.dispatch("pdo_mapping", {"position": 1})
+        assert result["device_type"] == 5001
+        assert [(e.name, e.data_type, e.pdo_name) for e in result["rx"]] == [
+            ("Controlword", "UINT", "RxPDO-Map"),
+        ]
+        assert [(e.name, e.data_type, e.pdo_name) for e in result["tx"]] == [
+            ("Statusword", "UINT", "TxPDO-Map"),
+            ("Limit 1", "BIT2", "AI TxPDO-Map"),
+            (None, None, "AI TxPDO-Map"),
+        ]
+        # Exact ESI entries (0x7000:1, 0x6000:1) and gap (0x0000:0) are NOT queried via SDO Info.
+        assert sdo_info_calls == [(1, [{"index": 0x6020, "subindex": 3}], [0x1A02])]
+    finally:
+        runtime.shutdown()
+
+
+def test_pdo_mapping_sdo_info_beats_revision_fallback_esi_and_fallback_fills_rest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    lib_dir = tmp_path / "esi"
+    lib_dir.mkdir()
+    (lib_dir / "device.xml").write_text(MINIMAL_ESI_XML, encoding="utf-8")
+    monkeypatch.setenv("BENCHCAT_ESI_LIBRARY", str(lib_dir))
+
+    class SdoInfoBackend(FakePdoBackend):
+        def read_coe_entry_descriptions(
+            self, position: int, entries: list[dict[str, int]], objects: list[int] | None = None,
+        ) -> dict[str, Any]:
+            # SDO Info supplies 0x6000:1 and 0x1A00 name, but omits 0x7000:1 and 0x1600.
+            return {
+                "entries": [
+                    {"index": 0x6000, "subindex": 1, "name": "Switch 1", "data_type": 0x0001, "bit_length": 1, "access": 7},
+                ],
+                "objects": [
+                    {"index": 0x1A00, "name": "DI TxPDO-Map"},
+                ],
+            }
+
+        def sdo_read(self, position: int, index: int, subindex: int, size: int = 0) -> bytes:
+            return (0x00020192).to_bytes(4, "little")
+
+    rx = [PdoEntry(PdoDirection.RX, 0x1600, 0x7000, 1, 16, 0)]
+    tx = [PdoEntry(PdoDirection.TX, 0x1A00, 0x6000, 1, 1, 0)]
+    runtime = BridgeRuntime(
+        RecordingWriter(),
+        backend_factory=lambda: SdoInfoBackend([_slave(revision=0x99999999)], rx, tx),
+        audit_path=tmp_path / "audit.jsonl",
+        library_index_path=tmp_path / "library-index.json",
+    )
+    runtime.dispatch("connect", {"adapter": "mock0"})
+    runtime.dispatch("scan", {})
+    try:
+        result = runtime.dispatch("pdo_mapping", {"position": 1})
+        assert result["device_type"] == 0x00020192
+        # SDO Info wins over revision-fallback ESI for both entry and pdo_name.
+        assert [(e.name, e.data_type, e.pdo_name) for e in result["tx"]] == [
+            ("Switch 1", "BOOL", "DI TxPDO-Map"),
+        ]
+        # Revision-fallback ESI still fills entries/PDO names that SDO Info did not return.
+        assert [(e.name, e.data_type, e.pdo_name) for e in result["rx"]] == [
+            ("OldCommand", "UINT", "RxPDO-Rev1"),
+        ]
+    finally:
+        runtime.shutdown()
+
+
+@pytest.mark.parametrize(
+    "sdo_info_error,sdo_read_error",
+    [
+        (RustCoeInfoUnavailable("从站不支持 SDO 信息"), RustCoeUnsupported("该从站不支持 CoE")),
+        (RustCoeUnsupported("该从站不支持 CoE"), CommunicationError("读取失败")),
+        (CommunicationError("邮箱超时"), CommunicationError("SDO 中止")),
+    ],
+)
+def test_pdo_mapping_tolerates_sdo_info_and_device_type_failures(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    sdo_info_error: Exception,
+    sdo_read_error: Exception,
+) -> None:
+    empty_dir = tmp_path / "empty-esi"
+    empty_dir.mkdir()
+    monkeypatch.setenv("BENCHCAT_ESI_LIBRARY", str(empty_dir))
+
+    class FailingCoeBackend(FakePdoBackend):
+        def read_coe_entry_descriptions(
+            self, position: int, entries: list[dict[str, int]], objects: list[int] | None = None,
+        ) -> dict[str, Any]:
+            raise sdo_info_error
+
+        def sdo_read(self, position: int, index: int, subindex: int, size: int = 0) -> bytes:
+            raise sdo_read_error
+
+    tx = [PdoEntry(PdoDirection.TX, 0x1A00, 0x6000, 1, 1, 0)]
+    runtime = BridgeRuntime(
+        RecordingWriter(),
+        backend_factory=lambda: FailingCoeBackend([_slave()], [], tx),
+        audit_path=tmp_path / "audit.jsonl",
+        library_index_path=tmp_path / "library-index.json",
+    )
+    runtime.dispatch("connect", {"adapter": "mock0"})
+    runtime.dispatch("scan", {})
+    try:
+        result = runtime.dispatch("pdo_mapping", {"position": 1})
+        assert result["device_type"] is None
+        assert [(e.name, e.data_type, e.pdo_name) for e in result["tx"]] == [(None, None, None)]
+    finally:
+        runtime.shutdown()
+
+
+def test_mock_backend_pdo_mapping_uses_frontend_type_names_and_device_type(tmp_path: Path) -> None:
+    runtime = BridgeRuntime(
+        RecordingWriter(),
+        backend_factory=MockBackend,
+        audit_path=tmp_path / "audit.jsonl",
+        library_index_path=tmp_path / "library-index.json",
+    )
+    runtime.dispatch("connect", {"adapter": "demo0"})
+    runtime.dispatch("scan", {})
+    try:
+        result = runtime.dispatch("pdo_mapping", {"position": 1})
+        assert result["device_type"] == 0x00020192
+        assert [(e.name, e.data_type, e.pdo_name) for e in result["rx"]] == [
+            ("Controlword", "UINT", "RxPDO-Map"),
+            ("Target position", "DINT", "RxPDO-Map"),
+        ]
+        assert [(e.name, e.data_type, e.pdo_name) for e in result["tx"]] == [
+            ("Statusword", "UINT", "TxPDO-Map"),
+            ("Position actual", "DINT", "TxPDO-Map"),
+        ]
+    finally:
+        runtime.shutdown()

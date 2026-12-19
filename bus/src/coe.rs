@@ -86,6 +86,28 @@ pub struct DictionaryEntry {
     pub access: u16,
 }
 
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct EntryDescriptionItem {
+    pub index: u16,
+    pub subindex: u8,
+    pub name: String,
+    pub data_type: u16,
+    pub bit_length: u16,
+    pub access: u16,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct ObjectName {
+    pub index: u16,
+    pub name: String,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct EntryDescriptions {
+    pub entries: Vec<EntryDescriptionItem>,
+    pub objects: Vec<ObjectName>,
+}
+
 pub struct Coe {
     mailbox: Mailbox,
     emergencies: Vec<Emergency>,
@@ -363,6 +385,71 @@ impl Coe {
             });
         }
         Ok(objects)
+    }
+
+    pub fn read_entry_descriptions(
+        &mut self,
+        bus: &mut impl MailboxBus,
+        requested_entries: &[(u16, u8)],
+        requested_objects: &[u16],
+    ) -> Result<EntryDescriptions, CoeError> {
+        let mut object_names: HashMap<u16, Option<String>> = HashMap::new();
+        let mut seen_entries = std::collections::HashSet::with_capacity(requested_entries.len());
+        let mut entries = Vec::with_capacity(requested_entries.len());
+        for &(index, subindex) in requested_entries {
+            if !seen_entries.insert((index, subindex)) {
+                continue;
+            }
+            let mut entry = match self.entry_description(bus, index, subindex) {
+                Ok(entry) => entry,
+                Err(CoeError::Abort(_)) => continue,
+                Err(error) => return Err(error),
+            };
+            if entry.name.is_empty() {
+                if let Some(name) = self.cached_object_name(bus, &mut object_names, index)? {
+                    entry.name = name;
+                }
+            }
+            if entry.data_type != 0 || !entry.name.is_empty() {
+                entries.push(EntryDescriptionItem {
+                    index,
+                    subindex: entry.subindex,
+                    name: entry.name,
+                    data_type: entry.data_type,
+                    bit_length: entry.bit_length,
+                    access: entry.access,
+                });
+            }
+        }
+        let mut seen_objects = std::collections::HashSet::with_capacity(requested_objects.len());
+        let mut objects = Vec::with_capacity(requested_objects.len());
+        for &index in requested_objects {
+            if !seen_objects.insert(index) {
+                continue;
+            }
+            if let Some(name) = self.cached_object_name(bus, &mut object_names, index)? {
+                objects.push(ObjectName { index, name });
+            }
+        }
+        Ok(EntryDescriptions { entries, objects })
+    }
+
+    fn cached_object_name(
+        &mut self,
+        bus: &mut impl MailboxBus,
+        cache: &mut HashMap<u16, Option<String>>,
+        index: u16,
+    ) -> Result<Option<String>, CoeError> {
+        if let Some(cached) = cache.get(&index) {
+            return Ok(cached.clone());
+        }
+        let name = match self.object_description(bus, index) {
+            Ok(object) if !object.name.is_empty() => Some(object.name),
+            Ok(_) | Err(CoeError::Abort(_)) => None,
+            Err(error) => return Err(error),
+        };
+        cache.insert(index, name.clone());
+        Ok(name)
     }
 
     fn drain_pending(&mut self, bus: &mut impl MailboxBus) -> Result<(), CoeError> {
@@ -1166,6 +1253,89 @@ mod tests {
             ]
         );
         assert_eq!(info_name("转速\0\0".as_bytes()), "转速");
+        slave.done();
+    }
+
+    #[test]
+    fn reads_selected_entry_and_object_descriptions_with_object_name_fallback() {
+        let mut slave = Slave::default();
+        let mut coe = coe();
+        // 0x6000:01 returns both name and type directly -> no object_description call.
+        slave.expect(
+            &[0, 0x80, 5, 0, 0, 0, 0x00, 0x60, 1, 7],
+            &[vec![
+                0, 0x80, 6, 0, 0, 0, 0x00, 0x60, 1, 7, 1, 0, 1, 0, 0x87, 0,
+                b'S', b'w', b'i', b't', b'c', b'h', b' ', b'1',
+            ]],
+        );
+        // 0x6040:00 has empty entry name -> falls back to object_description(0x6040).
+        slave.expect(
+            &[0, 0x80, 5, 0, 0, 0, 0x40, 0x60, 0, 7],
+            &[vec![
+                0, 0x80, 6, 0, 0, 0, 0x40, 0x60, 0, 7, 6, 0, 16, 0, 0x7F, 0,
+            ]],
+        );
+        slave.expect(
+            &[0, 0x80, 3, 0, 0, 0, 0x40, 0x60],
+            &[vec![
+                0, 0x80, 4, 0, 0, 0, 0x40, 0x60, 6, 0, 0, 7,
+                b'C', b'o', b'n', b't', b'r', b'o', b'l', b'w', b'o', b'r', b'd',
+            ]],
+        );
+        // Missing subindex aborts and is skipped without failing the batch.
+        slave.expect(
+            &[0, 0x80, 5, 0, 0, 0, 0x20, 0x60, 99, 7],
+            &[vec![0, 0x80, 7, 0, 0, 0, 0x11, 0, 9, 6]],
+        );
+        // PDO object name lookup for 0x1A00.
+        slave.expect(
+            &[0, 0x80, 3, 0, 0, 0, 0x00, 0x1A],
+            &[vec![
+                0, 0x80, 4, 0, 0, 0, 0x00, 0x1A, 0, 0, 8, 9,
+                b'D', b'I', b' ', b'T', b'x', b'P', b'D', b'O',
+            ]],
+        );
+        // Duplicate entries and already-cached 0x6040 object should not trigger extra requests.
+        let result = coe
+            .read_entry_descriptions(
+                &mut slave,
+                &[(0x6000, 1), (0x6000, 1), (0x6040, 0), (0x6020, 99)],
+                &[0x1A00, 0x1A00, 0x6040],
+            )
+            .unwrap();
+        assert_eq!(
+            result,
+            EntryDescriptions {
+                entries: vec![
+                    EntryDescriptionItem {
+                        index: 0x6000,
+                        subindex: 1,
+                        name: "Switch 1".into(),
+                        data_type: 1,
+                        bit_length: 1,
+                        access: 0x87,
+                    },
+                    EntryDescriptionItem {
+                        index: 0x6040,
+                        subindex: 0,
+                        name: "Controlword".into(),
+                        data_type: 6,
+                        bit_length: 16,
+                        access: 0x7F,
+                    },
+                ],
+                objects: vec![
+                    ObjectName {
+                        index: 0x1A00,
+                        name: "DI TxPDO".into(),
+                    },
+                    ObjectName {
+                        index: 0x6040,
+                        name: "Controlword".into(),
+                    },
+                ],
+            }
+        );
         slave.done();
     }
 }

@@ -545,6 +545,13 @@ class RustBusTransport:
     def read_coe_dictionary(self, position: int) -> list[dict[str, Any]]:
         return self._coe_request("coe_dictionary", position)
 
+    def read_coe_entry_descriptions(
+        self, position: int, entries: list[dict[str, int]], objects: list[int] | None = None,
+    ) -> dict[str, Any]:
+        return self._coe_request(
+            "coe_entry_descriptions", position, entries=entries, objects=list(objects or ()),
+        )
+
     def sdo_read_batch(self, position: int, items: list[dict[str, int]]) -> list[dict[str, bytes | str]]:
         return [
             {"data": bytes.fromhex(item["data"])} if "data" in item else item
