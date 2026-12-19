@@ -57,8 +57,8 @@ impl fmt::Display for MailboxError {
         match self {
             Self::Timeout(operation) => write!(f, "邮箱超时：{operation}"),
             Self::Bus(BusError::Failed { message, .. }) => f.write_str(message),
-            Self::Bus(BusError::NoResponse) => f.write_str("邮箱总线无回帧"),
-            Self::WorkCounter { ado, wkc } => write!(f, "邮箱地址 0x{ado:04X} 的 WKC 为 {wkc}"),
+            Self::Bus(BusError::NoResponse) => f.write_str("邮箱通信无应答"),
+            Self::WorkCounter { ado, wkc } => write!(f, "邮箱访问异常（0x{ado:04X}，WKC={wkc}）"),
             Self::Invalid(message) => f.write_str(message),
         }
     }

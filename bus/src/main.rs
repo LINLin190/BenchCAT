@@ -211,7 +211,7 @@ fn dispatch(
         Request::ListAdapters {} => {
             let devices = npcap::list_adapters().map_err(|_| {
                 TransportError::failed(
-                    "无法枚举网卡。请确认 Npcap 已安装并启用 WinPcap API-compatible Mode。",
+                    "无法获取网卡列表，请确认已安装 Npcap 并启用 WinPcap API-compatible Mode",
                 )
             })?;
             return Ok(Value::Array(

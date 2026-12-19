@@ -170,14 +170,14 @@ pub(super) fn status_datagram(address: u16, ado: u16) -> Datagram {
 }
 
 pub(super) fn not_in_cycle(position: i64) -> TransportError {
-    TransportError::new("not_in_cycle", format!("从站 {position} 未加入周期通信。"))
+    TransportError::new("not_in_cycle", format!("从站 {position} 未加入周期通信"))
         .at_position(position)
 }
 
 pub(crate) fn transition_timeout(position: i64) -> TransportError {
     TransportError::new(
         "transition_timeout",
-        format!("从站 {position} 状态切换超时。"),
+        format!("从站 {position} 状态切换超时"),
     )
 }
 
@@ -583,7 +583,7 @@ fn merge_output(current: &[u8], update: OutputUpdate) -> Result<Vec<u8>, Transpo
             if current.len() != data.len() {
                 return Err(TransportError::new(
                     "output_length",
-                    format!("输出数据长度不符：需要 {} 字节，当前 {} 字节。", current.len(), data.len()),
+                    format!("输出数据长度不符：需要 {} B，当前 {} B", current.len(), data.len()),
                 ));
             }
             return Ok(data);
@@ -591,13 +591,13 @@ fn merge_output(current: &[u8], update: OutputUpdate) -> Result<Vec<u8>, Transpo
         OutputUpdate::Entry { bit_offset, bit_length, value } => (bit_offset, bit_length, value),
     };
     if !(1..=64).contains(&bit_length) {
-        return Err(TransportError::new("invalid", "输出变量的位长度必须为 1 到 64。"));
+        return Err(TransportError::new("invalid", "输出变量的位长度必须为 1–64"));
     }
     if bit_offset < 0 || bit_offset > current.len() as i64 * 8 - bit_length {
-        return Err(TransportError::new("output_length", "输出变量的位范围超出从站输出映像。"));
+        return Err(TransportError::new("output_length", "输出变量的位范围超出从站输出映像"));
     }
     if bit_length < 64 && value >= 1_u64 << bit_length {
-        return Err(TransportError::new("invalid", "输出变量的值超出位长度允许的范围。"));
+        return Err(TransportError::new("invalid", "输出变量的值超出位长度允许的范围"));
     }
     let mut data = current.to_vec();
     for bit in 0..bit_length as usize {

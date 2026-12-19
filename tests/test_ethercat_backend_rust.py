@@ -322,7 +322,7 @@ def test_rust_session_reads_through_one_engine_and_checks_state(
             session_id=runtime.session_id,
         )
         assert error["code"] == "VALIDATION"
-        assert error["user_message"] == "状态请求未完成。请检查输入和当前操作条件。"
+        assert error["user_message"] == "状态请求失败，请检查输入参数"
         assert error["operation_result"] == "failed"
         assert calls == before
         assert runtime.dispatch("disconnect", {}) == {"connected": False}
@@ -581,8 +581,8 @@ def test_rust_coe_rpc_logs_emergency_and_preserves_abort(monkeypatch, caplog):
         with pytest.raises(PassiveDiscoveryError) as caught:
             channel.sdo_write(2, 0x1000, 0, b"\x34\0")
         assert str(ethercat_backend.EthercatBackend._normalize_error(
-            caught.value, "SDO write 0x1000:00",
-        )) == "SDO write 0x1000:00 failed (0x06010002): 对象只读"
+            caught.value, "写入 SDO 0x1000:00",
+        )) == "写入 SDO 0x1000:00失败（0x06010002）：对象只读"
         assert "slave=2 code=0x1234 register=0x07 data=01 02 03 04 05" in caplog.text
         with pytest.raises(PassiveDiscoveryError, match="从站 2 邮箱未就绪"):
             channel.read_coe_dictionary(2)
@@ -775,9 +775,9 @@ def test_rust_coe_normalizes_errors_and_leaves_topology_checks_to_rust():
         "E253", "LAN9252_COMPATIBLE",
     )]
 
-    with pytest.raises(CommunicationError, match="^SDO read 0x1000:00 failed: bad argument$"):
+    with pytest.raises(CommunicationError, match="^读取 SDO 0x1000:00失败：bad argument$"):
         device.sdo_read(1, 0x1000, 0)
-    with pytest.raises(CommunicationError, match="^读取对象字典 failed: bad argument$"):
+    with pytest.raises(CommunicationError, match="^读取对象字典失败：bad argument$"):
         device.read_coe_dictionary(1)
     assert channel.topology_calls == []
 

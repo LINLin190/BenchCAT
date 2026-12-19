@@ -39,7 +39,7 @@ impl fmt::Display for CoeError {
                 write!(f, "SDO 读取需要 {actual} 字节，缓冲区上限为 {limit} 字节")
             }
             Self::Abort(code) => write!(f, "SDO 中止 0x{code:08X}：{}", abort_description(*code)),
-            Self::InfoUnavailable => f.write_str("从站不支持 SDO 信息服务"),
+            Self::InfoUnavailable => f.write_str("从站不支持 SDO 信息"),
         }
     }
 }
@@ -281,7 +281,7 @@ impl Coe {
     pub fn object_list(&mut self, bus: &mut impl MailboxBus) -> Result<Vec<u16>, CoeError> {
         let body = self.info_request(bus, 1, &[1, 0])?;
         if body.len() < 2 || body.len() % 2 != 0 || body[..2] != [1, 0] {
-            return Err(CoeError::Protocol("SDO Info 对象列表类型或长度不符"));
+            return Err(CoeError::Protocol("SDO 信息对象列表类型或长度不符"));
         }
         Ok(body[2..]
             .chunks_exact(2)
@@ -297,7 +297,7 @@ impl Coe {
         let address = index.to_le_bytes();
         let body = self.info_request(bus, 3, &address)?;
         if body.len() < 6 || body[..2] != address {
-            return Err(CoeError::Protocol("SDO Info 对象描述的索引或长度不符"));
+            return Err(CoeError::Protocol("SDO 信息对象描述的索引或长度不符"));
         }
         Ok(ObjectDescription {
             index,
@@ -317,7 +317,7 @@ impl Coe {
         let [low, high] = index.to_le_bytes();
         let body = self.info_request(bus, 5, &[low, high, subindex, 7])?;
         if body.len() < 10 || body[..3] != [low, high, subindex] {
-            return Err(CoeError::Protocol("SDO Info 条目描述的对象地址或长度不符"));
+            return Err(CoeError::Protocol("SDO 信息条目描述的对象地址或长度不符"));
         }
         Ok(DictionaryEntry {
             subindex,
@@ -448,14 +448,14 @@ impl Coe {
                 result => result?,
             };
             if service(&response) != Some(SDO_INFO) || response.len() < 6 {
-                return Err(CoeError::Protocol("收到无效的 SDO Info 响应"));
+                return Err(CoeError::Protocol("SDO 信息响应格式异常"));
             }
             let command = response[2] & 0x7F;
             if command == 7 {
                 return Err(CoeError::Abort(read_u32(&response[6..])?));
             }
             if command != opcode + 1 {
-                return Err(CoeError::Protocol("SDO Info 响应命令不符"));
+                return Err(CoeError::Protocol("SDO 信息响应命令不符"));
             }
             let left = u16::from_le_bytes([response[4], response[5]]);
             // Later fragments carry only the continuation of the response body.
@@ -465,7 +465,7 @@ impl Coe {
                 return Ok(body);
             }
             if fragments >= MAX_INFO_FRAGMENTS {
-                return Err(CoeError::Protocol("SDO Info 分片数量超过上限"));
+                return Err(CoeError::Protocol("SDO 信息分片数量超过上限"));
             }
         }
     }
@@ -520,7 +520,7 @@ fn info_name(data: &[u8]) -> String {
 
 pub fn abort_description(code: u32) -> &'static str {
     match code {
-        0x05030000 => "toggle 位错误",
+        0x05030000 => "Toggle 位错误",
         0x05040000 => "SDO 协议超时",
         0x05040001 => "SDO 命令无效",
         0x05040005 => "内存不足",
@@ -989,7 +989,7 @@ mod tests {
         slave.expect(&[0, 0x80, 1, 0, 0, 0, 1, 0], &responses);
         assert_eq!(
             coe.object_list(&mut slave),
-            Err(CoeError::Protocol("SDO Info 分片数量超过上限"))
+            Err(CoeError::Protocol("SDO 信息分片数量超过上限"))
         );
         slave.done();
     }

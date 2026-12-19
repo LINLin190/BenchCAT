@@ -102,7 +102,7 @@ impl TransportError {
     pub(crate) fn pcap(error: NpcapError, context: &str) -> Self {
         match error {
             NpcapError::MediaDisconnected => Self::new("media_disconnected", "网卡没有链路"),
-            NpcapError::Library(_) => Self::failed("未检测到 Npcap/wpcap.dll"),
+            NpcapError::Library(_) => Self::failed("未检测到 Npcap，请先安装"),
             NpcapError::ImmediateReceive(detail) => Self::failed(format!(
                 "无法设置 EtherCAT 即时接收：{}",
                 detail_or(&detail, "unknown error")
@@ -354,7 +354,7 @@ impl<T: FrameExchange> Transport<T> {
         let wkc = self.station_write_raw(position, ado, data, timeout_us)?;
         if wkc != 1 {
             return Err(TransportError::failed(format!(
-                "FPWR 0x{ado:04X} 写入失败，WKC={wkc}"
+                "写入 0x{ado:04X} 失败（WKC={wkc}）"
             )));
         }
         Ok(())
@@ -369,7 +369,7 @@ impl<T: FrameExchange> Transport<T> {
         let Reply { data, wkc, .. } = self.station_read(position, ado, length, None)?;
         if wkc != 1 || data.len() != length {
             return Err(TransportError::failed(format!(
-                "FPRD 0x{ado:04X} 读取失败，WKC={wkc}"
+                "读取 0x{ado:04X} 失败（WKC={wkc}）"
             )));
         }
         Ok(data)
@@ -394,9 +394,8 @@ impl<T: FrameExchange> Transport<T> {
         }
         self.check_station_wkc(address, wkc)?;
         if wkc != 1 {
-            let name = if cmd == APWR { "APWR" } else { "FPWR" };
             return Err(TransportError::failed(format!(
-                "{name} 0x{ado:04X} 写入失败，WKC={wkc}"
+                "写入 0x{ado:04X} 失败（WKC={wkc}）"
             )));
         }
         Ok(())
@@ -416,10 +415,8 @@ impl<T: FrameExchange> Transport<T> {
         }
         self.check_station_wkc(address, wkc)?;
         if wkc != 1 || data.len() != length {
-            let name = if cmd == APRD { "APRD" } else { "FPRD" };
             return Err(TransportError::failed(format!(
-                "{name} 0x{ado:04X} WKC={wkc}，读取长度 {}/{length}",
-                data.len()
+                "读取 0x{ado:04X} 失败（WKC={wkc}）"
             )));
         }
         Ok(data)
@@ -435,7 +432,7 @@ impl<T: FrameExchange> Transport<T> {
             }
             if Instant::now() >= deadline {
                 return Err(TransportError::failed(format!(
-                    "EEPROM Busy 超时，0x0502=0x{status:04X}"
+                    "EEPROM 忙超时（0x0502=0x{status:04X}）"
                 )));
             }
             sleep(EEPROM_POLL_INTERVAL);
@@ -480,7 +477,7 @@ impl<T: FrameExchange> Transport<T> {
                 continue;
             }
             return Err(TransportError::failed(format!(
-                "EEPROM word 0x{word:04X} 命令失败，0x0502=0x{status:04X}"
+                "EEPROM 读写失败（字地址 0x{word:04X}，0x0502=0x{status:04X}）"
             )));
         }
         unreachable!()
@@ -567,7 +564,7 @@ impl<T: FrameExchange> Transport<T> {
         }
         if word_count > 0x10000 - start_word {
             return Err(TransportError::invalid(
-                "EEPROM 操作超出当前支持的 128 KiB 地址范围",
+                "EEPROM 地址超出 128 KB 上限",
             ));
         }
         let address = self.protocol_read_address(position)?;
@@ -594,7 +591,7 @@ impl<T: FrameExchange> Transport<T> {
         }
         if word_address >= 0x10000 {
             return Err(TransportError::invalid(
-                "EEPROM 操作超出当前支持的 128 KiB 地址范围",
+                "EEPROM 地址超出 128 KB 上限",
             ));
         }
         let address = self.write_address(position)?;
@@ -608,7 +605,7 @@ impl<T: FrameExchange> Transport<T> {
         let size = self.eeprom_read_words(address, 0x3E, 1)?;
         let words = (i64::from(u16::from_le_bytes([size[0], size[1]])) + 1) * 64;
         if words > 0x10000 {
-            return Err(TransportError::failed("EEPROM 操作超出当前支持的 128 KiB 地址范围"));
+            return Err(TransportError::failed("EEPROM 地址超出 128 KB 上限"));
         }
         Ok(words)
     }
@@ -636,7 +633,7 @@ impl<T: FrameExchange> Transport<T> {
         })?;
         match capability {
             Some(true) => Ok(()),
-            Some(false) => Err(TransportError::new("coe_info_unavailable", "从站不支持 SDO 信息服务")
+            Some(false) => Err(TransportError::new("coe_info_unavailable", "从站不支持 SDO 信息")
                 .at_position(position)),
             None => Err(TransportError::new("coe_unsupported", "该从站不支持 CoE").at_position(position)),
         }
@@ -669,7 +666,7 @@ impl<T: FrameExchange> Transport<T> {
             }
             word += length;
         }
-        Err(TransportError::failed("SII Category 超出声明容量或缺少结束标记"))
+        Err(TransportError::failed("SII 类别超出声明容量或缺少结束标记"))
     }
 
     pub fn read_mailbox_sm_config(
@@ -702,11 +699,11 @@ impl<T: FrameExchange> Transport<T> {
                 };
                 word += 2;
                 if header.len() != 4 || word + length > capacity_words {
-                    return Err(TransportError::failed("SII Category 超出声明容量"));
+                    return Err(TransportError::failed("SII 类别超出声明容量"));
                 }
                 if kind == 41 {
                     if length < 8 || length % 4 != 0 {
-                        return Err(TransportError::failed("SII SyncManager 类别长度无效"));
+                        return Err(TransportError::failed("SII 类别长度无效（SyncManager）"));
                     }
                     let entries = this.eeprom_read_words(address, word, 8)?;
                     let mut mailbox = Vec::with_capacity(16);
@@ -728,7 +725,7 @@ impl<T: FrameExchange> Transport<T> {
                 word += length;
             }
             Err(TransportError::failed(
-                "SII 声明支持邮箱，但缺少 SyncManager 类别",
+                "SII 声明支持邮箱，但缺少 SII 类别（SyncManager）",
             ))
         })
     }
@@ -995,7 +992,7 @@ mod tests {
         let error = channel.aprd(2, 0, 2, Some(0)).unwrap_err();
         assert!(start.elapsed() >= Duration::from_millis(2));
         assert_eq!(error.kind, "no_response");
-        assert_eq!(error.message, "EtherCAT 0x01 0x0000 响应超时（无匹配帧）");
+        assert_eq!(error.message, "访问 0x0000 超时（无匹配应答）");
         assert_eq!(channel.exchange.io.sent.len(), 1);
     }
 
@@ -1034,7 +1031,7 @@ mod tests {
         });
         let error = channel.eeprom_read(2, 0, 1).unwrap_err();
         assert_eq!(error.kind, "failed");
-        assert_eq!(error.message, "EEPROM word 0x0000 命令失败，0x0502=0x2000");
+        assert_eq!(error.message, "EEPROM 读写失败（字地址 0x0000，0x0502=0x2000）");
         assert!(channel.exchange.io.script.is_empty());
     }
 
@@ -1049,14 +1046,14 @@ mod tests {
         let error = channel.eeprom_read(2, 0, 1).unwrap_err();
         assert!(start.elapsed() >= EEPROM_TIMEOUT);
         assert_eq!(error.kind, "failed");
-        assert_eq!(error.message, "EEPROM Busy 超时，0x0502=0x8000");
+        assert_eq!(error.message, "EEPROM 忙超时（0x0502=0x8000）");
     }
 
     #[test]
     fn eeprom_restore_mismatch_reports_both_errors_when_needed() {
         for (controller_status, expected_prefix) in [
             (0, ""),
-            (0x4000, "EEPROM word 0x0000 命令失败，0x0502=0x4000；"),
+            (0x4000, "EEPROM 读写失败（字地址 0x0000，0x0502=0x4000）；"),
         ] {
             let mut script = begin_read();
             script.extend(command());
@@ -1189,7 +1186,7 @@ mod tests {
 
     #[test]
     fn failed_scan_allocation_invalidates_the_topology() {
-        for (stage, reason) in ["WKC=0", "0x0010 回读为 0x0000", "WKC=2", "0x0000 回读与指纹不符"].into_iter().enumerate() {
+        for (stage, reason) in ["WKC=0", "0x0010 回读为 0x0000", "WKC=2", "从站身份已变化（0x0000）"].into_iter().enumerate() {
             let (mut channel, expected) = topology_scan(&[(0, 0, false), (0, 0, false)]);
             channel.exchange.io.script.extend(scan_address(1, 0x1001));
             let [mut write, mut read_back] = scan_address(2, 0x1002);
@@ -1332,10 +1329,10 @@ mod tests {
     #[test]
     fn eeprom_write_failure_still_restores_access() {
         for (restore_value, expected) in [
-            (1, "EEPROM word 0x0010 命令失败，0x0502=0x4000"),
+            (1, "EEPROM 读写失败（字地址 0x0010，0x0502=0x4000）"),
             (
                 0,
-                "EEPROM word 0x0010 命令失败，0x0502=0x4000；\
+                "EEPROM 读写失败（字地址 0x0010，0x0502=0x4000）；\
                  EEPROM 控制权归还失败：EEPROM 控制权归还后读数不符",
             ),
         ] {
@@ -1408,9 +1405,9 @@ mod tests {
         missing.extend(finish_read(1));
 
         for (script, expected) in [
-            (invalid_length, "SII SyncManager 类别长度无效"),
+            (invalid_length, "SII 类别长度无效（SyncManager）"),
             (invalid_sm, "SII 邮箱 SM0 配置无效"),
-            (missing, "SII 声明支持邮箱，但缺少 SyncManager 类别"),
+            (missing, "SII 声明支持邮箱，但缺少 SII 类别（SyncManager）"),
         ] {
             let mut channel = transport(ScriptIo {
                 script: script.into(),

@@ -247,7 +247,7 @@ def test_flash_persistent_mismatch_finishes_writes_then_reports_diagnostics(samp
         assert result.comparison.differing_bytes > 0
         assert result.attempts == 1 and writes.count(0) == 1
         assert result.reset_sequence is None
-        for field in ("烧录失败", "expected=", "actual=", "word 0x0000"):
+        for field in ("烧录失败", "期望 0x", "实际 0x", "0x0000 处不一致"):
             assert field in result.image_verification
     finally:
         backend.disconnect()

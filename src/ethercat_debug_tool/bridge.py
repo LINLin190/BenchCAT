@@ -101,7 +101,7 @@ def _rust_layout_message(exc: BaseException, position: int | None = None) -> str
         position = getattr(exc, "position", None)
     if position is None:
         return str(exc)
-    return f"从站 {position}：无法确认输入和输出配置，未能切换到 SAFEOP。"
+    return f"从站 {position}：无法确认输入和输出配置，未能切换到 SAFEOP"
 
 
 def _rust_unsupported_layout_message(exc: BaseException, position: int | None = None) -> str:
@@ -109,20 +109,20 @@ def _rust_unsupported_layout_message(exc: BaseException, position: int | None = 
         position = getattr(exc, "position", None)
     if position is None:
         return str(exc)
-    return f"从站 {position} 的过程数据配置暂不受支持。"
+    return f"不支持从站 {position} 的过程数据配置"
 
 
 def _dc_period_message(position: int) -> str:
-    return f"从站 {position}：DC 同步需要 4 ms 或更长的通信周期，请在设置中修改。"
+    return f"从站 {position} 的 DC 同步需要至少 4 ms 周期，请在“设置”中修改"
 
 
 def _rust_cycle_fault_message(payload: Any) -> str:
     if isinstance(payload, dict):
         positions = payload.get("positions") or []
         if payload.get("reason") == "dc_safe_op":
-            return " ".join(f"从站 {int(position)}：时钟同步已中断，已切换到 SAFEOP。" for position in positions)
+            return "；".join(f"从站 {int(position)} 时钟同步已中断，已切换到 SAFEOP" for position in positions)
         if payload.get("reason") == "dc_lost":
-            return " ".join(f"从站 {int(position)}：时钟同步已中断。请刷新从站状态后再操作。" for position in positions)
+            return "；".join(f"从站 {int(position)} 时钟同步已中断，请刷新状态" for position in positions)
         if positions:
             return "；".join(
                 f"从站 {int(position)} 周期通信已中断，其他从站仍在运行，请刷新状态"
@@ -350,18 +350,19 @@ class StateRequestDisplayError(CommunicationError):
 
 
 _OPERATION_LABELS = {
-    "enumerate_adapters": "检测网卡",
+    "enumerate_adapters": "重新加载网卡",
     "auto_scan": "自动扫描",
     "connect": "连接网卡",
-    "disconnect": "断开网卡",
+    "disconnect": "断开连接",
     "scan": "扫描从站",
-    "read_states": "刷新从站状态",
+    "read_states": "刷新状态",
     "request_state": "状态请求",
-    "clear_error": "清除状态错误",
-    "reconfig": "重配置从站",
-    "recover": "恢复从站",
+    "clear_error": "清除错误",
+    "reconfig": "重新配置",
+    "recover": "故障恢复",
+    "register_reset": "复位 ESC",
     "stop_cycle": "停止周期通信",
-    "set_output": "写入输出数据",
+    "set_output": "写入输出",
     "set_output_entry": "写入输出变量",
     "coe_dictionary": "读取对象字典",
     "sdo_read_batch": "读取对象值",
@@ -400,7 +401,7 @@ def _user_error_message(exc: BaseException, code: str, method: str, mutating: bo
     if output_length_error is not None:
         return str(output_length_error)
     if isinstance(exc, StateReadFailure):
-        return "刷新从站状态未完成；请查看从站状态详情。"
+        return "刷新状态失败，请查看各从站状态"
     if code == "CANCELLED":
         return "操作已取消"
     if code == "EEPROM_BUSY":
@@ -408,13 +409,13 @@ def _user_error_message(exc: BaseException, code: str, method: str, mutating: bo
     if code == "SESSION_CHANGED":
         return "从站列表已更新，请重新操作"
     if code == "QUEUE_FULL":
-        return "当前操作较多，请稍后再试"
+        return "操作过多，请等当前操作完成后重试"
     if code == "WORKER_STALLED":
-        return "通信服务无响应，请重新启动软件后再连接设备"
+        return "通信服务无响应，请重启软件"
     if method == "esi_load" and (
         isinstance(exc, FileNotFoundError) or isinstance(exc.__cause__, FileNotFoundError)
     ):
-        return "无法找到该XML文件，请检查文件是否存在。"
+        return "未找到该 XML 文件，请检查文件是否存在"
     action = _OPERATION_LABELS.get(method)
     if action is None:
         if method.startswith("eeprom_"):
@@ -424,18 +425,19 @@ def _user_error_message(exc: BaseException, code: str, method: str, mutating: bo
         elif method.startswith("sdo_"):
             action = "SDO 操作"
         elif method.startswith(("esi_", "sii_")):
-            action = "设备描述操作"
+            action = "XML 操作"
         else:
             action = "当前操作"
-    if _find_exception(exc, RustNotSent) is not None:
-        return f"{action}未完成。请查看错误详情和当前操作条件。"
-    if _find_exception(exc, (RustNotInCycle, RustAlError, RustNotConfigured)) is not None:
-        return f"{action}未完成。请查看错误详情和当前操作条件。"
+    rust_reason = _find_exception(exc, RustNotSent) or _find_exception(
+        exc, (RustNotInCycle, RustAlError, RustNotConfigured)
+    )
+    if rust_reason is not None:
+        return f"{action}失败：{rust_reason}"
     if mutating and code == "COMMUNICATION":
-        return f"无法确认{action}的结果。请先刷新设备状态，确认结果后再操作。"
+        return f"无法确认{action}结果，请先刷新状态"
     if code == "VALIDATION":
-        return f"{action}未完成。请检查输入和当前操作条件。"
-    return f"{action}未完成。请查看错误详情和当前操作条件。"
+        return f"{action}失败，请检查输入参数"
+    return f"{action}失败，详情见消息历史"
 
 
 def _structured_error(
@@ -824,7 +826,7 @@ class BridgeRuntime:
         with self._worker_lock:
             if self._worker_stalled:
                 raise RuntimeError(
-                    "EtherCAT Worker 此前发生不可中断的通信超时；为避免请求继续堆积，请重新启动应用"
+                    "通信服务超时无响应，请重启软件"
                 )
             future = self.worker.submit(
                 operation,
@@ -841,8 +843,8 @@ class BridgeRuntime:
             # the backend may still be blocked in a native call; fail subsequent
             # requests immediately instead of building a minutes-long queue.
             if not future.cancel() and fault_on_timeout:
-                self._fault_worker(f"EtherCAT Worker 操作超时（{timeout:g} 秒）")
-            raise TimeoutError(f"EtherCAT Worker 操作超时（{timeout:g} 秒）") from exc
+                self._fault_worker(f"通信服务操作超时（{timeout:g} 秒）")
+            raise TimeoutError(f"通信服务操作超时（{timeout:g} 秒）") from exc
 
     def _auto_scan(self, preferred_adapter: str) -> dict[str, Any]:
         adapters = list(self._submit("enumerate_adapters"))
@@ -1199,7 +1201,7 @@ class BridgeRuntime:
                 if result.wkc == 1:
                     values.append(result)
                 else:
-                    errors[key] = f"0x{address:04X} 读取失败，WKC={result.wkc}"
+                    errors[key] = f"0x{address:04X} 读取失败（WKC={result.wkc}）"
             else:
                 ranges[(address, size)] = definition
         for frame in RegisterService.read_frames(ranges):
@@ -1221,7 +1223,7 @@ class BridgeRuntime:
                 if result.wkc == 1 and len(result.data) == size:
                     values.append(result)
                 else:
-                    errors[key] = f"0x{address:04X} 读取失败，WKC={result.wkc}，长度 {len(result.data)}/{size}"
+                    errors[key] = f"0x{address:04X} 读取失败（WKC={result.wkc}）"
         # Refresh values without retransmitting unchanged documentation and RAM windows.
         catalog_version = self.profiles.catalog_version(profile, *(counts or (None, None)))
         catalog_changed = params.get("all") and params.get("catalog_version") != catalog_version
@@ -1366,7 +1368,7 @@ class BridgeRuntime:
             return result
         if method == "connect":
             if self.connected:
-                raise RuntimeError("Master 已连接；请先断开当前网卡")
+                raise RuntimeError("网卡已连接，请先断开")
             adapter = str(params["adapter"])
             try:
                 self._submit("connect", adapter)
@@ -1401,7 +1403,7 @@ class BridgeRuntime:
             if self._cycle_positions:
                 raise RuntimeError("请先将处于 OP 的从站切换到 SAFEOP，再重新扫描。")
             if not self.connected:
-                raise RuntimeError("Master 未连接，无法扫描从站")
+                raise RuntimeError("网卡未连接，无法扫描从站")
             try:
                 adapter = self.master_state.snapshot().adapter
 
@@ -1487,7 +1489,7 @@ class BridgeRuntime:
                 restricted_positions = dc_positions
             if restricted_positions and cycle_period_ms < 4:
                 raise StateRequestDisplayError(
-                    " ".join(_dc_period_message(target) for target in restricted_positions),
+                    "；".join(_dc_period_message(target) for target in restricted_positions),
                     {"target": int(state), "positions": restricted_positions}, "failed",
                 )
             if cycle_period_ms not in {2, 4, 10, 20, 50}:
@@ -1617,9 +1619,9 @@ class BridgeRuntime:
                             state_separator = " "
                     if al_code and not (raw_state or 0) & 0x40:
                         name = al_status_info(al_code).name
-                        if name == "未知AL状态码":
+                        if name == "未知 AL 状态码":
                             name = "未知状态码"
-                        return f"{prefix}；当前为{state_separator}{current_label}；AL 错误码 0x{al_code:04X}（{name}）"
+                        return f"{prefix}；当前为{state_separator}{current_label}；AL 状态码 0x{al_code:04X}（{name}）"
                     if timed_out:
                         transition = f"从站 {slave.position}：{current_label} → {state.label} 超时"
                         # Only a transition timeout means the slave did not answer the AL request.
@@ -1654,11 +1656,11 @@ class BridgeRuntime:
                 result = self._submit(operation, position, 2_000_000, write_position=position)
                 succeeded = result.succeeded if isinstance(result, ReconfigResult) else bool(result)
                 if not succeeded:
-                    raise RuntimeError(f"从站 {position} {method} 未成功")
+                    raise RuntimeError(f"从站 {position} {_OPERATION_LABELS[method]}失败")
                 slaves = list(self._submit("read_states"))
                 recovered = next((item for item in slaves if item.position == position), None)
                 if recovered is None:
-                    raise RuntimeError(f"从站 {position} {method} 返回成功，但状态复核时未发现该从站")
+                    raise RuntimeError(f"从站 {position} {_OPERATION_LABELS[method]}返回成功，但状态复核时未发现该从站")
                 raw = int(recovered.state) if recovered.raw_state is None else recovered.raw_state
                 expected = recovered.state
                 if method == "reconfig":
@@ -1667,8 +1669,8 @@ class BridgeRuntime:
                 if (expected is EtherCatState.NONE or recovered.state_error
                         or not al_state_reached(raw, expected) or unexplained_code):
                     raise RuntimeError(
-                        f"从站 {position} {method} 返回成功，但状态复核未通过："
-                        f"{recovered.state.name}，AL 状态码 0x{int(recovered.al_status):04X}"
+                        f"从站 {position} {_OPERATION_LABELS[method]}返回成功，但状态复核未通过："
+                        f"{recovered.state.label}，AL 状态码 0x{int(recovered.al_status):04X}"
                     )
             except (StaleMasterSession, TopologyChangedError):
                 raise
@@ -1716,7 +1718,7 @@ class BridgeRuntime:
             except RustCoeInfoUnavailable as exc:
                 device = self._matching_esi_device(position)
                 if device is None or not device.objects:
-                    raise CoeDictionaryUnavailable("从站不支持 SDO 信息服务，且未找到匹配的 ESI 文件") from exc
+                    raise CoeDictionaryUnavailable("从站不支持 SDO 信息，且未找到匹配的 ESI 文件") from exc
                 return {"source": "esi", "objects": dictionary_from_esi(device.objects)}
         if method == "pdo_mapping":
             position = int(params["position"])
@@ -1904,11 +1906,11 @@ class BridgeRuntime:
         if method == "register_execute_write":
             stored = self.write_plans.pop(str(params["plan_id"]), None)
             if stored is None:
-                raise RuntimeError("写入失败：本次操作无法继续，请重新操作。")
+                raise RuntimeError("写入计划已失效，请重新读取后再写入")
             if stored.session_id != self.session_id:
-                raise RuntimeError("写入失败：目标从站连接已变化，请重新操作。")
+                raise RuntimeError("写入计划已失效，请重新读取后再写入")
             if stored.slave_signature != self._slave_signature(stored.plan.position):
-                raise RuntimeError("写入失败：目标从站已变化，请重新操作。")
+                raise RuntimeError("写入计划已失效，请重新读取后再写入")
             plan = stored.plan
             details = {
                 "position": plan.position,
@@ -1938,7 +1940,7 @@ class BridgeRuntime:
             profile_name = self._register_profile(params, position, registry)
             profile = registry.get(profile_name)
             if not profile.reset_supported:
-                raise RuntimeError(f"{profile_name} 未声明支持 ESC RES 复位序列")
+                raise RuntimeError(f"{profile_name} 不支持软件复位 ESC")
             self._require_rust_station_out_of_cycle(position)
             try:
                 result = self._audited(
@@ -2103,7 +2105,7 @@ class BridgeRuntime:
             document = self._get_asset(self.documents, str(params["document_id"]))
             ordinal = int(params["ordinal"])
             if not 0 <= ordinal < len(document.devices):
-                raise ValueError("请明确选择一个有效的 XML Device")
+                raise ValueError("请选择有效的设备型号")
             device = document.devices[ordinal]
             original_config_data = device.config_data
             if params.get("config_data") is not None:
@@ -2181,7 +2183,7 @@ class BridgeRuntime:
             self._require_rust_station_out_of_cycle(position)
             target, device, target_session, target_position, _ = self._get_asset(self.targets, str(params["target_id"]))
             if target_session != self.session_id or target_position not in (None, position):
-                raise RuntimeError("烧录失败：目标从站或连接已变化，请重新操作。")
+                raise RuntimeError("烧录失败：从站或连接已变化，请重试")
             self.cancel.clear()
             details = {
                 "position": position,

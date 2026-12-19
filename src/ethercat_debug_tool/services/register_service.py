@@ -198,18 +198,18 @@ class RegisterService:
             if result.write_wkc != 1:
                 return RegisterWriteResult(result.write_wkc or 0, None, False, f"写入失败：WKC={result.write_wkc}")
             if result.read_error:
-                return RegisterWriteResult(1, None, None, f"写入 WKC=1；回读失败：{result.read_error}")
+                return RegisterWriteResult(1, None, None, f"已写入，回读失败：{result.read_error}")
             if result.readback is None or result.readback.wkc != 1:
                 wkc = result.readback.wkc if result.readback is not None else None
-                return RegisterWriteResult(1, None, None, f"写入 WKC=1；回读 WKC={wkc}，未取得有效值")
-            return RegisterWriteResult(1, result.readback.data, None, "写入 WKC=1；已回读当前值，请按寄存器语义判断结果")
+                return RegisterWriteResult(1, None, None, f"已写入，回读未取得有效值（WKC={wkc}）")
+            return RegisterWriteResult(1, result.readback.data, None, "已写入并回读，请对照字段确认")
         if plan.semantics is not AccessSemantics.WO:
             current = self.read(plan.position, plan.address, len(plan.target), timeout_us).data
             if current != plan.current:
                 raise RuntimeError("写入失败：寄存器当前值已变化，请重新操作。")
         self.backend.register_write(plan.position, plan.address, plan.target, timeout_us)
         if plan.semantics in {AccessSemantics.WO, AccessSemantics.SELF_CLEARING}:
-            return RegisterWriteResult(1, None, None, "FPWR 成功，无法通过静态回读确认语义结果")
+            return RegisterWriteResult(1, None, None, "已写入，此类寄存器无法回读确认")
         readback = self.read(plan.position, plan.address, len(plan.target), timeout_us).data
         if plan.semantics is AccessSemantics.RW:
             valid = readback == plan.target
@@ -225,10 +225,10 @@ class RegisterService:
         elif plan.semantics is AccessSemantics.WAC:
             valid = all(actual == 0 for actual in readback)
         elif plan.semantics is AccessSemantics.VOLATILE:
-            return RegisterWriteResult(1, readback, None, "FPWR 成功；寄存器易变，不执行整值相等判断")
+            return RegisterWriteResult(1, readback, None, "已写入，寄存器值会随硬件变化，请自行确认")
         else:
             valid = False
-        return RegisterWriteResult(1, readback, valid, "写入并验证成功" if valid else "写入后校验失败")
+        return RegisterWriteResult(1, readback, valid, "已写入，回读一致" if valid else "写入后校验失败")
 
 
 class ResetService:

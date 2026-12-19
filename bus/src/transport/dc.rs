@@ -35,11 +35,11 @@ impl<T: FrameExchange> Transport<T> {
             }
         }
         let Some(&(reference, reference_width, _)) = clocks.first() else {
-            return Err(TransportError::failed("总线上没有支持 DC 的从站。"));
+            return Err(TransportError::failed("总线上没有支持 DC 的从站"));
         };
         let host_latch = Instant::now();
         let utc_ns = SystemTime::now().duration_since(UNIX_EPOCH + Duration::from_secs(946_684_800))
-            .map_err(|_| TransportError::failed("主机时间早于 EtherCAT 时钟纪元。"))?.as_nanos() as u64;
+            .map_err(|_| TransportError::failed("本机系统时间早于 2000 年，请校准系统时间"))?.as_nanos() as u64;
         let latch = self.single(0x08, 0, 0x0900, vec![0; 4], SINGLE_TIMEOUT)?;
         if latch.adp != count || latch.wkc < clocks.len() as u16 || latch.wkc > count {
             return Err(TransportError::failed("读取 DC 端口接收时间无应答"));
@@ -90,7 +90,7 @@ impl<T: FrameExchange> Transport<T> {
     pub(crate) fn dc_write_checked(&mut self, position: i64, ado: u16, value: &[u8]) -> Result<(), TransportError> {
         self.fp_wr(position, ado, value)?;
         if self.fp_rd(position, ado, value.len())? != value {
-            return Err(TransportError::failed(format!("从站 {position} 的 0x{ado:04X} 读回不一致。")));
+            return Err(TransportError::failed(format!("从站 {position} 的 0x{ado:04X} 回读不一致")));
         }
         Ok(())
     }
@@ -116,7 +116,7 @@ impl<T: FrameExchange> Transport<T> {
             }
             let time = base.reference_time(&reply.data, sent);
             if last_time.is_some_and(|previous| time <= previous) {
-                return Err(TransportError::failed(format!("参考站 {} 的 DC 时间未推进。", base.reference.position)));
+                return Err(TransportError::failed(format!("从站 {}（DC 参考时钟）的系统时间未推进", base.reference.position)));
             }
             last_time = Some(time);
             if sent.elapsed() <= Duration::from_millis(1) {
@@ -156,6 +156,6 @@ impl<T: FrameExchange> Transport<T> {
         }
         let (position, detail) = worst.map_or((base.reference.position, "无有效时差样本".to_owned()),
             |(position, diff)| (position, format!("末次时差 {diff} ns")));
-        Err(TransportError::new("dc_sync", format!("从站 {position}：等待时钟同步超时（{detail}）。")).at_position(position))
+        Err(TransportError::new("dc_sync", format!("从站 {position}：等待时钟同步超时（{detail}）")).at_position(position))
     }
 }

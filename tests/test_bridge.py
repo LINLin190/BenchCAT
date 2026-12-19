@@ -406,7 +406,7 @@ def test_register_write_plan_is_invalidated_by_rescan(tmp_path) -> None:
         )
         runtime.dispatch("scan", {})
 
-        with pytest.raises(RuntimeError, match="写入失败"):
+        with pytest.raises(RuntimeError, match="写入计划已失效"):
             runtime.dispatch("register_execute_write", {"plan_id": prepared["plan_id"]})
     finally:
         runtime.shutdown()
@@ -434,12 +434,12 @@ def test_running_worker_timeout_marks_bridge_stalled_and_fails_fast(tmp_path) ->
         release.wait(1)
 
     try:
-        with pytest.raises(TimeoutError, match="Worker 操作超时"):
+        with pytest.raises(TimeoutError, match="通信服务操作超时"):
             runtime._submit(blocked, timeout=0.01)
         assert started.is_set()
 
         before = time.perf_counter()
-        with pytest.raises(RuntimeError, match="请求继续堆积"):
+        with pytest.raises(RuntimeError, match="通信服务超时无响应"):
             runtime._submit("read_states", timeout=1)
         assert time.perf_counter() - before < 0.1
     finally:
@@ -742,7 +742,7 @@ def test_blank_eeprom_raw_read_and_bound_flash_do_not_require_init(tmp_path, wor
         raw = runtime.dispatch("eeprom_read", {"position": 1, "capacity": 2048})
         assert raw["data"] == b"\xff" * 2048 and not raw["sii_valid"]
         loaded = runtime.dispatch("esi_load", {"path": str(workspace / "ESI示例" / "SlaveCTT_900e80.xml")})
-        with pytest.raises(ValueError, match="XML Device"):
+        with pytest.raises(ValueError, match="设备型号"):
             runtime.dispatch("sii_generate", {"document_id": loaded["document_id"], "ordinal": -1})
         target = runtime.dispatch("sii_generate", {"document_id": loaded["document_id"], "ordinal": 0, "position": 1})
         with pytest.raises(RuntimeError, match="已变化"):
@@ -913,10 +913,10 @@ def test_state_request_failure_reports_al_error_without_raw_transport_detail(mon
         assert "AL 状态 0x0001" not in message
         assert "APWR" not in message and "WKC" not in message
         if al_code:
-            assert "AL 错误码 0x0011" in message
+            assert "AL 状态码 0x0011" in message
             assert "无法确认请求结果" not in message
         else:
-            assert "AL 错误码" not in message
+            assert "AL 状态码" not in message
             assert message == "从站 1：SAFEOP 请求未完成；无法确认请求结果"
     finally:
         runtime.shutdown()
@@ -1015,7 +1015,7 @@ def test_manual_state_failure_keeps_al_code_when_later_refresh_clears_or_fails(m
         with pytest.raises(StateRequestDisplayError) as caught:
             runtime.dispatch("request_state", {"position": 1, "state": 2})
         assert caught.value.details["observations"] == [{"position": 1, "raw_state": 0x11, "al_status": 0x0016}]
-        assert "AL 错误码 0x0016" not in str(caught.value)
+        assert "AL 状态码 0x0016" not in str(caught.value)
         if refresh_fails:
             assert str(caught.value) == "从站 1：PREOP 请求未完成；无法读取从站状态"
             assert runtime.slaves[0].state_error_kind == "read_failed"
@@ -1075,7 +1075,7 @@ def test_pdo_failure_with_invalid_refresh_keeps_stage_and_per_slave_observations
                                   spec=runtime.registry.require("request_state"), session_id=runtime.session_id)
         expected = f"从站 1：SAFEOP 请求未完成；当前为未知状态({state_nibble})"
         if al_code:
-            expected += "；AL 错误码 0x1600（未知状态码）"
+            expected += "；AL 状态码 0x1600（未知状态码）"
         assert error["user_message"] == expected
         assert "网络" not in error["user_message"] and "供电" not in error["user_message"]
         assert error["code"] == "STATE_REQUEST_FAILED" and error["category"] == "configuration"
@@ -1261,7 +1261,7 @@ def test_rust_bridge_request_state_routes_with_period_without_stopping_other_mem
             runtime.dispatch("request_state", {"position": 1, "state": 4, "cycle_period_ms": 7})
         calls.clear()
         sync = {"1": {"mode": "dc", "shift_us": 300, "assign_activate": 0x0300}}
-        with pytest.raises(StateRequestDisplayError, match="从站 1：DC 同步需要 4 ms"):
+        with pytest.raises(StateRequestDisplayError, match="从站 1 的 DC 同步需要至少 4 ms"):
             runtime.dispatch("request_state", {"position": 1, "state": 4, "cycle_period_ms": 2, "sync": sync})
         assert not calls
         runtime.dispatch("request_state", {"position": 1, "state": 4, "cycle_period_ms": 4, "sync": sync})
@@ -1325,8 +1325,8 @@ def test_rust_bridge_all_states_routes_sync_by_station(monkeypatch) -> None:
             runtime.dispatch("request_state", {"position": None, "state": 8, "cycle_period_ms": 2, "sync": sync})
         assert caught.value.details["positions"] == [2, 3]
         assert str(caught.value) == (
-            "从站 2：DC 同步需要 4 ms 或更长的通信周期，请在设置中修改。 "
-            "从站 3：DC 同步需要 4 ms 或更长的通信周期，请在设置中修改。"
+            "从站 2 的 DC 同步需要至少 4 ms 周期，请在“设置”中修改；"
+            "从站 3 的 DC 同步需要至少 4 ms 周期，请在“设置”中修改"
         )
         assert not calls
 
@@ -1476,8 +1476,8 @@ def test_rust_bridge_repairs_other_station_while_cycle_member_runs(monkeypatch) 
 @pytest.mark.parametrize(
     ("error_type", "expected"),
     [
-        (RustLayoutError, "从站 1：无法确认输入和输出配置，未能切换到 SAFEOP。"),
-        (RustUnsupportedLayoutError, "从站 1 的过程数据配置暂不受支持。"),
+        (RustLayoutError, "从站 1：无法确认输入和输出配置，未能切换到 SAFEOP"),
+        (RustUnsupportedLayoutError, "不支持从站 1 的过程数据配置"),
     ],
 )
 def test_rust_bridge_state_failure_maps_runtime_layout_texts(monkeypatch, error_type, expected) -> None:
@@ -1547,15 +1547,15 @@ def test_rust_bridge_cycle_fault_uses_approved_single_and_whole_link_texts(monke
 def test_not_sent_is_known_failure_and_unconfirmed_stays_unknown() -> None:
     spec = load_command_registry().require("sdo_write")
     error = _structured_error(
-        RustNotSent("EtherCAT request expired before transmission"),
+        RustNotSent("请求排队超时，未发出"),
         request_id=1, method="sdo_write", spec=spec, session_id=1,
     )
     assert error["operation_result"] == "failed"
-    assert error["user_message"] == "SDO 操作未完成。请查看错误详情和当前操作条件。"
+    assert error["user_message"] == "SDO 操作失败：请求排队超时，未发出"
     assert "无法确认" not in error["user_message"]
 
-    wrapped = CommunicationError("SDO write failed: EtherCAT request expired before transmission")
-    wrapped.__cause__ = RustNotSent("EtherCAT request expired before transmission")
+    wrapped = CommunicationError("写入 SDO 失败：请求排队超时，未发出")
+    wrapped.__cause__ = RustNotSent("请求排队超时，未发出")
     wrapped_error = _structured_error(
         wrapped, request_id=2, method="sdo_write", spec=spec, session_id=1,
     )

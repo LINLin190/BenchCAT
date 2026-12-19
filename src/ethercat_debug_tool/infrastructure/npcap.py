@@ -31,14 +31,14 @@ class NpcapStatus:
     @property
     def guidance(self) -> str:
         if not self.installed:
-            return "未检测到 Npcap。"
+            return "未检测到 Npcap"
         if self.version is None:
-            return "已检测到 Npcap，但无法确认版本。"
+            return "已检测到 Npcap，但无法确认版本"
         if self.version < NPCAP_REQUIRED_VERSION:
-            return f"Npcap {self.version_text} 低于所需的 1.88。"
+            return f"Npcap {self.version_text} 低于所需的 1.88"
         if not self.compatible:
-            return "Npcap 未启用 WinPcap API-compatible Mode。"
-        return f"Npcap {self.version_text} 已就绪，WinPcap 兼容模式可用。"
+            return "Npcap 未启用 WinPcap API-compatible Mode"
+        return f"Npcap {self.version_text} 已就绪，WinPcap API-compatible Mode 可用"
 
 
 def parse_version(value: str) -> tuple[int, ...] | None:

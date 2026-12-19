@@ -65,5 +65,5 @@ def read_manual(filename: str, manual_root: Path | None = None) -> bytes:
         raise ValueError("未知的寄存器手册")
     path = (manual_root or default_manual_root()) / filename
     if not path.is_file():
-        raise FileNotFoundError(f"缺少离线手册：{filename}，请重新安装完整应用")
+        raise FileNotFoundError(f"缺少离线手册：{filename}，请重新安装软件")
     return path.read_bytes()

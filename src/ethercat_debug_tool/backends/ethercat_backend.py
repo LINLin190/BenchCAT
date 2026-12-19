@@ -228,7 +228,7 @@ class EthercatBackend:
             channel.set_slaves(self._slaves)
 
     def enumerate_adapters(self) -> list[AdapterInfo]:
-        hint = "无法枚举网卡。请确认 Npcap 已安装并启用 WinPcap API-compatible Mode。"
+        hint = "无法获取网卡列表，请确认已安装 Npcap 并启用 WinPcap API-compatible Mode"
         try:
             return RustBusTransport.list_adapters()
         except PassiveDiscoveryError as exc:
@@ -240,9 +240,9 @@ class EthercatBackend:
             passive.open()
         except (ConnectionError, OSError, PassiveDiscoveryError) as exc:
             passive.close()
-            hint = "请检查网卡状态、管理员权限以及 Npcap 的 WinPcap 兼容模式。"
+            hint = "请检查网卡状态、管理员权限以及 Npcap 的 WinPcap API-compatible Mode"
             if ctypes.util.find_library("wpcap") is None:
-                hint = "未检测到 Npcap/wpcap，请安装 Npcap 并启用 WinPcap API-compatible Mode。"
+                hint = "未检测到 Npcap，请安装 Npcap 并启用 WinPcap API-compatible Mode"
             raise EnvironmentError(f"无法打开 EtherCAT 网卡。{hint}") from exc
         self._passive = passive
         self._adapter_name = adapter_name
@@ -389,7 +389,7 @@ class EthercatBackend:
                             al_code = int.from_bytes(code, "little") if code_wkc == 1 and len(code) == 2 else None
                             if raw_wkc != 1 or code_wkc != 1 or len(raw) != 2 or len(code) != 2:
                                 error_type = PassiveNoResponse if raw_wkc == 0 or code_wkc == 0 else StateRegisterReadError
-                                raise error_type(f"读取从站状态无应答（AL 状态 WKC={raw_wkc}，AL 代码 WKC={code_wkc}）")
+                                raise error_type(f"读取从站状态无应答（AL 状态 WKC={raw_wkc}，AL 状态码 WKC={code_wkc}）")
                             if (raw_state & 0x0F) not in {1, 2, 3, 4, 8}:
                                 raise StateValueError(f"AL 状态值无效：0x{raw_state:04X}")
                             break
@@ -426,7 +426,7 @@ class EthercatBackend:
     def probe_states(self) -> list[SlaveInfo]:
         self._require_connection()
         if self._passive is None:
-            raise CommunicationError("被动状态探测通道不可用")
+            raise CommunicationError("网卡未打开，请重新连接网卡")
         states = []
         for info in self._slaves:
             raw = code = None
@@ -436,12 +436,12 @@ class EthercatBackend:
                     0x01, 1 - info.position, [(0x0130, 2), (0x0134, 2)], 2000
                 )
                 if len(values) != 2:
-                    raise StateRegisterReadError("状态探测返回的寄存器数量异常")
+                    raise StateRegisterReadError("读取从站状态异常")
                 raw = int.from_bytes(values[0][0], "little") if values[0][1] == 1 and len(values[0][0]) == 2 else None
                 code = int.from_bytes(values[1][0], "little") if values[1][1] == 1 and len(values[1][0]) == 2 else None
                 if any(wkc != 1 or len(data) != 2 for data, wkc in values):
                     error_type = PassiveNoResponse if any(wkc == 0 for _, wkc in values) else StateRegisterReadError
-                    raise error_type(f"读取从站状态无应答（WKC={[wkc for _, wkc in values]}）")
+                    raise error_type(f"读取从站状态无应答（AL 状态 WKC={values[0][1]}，AL 状态码 WKC={values[1][1]}）")
                 states.append(_state_observation(info, raw, code))
             except (CommunicationError, PassiveDiscoveryError, OSError) as exc:
                 states.append(_state_observation(info, raw, code, exc))
@@ -454,7 +454,7 @@ class EthercatBackend:
         traversal: bool = False,
     ) -> int:
         if self._passive is None:
-            raise CommunicationError("被动状态控制通道不可用")
+            raise CommunicationError("网卡未打开，请重新连接网卡")
         try:
             read = (
                 self._passive.station_read
@@ -532,8 +532,8 @@ class EthercatBackend:
                 return False  # An earlier request already reached the desired state.
             if time.monotonic() >= deadline:
                 raise StateTransitionTimeoutError(
-                    f"从站 {position} AL Control 等待 PDI 处理超时；"
-                    f"AL status 0x{raw:04X}, AL status code 0x{code:04X}"
+                    f"从站 {position} AL 控制等待 PDI 处理超时"
+                    f"（AL 状态 0x{raw:04X}，AL 状态码 0x{code:04X}）"
                 )
             time.sleep(min(0.001, max(0, deadline - time.monotonic())))
         return True
@@ -561,9 +561,8 @@ class EthercatBackend:
             if al_state_reached(raw, expected):
                 return
             detail = (
-                f"从站 {position} 请求 {expected.label} 失败："
-                f"AL status 0x{raw:04X}, AL status code 0x{code:04X}, "
-                f"ESC configuration 0x{esc_config:02X} (device emulation {esc_config & 1})"
+                f"从站 {position} 请求 {expected.label} 失败"
+                f"（AL 状态 0x{raw:04X}，AL 状态码 0x{code:04X}）"
             )
             if not control & 0x10 and raw & 0x10:
                 raise CommunicationError(detail)
@@ -662,7 +661,7 @@ class EthercatBackend:
         if channel is None or not self._slaves:
             raise CommunicationError("未发现可用于状态请求的从站")
         if not isinstance(channel, RustBusTransport):
-            raise CommunicationError("当前 Rust 会话无法请求该状态，请确认总线已扫描")
+            raise CommunicationError("当前无法请求该状态，请先扫描从站")
         deadline = _request.deadline
         positions = tuple(range(1, len(self._slaves) + 1)) if position is None else (position,)
         if cycle_period_ms not in {2, 4, 10, 20, 50}:
@@ -731,7 +730,7 @@ class EthercatBackend:
             try:
                 state = EtherCatState(raw & 0x0F)
             except ValueError as exc:
-                raise CommunicationError(f"从站 {position} AL status 0x{raw:04X} 无法确认") from exc
+                raise CommunicationError(f"从站 {position} AL 状态无法确认（0x{raw:04X}）") from exc
             control = int(state) if esc_config & 1 else int(state) | 0x10
             self._write_al_control(position, control, state, deadline, esc_config)
         return self.read_states()
@@ -741,7 +740,7 @@ class EthercatBackend:
 
     def reconfig_with_result(self, position: int, timeout_us: int) -> ReconfigResult:
         if not any(info.position == position for info in self._slaves) or self._passive is None:
-            raise CommunicationError(f"从站 {position} 的原始重配置通道不可用，请先扫描总线")
+            raise CommunicationError(f"从站 {position} 不可用，请重新扫描")
         deadline = time.monotonic() + timeout_us / 1_000_000
         config = self._read_passive_register(position, 0x0141, 1, deadline=deadline)
         raw, _ = self._read_al(position, deadline=deadline)
@@ -752,7 +751,7 @@ class EthercatBackend:
         if restore_safe_op:
             target = EtherCatState.SAFE_OP
         elif original is EtherCatState.BOOT:
-            notice = "从站原为 BOOT，本次重配置使用标准邮箱，已停在 PREOP"
+            notice = "从站原为 BOOT，本次重新配置使用标准邮箱，已停在 PREOP"
 
         self._invalidate_mapping()
         if raw & 0x10 and not config & 1:
@@ -779,7 +778,7 @@ class EthercatBackend:
 
     def recover(self, position: int, timeout_us: int) -> bool:
         if not any(info.position == position for info in self._slaves) or self._passive is None:
-            raise CommunicationError(f"从站 {position} 的原始重配置通道不可用，请先扫描总线")
+            raise CommunicationError(f"从站 {position} 不可用，请重新扫描")
         self._invalidate_mapping()
         channel = self._passive
         assert isinstance(channel, RustBusTransport)
@@ -790,7 +789,7 @@ class EthercatBackend:
         except RustNotSent:
             raise
         except PassiveDiscoveryError as exc:
-            raise self._normalize_error(exc, "恢复从站") from exc
+            raise self._normalize_error(exc, "故障恢复") from exc
         return True
 
     @staticmethod
@@ -811,8 +810,8 @@ class EthercatBackend:
             return TopologyChangedError(str(exc))
         abort = getattr(exc, "abort_code", None)
         desc = getattr(exc, "desc", None) or getattr(exc, "message", None) or str(exc)
-        suffix = f" (0x{abort:08X})" if abort is not None else ""
-        return CommunicationError(f"{operation} failed{suffix}: {desc}")
+        suffix = f"（0x{abort:08X}）" if abort is not None else ""
+        return CommunicationError(f"{operation}失败{suffix}：{desc}")
 
     def _rust_coe_channel(self, position: int) -> RustBusTransport:
         channel = self._passive
@@ -830,13 +829,13 @@ class EthercatBackend:
         try:
             return channel.sdo_read(position, index, subindex, size)
         except (PassiveDiscoveryError, ValueError) as exc:
-            raise self._normalize_error(exc, f"SDO read 0x{index:04X}:{subindex:02X}") from exc
+            raise self._normalize_error(exc, f"读取 SDO 0x{index:04X}:{subindex:02X}") from exc
 
     def sdo_write(self, position: int, index: int, subindex: int, data: bytes) -> None:
         rust_channel = self._rust_coe_channel(position)
         if 0x1600 <= index <= 0x1BFF or index in (0x1C12, 0x1C13):
             self._invalidate_mapping()
-        operation = f"SDO write 0x{index:04X}:{subindex:02X}"
+        operation = f"写入 SDO 0x{index:04X}:{subindex:02X}"
         try:
             rust_channel.sdo_write(position, index, subindex, data)
         except (PassiveDiscoveryError, ValueError) as exc:
@@ -921,7 +920,7 @@ class EthercatBackend:
         except (RustNotSent, RustNotInCycle, RustOutputLength):
             raise
         except PassiveDiscoveryError as exc:
-            raise self._normalize_error(exc, "设置输出") from exc
+            raise self._normalize_error(exc, "写入输出") from exc
 
     def set_output_entry(self, position: int, bit_offset: int, bit_length: int, value: str) -> bytes:
         channel = self._output_channel(position)
@@ -930,7 +929,7 @@ class EthercatBackend:
         except (RustNotSent, RustNotInCycle, RustOutputLength):
             raise
         except PassiveDiscoveryError as exc:
-            raise self._normalize_error(exc, "设置输出") from exc
+            raise self._normalize_error(exc, "写入输出") from exc
         return bytes.fromhex(result["data"])
 
     def eeprom_read_block(
@@ -959,8 +958,8 @@ class EthercatBackend:
                     pass
                 raise self._normalize_error(
                     exc,
-                    f"EEPROM read word 0x{word_address:04X} "
-                    f"(0x0502={f'0x{status:04X}' if status is not None else 'unavailable'})",
+                    f"读取 EEPROM 字地址 0x{word_address:04X}"
+                    f"（0x0502={f'0x{status:04X}' if status is not None else '未知'}）",
                 ) from exc
         raise CommunicationError("未发现可用于 EEPROM 读取的从站")
 
@@ -981,7 +980,7 @@ class EthercatBackend:
             try:
                 self._passive.eeprom_write(position, word_address, bytes(data))
             except PassiveDiscoveryError as exc:
-                raise self._normalize_error(exc, f"EEPROM write word 0x{word_address:04X}") from exc
+                raise self._normalize_error(exc, f"写入 EEPROM 字地址 0x{word_address:04X}") from exc
             return
         raise CommunicationError("未发现可用于 EEPROM 写入的从站")
 
@@ -1018,16 +1017,16 @@ class EthercatBackend:
             read = self._passive.station_read if isinstance(self._passive, RustBusTransport) else self._passive.aprd
             data, wkc = read(position, address, size, timeout_us)
         except PassiveDiscoveryError as exc:
-            raise self._normalize_error(exc, f"APRD 0x{address:04X}") from exc
+            raise self._normalize_error(exc, f"读取 0x{address:04X}") from exc
         if wkc != 1 or len(data) != size:
-            raise CommunicationError(f"APRD 0x{address:04X} WKC={wkc}，读取长度 {len(data)}/{size}")
+            raise CommunicationError(f"读取 0x{address:04X} 失败（WKC={wkc}）")
         return data
 
     def register_read_many(self, position: int, requests: list[tuple[int, int]], timeout_us: int) -> list[RegisterRead]:
         """Read independent registers in one positional EtherCAT frame."""
         self._require_connection()
         if self._passive is None or not 1 <= position <= len(self._slaves):
-            raise CommunicationError(f"从站 {position} 的寄存器通道不可用")
+            raise CommunicationError(f"从站 {position} 不可用，请重新扫描")
         started = time.perf_counter()
         try:
             if isinstance(self._passive, RustBusTransport):
@@ -1035,7 +1034,7 @@ class EthercatBackend:
             else:
                 replies = self._passive.read_many(0x01, 1 - position, requests, timeout_us)
         except PassiveDiscoveryError as exc:
-            raise self._normalize_error(exc, "APRD register frame") from exc
+            raise self._normalize_error(exc, "读取寄存器") from exc
         elapsed = (time.perf_counter() - started) * 1000
         timestamp = time.time()
         return [RegisterRead(position, address, data, wkc, elapsed, timestamp)
@@ -1047,7 +1046,7 @@ class EthercatBackend:
             raise ValueError("Register range is invalid")
         self._require_connection()
         if self._passive is None or not 1 <= position <= len(self._slaves):
-            raise CommunicationError(f"从站 {position} 的寄存器通道不可用")
+            raise CommunicationError(f"从站 {position} 不可用，请重新扫描")
         if address < 0x0900 and address + len(data) > 0x0600:
             self._invalidate_mapping()
         try:
@@ -1055,7 +1054,7 @@ class EthercatBackend:
         except RustNotSent:
             raise
         except PassiveDiscoveryError as exc:
-            raise self._normalize_error(exc, f"APWR 0x{address:04X}") from exc
+            raise self._normalize_error(exc, f"写入 0x{address:04X}") from exc
 
     def register_write(self, position: int, address: int, data: bytes, timeout_us: int) -> None:
         if not data or not 0 <= address <= 0xFFFF or address + len(data) > 0x10000:
@@ -1068,4 +1067,4 @@ class EthercatBackend:
         try:
             self._passive.apwr(position, address, bytes(data), timeout_us)
         except PassiveDiscoveryError as exc:
-            raise self._normalize_error(exc, f"APWR 0x{address:04X}") from exc
+            raise self._normalize_error(exc, f"写入 0x{address:04X}") from exc

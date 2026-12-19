@@ -150,7 +150,7 @@ class RustBusTransport:
                 creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
             )
         except OSError as exc:
-            raise PassiveDiscoveryError(f"无法启动 benchcat-bus：{exc}") from exc
+            raise PassiveDiscoveryError(f"无法启动通信服务（{exc}）") from exc
 
     def _start_reader(self) -> None:
         process = self._start()
@@ -316,7 +316,7 @@ class RustBusTransport:
                         else:
                             future = self._pending.pop(message["id"], None)
                             if future is None:
-                                raise FrameError("benchcat-bus 响应编号不符")
+                                raise FrameError("通信服务响应异常")
                             future.set_result(message)
         except (EOFError, OSError, FrameError, ValueError, KeyError, TypeError) as exc:
             error = PassiveDiscoveryError(f"与通信服务通信出错：{exc}")

@@ -245,7 +245,7 @@ impl<T: FrameExchange> Transport<T> {
         for (index, &address) in addresses.iter().enumerate() {
             let position = index as i64 + 1;
             self.confirm_write_address(position).map_err(|error| assignment_error(position, format!(
-                "0x{address:04X} 指纹校验失败：{}", error.message
+                "从站身份校验失败（站地址 0x{address:04X}）：{}", error.message
             )))?;
         }
         Ok(())
@@ -256,14 +256,14 @@ impl<T: FrameExchange> Transport<T> {
         let requests: Vec<_> = expected.iter().map(|(ado, bytes)| (i64::from(*ado), bytes.len() as i64)).collect();
         let replies = self.read_many(cmd, adp, &requests, 60_000)?;
         if replies.len() != expected.len() {
-            return Err(TransportError::failed("指纹寄存器应答数量不符"));
+            return Err(TransportError::failed("从站身份校验无有效应答"));
         }
         for (reply, (ado, bytes)) in replies.iter().zip(expected) {
             if reply.wkc != 1 {
                 return Err(TransportError::failed(format!("0x{ado:04X} WKC={}，预期 1", reply.wkc)));
             }
             if reply.data != *bytes {
-                return Err(TransportError::failed(format!("0x{ado:04X} 回读与指纹不符")));
+                return Err(TransportError::failed(format!("从站身份已变化（0x{ado:04X}）")));
             }
         }
         Ok(())

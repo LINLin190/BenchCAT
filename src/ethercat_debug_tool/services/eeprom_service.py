@@ -106,7 +106,7 @@ class EepromService:
     def capacity_from_size_word(size_word: int) -> int:
         capacity = (size_word + 1) * 128
         if not 128 <= capacity <= MAX_EEPROM_BYTES:
-            raise ValueError("EEPROM 声明容量无效或超出 128 KiB，请指定读取长度")
+            raise ValueError("EEPROM 声明容量无效或超出 128 KB，请指定读取长度")
         return capacity
 
     def read_capacity(self, position: int) -> int:
@@ -290,8 +290,8 @@ class EepromService:
         if not comparison.equal and comparison.first_difference is not None:
             offset = comparison.first_difference
             verification = (
-                f"烧录失败：字节地址 0x{offset:04X}（word 0x{offset // 2:04X}）不一致；"
-                f"expected={target[offset]:02X} actual={readback[offset]:02X}"
+                f"烧录失败：0x{offset:04X} 处不一致"
+                f"（期望 0x{target[offset]:02X}，实际 0x{readback[offset]:02X}）"
             )
         reset: tuple[bool, bool, bool] | None = None
         rediscovered: bool | None = None
@@ -328,7 +328,7 @@ class EepromService:
                     reload_error = f"复位后回读失败：{exc}"
             else:
                 reload_verified = False
-                reload_error = "镜像已写入，复位后未发现目标设备；部分配置需要断电重启才能生效"
+                reload_error = "镜像已写入，复位后未发现该从站，部分配置需断电重启生效"
         return EepromFlashResult(
             len(readback), words_written, comparison, sii_valid, semantic_valid,
             verification, reset, rediscovered, reload_verified, reload_error=reload_error,

@@ -261,7 +261,7 @@ def test_coe_dictionary_uses_matching_esi_only_when_sdo_info_is_unavailable(
     (lib_dir / "device.xml").write_text("</Device>".join(devices), encoding="utf-8")
     monkeypatch.setenv("BENCHCAT_ESI_LIBRARY", str(lib_dir))
 
-    failure = RustCoeInfoUnavailable("从站不支持 SDO 信息服务")
+    failure = RustCoeInfoUnavailable("从站不支持 SDO 信息")
 
     def unavailable(_backend, _position):
         raise failure
@@ -281,9 +281,9 @@ def test_coe_dictionary_uses_matching_esi_only_when_sdo_info_is_unavailable(
         with pytest.raises(CommunicationError, match="从站掉线"):
             runtime.dispatch("coe_dictionary", {"position": 1})
 
-        failure = RustCoeInfoUnavailable("从站不支持 SDO 信息服务")
+        failure = RustCoeInfoUnavailable("从站不支持 SDO 信息")
         monkeypatch.setattr(runtime, "_matching_esi_device", lambda _position: None)
-        with pytest.raises(CommunicationError, match="从站不支持 SDO 信息服务，且未找到匹配的 ESI 文件"):
+        with pytest.raises(CommunicationError, match="从站不支持 SDO 信息，且未找到匹配的 ESI 文件"):
             runtime.dispatch("coe_dictionary", {"position": 1})
     finally:
         runtime.shutdown()

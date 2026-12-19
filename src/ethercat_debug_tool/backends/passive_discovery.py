@@ -85,12 +85,12 @@ def _sii_summary(
             break
         if offset + 4 > len(data):
             if capacity is not None and len(data) + 0x80 >= capacity:
-                raise ValueError("SII Category 头部不完整")
+                raise ValueError("SII 类别头部不完整")
             break
         words = _u16(data, offset + 2)
         payload_end = offset + 4 + words * 2
         if capacity is not None and payload_end + 0x80 > capacity:
-            raise ValueError(f"SII Category 0x{kind:04X} 超出声明容量")
+            raise ValueError(f"SII 类别 0x{kind:04X} 超出声明容量")
         if payload_end > len(data):
             break
         payload = data[offset + 4 : payload_end]
@@ -99,11 +99,11 @@ def _sii_summary(
             cursor = 1
             for _ in range(payload[0]):
                 if cursor >= len(payload):
-                    raise ValueError("SII Strings 类别不完整")
+                    raise ValueError("SII 字符串类别不完整")
                 length = payload[cursor]
                 cursor += 1
                 if cursor + length > len(payload):
-                    raise ValueError("SII String 长度超出类别边界")
+                    raise ValueError("SII 字符串长度超出类别边界")
                 parsed.append(payload[cursor : cursor + length].decode("latin-1", errors="replace"))
                 cursor += length
             strings = tuple(parsed)
@@ -112,7 +112,7 @@ def _sii_summary(
         offset = payload_end
     else:
         if capacity is not None and len(data) + 0x80 >= capacity:
-            raise ValueError("SII Category 缺少结束标记")
+            raise ValueError("SII 类别缺少结束标记")
 
     def string(index: int) -> str | None:
         return strings[index - 1] if 0 < index <= len(strings) else None
@@ -187,10 +187,10 @@ def discover(*, transport: Any) -> list[PassiveSlave]:
             if category_words:
                 categories = channel.eeprom_read(position, 0x40, category_words)
                 if len(categories) != category_words * 2:
-                    raise PassiveDiscoveryError("SII Category 读取不完整")
+                    raise PassiveDiscoveryError("SII 类别读取不完整")
                 product_type, product_model = _sii_summary(categories, capacity)
         except (PassiveDiscoveryError, ValueError) as exc:
-            sii_status, sii_error = "invalid", f"SII Category 读取/解析失败：{exc}"
+            sii_status, sii_error = "invalid", f"SII 类别读取 / 解析失败：{exc}"
         eeprom_status_data = read(0x0502, 2)
         result.append(
             PassiveSlave(

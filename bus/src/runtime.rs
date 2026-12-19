@@ -201,11 +201,11 @@ impl BusClient {
         &self, position: i64, bit_offset: i64, bit_length: i64, value: &str, epoch: u64,
     ) -> Result<(u64, Vec<u8>), TransportError> {
         if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            return Err(TransportError::new("invalid", "输出变量的值必须为无前缀的十六进制数字。")
+            return Err(TransportError::new("invalid", "输出变量的值必须为无前缀的十六进制数字")
                 .at_position(position));
         }
         let value = u64::from_str_radix(value, 16).map_err(|_| {
-            TransportError::new("invalid", "输出变量的值超出位长度允许的范围。").at_position(position)
+            TransportError::new("invalid", "输出变量的值超出位长度允许的范围").at_position(position)
         })?;
         let update = OutputUpdate::Entry { bit_offset, bit_length, value };
         self.request(|done| Command::CycleOutput(position, update, epoch, done))
@@ -534,7 +534,7 @@ fn empty_members() -> CycleEvent {
 }
 
 fn period_conflict() -> TransportError {
-    TransportError::failed("通信周期已改变，请先停止周期通信，并将 DC 从站切换到 PREOP。")
+    TransportError::failed("通信周期已改变，请先停止周期通信，并将 DC 从站切换到 PREOP")
 }
 
 struct InFlight {
@@ -1091,7 +1091,7 @@ impl Exchange {
         if self.many {
             "发送寄存器读取帧失败"
         } else {
-            "发送 EtherCAT 读帧失败"
+            "发送 EtherCAT 帧失败"
         }
     }
 
@@ -1107,8 +1107,8 @@ impl Exchange {
         let message = if self.many {
             "寄存器读取帧响应超时（无匹配帧）".into()
         } else {
-            let Datagram { cmd, ado, .. } = self.datagrams[0];
-            format!("EtherCAT 0x{cmd:02X} 0x{ado:04X} 响应超时（无匹配帧）")
+            let Datagram { ado, .. } = self.datagrams[0];
+            format!("访问 0x{ado:04X} 超时（无匹配应答）")
         };
         let writes = self
             .datagrams

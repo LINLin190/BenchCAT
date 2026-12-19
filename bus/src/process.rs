@@ -136,7 +136,7 @@ impl ProcessDataSession {
             .ok_or_else(|| {
                 TransportError::new(
                     "not_configured",
-                    format!("从站 {position} 尚未配置过程数据。"),
+                    format!("从站 {position} 尚未配置过程数据"),
                 )
                 .at_position(position)
             })?;
@@ -176,7 +176,7 @@ impl ProcessDataSession {
             }
             if matches!(request.sync, Some(SyncConfig::Dc { .. })) && request.period_ms < 4 {
                 return Err(TransportError::new("dc_period", format!(
-                    "从站 {position}：DC 同步需要 4 ms 或更长的通信周期，请在设置中修改。"
+                    "从站 {position} 的 DC 同步需要至少 4 ms 周期，请在“设置”中修改"
                 )));
             }
             if !matches!(request.period_ms, 2 | 4 | 10 | 20 | 50) {
@@ -219,7 +219,7 @@ impl ProcessDataSession {
                 if prepared && matches!(status.state(), SAFE_OP | OP) {
                     if applied_sync != sync
                         || applied_dc.is_some_and(|(_, period)| period != request.period_ms && request.sync.is_some()) {
-                        return Err(TransportError::failed("请先将该从站切换到 PREOP，再修改同步设置。"));
+                        return Err(TransportError::failed("请先将该从站切换到 PREOP，再修改同步设置"));
                     }
                     if applied_dc.is_some() && bus.dc_grid(Some(position))?.is_none() {
                         return Err(transition.dc_error(None));
@@ -235,7 +235,7 @@ impl ProcessDataSession {
                 } else {
                     if status.state() == INIT {
                         return Err(TransportError::failed(format!(
-                            "请先将从站 {position} 切换到 PREOP。"
+                            "请先将从站 {position} 切换到 PREOP"
                         )));
                     }
                     transition.change(status, PRE_OP)?;
@@ -290,7 +290,7 @@ impl ProcessDataSession {
                         let status = transition.read_status()?;
                         if status.state() != SAFE_OP {
                             return Err(TransportError::failed(format!(
-                                "从站 {position} 未保持 SAFEOP。"
+                                "从站 {position} 未保持 SAFEOP"
                             )));
                         }
                         transition.change(status, OP)
@@ -301,7 +301,7 @@ impl ProcessDataSession {
                         } else {
                             Err(TransportError::new(
                                 "not_in_cycle",
-                                format!("从站 {position} 的周期通信已停止。"),
+                                format!("从站 {position} 的周期通信已停止"),
                             ))
                         }
                     });
@@ -328,15 +328,15 @@ impl ProcessDataSession {
         let period = Duration::from_millis(period_ms);
         let phase = (period_ms as i128) * 700 + i128::from(shift_us);
         if !(1_000..=i128::from(period_ms) * 1_000 - 1_000).contains(&phase) {
-            return Err(TransportError::failed(format!("从站 {position}：移相必须为输入和输出各保留至少 1 ms。")));
+            return Err(TransportError::failed(format!("从站 {position}：移相必须为输入和输出各保留至少 1 ms")));
         }
         if assign_activate & 0x0701 != 0x0300 || assign_activate & 0x8800 != 0 {
-            return Err(TransportError::failed(format!("从站 {position}：AssignActivate 必须配置显式 SYNC0。")));
+            return Err(TransportError::failed(format!("从站 {position}：AssignActivate 的 SYNC0 配置不受支持")));
         }
         let channel = &mut transition.channel;
         let caps = channel.fp_rd(position, 0x0008, 2)?;
         if caps[0] & 4 == 0 || channel.fp_rd(position, 0x0980, 1)?[0] & 1 != 0 {
-            return Err(TransportError::failed(format!("从站 {position}：ESC 不支持由主站配置 DC 同步。")));
+            return Err(TransportError::failed(format!("从站 {position}：ESC 不支持由主站配置 DC 同步")));
         }
         let base = if bus.dc_prepare(period)?.is_none() {
             Some(channel.dc_initialize().map_err(|error| transition.dc_error(Some(error)))?)
@@ -461,7 +461,7 @@ impl ProcessDataSession {
         if active.iter().any(|(owner, _, _)| *owner == position) {
             return Err(layout_error(
                 position,
-                TransportError::failed("目标从站停用后的 FMMU 盘点仍有启用项"),
+                TransportError::failed("从站仍有未停用的 FMMU 通道"),
             ));
         }
         let mut occupied: Vec<_> = active
@@ -719,7 +719,7 @@ fn layout_error(position: i64, error: TransportError) -> TransportError {
             eprintln!("从站 {position} 过程数据配置：{}", error.message);
             TransportError::new(
                 "layout",
-                format!("从站 {position}：无法确认输入和输出配置，未能切换到 SAFEOP。"),
+                format!("从站 {position}：无法确认输入和输出配置，未能切换到 SAFEOP"),
             )
         }
     }
@@ -728,7 +728,7 @@ fn layout_error(position: i64, error: TransportError) -> TransportError {
 fn unsupported_layout(position: i64) -> TransportError {
     TransportError::new(
         "unsupported_layout",
-        format!("从站 {position} 的过程数据配置暂不受支持。"),
+        format!("不支持从站 {position} 的过程数据配置"),
     )
 }
 
@@ -745,7 +745,7 @@ impl<T: FrameExchange> Transition<'_, T> {
         };
         let details = &self.details;
         let mut error = TransportError::new("dc_sync", format!(
-            "从站 {}：{} → {} 未完成，时钟未能同步，当前为 {}。",
+            "从站 {}：{} → {} 未完成，时钟未能同步，当前为 {}",
             details.position, name(details.from_state.unwrap_or(0)), name(details.to_state.unwrap_or(0)),
             name(details.al_status.unwrap_or(0) & 0x0f),
         ));
@@ -773,7 +773,7 @@ impl<T: FrameExchange> Transition<'_, T> {
             }
             self.wait_for_status()?;
         }
-        Err(self.dc_error(Some(TransportError::failed(format!("从站 {position} 的 0x0990 未按 SYNC0 周期推进。")))))
+        Err(self.dc_error(Some(TransportError::failed(format!("从站 {position} 的 SYNC0 启动时间（0x0990）未按周期推进")))))
     }
     fn current(&self) -> AlStatus {
         AlStatus {
@@ -792,7 +792,7 @@ impl<T: FrameExchange> Transition<'_, T> {
         if replies.iter().any(|reply| reply.wkc != 1) {
             return Err(TransportError::new(
                 "no_response",
-                format!("从站 {position} 的 AL 状态未返回有效 WKC。"),
+                format!("从站 {position} 的 AL 状态未返回有效 WKC"),
             ));
         }
         let word = |i: usize| u16::from_le_bytes([replies[i].data[0], replies[i].data[1]]);
@@ -834,7 +834,7 @@ impl<T: FrameExchange> Transition<'_, T> {
         TransportError::new(
             "al_error",
             format!(
-                "从站 {} 拒绝状态切换，AL 状态码 0x{:04X}。",
+                "从站 {} 拒绝状态切换，AL 状态码 0x{:04X}",
                 self.details.position, status.al_code
             ),
         )

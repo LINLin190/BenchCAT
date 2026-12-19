@@ -112,7 +112,7 @@ def test_raw_eeprom_range_rejects_invalid_values(word, size):
 def test_sii_category_bounds_and_strings_are_checked():
     with pytest.raises(ValueError, match="超出声明容量"):
         _sii_summary(struct.pack("<HH", 10, 0xFFFF), 2048)
-    with pytest.raises(ValueError, match="String"):
+    with pytest.raises(ValueError, match="字符串"):
         _sii_summary(struct.pack("<HH", 10, 1) + b"\x01\x20", 2048)
     with pytest.raises(ValueError, match="缺少结束标记"):
         _sii_summary(bytes(128), 256)

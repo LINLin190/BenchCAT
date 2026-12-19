@@ -63,31 +63,31 @@ def _config_span(raw: bytes, ordinal: int) -> tuple[int, int, str]:
     parser.XmlDeclHandler = on_declaration
     parser.Parse(raw, True)
     if start is None or end is None:
-        raise EsiConfigSaveError("所选 Device 没有可编辑的 ConfigData，请重新加载 XML。")
+        raise EsiConfigSaveError("所选设备型号没有可编辑的 ConfigData，请重新加载 XML")
     # Explicit endianness keeps UTF-16 files and their BOM untouched.
     encoding = "utf-16-le" if raw.startswith((b"\xff\xfe", b"<\x00")) else "utf-16-be" if raw.startswith((b"\xfe\xff", b"\x00<")) else declared_encoding
     segment = raw[start:end].decode(encoding)
     opening = re.match(r'''<(?:[^>"']|"[^"]*"|'[^']*')*>''', segment)
     if opening is None:
-        raise EsiConfigSaveError("无法定位 ConfigData 内容，请重新加载 XML。")
+        raise EsiConfigSaveError("无法定位 ConfigData 内容，请重新加载 XML")
     return start + len(opening.group().encode(encoding)), end, encoding
 
 
 # Atomically replace one ConfigData value, retaining source encoding and formatting.
 def save_config_data(document: EsiDocument, ordinal: int, value: str) -> EsiDocument:
     if not 0 <= ordinal < len(document.devices):
-        raise EsiConfigSaveError("请先选择有效的 XML Device。")
+        raise EsiConfigSaveError("请选择有效的设备型号")
     try:
         config = bytes.fromhex(value)
     except ValueError as exc:
-        raise EsiConfigSaveError("ConfigData 必须是十六进制字节。") from exc
+        raise EsiConfigSaveError("ConfigData 必须是十六进制数据") from exc
     if not 1 <= len(config) <= 14:
-        raise EsiConfigSaveError("ConfigData 必须包含 1 到 14 个字节。")
+        raise EsiConfigSaveError("ConfigData 长度必须为 1–14 B")
     temporary: Path | None = None
     try:
         raw = document.path.read_bytes()
         if hashlib.sha256(raw).hexdigest() != document.sha256:
-            raise EsiConfigSaveError("XML 文件已被其他操作修改，请重新加载后再保存。")
+            raise EsiConfigSaveError("XML 文件已被其他操作修改，请重新加载后再保存")
         start, end, encoding = _config_span(raw, ordinal)
         text = raw[start:end].decode(encoding)
         leading = text[:len(text) - len(text.lstrip())]
@@ -97,7 +97,7 @@ def save_config_data(document: EsiDocument, ordinal: int, value: str) -> EsiDocu
         if body.startswith("<![CDATA[") and body.endswith("]]>"):
             replacement = f"<![CDATA[{replacement}]]>"
         elif "<" in body:
-            raise EsiConfigSaveError("ConfigData 包含额外 XML 标记，无法直接编辑。")
+            raise EsiConfigSaveError("ConfigData 包含额外 XML 标记，无法直接编辑")
         updated = raw[:start] + (leading + replacement + trailing).encode(encoding) + raw[end:]
         # Parse the complete candidate before replacing the original file.
         with tempfile.NamedTemporaryFile(dir=document.path.parent, prefix=f".{document.path.name}.", suffix=".tmp", delete=False) as stream:
@@ -107,12 +107,12 @@ def save_config_data(document: EsiDocument, ordinal: int, value: str) -> EsiDocu
             os.fsync(stream.fileno())
         parsed = EsiParser().parse(temporary)
         if document.path.read_bytes() != raw:
-            raise EsiConfigSaveError("XML 文件已被其他操作修改，请重新加载后再保存。")
+            raise EsiConfigSaveError("XML 文件已被其他操作修改，请重新加载后再保存")
         os.replace(temporary, document.path)
         temporary = None
         return replace(parsed, path=document.path)
     except OSError as exc:
-        raise EsiConfigSaveError("无法保存 XML，请检查文件是否存在、是否只读以及写入权限。") from exc
+        raise EsiConfigSaveError("无法保存 XML，请检查文件是否存在或只读") from exc
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
