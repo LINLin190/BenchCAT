@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { Box, Stack, Typography } from "@mui/material";
 import { DeveloperBoardRounded } from "@mui/icons-material";
-import type { EsiDevice, SlaveInfo } from "./types";
+import { hex, type EsiDevice, type SlaveInfo } from "./types";
 
 export function slaveIdentityKey(slave?: SlaveInfo): string {
   if (!slave) return "none";
@@ -15,6 +15,12 @@ export function slaveDisplayName(slave: SlaveInfo): string {
 
 export function esiDeviceDisplayName(device: EsiDevice): string {
   return device.type_name || device.name;
+}
+
+export function esiDeviceSelectionLabel(device: EsiDevice, devices: EsiDevice[]): string {
+  const name = esiDeviceDisplayName(device) || "—";
+  const duplicate = devices.filter(item => (esiDeviceDisplayName(item) || "—") === name).length > 1;
+  return duplicate ? `${name} · Rev ${hex(Number(device.revision ?? device.revision_number ?? 0), 8)}` : name;
 }
 
 export function PageTitle({ title, subtitle, actions }: { title: string; subtitle: string; actions?: ReactNode }) {

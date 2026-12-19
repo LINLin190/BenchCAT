@@ -222,15 +222,18 @@ const registerRowHeight = 32;
 const RegisterTableRow = memo(function RegisterTableRow({ definition, index, value, change, error, format, monitor, selected,
   writing, reading, favorite, favoriteFeedback, onSelect, onFavorite }: RegisterRowProps) {
   const key = definitionKey(definition), name = registerDisplayName(definition), meaning = registerMeaning(definition, value);
+  const formattedValue = value ? spaceHexValue(formatRegisterValue(value, format)) : undefined;
+  const valueHint = monitor && change && formattedValue ? `${spaceHexValue(formatRegisterValue(change.previous, format))} → ${formattedValue}` : formattedValue;
+  const valueTooltip = [valueHint, error || readHint(definition)].filter(Boolean).join("\n");
   return <TableRow key={key} data-register-key={key} data-register-index={index} aria-rowindex={index + 2} hover selected={selected} tabIndex={writing ? -1 : 0}
     onClick={() => onSelect(definition)} onKeyDown={(event) => { if (event.target === event.currentTarget && event.key === "Enter") onSelect(definition); }}
     sx={{ cursor: "pointer", height: registerRowHeight, "&:hover .register-favorite, &:focus-within .register-favorite": { visibility: "visible" }, "&.Mui-selected": { bgcolor: "var(--bc-accent-soft)" } }}>
     <TableCell className="mono" sx={{ color: "text.primary", fontWeight: 600, whiteSpace: "pre-line", lineHeight: "14px" }}>{isMemoryOverview(definition) ? definition.address_text?.replace("-", "-\n") : hex(definition.address)}</TableCell>
     {/* Show bilingual register names only after a deliberate hover. */}
-    <TableCell title={name} sx={{ overflow: "hidden" }}><Tooltip title={<Stack spacing={0.25}><span>{name}</span>{name !== (definition.official_name ?? definition.name) && <span>{definition.official_name ?? definition.name}</span>}</Stack>}><Typography fontSize={12} fontWeight={400} noWrap>{name}</Typography></Tooltip></TableCell>
-    <TableCell><Tooltip title={error || readHint(definition) || (monitor && change && value ? `${spaceHexValue(formatRegisterValue(change.previous, format))} → ${spaceHexValue(formatRegisterValue(value, format))}` : value ?? "")}>
+    <TableCell title={name} sx={{ overflow: "hidden" }}><Tooltip title={<Stack spacing={0.25} sx={{ overflowWrap: "anywhere" }}><span>{name}</span>{name !== (definition.official_name ?? definition.name) && <span>{definition.official_name ?? definition.name}</span>}</Stack>}><Typography fontSize={12} fontWeight={400} noWrap>{name}</Typography></Tooltip></TableCell>
+    <TableCell sx={{ overflow: "hidden" }}><Tooltip title={valueTooltip ? <Box sx={{ whiteSpace: "pre-line", overflowWrap: "anywhere" }}>{valueTooltip}</Box> : ""}>
       <Typography className="mono" fontSize={12} color={error ? "error.main" : "text.primary"} noWrap>
-        {isMemoryOverview(definition) ? readDescription(definition) : !ecatAccessible(definition) ? "ECAT 不可访问" : value ? spaceHexValue(formatRegisterValue(value, format)) : error ? "读取失败" : definition.is_reserved ? "保留地址" : definition.access === "WO" ? "只写" : requiresManualRead(definition) ? "需手动读取" : definition.automatic_read_allowed === false ? "不适用" : reading ? "读取中…" : "未读取"}
+        {isMemoryOverview(definition) ? readDescription(definition) : !ecatAccessible(definition) ? "ECAT 不可访问" : value ? formattedValue : error ? "读取失败" : definition.is_reserved ? "保留地址" : definition.access === "WO" ? "只写" : requiresManualRead(definition) ? "需手动读取" : definition.automatic_read_allowed === false ? "不适用" : reading ? "读取中…" : "未读取"}
         {value && meaning && <Box component="span" sx={{ color: "text.secondary", ml: 0.75, fontFamily: "inherit", fontSize: 11 }}>{meaning}</Box>}
         {value && error && <Box component="span" sx={{ color: "error.main", ml: 0.75, fontSize: 11 }}>旧值 · 读取失败</Box>}
         {monitor && change && <Box component="span" sx={{ color: "warning.main", ml: 0.75, fontSize: 11 }}>变化</Box>}
@@ -310,7 +313,7 @@ const VirtualRegisterTable = memo(function VirtualRegisterTable({ definitions, v
     {/* Keep values beside register names as the detail panel opens. */}
     <Table stickyHeader size="small" aria-rowcount={definitions.length + 1} sx={{ tableLayout: "fixed", "& td, & th": { fontSize: 12, py: 0, borderColor: "var(--bc-line-soft)", boxSizing: "border-box", height: registerRowHeight }, "& th": { height: registerHeaderHeight } }}>
       <TableHead><TableRow aria-rowindex={1}>
-        <TableCell sx={{ width: 96 }}>地址</TableCell><TableCell sx={{ width: detailsVisible ? 240 : 300, transition: animateDetails ? `width ${detailsVisible ? 180 : 140}ms ease-out` : "none" }}>寄存器</TableCell><TableCell>当前值</TableCell>
+        <TableCell sx={{ width: 88 }}>地址</TableCell><TableCell>寄存器</TableCell><TableCell sx={{ width: detailsVisible ? 160 : "42%", transition: animateDetails ? `width ${detailsVisible ? 180 : 140}ms ease-out` : "none" }}>当前值</TableCell>
         <TableCell sx={{ width: 64 }}>权限</TableCell><TableCell sx={{ width: 56 }}>宽度</TableCell><TableCell sx={{ width: 32 }} />
       </TableRow></TableHead>
       <TableBody>

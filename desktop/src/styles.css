@@ -394,21 +394,22 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .coe-source-warning { color: var(--bc-warn); }
 .coe-address-bar { padding: 0; margin-bottom: 12px; }
 .coe-address-bar .MuiInputLabel-root:not(.MuiInputLabel-shrink) { transform: translate(14px, 5px) scale(1); }
-.coe-card { overflow-x: auto; }
-.coe-table { min-width: 1024px; }
+.coe-card { min-width: 0; overflow-x: auto; }
 .coe-table td.pdo-empty { padding: 28px 16px; text-align: center; }
 .coe-table .coe-index { color: var(--bc-ink); }
 .coe-table .coe-index:has(span) { color: var(--bc-ink-2); }
 .coe-index span, .data-row .coe-muted { color: var(--bc-ink-4); }
 .coe-table .coe-access { font-size: 12px; }
-.coe-name { padding-left: 20px; }
+.coe-name { display: block; min-width: 0; padding-left: 20px; overflow: hidden; text-overflow: ellipsis; }
 .coe-name[data-child="true"] { padding-left: 36px; }
 .coe-expand { display: flex; align-items: center; width: 100%; padding: 0; border: 0; color: inherit; background: transparent; font: inherit; text-align: left; cursor: pointer; }
-.coe-expand > span:last-child { overflow: hidden; text-overflow: ellipsis; }
+.coe-expand > span:last-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .coe-chevron { display: flex; align-items: center; width: 20px; flex-shrink: 0; }
 .coe-chevron .MuiSvgIcon-root { font-size: 16px; }
 .coe-expand[aria-expanded="true"] .MuiSvgIcon-root { transform: rotate(90deg); }
 .coe-read-failed, .data-row .coe-read-failed { color: var(--bc-err); }
+.coe-table .value-editor-controls { flex-wrap: wrap; }
+.coe-table .value-editor-hint { white-space: normal; }
 
 /* Bus topology and port counters */
 .bus-card { min-width: 0; }

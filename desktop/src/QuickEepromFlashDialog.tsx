@@ -15,7 +15,7 @@ import {
   FLASH_HISTORY_LIMIT, eepromSourceIndex, isBinFile, sourcePathKey,
   type EepromBinTarget, type FixedEsiEntry, type FixedEsiState, type FlashHistoryEntry,
 } from "./eepromConfig";
-import { EsiIcon } from "./pageShared";
+import { EsiIcon, esiDeviceSelectionLabel } from "./pageShared";
 import type { EsiDevice, OperationProgress, SlaveInfo, WorkbenchStatus } from "./types";
 import { hex, slaveInCycle } from "./types";
 
@@ -577,17 +577,15 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
           {result && <Alert severity={result.severity} sx={{ mb: 1.5 }}>{result.text}</Alert>}
           <Box sx={{ p: 1.45, mb: 1.5, border: 1, borderLeft: 4, borderColor: "var(--bc-line)", borderLeftColor: "var(--bc-ink-4)", borderRadius: 1.5, bgcolor: "var(--bc-well)" }}>
             <Stack direction="row" justifyContent="space-between" alignItems="center" gap={1} sx={{ mb: 1.1 }}>
-              <Typography fontWeight={600} fontSize={13.5}>当前从站</Typography>
+              <Typography fontWeight={600} fontSize={13.5}>目标从站</Typography>
             </Stack>
             <Box sx={{ display: "grid", gridTemplateColumns: "minmax(0, 0.9fr) minmax(0, 1.1fr)", gap: 1.25 }}>
               <Box sx={{ p: 1.35, border: 1, borderColor: "divider", borderRadius: 1, bgcolor: "background.paper", minWidth: 0 }}>
-                <Typography variant="overline" color="text.secondary" sx={{ fontSize: 11, lineHeight: 1.55 }}>目标从站</Typography>
-                <TextField select fullWidth size="small" value={slave?.position ?? ""} disabled={operationInProgress || configSaving || status.slaves.length === 0} onChange={(event) => onSelectSlave(Number(event.target.value))} SelectProps={{ displayEmpty: true }} inputProps={{ "aria-label": "选择烧录从站" }} sx={{ mt: 0.45, mb: 0.75, "& .MuiSelect-select": { fontSize: 13 } }}>
+                <TextField select fullWidth size="small" value={slave?.position ?? ""} disabled={operationInProgress || configSaving || status.slaves.length === 0} onChange={(event) => onSelectSlave(Number(event.target.value))} SelectProps={{ displayEmpty: true }} inputProps={{ "aria-label": "选择烧录从站" }} sx={{ mb: 0.75, "& .MuiSelect-select": { fontSize: 13 } }}>
                   {status.slaves.length === 0 && <MenuItem value="">未发现从站</MenuItem>}
                   {status.slaves.map((item) => <MenuItem key={item.position} value={item.position}>从站 {item.position} · {slaveDisplayName(item)}</MenuItem>)}
                 </TextField>
-                <Typography fontWeight={600} fontSize={14} noWrap title={slaveDisplayName(slave)}>名称：{slaveDisplayName(slave)}</Typography>
-                <Typography variant="body2" fontSize={13} color="text.secondary" noWrap>{slave ? `从站 ${slave.position} · ${slave.chip_model}` : "未选择从站"}</Typography>
+                <Typography variant="body2" fontSize={13} color="text.secondary" noWrap>ESC：{slave?.chip_model || "—"}</Typography>
               </Box>
               <ConfigSummary title="实际 EEPROM ConfigData" configData={header?.config_data ?? ""} placeholder={!slave ? "等待从站连接…" : headerError ? "读取失败" : "读取中…"} subtle />
             </Box>
@@ -612,12 +610,12 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
                 <Typography fontWeight={600} fontSize={13.5}>选中 XML · 待烧录目标</Typography>
                 {target && <Chip size="small" label={`XML · ${target.size} B`} variant="outlined" />}
               </Stack>
-              {esi.devices.length > 1 && <TextField select fullWidth size="small" label="设备型号" value={ordinal} disabled={operationInProgress || loading || configSaving} sx={{ mb: 1.25 }} onChange={(event) => {
+              {esi.devices.length > 1 && <TextField select fullWidth size="small" label="设备型号" value={ordinal} disabled={operationInProgress || loading || configSaving} sx={{ mb: 1.25 }} SelectProps={{ renderValue: () => currentDevice ? esiDeviceSelectionLabel(currentDevice, esi.devices) : "请选择设备型号" }} onChange={(event) => {
                 const selected = Number(event.target.value);
                 const config = deviceConfigData(esi.devices[selected]);
                 setOrdinal(selected); setOriginalConfigData(config); setConfigData(config);
                 void generate(esi, selected, config);
-              }}><MenuItem value={-1} disabled>请选择设备型号</MenuItem>{esi.devices.map((device, index) => <MenuItem key={index} value={index}>{deviceDisplayName(device)} · {hex(device.product_code, 8)} · Rev {hex(Number(device.revision ?? device.revision_number ?? 0), 8)}</MenuItem>)}</TextField>}
+              }}><MenuItem value={-1} disabled>请选择设备型号</MenuItem>{esi.devices.map((device, index) => <MenuItem key={index} value={index}>{deviceDisplayName(device)}<Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 1 }}>· {hex(device.product_code, 8)} · Rev {hex(Number(device.revision ?? device.revision_number ?? 0), 8)}</Typography></MenuItem>)}</TextField>}
               <Box sx={{ display: "grid", gridTemplateColumns: "minmax(0, 0.9fr) minmax(0, 1.1fr)", gap: 1.25 }}>
                 <Box sx={{ p: 1.35, borderRadius: 1, bgcolor: "background.paper", border: 1, borderColor: "divider", minWidth: 0 }}>
                   <Typography variant="overline" color="text.secondary" sx={{ fontSize: 11, lineHeight: 1.55 }}>XML 文件</Typography><Typography fontWeight={600} fontSize={14} noWrap title={fileName(esi.path)}>{fileName(esi.path)}</Typography>

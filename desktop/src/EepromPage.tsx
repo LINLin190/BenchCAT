@@ -47,7 +47,7 @@ import {
 import type { EepromDetailSelection, EepromProgressState } from "./QuickEepromFlashDialog";
 import type { EsiDevice, SlaveInfo, WorkbenchStatus } from "./types";
 import { hex, slaveInCycle } from "./types";
-import { EmptyState, EsiIcon, esiDeviceDisplayName, slaveDisplayName, slaveIdentityKey } from "./pageShared";
+import { EmptyState, EsiIcon, esiDeviceDisplayName, esiDeviceSelectionLabel, slaveDisplayName, slaveIdentityKey } from "./pageShared";
 type Run = <T>(operation: () => Promise<T>, success?: string) => Promise<T | undefined>;
 const isEepromOperation = (operation?: string) => Boolean(operation?.startsWith("eeprom"));
 
@@ -445,7 +445,10 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
               configAction={esi && ordinal >= 0 ? <Button size="small" variant={configEditing ? "contained" : "text"} className={configEditing ? undefined : "text-action-end"} sx={{ flexShrink: 0 }} startIcon={configSaving ? <CircularProgress size={14} color="inherit" /> : configEditing ? undefined : <EditRounded />} disabled={configSaving || operationInProgress || deviceOperationsBlocked || (configEditing && Boolean(configDataResult.error))} onClick={() => { if (configEditing) void saveConfig(); else { generationRequestRef.current += 1; setConfigSaveError(""); setConfigEditing(true); } }}>{configEditing ? "保存到 XML" : "编辑"}</Button> : undefined}
               config={effectiveConfig} compareConfig={actualConfig} placeholder={bin ? "BIN 按原始字节写入，不编辑 ConfigData" : ordinal < 0 && esi ? "请选择设备型号" : "选择 XML 后显示配置"}
               rows={[
-                { label: "设备型号", value: esi ? <Stack direction="row" alignItems="center" gap={1}><EsiIcon icon={currentDevice?.icon} /><FormControl fullWidth size="small"><Select value={ordinal} inputProps={{ "aria-label": "设备型号" }} disabled={operationInProgress || configSaving || deviceOperationsBlocked} onChange={(event) => void changeDevice(Number(event.target.value))}><MenuItem value={-1} disabled>请选择设备型号</MenuItem>{esi.devices.map((device, index) => <MenuItem key={index} value={index}>{esiDeviceDisplayName(device)} · {hex(device.product_code, 8)} · Rev {hex(deviceRevision(device), 8)}</MenuItem>)}</Select></FormControl></Stack> : "—" },
+                { label: "设备型号", value: esi ? <Stack direction="row" alignItems="center" gap={1}><EsiIcon icon={currentDevice?.icon} /><FormControl fullWidth size="small" sx={{ minWidth: 0 }}><Select value={ordinal} inputProps={{ "aria-label": "设备型号" }} disabled={operationInProgress || configSaving || deviceOperationsBlocked} onChange={(event) => void changeDevice(Number(event.target.value))}
+                  renderValue={() => currentDevice ? esiDeviceSelectionLabel(currentDevice, esi.devices) : "请选择设备型号"}>
+                  <MenuItem value={-1} disabled>请选择设备型号</MenuItem>{esi.devices.map((device, index) => <MenuItem key={index} value={index}>{esiDeviceDisplayName(device)}<Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 1 }}>· {hex(device.product_code, 8)} · Rev {hex(deviceRevision(device), 8)}</Typography></MenuItem>)}
+                </Select></FormControl></Stack> : "—" },
                 { label: "Vendor ID", value: currentDevice && esi ? hex(esi.vendor_id, 8) : "—" },
                 { label: "Product Code", value: currentDevice ? hex(currentDevice.product_code, 8) : "—" },
                 { label: "Revision", value: currentDevice ? hex(deviceRevision(currentDevice), 8) : "—" },

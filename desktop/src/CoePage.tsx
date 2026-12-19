@@ -347,8 +347,8 @@ export function CoePage({ slave, run, actionsHost, cacheKey, cache, readAttempts
       {empty ? <div className="pdo-empty">{empty}
         {bit !== undefined && cache?.dictionaryError && <div><Button size="small" variant="text" onClick={loadDictionary}>重试</Button></div>}
       </div> : <table className="data-table coe-table">
-        <colgroup><col style={{ width: 120 }} /><col /><col style={{ width: 72 }} /><col style={{ width: 104 }} />
-          <col style={{ width: 128 }} /><col style={{ width: 120 }} /><col /></colgroup>
+        <colgroup><col style={{ width: 112 }} /><col /><col style={{ width: 64 }} /><col style={{ width: 116 }} />
+          <col style={{ width: 184 }} /><col style={{ width: 160 }} /><col style={{ width: 24 }} /></colgroup>
         <thead><tr>
           <th scope="col">索引</th><th scope="col">名称</th><th scope="col">标志</th><th scope="col">类型</th>
           <th scope="col" className="data-number">值</th><th scope="col" /><th scope="col" />
