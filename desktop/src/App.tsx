@@ -337,6 +337,7 @@ function stateRequestParams(slaves: SlaveInfo[], state: number, periodMs: number
 }
 
 interface DcStatus { state: string; diff_ns?: number | null }
+type ProcessDataSnapshot = CycleSnapshot & { dc_state?: string[]; dc_diff_ns?: (number | null)[] };
 const dcStateLabel = (dc?: DcStatus) => {
   if (dc?.state === "synced") return dc.diff_ns == null ? "已同步" : `已同步 · ${dc.diff_ns} ns`;
   if (dc?.state === "syncing") return "同步中";
@@ -533,6 +534,7 @@ export default function App() {
   const [adapterLoadError, setAdapterLoadError] = useState<string>();
   const [selectedPosition, setSelectedPosition] = useState<number | undefined>(() => startupEepromPath ? 1 : undefined);
   const [snapshot, setSnapshot] = useState<CycleSnapshot>();
+  const processDataRef = useRef<{ latest?: ProcessDataSnapshot; timer?: number; publishedAt: number }>({ publishedAt: -Infinity });
   const [confirmedBusSession, setConfirmedBusSession] = useState<string>();
   const [topologyRead, setTopologyRead] = useState<{ session: string; topology?: BusTopology; error?: string }>();
   const [disconnecting, setDisconnecting] = useState(false);
@@ -599,6 +601,39 @@ export default function App() {
   const [progress, setProgress] = useState<EepromProgressState>();
   const [registerProfileOverrides, setRegisterProfileOverrides] = useState<Record<string, string>>({});
   const appliedClockRef = useRef<{ hostGeneration: number; sessionId: number; cycleRunId: number | null } | undefined>(undefined);
+  const clearPendingProcessData = useCallback(() => {
+    const pending = processDataRef.current;
+    window.clearTimeout(pending.timer);
+    pending.timer = undefined;
+    pending.latest = undefined;
+    pending.publishedAt = -Infinity;
+  }, []);
+  const clearCycleSnapshot = useCallback(() => {
+    clearPendingProcessData();
+    setSnapshot(undefined);
+  }, [clearPendingProcessData]);
+  const queueProcessData = useCallback((data: ProcessDataSnapshot) => {
+    const cycleRunId = appliedClockRef.current?.cycleRunId;
+    if (cycleRunId != null && data.cycle_run_id !== cycleRunId) return;
+    const pending = processDataRef.current;
+    pending.latest = data;
+    if (pending.timer !== undefined) return;
+
+    const publish = () => {
+      pending.timer = undefined;
+      const latest = pending.latest;
+      pending.latest = undefined;
+      if (!latest) return;
+      pending.publishedAt = performance.now();
+      setDcStatus((latest.dc_state ?? []).map((state, index) => ({ state, diff_ns: latest.dc_diff_ns?.[index] })));
+      const cycleRunId = appliedClockRef.current?.cycleRunId;
+      if (cycleRunId != null && latest.cycle_run_id === cycleRunId) setSnapshot(latest);
+    };
+    // Publish at most every 100 ms, including the last event after a burst.
+    const delay = 100 - (performance.now() - pending.publishedAt);
+    if (delay <= 0) publish();
+    else pending.timer = window.setTimeout(publish, Math.ceil(delay));
+  }, []);
   const slave = status.slaves.find((item) => item.position === selectedPosition);
   const selectedSlaveKey = slaveIdentityKey(slave);
   const eepromReadCacheKey = `${status.host_generation}:${status.session_id}:${selectedSlaveKey}`;
@@ -694,7 +729,7 @@ export default function App() {
     setSelectedPosition((current) => current !== undefined && next.slaves.some((item) => item.position === current)
       ? current
       : next.slaves[0]?.position);
-    if (sessionChanged || previousClock?.cycleRunId !== cycleRunId) setSnapshot(undefined);
+    if (sessionChanged || previousClock?.cycleRunId !== cycleRunId) clearCycleSnapshot();
     if (sessionChanged) {
       setDcStatus([]);
       setRegisterProfileOverrides({});
@@ -704,7 +739,7 @@ export default function App() {
       coeReadAttempts.current.clear();
       setCoeCache({});
     }
-  }), []);
+  }), [clearCycleSnapshot]);
 
   const refresh = useCallback(async () => {
     await bridgeRequest<WorkbenchStatus>("status");
@@ -830,15 +865,12 @@ export default function App() {
         setBridgeAvailable(false);
         operationStore.invalidate("WORKER_FATAL", text);
         setSelectedPosition(undefined);
-        setSnapshot(undefined);
+        clearCycleSnapshot();
         setRegisterProfileOverrides({});
         setProgress((previous) => previous && previous.percent < 100 ? { ...previous, completed: previous.total, percent: 100, stage: "通信服务已停止", detail: text, tone: "error", cancellable: false } : previous);
       }
       if (event.kind === "process_data") {
-        const data = event.data as CycleSnapshot & { dc_state?: string[]; dc_diff_ns?: (number | null)[] };
-        setDcStatus((data.dc_state ?? []).map((state, index) => ({ state, diff_ns: data.dc_diff_ns?.[index] })));
-        const cycleRunId = appliedClockRef.current?.cycleRunId;
-        if (cycleRunId != null && data.cycle_run_id === cycleRunId) setSnapshot(data);
+        queueProcessData(event.data as ProcessDataSnapshot);
       }
       if (event.kind === "scan_discovered") {
         const data = event.data as { adapter?: string; slaves?: SlaveInfo[] };
@@ -900,7 +932,7 @@ export default function App() {
         cancellable: false,
       } : previous);
       setSelectedPosition(undefined);
-      setSnapshot(undefined);
+      clearCycleSnapshot();
       setRegisterProfileOverrides({});
     }).then((value) => { if (active) unlistenExit = value; else value(); });
     Promise.all([eventReady, exitReady]).then(() => {
@@ -910,6 +942,7 @@ export default function App() {
       startup.unavailable();
       active = false;
       startup.dispose();
+      clearPendingProcessData();
       unlisten?.();
       unlistenExit?.();
       unlisten = undefined;
@@ -918,8 +951,8 @@ export default function App() {
       setBridgeStarting(false);
       console.error("Bridge event subscriptions failed", error);
     });
-    return () => { active = false; startup.dispose(); reloadAdaptersRef.current = () => undefined; unlisten?.(); unlistenExit?.(); };
-  }, [applyAdapters, applyAutoScan]);
+    return () => { active = false; startup.dispose(); clearPendingProcessData(); reloadAdaptersRef.current = () => undefined; unlisten?.(); unlistenExit?.(); };
+  }, [applyAdapters, applyAutoScan, clearCycleSnapshot, clearPendingProcessData, queueProcessData]);
 
   const connect = async () => {
     if (status.connected) {
