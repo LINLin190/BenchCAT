@@ -13,11 +13,18 @@ export const entryHex = (raw: bigint, bits: number) => `0x${raw.toString(16).toU
 
 function floatDraft(value: number, bits: number) {
   if (Object.is(value, -0)) return "-0";
-  if (bits === 32 && Number.isFinite(value)) {
+  if (bits === 32 && value !== 0 && Number.isFinite(value)) {
     // Find the fewest significant digits that round back to this float32.
+    const exponent = Math.floor(Math.log10(Math.abs(value)));
     for (let digits = 1; digits <= 9; digits++) {
       const candidate = Number(value.toPrecision(digits));
       if (Math.fround(candidate) === value) return String(candidate);
+      // At powers of two the rounding interval is wider away from zero.
+      if (Math.abs(candidate) < Math.abs(value)) {
+        const next = candidate + Math.sign(value) * 10 ** (exponent - digits + 1);
+        const adjacent = Number(next.toPrecision(digits));
+        if (Math.fround(adjacent) === value) return String(adjacent);
+      }
     }
   }
   return String(value);

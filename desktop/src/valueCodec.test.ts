@@ -30,6 +30,7 @@ describe("value codec", () => {
 
   it.each([
     [32, 0x3F800001n, "1.0000001"], [32, 0x3DCCCCCDn, "0.1"], [32, 1n, "1e-45"],
+    [32, 0x0F800000n, "1.2621775e-29"], [32, 0xEB000000n, "-1.5474251e+26"],
     [64, 0x3FF0000000000001n, "1.0000000000000002"], [64, 0x8000000000000000n, "-0"],
   ] as const)("round-trips %i-bit float %s in the editor", (bit_length, raw, draft) => {
     const spec = { bit_length, data_type: bit_length === 32 ? "REAL" : "LREAL" };

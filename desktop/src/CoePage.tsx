@@ -240,7 +240,7 @@ export function CoePage({ slave, busy, run, actionsHost, cacheKey, cache, readAt
     const { batch, completed } = progress;
     if (!batch.length) {
       const readAt = Date.now();
-      update(previous => ({ ...previous, values: completed, round: undefined, readAt,
+      update(previous => previous.round !== round ? previous : ({ ...previous, values: completed, round: undefined, readAt,
         changedValues: changedCoeValues(previous.values ?? {}, completed) }));
       return;
     }
