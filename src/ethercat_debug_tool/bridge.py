@@ -43,6 +43,7 @@ from .backends.rust_bus import (
     RustNotInCycle,
     RustNotSent,
     RustOutputLength,
+    RustSdoAbort,
     RustStationAddressError,
     RustTransitionTimeout,
     RustUnconfirmed,
@@ -435,6 +436,11 @@ _OPERATION_LABELS = {
 
 # Describe missing XML sources explicitly while preserving other operation errors.
 def _user_error_message(exc: BaseException, code: str, method: str, mutating: bool) -> str:
+    if method in {"sdo_read", "sdo_write"}:
+        abort = _find_exception(exc, RustSdoAbort)
+        if isinstance(abort, RustSdoAbort):
+            action = "写入" if method == "sdo_write" else "读取"
+            return f"从站拒绝{action}：{abort.desc}（0x{abort.abort_code:08X}）"
     if code == "ISOLATION_FAILED":
         return f"隔离网卡失败（{exc}）"
     if code == "PRECONDITION":
@@ -538,7 +544,7 @@ def _structured_error(
     mutating = bool(spec and spec.mutating)
     definite = _find_exception(exc, (
         TopologyChangedError, RustLayoutError, RustUnsupportedLayoutError, RustNotInCycle,
-        RustOutputLength, RustAlError, RustNotSent, StateRequestDisplayError,
+        RustOutputLength, RustAlError, RustNotSent, RustSdoAbort, StateRequestDisplayError,
     )) is not None
     error = {
         "code": code,
@@ -1926,7 +1932,15 @@ class BridgeRuntime:
             index = int(params["index"])
             subindex = int(params["subindex"])
             self._submit("sdo_write", position, index, subindex, data, bind_write=True)
-            readback = self._submit("sdo_read", position, index, subindex)
+            try:
+                readback = self._submit("sdo_read", position, index, subindex)
+            except Exception as exc:
+                # The download was acknowledged before the separate upload failed.
+                return {
+                    "data": data, "verified": None, "readback": None,
+                    "read_error": _user_error_message(exc, "COMMUNICATION", "sdo_read", False),
+                    "read_detail": str(exc),
+                }
             return {"data": data, "readback": readback, "verified": readback == data}
         if method == "coe_dictionary":
             position = int(params["position"])

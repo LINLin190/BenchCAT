@@ -28,6 +28,7 @@ from ethercat_debug_tool.backends.rust_bus import (
     RustIsolationError,
     RustLayoutError,
     RustNotSent,
+    RustSdoAbort,
     RustUnconfirmed,
     RustUnsupportedLayoutError,
 )
@@ -1598,6 +1599,46 @@ def test_rust_bridge_cycle_fault_uses_approved_single_and_whole_link_texts(monke
         assert writer.events[-1] == ("cycle_fault", whole)
         assert runtime.master_state.snapshot().last_error == whole
         assert not runtime.cycle_running
+    finally:
+        runtime.shutdown()
+
+
+@pytest.mark.parametrize(("method", "code", "reason", "action"), [
+    ("sdo_write", 0x06090030, "参数超出范围", "写入"),
+    ("sdo_read", 0x06020000, "对象不存在", "读取"),
+])
+def test_sdo_abort_is_definite(method, code, reason, action):
+    exc = EthercatBackend._normalize_error(RustSdoAbort(code, reason), "SDO")
+    error = _structured_error(
+        exc, request_id=1, method=method, spec=load_command_registry().require(method), session_id=1,
+    )
+    assert error["operation_result"] == "failed"
+    assert error["user_message"] == f"从站拒绝{action}：{reason}（0x{code:08X}）"
+
+
+@pytest.mark.parametrize("readback", [b"\x01", b"\x02", RustSdoAbort(0x06010001, "对象只写"), CommunicationError("超时")])
+def test_sdo_write_readback(monkeypatch, readback):
+    runtime = BridgeRuntime(RecordingWriter(), backend_factory=MockBackend)
+    calls = []
+
+    def submit(method, *args, **kwargs):
+        calls.append(method)
+        if method == "sdo_read":
+            if isinstance(readback, Exception):
+                raise readback
+            return readback
+
+    monkeypatch.setattr(runtime, "_submit", submit)
+    try:
+        result = runtime._dispatch_serial("sdo_write", {"position": 1, "index": 0x1600, "subindex": 0, "data": "01"})
+        assert calls == ["sdo_write", "sdo_read"]
+        if isinstance(readback, Exception):
+            assert result["verified"] is None and result["readback"] is None
+            assert result["read_detail"] == str(readback)
+            if isinstance(readback, RustSdoAbort):
+                assert result["read_error"] == "从站拒绝读取：对象只写（0x06010001）"
+        else:
+            assert result["readback"] == readback and result["verified"] == (readback == b"\x01")
     finally:
         runtime.shutdown()
 

@@ -99,7 +99,7 @@ export function createHistoryRequest(method: string, params: Data, before?: Work
     finish(result?: unknown, error?: HistoryError, after?: WorkbenchStatus) {
       if (finished) return;
       finished = true;
-      if (error?.code === "CANCELLED") return;
+      if (error?.code === "CANCELLED" || (method === "coe_dictionary" && error?.code === "PAGE_CHANGED")) return;
       const value = object(result);
       if (error?.code === "ISOLATION_FAILED") {
         const name = error.failure?.adapter_label || options.adapterLabel || adapter;
@@ -240,6 +240,11 @@ export function createHistoryRequest(method: string, params: Data, before?: Work
           return;
         }
       } else if (method === "register_execute_write" || method === "sdo_write") {
+        if (method === "sdo_write" && value.read_error) {
+          record({ result: "success", text: `${options.successText ?? "SDO 已写入"}，无法回读`,
+            details: [`写入值：${params.data}`, textOf(value.read_error), textOf(value.read_detail)].filter(Boolean) });
+          return;
+        }
         if (method === "register_execute_write" && options.registerDirect && options.successText && value.verified == null && value.fpwr_wkc === 1 && typeof value.readback === "string") {
           record({ result: "success", text: options.successText, wkc: reading("写入 WKC", value.fpwr_wkc), details: [`回读值：${value.readback}`] });
           return;

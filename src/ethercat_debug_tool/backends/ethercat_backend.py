@@ -853,7 +853,9 @@ class EthercatBackend:
         abort = getattr(exc, "abort_code", None)
         desc = getattr(exc, "desc", None) or getattr(exc, "message", None) or str(exc)
         suffix = f"（0x{abort:08X}）" if abort is not None else ""
-        return CommunicationError(f"{operation}失败{suffix}：{desc}")
+        error = CommunicationError(f"{operation}失败{suffix}：{desc}")
+        error.__cause__ = exc
+        return error
 
     def _rust_coe_channel(self, position: int) -> RustBusTransport:
         channel = self._passive

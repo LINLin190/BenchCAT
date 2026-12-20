@@ -14,7 +14,7 @@ import {
 } from "./valueCodec";
 
 type SdoValue = { data: string } | { error: string };
-type SdoWrite = { verified: boolean; readback: string };
+type SdoWrite = { verified: boolean; readback: string } | { verified: null; readback: null; read_error: string };
 type Run = <T>(operation: () => Promise<T>, success?: string | ((result: T) => string | undefined)) => Promise<T | undefined>;
 type Address = { index: number; subindex: number };
 
@@ -94,11 +94,12 @@ export function validCoeData(data: string) {
   return /^(?:[\da-f]{2}\s*)+$/i.test(data.trim());
 }
 
-function AddressAccess({ position, run, blocked, write }: {
+function AddressAccess({ position, run, blocked, write, storeValue }: {
   position: number;
   run: Run;
   blocked: boolean;
-  write: (address: Address, data: string, success: string) => Promise<string | undefined>;
+  storeValue: (address: Address, value: SdoValue) => void;
+  write: (address: Address, data: string, success: string, showReadback: (value: string) => void) => Promise<string | undefined>;
 }) {
   const [index, setIndex] = useState("6060");
   const [subindex, setSubindex] = useState("00");
@@ -120,13 +121,22 @@ function AddressAccess({ position, run, blocked, write }: {
     try {
       if (!writing) {
         setData("");
-        const result = await run(() => bridgeRequest<{ data: string }>("sdo_read", { position, ...address }));
+        const result = await run(async () => {
+          try {
+            const value = await bridgeRequest<{ data: string }>("sdo_read", { position, ...address });
+            storeValue(address, value);
+            return value;
+          } catch (error) {
+            storeValue(address, { error: errorText(error) });
+            throw error;
+          }
+        });
         if (indexInput.current && result) setData(result.data);
         return;
       }
       const objectLabel = `${hex(idx)}:${hex(sub, 2).slice(2)}`;
       const written = data.replace(/\s+/g, "").toUpperCase().match(/../g)!.join(" ");
-      await write(address, written, `${objectLabel} 已写入 ${written}`);
+      await write(address, written, `${objectLabel} 已写入 ${written}`, setData);
     } finally {
       if (indexInput.current) setBusy(false);
     }
@@ -253,7 +263,20 @@ export function CoePage({ slave, busy, run, actionsHost, cacheKey, cache, readAt
   const empty = bit === undefined ? (isSlaveStateUnknown(slave) || (slave.state !== 1 && slave.state !== 3) ? "从站状态未知，请刷新状态" : `当前为 ${slave.state === 1 ? "INIT" : "BOOT"}，切换到 PREOP 后自动读取`)
     : cache?.dictionaryError ?? (!dictionary ? "正在读取对象字典…" : undefined);
 
-  const write = async (address: Address, data: string, successText: string) => {
+  const storeValue = (address: Address, value: SdoValue) => {
+    const entry = dictionary?.objects.find(object => object.index === address.index)?.entries
+      .find(item => item.subindex === address.subindex);
+    if (!entry) return;
+    const id = addressKey(address);
+    update(previous => {
+      const values = { ...previous.values };
+      if ("error" in value && bit !== undefined && !(entry.access & (1 << bit))) delete values[id];
+      else values[id] = value;
+      return { ...previous, values, changedValues: previous.changedValues?.filter(key => key !== id) };
+    });
+  };
+
+  const write = async (address: Address, data: string, successText: string, showReadback?: (value: string) => void) => {
     let reason = "未能写入对象";
     const affectsMapping = isPdoMappingIndex(address.index);
     let mappingChanged = true;
@@ -261,7 +284,12 @@ export function CoePage({ slave, busy, run, actionsHost, cacheKey, cache, readAt
     const result = await run(async () => {
       try {
         const response = await bridgeRequest<SdoWrite>("sdo_write", { position, ...address, data }, { successText });
-        update(previous => ({ ...previous, values: { ...previous.values, [addressKey(address)]: { data: response.readback } } }));
+        showReadback?.(response.readback ?? "");
+        if (response.verified === null) {
+          storeValue(address, { error: response.read_error });
+          return response;
+        }
+        storeValue(address, { data: response.readback });
         if (!response.verified) {
           const error = new BridgeRequestError({
             code: "SDO_WRITE_MISMATCH", message: "SDO readback mismatch",
@@ -278,7 +306,7 @@ export function CoePage({ slave, busy, run, actionsHost, cacheKey, cache, readAt
       } finally {
         if (affectsMapping) onMappingChange(cacheKey, mappingChanged ? "changed" : "failed");
       }
-    }, successText);
+    }, response => response.verified === null ? `${successText}，无法回读` : successText);
     return result ? undefined : reason;
   };
 
@@ -400,7 +428,7 @@ export function CoePage({ slave, busy, run, actionsHost, cacheKey, cache, readAt
         {cache?.readError && <span className="coe-read-failed" title={cache.readError}>读取值失败 · {cache.readError}</span>}
       </div>
     </div>
-    {addressOpen && position !== undefined && bit !== undefined && <AddressAccess position={position} run={run} blocked={busy || Boolean(progress || edit?.writing)} write={write} />}
+    {addressOpen && position !== undefined && bit !== undefined && <AddressAccess position={position} run={run} blocked={busy || Boolean(progress || edit?.writing)} write={write} storeValue={storeValue} />}
     <Card className="coe-card">
       {empty ? <div className="pdo-empty">{empty}
         {bit !== undefined && cache?.dictionaryError && <div><Button size="small" variant="text" onClick={loadDictionary}>重试</Button></div>}
