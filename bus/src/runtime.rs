@@ -1468,7 +1468,7 @@ mod tests {
         reply(&mut link, sent + 2, 1);
 
         let before = json!(link.cycle.as_ref().unwrap().snapshot(link.frame_stats.cyclic_lost));
-        for key in ["wkc_error_count", "missed_ticks", "max_jitter_us", "avg_jitter_us", "timeout_count", "late_count", "lost_frames"] {
+        for key in ["wkc_error_count", "missed_ticks", "max_jitter_us", "timeout_count", "late_count", "lost_frames"] {
             assert!(before[key].as_u64().unwrap() > 0, "{key}");
         }
         let sent_count = link.io.sent.len();
@@ -1482,7 +1482,6 @@ mod tests {
             assert_eq!(after[key], 0, "{key}");
         }
         assert!(after["max_jitter_us"].is_null());
-        assert!(after["avg_jitter_us"].is_null());
         assert_eq!(after["slaves"][0]["wkc_errors"], 0);
         assert_eq!(json!(link.frame_stats), json!(FrameStats::default()));
         assert_eq!(link.io.sent.len(), sent_count);
@@ -1685,7 +1684,6 @@ mod tests {
         assert_eq!(stats["period_us"], 2000);
         assert_eq!(stats["missed_ticks"], 0);
         assert!(stats["max_jitter_us"].is_null());
-        assert!(stats["avg_jitter_us"].is_null());
 
         let late = start + Duration::from_millis(6);
         cycle.sent(late);
@@ -1693,7 +1691,6 @@ mod tests {
         assert_eq!(stats["missed_ticks"], 2);
         assert_eq!(stats["cycle_count"], 2);
         assert_eq!(stats["max_jitter_us"], 4000);
-        assert_eq!(stats["avg_jitter_us"], 4000);
         assert_eq!(cycle.next_tick, late + Duration::from_millis(2));
     }
 
@@ -1706,7 +1703,6 @@ mod tests {
         cycle.sent(start + Duration::from_millis(6));
         let expired = json!(cycle.snapshot(0));
         assert!(expired["max_jitter_us"].is_null());
-        assert!(expired["avg_jitter_us"].is_null());
         // Subsequent sends evict the old spike; recent intervals have deviations 0 and 1000 µs.
         for millis in (8..=6000).step_by(2) {
             cycle.sent(start + Duration::from_millis(millis));
@@ -1714,13 +1710,11 @@ mod tests {
         cycle.sent(start + Duration::from_millis(6003));
         let stats = json!(cycle.snapshot(0));
         assert_eq!(stats["max_jitter_us"], 1000);
-        assert_eq!(stats["avg_jitter_us"], 0);
         cycle.clear_stats();
         cycle.sent(start + Duration::from_millis(6007));
         cycle.sent(start + Duration::from_millis(6009));
         let stats = json!(cycle.snapshot(0));
         assert_eq!(stats["max_jitter_us"], 2000);
-        assert_eq!(stats["avg_jitter_us"], 1000);
     }
 
     #[test]

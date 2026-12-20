@@ -140,7 +140,6 @@ class ProcessDataSnapshot:
     late_count: int = 0
     max_interval_us: int = 0
     max_jitter_us: int | None = None
-    avg_jitter_us: int | None = None
     missed_ticks: int = 0
     cycle_run_id: int | None = None
     dc_state: tuple[str, ...] = ()

@@ -219,7 +219,6 @@ class RustBusTransport:
             int(data.get("late_count", 0)),
             int(data.get("max_interval_us", 0)),
             int(data["max_jitter_us"]) if data.get("max_jitter_us") is not None else None,
-            int(data["avg_jitter_us"]) if data.get("avg_jitter_us") is not None else None,
             int(data.get("missed_ticks", 0)),
             dc_state=tuple(str(members.get(position, {}).get("dc_state", "off")) for position in positions),
             dc_diff_ns=tuple(members.get(position, {}).get("dc_diff_ns") for position in positions),

@@ -41,7 +41,6 @@ pub struct CycleStats {
     last_interval_us: u64,
     max_interval_us: u64,
     max_jitter_us: Option<u64>,
-    avg_jitter_us: Option<u64>,
     period_us: u64,
     missed_ticks: u64,
 }
@@ -550,16 +549,11 @@ impl Cycle {
 
     pub fn snapshot(&self, lost_frames: u64) -> ProcessData {
         let now = Instant::now();
-        let mut count = 0u128;
-        let mut sum = 0u128;
         let mut max_jitter_us = None;
         // Samples are timestamped at the end of their send interval and expire even without another send.
         for (_, jitter) in self.jitter_samples.iter().filter(|(sent, _)| now.saturating_duration_since(*sent) < JITTER_WINDOW) {
-            count += 1;
-            sum += u128::from(*jitter);
             max_jitter_us = Some(max_jitter_us.unwrap_or(0u64).max(*jitter));
         }
-        let avg_jitter_us = (count != 0).then(|| ((sum + count / 2) / count) as u64);
         let mut slaves: Vec<_> = self.members.values().map(|member| SlaveSnapshot {
             position: member.config.station.position,
             inputs: hex(&member.inputs),
@@ -588,7 +582,7 @@ impl Cycle {
             }
         }
         ProcessData {
-            stats: CycleStats { lost_frames, max_jitter_us, avg_jitter_us, ..self.stats },
+            stats: CycleStats { lost_frames, max_jitter_us, ..self.stats },
             slaves,
             dc_reference: self.dc.as_ref().map(|dc| dc.base.reference.position),
         }

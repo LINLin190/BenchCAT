@@ -278,7 +278,7 @@ function MasterStatsCard({ enabled, busy, running, snapshot, onClear }: {
     { label: "WKC 错误", value: cycle?.wkc_error_count, kind: "err" },
     // Missed ticks appear only when there are some, same as the status bar.
     ...(cycle?.missed_ticks ? [{ label: "漏发", value: cycle.missed_ticks, kind: "err" as const }] : []),
-    { label: "平均抖动", value: cycle?.avg_jitter_us != null ? `${cycle.avg_jitter_us} µs` : undefined, title: "最近 5 秒内发送间隔与周期的平均偏差" },
+    { label: "抖动", value: cycle?.max_jitter_us != null ? `${cycle.max_jitter_us} µs` : undefined, title: "最近 5 秒内发送间隔与周期的最大偏差" },
   ];
   return <Card className="bus-card bus-master-card">
     <div className="panel-head"><Typography className="panel-head-title">主站</Typography>
