@@ -108,7 +108,7 @@ def test_frame_stats_round_trip_through_bridge(monkeypatch, tmp_path):
 
     stats = {
         "cyclic_sent": 123, "acyclic_sent": 10, "cyclic_lost": 2, "acyclic_lost": 1,
-        "cyclic_late": 1, "acyclic_late": 0, "tx_errors": 2, "rx_errors": 0, "timestamp_ms": 1000,
+        "tx_errors": 2, "rx_errors": 0, "timestamp_ms": 1000,
     }
     cleared = dict.fromkeys(stats, 0) | {"timestamp_ms": 1200}
     process = FramedProcess.scripted(

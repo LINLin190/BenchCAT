@@ -270,12 +270,11 @@ function MasterStatsCard({ enabled, busy, running, onClear }: {
   // Abnormal counters stay grey at 0 and take a colour only when non-zero.
   const tone = (value: number | undefined, kind?: "warn" | "err") =>
     value === undefined || (kind && value === 0) ? "muted" : value > 0 ? kind : undefined;
-  const lateTitle = (late?: number) => late ? `其中 ${late} 帧在超时后才返回` : undefined;
-  const frameRows: { label: string; cyclic?: number; acyclic?: number; kind?: "warn" | "err"; titles?: (string | undefined)[] }[] = [
+  const frameRows: { label: string; cyclic?: number; acyclic?: number; kind?: "warn" | "err" }[] = [
     { label: "已发送", cyclic: stats?.cyclic_sent, acyclic: stats?.acyclic_sent },
     { label: "每秒", cyclic: rates?.cyclic, acyclic: rates?.acyclic },
-    // Late replies are frames already counted as lost that came back after the timeout; shown on hover only.
-    { label: "丢失", cyclic: stats?.cyclic_lost, acyclic: stats?.acyclic_lost, kind: "err", titles: [lateTitle(stats?.cyclic_late), lateTitle(stats?.acyclic_late)] },
+    // Lost counts only frames whose reply never came back; late replies are not counted.
+    { label: "丢失", cyclic: stats?.cyclic_lost, acyclic: stats?.acyclic_lost, kind: "err" },
   ];
   const cycle = useSyncExternalStore(cycleStore.subscribe, () => running ? cycleStore.snapshot() : undefined);
   const cycleRows: { label: string; value?: number | string; kind?: "err"; title?: string }[] = [
@@ -298,9 +297,9 @@ function MasterStatsCard({ enabled, busy, running, onClear }: {
         <tbody>
           {frameRows.map(row => <tr className="data-row" key={row.label}>
             <td>{row.label}</td>
-            <td className="mono data-number" data-tone={tone(row.cyclic, row.kind)} title={row.titles?.[0]}>{row.cyclic ?? "—"}</td>
+            <td className="mono data-number" data-tone={tone(row.cyclic, row.kind)}>{row.cyclic ?? "—"}</td>
             <td />
-            <td className="mono data-number" data-tone={tone(row.acyclic, row.kind)} title={row.titles?.[1]}>{row.acyclic ?? "—"}</td>
+            <td className="mono data-number" data-tone={tone(row.acyclic, row.kind)}>{row.acyclic ?? "—"}</td>
           </tr>)}
           <tr className="data-row" title={stats ? `网卡发送帧失败 ${stats.tx_errors} 次 · 网卡接收帧失败 ${stats.rx_errors} 次` : error}>
             <td>发送 / 接收错误</td>

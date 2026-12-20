@@ -124,7 +124,6 @@ class MockBackend:
         return {
             "cyclic_sent": 0, "acyclic_sent": 0,
             "cyclic_lost": 0, "acyclic_lost": 0,
-            "cyclic_late": 0, "acyclic_late": 0,
             "tx_errors": 0, "rx_errors": 0,
             "timestamp_ms": time.monotonic_ns() // 1_000_000,
         }

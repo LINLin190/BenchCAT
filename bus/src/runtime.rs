@@ -69,8 +69,6 @@ pub struct FrameStats {
     acyclic_sent: u64,
     cyclic_lost: u64,
     acyclic_lost: u64,
-    cyclic_late: u64,
-    acyclic_late: u64,
     tx_errors: u64,
     rx_errors: u64,
     timestamp_ms: u64,
@@ -129,10 +127,10 @@ impl BusClient {
             thread::Builder::new()
                 .name("ethercat-bus".into())
                 .spawn(
-                    move || match run(receiver, &thread_client, &timer, events) {
-                        Ok(late) if late != 0 => eprintln!("EtherCAT late replies: {late}"),
-                        Err(error) => eprintln!("EtherCAT bus: {error}"),
-                        _ => {}
+                    move || {
+                        if let Err(error) = run(receiver, &thread_client, &timer, events) {
+                            eprintln!("EtherCAT bus: {error}");
+                        }
                     },
                 )?;
         Ok((client, thread))
@@ -315,7 +313,7 @@ fn run(
     client: &BusClient,
     timer: &OwnedHandle,
     mut events: impl FnMut(CycleEvent),
-) -> io::Result<u64> {
+) -> io::Result<()> {
     if unsafe { timeBeginPeriod(1) } != 0 {
         return Err(io::Error::other("timeBeginPeriod(1) failed"));
     }
@@ -323,14 +321,12 @@ fn run(
     let mut link: Option<(Link<Handle>, HANDLE)> = None;
     let started = Instant::now();
     let mut inactive_stats = FrameStats::default();
-    let mut late = 0;
     let mut cycle_epoch = 0;
     loop {
         while let Ok(command) = commands.try_recv() {
             match command {
                 Command::Open(adapter, done) => {
                     if let Some((mut old, _)) = link.take() {
-                        late += old.frame_stats.cyclic_late + old.frame_stats.acyclic_late;
                         old.stop_cycle(&mut events);
                     }
                     inactive_stats = FrameStats::default();
@@ -348,7 +344,6 @@ fn run(
                 }
                 Command::Close(done) => {
                     if let Some((mut old, _)) = link.take() {
-                        late += old.frame_stats.cyclic_late + old.frame_stats.acyclic_late;
                         inactive_stats = old.frame_stats;
                         old.stop_cycle(&mut events);
                     }
@@ -489,7 +484,7 @@ fn run(
                     let _ = done.send(Ok(()));
                 }
                 Command::Shutdown => {
-                    return Ok(late + link.map_or(0, |(link, _)| link.frame_stats.cyclic_late + link.frame_stats.acyclic_late))
+                    return Ok(())
                 }
             }
         }
@@ -514,7 +509,6 @@ fn run(
                 }
                 Err(error) => {
                     active.receive_error(error, &mut events);
-                    late += active.frame_stats.cyclic_late + active.frame_stats.acyclic_late;
                     inactive_stats = active.frame_stats;
                     link = None;
                 }
@@ -1025,17 +1019,15 @@ impl<T: PacketIo> Link<T> {
         {
             let flight = self.acyclic.take().unwrap();
             self.complete_acyclic(flight.done, Ok(replies), events);
-        } else if let Some((_, cyclic)) = self
+        } else if let Some(index) = self
             .retired
             .iter()
-            .rev()
-            .find(|(wire, _)| frame::match_reply(packet, wire).is_some())
+            .rposition(|(wire, _)| frame::match_reply(packet, wire).is_some())
         {
-            if *cyclic {
-                self.frame_stats.cyclic_late += 1;
-            } else {
-                self.frame_stats.acyclic_late += 1;
-            }
+            // A reply after the deadline means the frame was late, not lost on the wire.
+            let (_, cyclic) = self.retired.remove(index).unwrap();
+            let lost = if cyclic { &mut self.frame_stats.cyclic_lost } else { &mut self.frame_stats.acyclic_lost };
+            *lost = lost.saturating_sub(1);
         }
         Ok(true)
     }
@@ -1403,10 +1395,8 @@ mod tests {
         assert_eq!(stats["consecutive_errors"], 1);
         assert_eq!(stats["slaves"][0]["input_valid"], false);
         assert_eq!(link.frame_stats.cyclic_sent, 1);
-        assert_eq!(link.frame_stats.cyclic_lost, 1);
-        assert_eq!(stats["lost_frames"], 1);
-        assert_eq!(link.frame_stats.cyclic_late, 1);
-        assert_eq!(link.frame_stats.acyclic_late, 0);
+        assert_eq!(link.frame_stats.cyclic_lost, 0);
+        assert_eq!(stats["lost_frames"], 0);
     }
 
     #[test]
@@ -1425,9 +1415,7 @@ mod tests {
         let next = queue(&mut link, 0x02, Instant::now() + Duration::from_secs(1));
         link.schedule(false, 0, &mut |_| {});
         reply(&mut link, 0, 1);
-        assert_eq!(link.frame_stats.acyclic_lost, 1);
-        assert_eq!(link.frame_stats.acyclic_late, 1);
-        assert_eq!(link.frame_stats.cyclic_late, 0);
+        assert_eq!(link.frame_stats.acyclic_lost, 0);
         assert!(matches!(next.try_recv(), Err(mpsc::TryRecvError::Empty)));
         reply(&mut link, 1, 1);
         assert_eq!(next.try_recv().unwrap().unwrap()[0].wkc, 1);
@@ -1443,7 +1431,6 @@ mod tests {
         link.acyclic.as_mut().unwrap().wire.deadline = Instant::now();
         reply(&mut link, 0, 1);
         assert_eq!(request.try_recv().unwrap().unwrap()[0].wkc, 1);
-        assert_eq!(link.frame_stats.acyclic_late, 0);
         assert_eq!(link.frame_stats.acyclic_lost, 0);
     }
 
@@ -1458,7 +1445,6 @@ mod tests {
         link.schedule(false, 0, &mut |_| {});
         link.cyclic[0].wire.as_mut().unwrap().deadline = Instant::now();
         link.schedule(false, 0, &mut |_| {});
-        cycle_reply(&mut link, sent + 1, &[(3, 8)], &mut |_| {});
 
         let request = queue(&mut link, 0x01, Instant::now() + Duration::from_secs(1));
         link.schedule(false, 0, &mut |_| {});
