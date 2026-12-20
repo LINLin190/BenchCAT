@@ -600,6 +600,10 @@ export default function App() {
   const [eepromReadCache, setEepromReadCache] = useState<Record<string, EepromReadResult>>({});
   const [progress, setProgress] = useState<EepromProgressState>();
   const [registerProfileOverrides, setRegisterProfileOverrides] = useState<Record<string, string>>({});
+  const [offlineRegisterProfile, setOfflineRegisterProfile] = useState(() => {
+    const saved = localStorage.getItem("benchcat-registers:offline-profile") ?? "ET1100";
+    return registerProfiles.includes(saved) ? saved : "ET1100";
+  });
   const appliedClockRef = useRef<{ hostGeneration: number; sessionId: number; cycleRunId: number | null } | undefined>(undefined);
   const clearPendingProcessData = useCallback(() => {
     const pending = processDataRef.current;
@@ -1204,9 +1208,12 @@ export default function App() {
       return <CoePage key={cacheKey} {...props} actionsHost={actionsHost} cacheKey={cacheKey}
         cache={coeCache[cacheKey]} readAttempts={coeReadAttempts.current} onCache={updateCoeCache} />;
     }
-    if (page === "registers") return <RegistersPage key={`${status.host_generation}:${status.session_id}:${selectedSlaveKey}:${registerProfile}`} {...props} onError={reportRegisterError} registerProfile={registerProfile} deviceOperationsBlocked={updating} sessionContext={`${status.host_generation}:${status.session_id}`} />;
+    if (page === "registers") {
+      const profile = slave ? registerProfile : offlineRegisterProfile;
+      return <RegistersPage key={`${status.host_generation}:${status.session_id}:${selectedSlaveKey}:${profile}`} {...props} onError={reportRegisterError} registerProfile={profile} onOfflineProfileChange={value => { setOfflineRegisterProfile(value); localStorage.setItem("benchcat-registers:offline-profile", value); }} deviceOperationsBlocked={updating} sessionContext={`${status.host_generation}:${status.session_id}`} />;
+    }
     return <EepromPage key={eepromReadCacheKey} {...props} status={status} progress={progress} setProgress={setProgress} readResult={eepromReadCache[eepromReadCacheKey]} setReadResult={setSelectedEepromReadResult} initialSelection={eepromDetailSelection} onInitialSelectionConsumed={consumeEepromDetailSelection} autoResetEsc={eepromAutoReset} onAutoResetChange={changeEepromAutoReset} fileDropEnabled={!quickFlashOpen} deviceOperationsBlocked={updating} />;
-  }, [page, actionsHost, snapshot, pdoMappings, storePdoMapping, coeCache, updateCoeCache, dcStatus, changeRegisterProfile, registerProfile, selectedSlaveKey, selectedPosition, slave, status, progress, refreshStates, run, reportRegisterError, busy, stateRequestBusy, updating, alLanguage, opCyclePeriodMs, eepromAutoReset, changeEepromAutoReset, quickFlashOpen, eepromReadCache, eepromReadCacheKey, eepromDetailSelection, setSelectedEepromReadResult, consumeEepromDetailSelection, busSession, busMonitoring, topology, topologyError, portConnections, branchLevels, adapterName, openBusSlave, clearBusCounters, clearFrameStats, refreshTopology]);
+  }, [page, actionsHost, snapshot, pdoMappings, storePdoMapping, coeCache, updateCoeCache, dcStatus, changeRegisterProfile, registerProfile, offlineRegisterProfile, selectedSlaveKey, selectedPosition, slave, status, progress, refreshStates, run, reportRegisterError, busy, stateRequestBusy, updating, alLanguage, opCyclePeriodMs, eepromAutoReset, changeEepromAutoReset, quickFlashOpen, eepromReadCache, eepromReadCacheKey, eepromDetailSelection, setSelectedEepromReadResult, consumeEepromDetailSelection, busSession, busMonitoring, topology, topologyError, portConnections, branchLevels, adapterName, openBusSlave, clearBusCounters, clearFrameStats, refreshTopology]);
 
   const railItem = (key: string, label: string, icon: ReactNode, onClick: () => void, options: { tooltip?: string; selected?: boolean; disabled?: boolean } = {}) => {
     const button = <ListItemButton key={key} className="app-rail-item" aria-label={options.tooltip ?? label} disabled={options.disabled} selected={options.selected} onClick={onClick}>
@@ -1298,6 +1305,7 @@ export default function App() {
               <Typography noWrap className="page-header-slave" onContextMenu={(event) => openSlaveContextMenu(event, slave.position)} title={slaveDisplayName(slave)}><EsiIcon icon={slaveIcon(slave)} />从站 {slave.position} · {slaveDisplayName(slave)}</Typography>
               {page !== "overview" && (isSlaveStateUnknown(slave) ? <UnknownStateChip /> : page === "registers" && slave.state === 1 ? null : <StateChip state={slave.state} error={Boolean((slave.raw_state ?? slave.state) & 0x10)} />)}
             </>}
+            {page === "registers" && !slave && <Typography className="page-header-slave">未连接从站 · 只能查看说明</Typography>}
             <Box className="page-header-actions">
               {page === "overview" && <Button size="small" className="text-action-end" disabled={busy} startIcon={<RefreshRounded className={busy ? "operation-icon-spinning" : undefined} />} onClick={() => run(refreshStates)}>刷新状态</Button>}
               <Box component="span" ref={setActionsHost} sx={{ display: "contents" }} />

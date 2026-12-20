@@ -4,7 +4,7 @@ import { hex, stateLabel, type RegisterDefinition, type RegisterManualReference 
 
 export type ValueFormat = "hex" | "decimal" | "bytes";
 export interface RegisterValue { position: number; address: number; data: string; wkc: number; duration_ms: number; timestamp: number }
-export interface DecodedRegisterField { bits: string; name: string; value: bigint; meaning: string; reserved: boolean; access: string; shift: number; width: number }
+export interface DecodedRegisterField { bits: string; name: string; value: bigint; meaning: string; reserved: boolean; access: string; shift: number; width: number; enumValues: { value: bigint; meaning: string }[] }
 
 /** Register identities include address space so local references never alias ESC values. */
 export function definitionKey(definition: RegisterDefinition): string {
@@ -56,6 +56,14 @@ export function encodeRegisterInput(input: string, width: number, format: ValueF
   return Array.from({ length: width }, (_, index) => ((value >> BigInt(index * 8)) & 0xffn).toString(16).padStart(2, "0")).join("").toUpperCase();
 }
 
+/** Replace one field in the target value, preserving every other bit. */
+export function editRegisterField(data: string, shift: number, width: number, value: bigint, format: ValueFormat): string | undefined {
+  const mask = (1n << BigInt(width)) - 1n;
+  if (value < 0n || value > mask) return undefined;
+  const updated = (registerNumber(data) & ~(mask << BigInt(shift))) | (value << BigInt(shift));
+  return format === "decimal" ? updated.toString() : `0x${updated.toString(16).toUpperCase().padStart(data.trim().split(/\s+/).length * 2, "0")}`;
+}
+
 /** Common diagnostics are intentionally short; full field meanings live in the inspector. */
 export function registerMeaning(definition: RegisterDefinition, data?: string): string {
   if (!data || definition.address_space !== "esc_core") return "";
@@ -96,10 +104,12 @@ export function decodeRegisterFields(definition: RegisterDefinition, data: strin
     if (shift + width > registerWidth(definition) * 8) return [];
     const fieldValue = (value >> BigInt(shift)) & ((1n << BigInt(width)) - 1n);
     // Binary patterns are explicit in the catalog; decimal values keep decimal semantics.
-    const enumeration = field.enum_values?.find((entry) => /^(?:0x[\da-f]+|0b[01]+|\d+)$/i.test(entry.value) && BigInt(entry.value) === fieldValue);
+    const enumValues = (field.enum_values ?? []).filter(entry => /^(?:0x[\da-f]+|0b[01]+|\d+)$/i.test(entry.value))
+      .map(entry => ({ value: BigInt(entry.value), meaning: entry.meaning })).filter(entry => entry.value < (1n << BigInt(width)));
+    const enumeration = enumValues.find(entry => entry.value === fieldValue);
     const meaning = definition.address === 0x0130 && shift === 0 && width === 4
       ? stateLabel(Number(fieldValue)) : enumeration?.meaning ?? field.description ?? "";
-    return [{ bits: field.bits, name: field.reserved ? "保留" : field.name, value: fieldValue, meaning, reserved: Boolean(field.reserved), access: field.ecat_access ?? "", shift, width }];
+    return [{ bits: field.bits, name: field.reserved ? "保留" : field.name, value: fieldValue, meaning, reserved: Boolean(field.reserved), access: field.ecat_access ?? field.access ?? "", shift, width, enumValues }];
   });
 }
 
@@ -188,14 +198,14 @@ export function registerDisplayName(definition: RegisterDefinition): string {
   return labels[definition.address] ?? definition.name.replace(/\s+Register\s*$/i, "");
 }
 
-/** Keep permission codes in English and normalize equivalent source notations. */
+/** Show manual permission codes compactly and normalize equivalent source notations. */
 export function registerAccessLabel(access?: string): string {
   const labels: Record<string, string> = { R: "RO", RO_READ_SIDE_EFFECT: "RO (ACK)", RO_WITH_ACK_SEMANTIC: "RO (ACK)",
-    "NOT APPLICABLE": "N/A", "not applicable": "N/A",
+    RW_CONDITIONAL: "RW (条件)", "NOT APPLICABLE": "N/A", "not applicable": "N/A",
     "indirect via MII/PHY management when ECAT owns the management interface": "INDIRECT",
     "indirect via MII/PHY management when PDI owns the management interface": "INDIRECT" };
   if (!access || access === "not documented") return "未注明";
-  if (access.startsWith("mixed:")) return "MIXED";
+  if (access.startsWith("mixed:")) return "按位";
   return labels[access] ?? access;
 }
 
@@ -204,14 +214,18 @@ export function registerAccessDescription(access?: string): string {
   const descriptions: Record<string, string> = {
     RO: "可以读取，不能写入", RW: "可以读取和写入；遵循字段及访问条件", WO: "只能写入，不能读取",
     WAC: "可以读取；写入触发清除", W1C: "可以读取；写入 1 清除对应位，写入 0 不改变对应位",
-    W1S: "可以读取；写入 1 置位对应位，写入 0 不改变对应位", MIXED: "按位定义，需要查看字段或访问条件",
-    RW_CONDITIONAL: "有条件读写，需要满足文档注明的状态或硬件访问条件",
+    W1S: "可以读取；写入 1 置位对应位，写入 0 不改变对应位",
+    "RW (条件)": "有条件读写，需要满足文档注明的状态或硬件访问条件",
     "RO (ACK)": "可以读取，不能写入；读取会确认对应事件", NO_ACCESS: "该访问侧不可直接访问",
     "RW/W1C": "读写与写 1 清除语义并存，需要查看各字段定义", "N/A": "不适用",
     SELF_CLEARING: "写入触发命令，命令位由硬件自动清除", VOLATILE: "数值可能由硬件实时更新",
     DIRECT: "按输入值直接写入，访问条件和写入效果由寄存器决定",
     "未注明": "文档未注明",
   };
+  if (access?.startsWith("mixed:")) {
+    const parts = access.slice(6).split("/").map(part => registerAccessLabel(part.trim()));
+    return `各位权限不同（${[...new Set(parts)].join("、")}），见位字段解析`;
+  }
   if (access?.startsWith("indirect via")) return access.includes("ECAT owns")
     ? "主站取得 MII 管理权后，通过 MII/PHY 管理接口间接访问"
     : "PDI 取得 MII 管理权后，通过 MII/PHY 管理接口间接访问";

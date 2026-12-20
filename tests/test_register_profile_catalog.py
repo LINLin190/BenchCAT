@@ -141,6 +141,26 @@ def test_bridge_can_use_a_manually_selected_register_profile() -> None:
         runtime.shutdown()
 
 
+@pytest.mark.parametrize("profile", ["ET1100", "LAN9252", "LAN9253"])
+def test_offline_register_catalog_and_definition_use_selected_profile(profile):
+    from ethercat_debug_tool.bridge import BridgeRuntime
+
+    class Writer:
+        def event(self, *_args: object) -> None:
+            pass
+
+    runtime = BridgeRuntime(Writer(), backend_factory=MockBackend)
+    try:
+        catalog = runtime.dispatch("register_catalog", {"profile": profile, "catalog_version": ""})
+        assert catalog["catalog"] == runtime.profiles.catalog_summary(profile)
+        assert catalog["catalog_version"] == runtime.profiles.catalog_version(profile)
+        definition = next(item for item in catalog["catalog"] if item["address"] == 0x0E00 and item["address_space"] == "esc_core")
+        detail = runtime.dispatch("register_definition", {"profile": profile, "definition_id": definition["definition_id"]})
+        assert detail["profile"] == profile and detail["fields"] and detail["manuals"]
+    finally:
+        runtime.shutdown()
+
+
 def test_lan_catalogs_do_not_wait_for_hardware_command_lock() -> None:
     from ethercat_debug_tool.bridge import BridgeRuntime
 

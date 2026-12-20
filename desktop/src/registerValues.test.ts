@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decodeRegisterFields, definitionKey, encodeRegisterInput, formatRegisterValue, requiresManualRead, matchesRegisterSearch, parseRegisterAddress, registerMeaning, registerManuals } from "./registerValues";
+import { decodeRegisterFields, definitionKey, editRegisterField, encodeRegisterInput, formatRegisterValue, requiresManualRead, matchesRegisterSearch, parseRegisterAddress, registerMeaning, registerManuals } from "./registerValues";
 import type { RegisterDefinition } from "./types";
 
 const status: RegisterDefinition = { address: 0x0130, address_space: "esc_core", width: 2, name: "AL status", group: "AL State Machine", access: "RO", description: "", fields: [
@@ -19,6 +19,12 @@ describe("register numeric editing", () => {
     expect(formatRegisterValue(bytes)).toBe("0xF123456789ABCDEF");
     expect(encodeRegisterInput("17375808098319191535", 8, "decimal")).toBe("EFCDAB89674523F1");
     expect(encodeRegisterInput("0xFFFFFFFFFFFFFFFF", 8, "hex")).toBe("FFFFFFFFFFFFFFFF");
+  });
+  it("edits only the selected bits and preserves the target format", () => {
+    expect(editRegisterField("F0 12", 0, 4, 5n, "hex")).toBe("0x12F5");
+    expect(editRegisterField("00 00", 8, 4, 3n, "decimal")).toBe("768");
+    expect(editRegisterField("FF FF FF FF FF FF FF FF", 63, 1, 0n, "hex")).toBe("0x7FFFFFFFFFFFFFFF");
+    expect(editRegisterField("00 00", 0, 2, 4n, "hex")).toBeUndefined();
   });
   // Raw numeric ranges must retain every bit through HEX and DEC input.
   it("supports whole unsigned values through the full 256-byte raw range", () => {
@@ -57,6 +63,9 @@ describe("register interpretation", () => {
     expect(decodeRegisterFields(command, "00 02")[0].meaning).toBe("Write");
     expect(decodeRegisterFields(command, "00 04")[0].meaning).toBe("Reload");
     expect(decodeRegisterFields(command, "00 03")[0].meaning).toBe("Decimal three");
+    expect(decodeRegisterFields(command, "00 03")[0].enumValues).toEqual([
+      { value: 2n, meaning: "Write" }, { value: 4n, meaning: "Reload" }, { value: 3n, meaning: "Decimal three" },
+    ]);
   });
   // A selected chip must link its own offline manual, not the generic source template.
   it("selects local manuals by the actual source chip and labels their real language", () => {

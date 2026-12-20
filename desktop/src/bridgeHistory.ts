@@ -14,6 +14,7 @@ export interface HistoryOptions {
   address?: number;
   size?: number;
   data?: string;
+  registerDirect?: boolean;
   configBefore?: string;
   profileChange?: { from: string; to: string };
   adapterLabel?: string;
@@ -183,7 +184,16 @@ export function createHistoryRequest(method: string, params: Data, before?: Work
             details: [params.data ? `写入值：${params.data}` : "", textOf(value.write_error), textOf(value.read_error), typeof readback.data === "string" ? `回读值：${readback.data}` : ""].filter(Boolean) });
           return;
         }
+        if (options.successText) {
+          record({ result: "success", text: options.successText, wkc: [...reading("写入 WKC", value.write_wkc), ...reading("回读 WKC", readback.wkc)],
+            details: typeof readback.data === "string" ? [`回读值：${readback.data}`] : [] });
+          return;
+        }
       } else if (method === "register_execute_write" || method === "sdo_write") {
+        if (method === "register_execute_write" && options.registerDirect && options.successText && value.verified == null && value.fpwr_wkc === 1 && typeof value.readback === "string") {
+          record({ result: "success", text: options.successText, wkc: reading("写入 WKC", value.fpwr_wkc), details: [`回读值：${value.readback}`] });
+          return;
+        }
         if (value.verified !== true) {
           record({ result: value.verified === false ? "error" : "warning", text: `${operation}${value.verified === false ? "回读不一致" : "结果未确认"}`,
             reason: textOf(value.conclusion) || (value.verified === false ? "写入值与回读值不一致" : "写入已返回，设备动作结果未确认"),

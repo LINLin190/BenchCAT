@@ -1225,29 +1225,27 @@ class BridgeRuntime:
     ) -> dict[str, Any] | None:
         """Resolve only against the selected slave's profile, never by address alone."""
         raw_position = params.get("position", default_position)
-        if raw_position is None:
-            return None
-        position = int(raw_position)
+        position = int(raw_position) if raw_position is not None else None
         registry = self.profiles
         chip_model = self._register_profile(params, position, registry)
         definition_id = params.get("definition_id")
         if definition_id:
-            counts = self._register_capabilities.get((self.session_id, position), (None, None))
+            counts = self._register_capabilities.get((self.session_id, position), (None, None)) if position is not None else (None, None)
             return registry.definition(chip_model, str(definition_id), *counts)
         # Compatibility for callers predating definition_id.  The UI always
         # sends it; this fallback is still profile- and esc-core-scoped.
-        if "address" in params:
+        if position is not None and "address" in params:
             return registry.find(chip_model, "esc_core", int(params["address"]))
         return None
 
     def _register_profile(
-        self, params: dict[str, Any], position: int, registry: ProfileRegistry | None = None
+        self, params: dict[str, Any], position: int | None, registry: ProfileRegistry | None = None
     ) -> str:
         """Return the user-selected documentation profile, falling back to detected hardware."""
         registry = registry or self.profiles
         requested = params.get("profile")
         if requested is None:
-            return self._slave(position).chip_model
+            return self._slave(position).chip_model if position is not None else "Generic ESC"
         profile = registry.get(str(requested))
         if profile.chip_model != requested:
             raise ValueError(f"Unknown register profile: {requested}")
@@ -1906,7 +1904,7 @@ class BridgeRuntime:
         if method == "register_catalog":
             position = params.get("position")
             registry = self.profiles
-            chip_model = self._register_profile(params, int(position), registry) if position is not None else "Generic ESC"
+            chip_model = self._register_profile(params, int(position) if position is not None else None, registry)
             counts = self._register_capabilities.get((self.session_id, int(position)), (None, None)) if position is not None else (None, None)
             # Version-aware page requests reuse their session catalog on return visits.
             if "catalog_version" in params:
@@ -1917,7 +1915,7 @@ class BridgeRuntime:
         if method == "register_definition":
             definition = self._register_definition(params)
             if definition is None:
-                raise ValueError("Register definition requires position and definition_id")
+                raise ValueError("Register definition requires definition_id")
             return {**definition, "manuals": manual_references(definition)}
         if method == "register_raw_read":
             # Raw access retains the actual read counter without catalog policy.

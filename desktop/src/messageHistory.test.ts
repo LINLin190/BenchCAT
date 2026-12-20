@@ -150,6 +150,17 @@ describe("operation faults", () => {
     createHistoryRequest("register_raw_write", { position: 1 })?.finish({ write_wkc: null, readback: null, write_error: "timeout" });
     expect(messageHistory.snapshot().entries[0].wkc).toEqual([]);
   });
+  it("records successful catalog and raw writes with the requested title and direct readback", () => {
+    const successText = "AL 控制 已写入 0x0002";
+    createHistoryRequest("register_execute_write", {}, undefined, { successText })?.finish({ fpwr_wkc: 1, verified: true });
+    expect(messageHistory.snapshot().entries[0]).toMatchObject({ result: "success", text: successText });
+    createHistoryRequest("register_execute_write", {}, undefined, { successText, registerDirect: true })?.finish({ fpwr_wkc: 1, verified: null, readback: "01 00" });
+    expect(messageHistory.snapshot().entries[0]).toMatchObject({ result: "success", text: successText, details: ["回读值：01 00"] });
+    createHistoryRequest("register_raw_write", { address: 0x0120 }, undefined, { successText: "0x0120 已写入 0x0002" })?.finish({ write_wkc: 1, readback: { wkc: 1, data: "01 00" } });
+    expect(messageHistory.snapshot().entries[0]).toMatchObject({ result: "success", text: "0x0120 已写入 0x0002", details: ["回读值：01 00"] });
+    createHistoryRequest("register_execute_write", {}, undefined, { successText, registerDirect: true })?.finish({ fpwr_wkc: 1, verified: null, readback: null });
+    expect(messageHistory.snapshot().entries[0].result).toBe("warning");
+  });
   it("keeps only errors in a partially acquired register batch", () => {
     createHistoryRequest("register_snapshot", { position: 1, automatic: false })?.finish({ values: [{ address: 0x130, data: "00 16" }], errors: { status: "WKC=0" }, skipped: { reserved: "保留地址" } });
     const entry = messageHistory.snapshot().entries[0];
