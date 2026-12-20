@@ -198,7 +198,8 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, edit
               setEdit(undefined);
               setBytesWriting(true);
               try {
-                await run(() => bridgeRequest("set_output", { position: slave.position, data: output }), `从站 ${slave.position} 输出已写入`);
+                const successText = `从站 ${slave.position} 输出已写入`;
+                await run(() => bridgeRequest("set_output", { position: slave.position, data: output }, { successText }), successText);
               } finally {
                 setBytesWriting(false);
               }

@@ -29,7 +29,7 @@ export function createMessageHistory() {
   let snapshot: { entries: readonly HistoryMessage[]; unread: number; unreadErrors: number } = { entries: [], unread: 0, unreadErrors: 0 };
   const listeners = new Set<() => void>();
   const publish = (entries: readonly HistoryMessage[]) => {
-    const unread = entries.filter(entry => entry.lastEvent > readThrough && entry.result !== "recovered");
+    const unread = entries.filter(entry => entry.lastEvent > readThrough && entry.result !== "recovered" && entry.result !== "success");
     snapshot = { entries, unread: unread.length, unreadErrors: unread.filter(entry => entry.result === "error").length };
     const retained = new Set(entries.map(entry => entry.id));
     for (const [key, id] of repeats) if (!retained.has(id)) repeats.delete(key);

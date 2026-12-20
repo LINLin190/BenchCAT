@@ -20,7 +20,12 @@ export const MessageHistoryPanel = memo(function MessageHistoryPanel({ messages,
   const restoreFocus = useRef(false);
   const scroll = useRef<{ top: number; height: number; latest: boolean; anchor?: { id: string; offset: number } }>({ top: 0, height: 0, latest: true });
   const newestEvent = entries[0]?.lastEvent ?? 0;
-  const counts = { all: entries.length, error: entries.filter(entry => entry.result === "error").length, warning: entries.filter(entry => entry.result === "warning").length };
+  const counts = {
+    all: entries.length,
+    error: entries.filter(entry => entry.result === "error").length,
+    warning: entries.filter(entry => entry.result === "warning").length,
+    success: entries.filter(entry => entry.result === "success").length,
+  };
   const filtered = useMemo(() => entries.filter(entry => result === "all" || entry.result === result), [entries, result]);
 
   const captureScroll = (element: HTMLDivElement) => {
@@ -130,7 +135,7 @@ export const MessageHistoryPanel = memo(function MessageHistoryPanel({ messages,
       <Stack direction="row" alignItems="center" spacing={0.75} sx={{ px: 2, py: 1.5, borderBottom: 1, borderColor: "var(--bc-line-soft)", flexShrink: 0 }}>
         <Typography id="message-history-title" fontSize={13} fontWeight={600} sx={{ flex: 1, whiteSpace: "nowrap", mr: 0.5 }}>消息历史</Typography>
         <Stack direction="row" spacing={0.25} role="group" aria-label="消息类型" sx={{ height: 32, p: 0.25, boxSizing: "border-box", borderRadius: 1, bgcolor: "var(--bc-canvas)", flexShrink: 0 }}>
-          {([['all', '全部'], ['error', '错误'], ['warning', '警告']] as const).map(([key, label]) => <Button key={key} aria-pressed={result === key} onClick={() => setResult(key)} sx={{ minWidth: 64, height: 28, minHeight: 28, px: 1, py: 0, borderRadius: 0.75, fontSize: 11.5, lineHeight: "18px", fontWeight: result === key ? 600 : 400, color: result === key ? "text.primary" : "text.secondary", bgcolor: result === key ? "background.paper" : "transparent", "&:hover": { bgcolor: result === key ? "background.paper" : "var(--bc-hover)" } }}>{label}<Box component="span" sx={{ ml: 0.625, minWidth: 12, fontSize: 10.5, fontVariantNumeric: "tabular-nums", color: key === "error" && counts[key] ? "error.main" : key === "warning" && counts[key] ? "warning.main" : "text.secondary" }}>{counts[key]}</Box></Button>)}
+          {([['all', '全部'], ['error', '错误'], ['warning', '警告'], ['success', '成功']] as const).map(([key, label]) => <Button key={key} aria-pressed={result === key} onClick={() => setResult(key)} sx={{ minWidth: 58, height: 28, minHeight: 28, px: 1, py: 0, borderRadius: 0.75, fontSize: 11.5, lineHeight: "18px", fontWeight: result === key ? 600 : 400, color: result === key ? "text.primary" : "text.secondary", bgcolor: result === key ? "background.paper" : "transparent", "&:hover": { bgcolor: result === key ? "background.paper" : "var(--bc-hover)" } }}>{label}<Box component="span" sx={{ ml: 0.625, minWidth: 12, fontSize: 10.5, fontVariantNumeric: "tabular-nums", color: key === "error" && counts[key] ? "error.main" : key === "warning" && counts[key] ? "warning.main" : key === "success" && counts[key] ? "success.main" : "text.secondary" }}>{counts[key]}</Box></Button>)}
         </Stack>
         <Button aria-label="清空消息历史" disabled={!entries.length} onClick={() => { messageHistory.clear(); setCopyResult(undefined); showLatest(); }} startIcon={<DeleteOutlineRounded sx={{ fontSize: "14px !important" }} />} sx={{ height: 32, minHeight: 32, minWidth: 60, px: 1, py: 0, flexShrink: 0, fontSize: 11.5, lineHeight: "18px", borderRadius: 1, color: "text.secondary", bgcolor: "var(--bc-canvas)", "& .MuiButton-startIcon": { mr: 0.5, ml: 0 }, "&:hover": { color: "error.main", bgcolor: "var(--bc-err-soft)" } }}>清空</Button>
         <Tooltip title="关闭"><IconButton aria-label="关闭消息历史" onClick={close} sx={{ width: 26, height: 26, flexShrink: 0 }}><CloseRounded sx={{ fontSize: 15 }} /></IconButton></Tooltip>

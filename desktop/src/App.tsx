@@ -389,11 +389,13 @@ function SyncSettingsRow({ slave, periodMs, disabled }: { slave: SlaveInfo; peri
 const OverviewPage = memo(function OverviewPage({ slave, status, busy, stateRequestBusy, run, refresh, registerProfile, onRegisterProfileChange, alLanguage, opCyclePeriodMs, portsCard }: { slave?: SlaveInfo; status: WorkbenchStatus; busy: boolean; stateRequestBusy: boolean; run: Run; refresh: () => Promise<void>; registerProfile: string; onRegisterProfileChange: (profile: string) => void; alLanguage: AlStatusLanguage; opCyclePeriodMs: number; portsCard?: ReactNode }) {
   const [switchingProfile, setSwitchingProfile] = useState<string>();
   const requestState = (state: number) => run(
-    () => bridgeRequest<SlaveInfo[]>("request_state", { position: slave?.position ?? 0, state, ...stateRequestParams(slave ? [slave] : [], state, opCyclePeriodMs) }),
+    () => bridgeRequest<SlaveInfo[]>("request_state", { position: slave?.position ?? 0, state, ...stateRequestParams(slave ? [slave] : [], state, opCyclePeriodMs) }, {
+      successText: slave ? `从站 ${slave.position} 已切换到 ${stateLabel(state)}` : `全部从站已切换到 ${stateLabel(state)}`,
+    }),
     undefined, slave ? [slave.position] : [],
   );
   const repair = (method: "recover", success: string) => slave && run(
-    () => bridgeRequest<{ slaves: SlaveInfo[] }>(method, { position: slave.position }),
+    () => bridgeRequest<{ slaves: SlaveInfo[] }>(method, { position: slave.position }, { successText: success }),
     result => result.slaves.some(item => item.position === slave.position && isSlaveStateHealthy(item)) ? success : undefined,
   );
   const changeEscModel = async (profile: string) => {
@@ -431,7 +433,7 @@ const OverviewPage = memo(function OverviewPage({ slave, status, busy, stateRequ
                 <Typography className="section-label">状态请求</Typography>
                 <StateSelector key={`${status.session_id}:${slaveIdentityKey(slave)}`} state={isSlaveStateUnknown(slave) ? undefined : slave.state} disabled={busy || stateRequestBusy} onRequest={requestState} label="从站状态请求" className="overview-state-buttons" />
                 <Tooltip title={clearErrorBlocked ? "请先切换到 SAFEOP，再清除错误" : "清除当前从站的状态错误，保持当前状态"}>
-                  <span><Button className="overview-clear-error" size="small" variant="outlined" disabled={busy || clearErrorBlocked} onClick={() => run(() => bridgeRequest<SlaveInfo[]>("clear_error", { position: slave.position }), result => result.some(item => item.position === slave.position && isSlaveStateHealthy(item)) ? "已清除状态错误" : undefined)}>清除错误</Button></span>
+                  <span><Button className="overview-clear-error" size="small" variant="outlined" disabled={busy || clearErrorBlocked} onClick={() => run(() => bridgeRequest<SlaveInfo[]>("clear_error", { position: slave.position }, { successText: "已清除状态错误" }), result => result.some(item => item.position === slave.position && isSlaveStateHealthy(item)) ? "已清除状态错误" : undefined)}>清除错误</Button></span>
                 </Tooltip>
                 <Box className="ov-action-divider" />
                 <Tooltip title={stationInCycle ? (status.cycle_positions ? "请先将该从站切换到 SAFEOP" : "请先切换到 SAFEOP（停止周期通信会影响整条总线）") : busy ? "操作进行中" : ""}>
@@ -778,7 +780,7 @@ export default function App() {
   }, [refresh, status.connected, status.slaves.length]);
 
   const stopCycle = () => run(async () => {
-    const result = await bridgeRequest("stop_cycle", {});
+    const result = await bridgeRequest("stop_cycle", {}, { successText: "周期通信已停止" });
     void run(refreshStates);
     return result;
   }, "周期通信已停止");
@@ -962,11 +964,11 @@ export default function App() {
     if (status.connected) {
       setDisconnecting(true);
       try {
-        await run(() => bridgeRequest("disconnect"), "已断开网卡");
+        await run(() => bridgeRequest("disconnect", {}, { successText: "已断开网卡" }), "已断开网卡");
       } finally {
         setDisconnecting(false);
       }
-    } else if (await run(() => bridgeRequest("connect", { adapter }))) await scan();
+    } else if (await run(() => bridgeRequest("connect", { adapter }, { successText: "已连接网卡" }))) await scan();
   };
   const checkUpdate = useCallback(async (automatic = false) => {
     if (automatic && startupUpdateCheckedRef.current) return true;
@@ -1052,8 +1054,8 @@ export default function App() {
     let stage: UpdateStage = "preparing";
     try {
       const current = await bridgeRequest<WorkbenchStatus>("status");
-      if (current.cycle_running) await bridgeRequest("stop_cycle");
-      if (current.connected) await bridgeRequest("disconnect");
+      if (current.cycle_running) await bridgeRequest("stop_cycle", {}, { successText: "周期通信已停止" });
+      if (current.connected) await bridgeRequest("disconnect", {}, { successText: "已断开网卡" });
       setUpdateProgress({ downloaded: 0, total: 0 });
       stage = "downloading";
       setUpdateState("downloading");
@@ -1088,7 +1090,9 @@ export default function App() {
     if (found?.length && found.every(slave => isSlaveStateHealthy(slave) && !slave.scan_errors?.length)) setMessage({ text: `扫描完成，发现 ${found.length} 个从站`, severity: "success", record: false });
   };
   const requestBusState = (state: number) => run(
-    () => bridgeRequest<SlaveInfo[]>("request_state", { position: 0, state, ...stateRequestParams(status.slaves, state, opCyclePeriodMs) }),
+    () => bridgeRequest<SlaveInfo[]>("request_state", { position: 0, state, ...stateRequestParams(status.slaves, state, opCyclePeriodMs) }, {
+      successText: `全部从站已切换到 ${stateLabel(state)}`,
+    }),
     undefined, status.slaves.map(item => item.position),
   );
   const selectAdapter = (value: string) => {
@@ -1164,13 +1168,18 @@ export default function App() {
   const branchLevels = useMemo(() => calculateBranchLevels(topology?.slaves ?? []), [topology]);
   const portConnections = useMemo(() => busPortConnections(topology?.slaves ?? []), [topology]);
   const refreshTopology = useCallback(() => setTopologyRead(undefined), []);
-  const clearBusCounters = useCallback((positions?: number[]) => run(
-    () => bridgeRequest<{ cleared: number[] }>("clear_counters", positions === undefined ? {} : { positions }),
-    positions === undefined ? "已清零全部从站的错误计数"
-      : positions.length === 1 ? `已清零从站 ${positions[0]} 的错误计数` : `已清零 ${positions.length} 个从站的错误计数`,
-  ), [run]);
+  const clearBusCounters = useCallback((positions?: number[]) => {
+    const successText = positions === undefined ? "已清零全部从站的错误计数"
+      : positions.length === 1 ? `已清零从站 ${positions[0]} 的错误计数` : `已清零 ${positions.length} 个从站的错误计数`;
+    return run(
+      () => bridgeRequest<{ cleared: number[] }>("clear_counters", positions === undefined ? {} : { positions }, {
+        successText, ...(positions?.length === 1 ? { position: positions[0] } : {}),
+      }),
+      successText,
+    );
+  }, [run]);
   const clearFrameStats = useCallback(() => run(
-    () => bridgeRequest<FrameStats>("clear_frame_stats"), "已清零主站帧统计",
+    () => bridgeRequest<FrameStats>("clear_frame_stats", {}, { successText: "已清零主站帧统计" }), "已清零主站帧统计",
   ), [run]);
   const openBusSlave = useCallback((position: number) => {
     setSelectedPosition(position);

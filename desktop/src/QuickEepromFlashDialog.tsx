@@ -343,7 +343,7 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
     try {
       const saved = await bridgeRequest<EsiResult>("esi_config_save", {
         document_id: esi.document_id, ordinal: selectedOrdinal, config_data: parsedConfig.formatted,
-      }, { file: esi.path, device: deviceDisplayName(esi.devices[selectedOrdinal]), configBefore: deviceConfigData(esi.devices[selectedOrdinal]) });
+      }, { file: esi.path, device: deviceDisplayName(esi.devices[selectedOrdinal]), successText: "ConfigData 已保存到 XML" });
       if (loadRequestRef.current !== loadId || contextRef.current !== context || openedContextRef.current !== context) return;
       const savedConfig = deviceConfigData(saved.devices[selectedOrdinal]);
       writeRecentEsi([saved.path, ...loadRecentEsi()]);
@@ -405,7 +405,7 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
     setResult(undefined);
     setProgress({ operation: "eeprom-flash", stage: "准备", completed: 0, total: 100, percent: 0, detail: "准备写入与完整回读", tone: "info", cancellable: true });
     try {
-      const payload = await bridgeRequest<FlashPayload>("eeprom_flash", { position: slave.position, target_id: flashTarget.target_id, auto_reset: autoResetEsc }, { file: bin?.path ?? esi?.path, device: bin ? "原始 BIN" : deviceDisplayName(currentDevice), size: flashTarget.size });
+      const payload = await bridgeRequest<FlashPayload>("eeprom_flash", { position: slave.position, target_id: flashTarget.target_id, auto_reset: autoResetEsc }, { file: bin?.path ?? esi?.path, device: bin ? "原始 BIN" : deviceDisplayName(currentDevice), size: flashTarget.size, successText: "EEPROM 烧录完成" });
       if (!payload.success) {
         const text = payload.result.image_verification;
         setResult({ severity: "error", text });

@@ -15,7 +15,6 @@ export interface HistoryOptions {
   size?: number;
   data?: string;
   registerDirect?: boolean;
-  configBefore?: string;
   profileChange?: { from: string; to: string };
   adapterLabel?: string;
   operationId?: string;
@@ -52,6 +51,18 @@ function stateText(slave: SlaveInfo): string {
 function alReadings(slave: SlaveInfo): string[] {
   return [slave.raw_state != null ? `从站 ${slave.position}：AL 状态 0x0130 = ${hex(slave.raw_state)}` : undefined,
     currentAlCode(slave) !== undefined ? `从站 ${slave.position}：AL 状态码 0x0134 = ${hex(currentAlCode(slave)!)}` : undefined].filter((item): item is string => Boolean(item));
+}
+function syncDetail(raw: unknown): string | undefined {
+  const cfg = object(raw);
+  if (cfg.mode === "sm") return "SM 同步";
+  if (cfg.mode === "dc") {
+    const parts = [
+      typeof cfg.shift_us === "number" ? `移相 ${cfg.shift_us} µs` : "",
+      typeof cfg.assign_activate === "number" ? `AssignActivate ${hex(cfg.assign_activate)}` : "",
+    ].filter(Boolean);
+    return parts.length ? `DC 同步（${parts.join(" · ")}）` : "DC 同步";
+  }
+  return undefined;
 }
 interface HistoryError { message: string; code: string; failure?: BridgeFailure }
 
@@ -113,6 +124,24 @@ export function createHistoryRequest(method: string, params: Data, before?: Work
             text: `${stateLabel(target)} 状态请求${unknown && !failedCount ? "未确认" : "失败"}`,
             reason: position > 0 ? failures[0] || error?.message : failedCount || unknown ? `未达到 ${failedCount} 个 · 未确认 ${unknown} 个` : error?.message,
             details: [...failures, ...(error ? [error.message] : [])] });
+          return;
+        }
+        if (options.successText) {
+          const details: string[] = [];
+          if (target === 4 || target === 8) {
+            if (typeof params.cycle_period_ms === "number") details.push(`通信周期：${params.cycle_period_ms} ms`);
+            const syncMap = object(params.sync);
+            if (position > 0) {
+              const label = syncDetail(syncMap[String(position)]);
+              if (label) details.push(`同步方式：${label}`);
+            } else {
+              for (const [pos, cfg] of Object.entries(syncMap).sort(([a], [b]) => Number(a) - Number(b))) {
+                const label = syncDetail(cfg);
+                if (label) details.push(`从站 ${pos} 同步方式：${label}`);
+              }
+            }
+          }
+          record({ result: "success", text: options.successText, details });
           return;
         }
       } else if (error) {
@@ -199,6 +228,27 @@ export function createHistoryRequest(method: string, params: Data, before?: Work
             reason: textOf(value.conclusion) || (value.verified === false ? "写入值与回读值不一致" : "写入已返回，设备动作结果未确认"),
             wkc: method === "register_execute_write" ? reading("写入 WKC", value.fpwr_wkc) : undefined,
             details: [options.data || params.data || value.data ? `写入值：${options.data || params.data || value.data}` : "", typeof value.readback === "string" ? `回读值：${value.readback}` : ""].filter(Boolean) });
+          return;
+        }
+        if (method === "sdo_write" && options.successText) {
+          const written = textOf(value.data) || textOf(options.data) || textOf(params.data);
+          record({ result: "success", text: options.successText,
+            details: [written ? `写入值：${written}` : "", typeof value.readback === "string" ? `回读值：${value.readback}` : ""].filter(Boolean) });
+          return;
+        }
+      } else if (method === "set_output_entry") {
+        if (options.successText) {
+          record({ result: "success", text: options.successText,
+            details: [
+              typeof params.bit_offset === "number" ? `位偏移：${params.bit_offset} 位` : "",
+              typeof params.bit_length === "number" ? `位长度：${params.bit_length} 位` : "",
+            ].filter(Boolean) });
+          return;
+        }
+      } else if (method === "set_output") {
+        if (options.successText) {
+          const written = textOf(value.data) || textOf(params.data);
+          record({ result: "success", text: options.successText, details: written ? [`写入字节：${written}`] : [] });
           return;
         }
       } else if (method === "register_read" || method === "register_raw_read") {

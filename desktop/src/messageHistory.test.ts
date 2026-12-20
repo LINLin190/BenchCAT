@@ -26,6 +26,9 @@ describe("session message history", () => {
     expect(history.snapshot().unread).toBe(0);
     history.setViewing(false); history.append({ ...input, result: "warning" });
     expect(history.snapshot()).toMatchObject({ unread: 1, unreadErrors: 0 });
+    history.append({ operation: "写入输出", result: "success", text: "从站 1 输出已写入" }, true);
+    expect(history.snapshot()).toMatchObject({ unread: 1, unreadErrors: 0 });
+    expect(history.snapshot().entries[0].result).toBe("success");
     expect(createMessageHistory().snapshot().entries).toEqual([]);
   });
   it("separates a monitoring fault headline from its cause", () => {
@@ -171,6 +174,56 @@ describe("operation faults", () => {
     createHistoryRequest("sdo_write", { position: 1, index: 0x2000, subindex: 1, data: "01 00" })?.finish({ data: "01 00", readback: "00 00", verified: false });
     expect(messageHistory.snapshot().entries[0]).toMatchObject({ result: "error", reason: "写入值与回读值不一致", context: "从站 1 · 对象 0x2000:0x01" });
     expect(messageHistory.snapshot().entries[0].wkc).toBeUndefined();
+  });
+  it("records write details for successful SDO, PDO entry, and raw output writes", () => {
+    createHistoryRequest("sdo_write", { position: 1, index: 0x6060, subindex: 0, data: "08" }, status([slave(1, { name: "Drive" })]), { successText: "0x6060:00 已写入 08" })
+      ?.finish({ data: "08", readback: "08", verified: true });
+    expect(messageHistory.snapshot().entries[0]).toMatchObject({ result: "success", text: "0x6060:00 已写入 08", context: "从站 1 · 对象 0x6060:0x00" });
+    expect(messageHistory.snapshot().entries[0].details).toEqual(["从站：Drive", "写入值：08", "回读值：08"]);
+
+    createHistoryRequest("set_output_entry", { position: 1, bit_offset: 0, bit_length: 16, value: "000F" }, undefined, { successText: "Controlword 已写入 15" })
+      ?.finish({ applied: true, data: "0F 00" });
+    expect(messageHistory.snapshot().entries[0]).toMatchObject({ result: "success", text: "Controlword 已写入 15", context: "从站 1" });
+    expect(messageHistory.snapshot().entries[0].details).toEqual(["位偏移：0 位", "位长度：16 位"]);
+
+    createHistoryRequest("set_output", { position: 1, data: "0f00" }, undefined, { successText: "从站 1 输出已写入" })
+      ?.finish({ applied: true, data: "0F 00" });
+    expect(messageHistory.snapshot().entries[0]).toMatchObject({ result: "success", text: "从站 1 输出已写入", context: "从站 1" });
+    expect(messageHistory.snapshot().entries[0].details).toEqual(["写入字节：0F 00"]);
+  });
+  it("records cycle period and sync settings on successful SAFEOP and OP state requests", () => {
+    createHistoryRequest("request_state", {
+      position: 1, state: 8, cycle_period_ms: 4,
+      sync: { 1: { mode: "dc", shift_us: 100, assign_activate: 0x0300 } },
+    }, status([slave(1, { name: "Drive" })]), { successText: "从站 1 已切换到 OP" })
+      ?.finish([slave(1, { state: 8, raw_state: 8 })]);
+    expect(messageHistory.snapshot().entries[0]).toMatchObject({ result: "success", text: "从站 1 已切换到 OP", context: "从站 1" });
+    expect(messageHistory.snapshot().entries[0].details).toEqual(["从站：Drive", "通信周期：4 ms", "同步方式：DC 同步（移相 100 µs · AssignActivate 0x0300）"]);
+
+    createHistoryRequest("request_state", {
+      position: 0, state: 4, cycle_period_ms: 20,
+      sync: { 2: { mode: "dc", shift_us: 0, assign_activate: 0x0300 }, 1: { mode: "sm", shift_us: 0, assign_activate: 0x0300 } },
+    }, status([slave(1), slave(2)]), { successText: "全部从站已切换到 SAFEOP" })
+      ?.finish([slave(1, { state: 4, raw_state: 4 }), slave(2, { state: 4, raw_state: 4 })]);
+    expect(messageHistory.snapshot().entries[0]).toMatchObject({ result: "success", text: "全部从站已切换到 SAFEOP" });
+    expect(messageHistory.snapshot().entries[0].details).toEqual([
+      "通信周期：20 ms",
+      "从站 1 同步方式：SM 同步",
+      "从站 2 同步方式：DC 同步（移相 0 µs · AssignActivate 0x0300）",
+    ]);
+
+    createHistoryRequest("request_state", { position: 1, state: 2 }, status([slave(1)]), { successText: "从站 1 已切换到 PREOP" })
+      ?.finish([slave(1, { state: 2, raw_state: 2 })]);
+    expect(messageHistory.snapshot().entries[0]).toMatchObject({ result: "success", text: "从站 1 已切换到 PREOP", details: [] });
+  });
+  it("records successful EEPROM flashing only when reset and verification succeed", () => {
+    createHistoryRequest("eeprom_flash", { position: 1, auto_reset: true }, status([slave(1, { name: "PDM" })]), { file: "D:\\device.xml", device: "PDM", size: 256, successText: "EEPROM 烧录完成" })
+      ?.finish({ success: true, result: { sii_valid: true, semantic_valid: true, reload_verified: true } });
+    expect(messageHistory.snapshot().entries[0]).toMatchObject({ result: "success", text: "EEPROM 烧录完成", context: "从站 1 · device.xml" });
+
+    createHistoryRequest("eeprom_flash", { position: 1, auto_reset: false }, undefined, { successText: "EEPROM 烧录完成" })
+      ?.finish({ success: true, result: { sii_valid: true, semantic_valid: true, reload_verified: null } });
+    expect(messageHistory.snapshot().entries[0]).toMatchObject({ result: "warning", text: "EEPROM 写入后存在异常" });
   });
   it("keeps EEPROM parsing and comparison anomalies as warnings", () => {
     createHistoryRequest("eeprom_read", { position: 1 })?.finish({ sii_valid: false, sii_error: "invalid categories", comparison: { equal: false, differing_bytes: 2 } });

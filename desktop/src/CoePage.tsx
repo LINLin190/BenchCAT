@@ -98,8 +98,11 @@ function AddressAccess({ position, run }: { position: number; run: Run }) {
         if (result) setData(result.data);
         return;
       }
+      const objectLabel = `${hex(address.index)}:${address.subindex.toString(16).toUpperCase().padStart(2, "0")}`;
+      const written = data.replace(/\s+/g, "").toUpperCase().match(/../g)?.join(" ") ?? "";
+      const successText = `${objectLabel} 已写入 ${written}`;
       await run(async () => {
-        const result = await bridgeRequest<SdoWrite>("sdo_write", { ...address, data });
+        const result = await bridgeRequest<SdoWrite>("sdo_write", { ...address, data }, { successText });
         if (!result.verified) {
           const error = new BridgeRequestError({
             code: "SDO_WRITE_MISMATCH", message: "SDO readback mismatch",
@@ -109,7 +112,7 @@ function AddressAccess({ position, run }: { position: number; run: Run }) {
           throw error;
         }
         return result;
-      }, "已写入，回读一致");
+      }, successText);
     } finally {
       setBusy(false);
     }

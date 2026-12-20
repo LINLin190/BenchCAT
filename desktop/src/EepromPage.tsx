@@ -307,7 +307,7 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
     try {
       const saved = await run(async () => {
         try {
-          return await bridgeRequest<EsiResult>("esi_config_save", { document_id: esi.document_id, ordinal: selectedOrdinal, config_data: configDataResult.formatted }, { file: esi.path, device: esiDeviceDisplayName(esi.devices[selectedOrdinal]), configBefore: deviceConfigData(esi.devices[selectedOrdinal]) });
+          return await bridgeRequest<EsiResult>("esi_config_save", { document_id: esi.document_id, ordinal: selectedOrdinal, config_data: configDataResult.formatted }, { file: esi.path, device: esiDeviceDisplayName(esi.devices[selectedOrdinal]), successText: "ConfigData 已保存到 XML" });
         } catch (error) {
           if (contextRef.current === context && loadRequestRef.current === requestId) setConfigSaveError(error instanceof BridgeRequestError ? error.message : "无法保存 XML，请检查文件写入权限");
           throw error;
@@ -391,7 +391,7 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
     if (!canFlash || !slave || !flashTarget) return;
     // A write attempt can change bytes even when it fails; discard the old read snapshot.
     setReadResult(undefined); setConfigurationChanged(true);
-    return operation(() => bridgeRequest<EepromFlashPayload>("eeprom_flash", { position: slave.position, target_id: flashTarget.target_id, auto_reset: autoResetEsc }, { file: bin?.path ?? esi?.path, device: bin ? "原始 BIN" : currentDevice ? esiDeviceDisplayName(currentDevice) : undefined, size: flashTarget.size }), autoResetEsc ? "烧录完成" : "烧录完成（未复位 ESC）", "烧录失败", autoResetEsc);
+    return operation(() => bridgeRequest<EepromFlashPayload>("eeprom_flash", { position: slave.position, target_id: flashTarget.target_id, auto_reset: autoResetEsc }, { file: bin?.path ?? esi?.path, device: bin ? "原始 BIN" : currentDevice ? esiDeviceDisplayName(currentDevice) : undefined, size: flashTarget.size, successText: "EEPROM 烧录完成" }), autoResetEsc ? "烧录完成" : "烧录完成（未复位 ESC）", "烧录失败", autoResetEsc);
   };
 
   // Prefer a complete read snapshot; shorter reads cannot describe the configuration area.
