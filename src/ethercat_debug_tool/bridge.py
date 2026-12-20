@@ -53,7 +53,13 @@ from .esc_profiles.profiles import ProfileRegistry
 from .esi import EsiDevice, EsiDocument, EsiEntry, EsiObjectEntry, EsiParser, EsiPdo
 from .esi.coe_dictionary import dictionary_from_esi
 from .esi.config_editor import EsiConfigSaveError, save_config_data
-from .framing import FrameError, IncrementalFrameReader, write_frame
+from .framing import (
+    FrameError,
+    IncrementalFrameReader,
+    TruncatedFrameError,
+    WindowsPipeReader,
+    write_frame,
+)
 from .infrastructure import AuditLogger, default_audit_path
 from .infrastructure.frame_capture import trace_directory
 from .infrastructure.library_index import LibraryIndex, default_library_index_path
@@ -301,8 +307,12 @@ def _scan_adapter(
 class JsonWriter:
     """Single-owner response-pipe writer with bounded, non-blocking producers."""
 
-    def __init__(self, stream: Any | None = None, max_frame_bytes: int | None = None) -> None:
+    def __init__(
+        self, stream: Any | None = None, max_frame_bytes: int | None = None,
+        *, on_failure: Callable[[], None] | None = None,
+    ) -> None:
         self._stream = stream
+        self._on_failure = on_failure
         self._max_frame_bytes = max_frame_bytes or load_command_registry().max_frame_bytes
         self._queue: queue.PriorityQueue[tuple[int, int, dict[str, Any] | None]] = (
             queue.PriorityQueue(maxsize=128)
@@ -316,10 +326,6 @@ class JsonWriter:
                 target=self._run, name="Bridge response writer", daemon=True
             )
             self._thread.start()
-
-    @property
-    def failed(self) -> bool:
-        return self._failed.is_set()
 
     @property
     def error(self) -> BaseException | None:
@@ -339,6 +345,8 @@ class JsonWriter:
         except BaseException as exc:
             self._error = exc
             self._failed.set()
+            if self._on_failure is not None:
+                self._on_failure()
         finally:
             try:
                 self._stream.close()
@@ -582,6 +590,7 @@ class BridgeRuntime:
         # Per thread, so watch and idle tasks submitted meanwhile keep their own identity.
         self._frame_operation = threading.local()
         self._backend_factory = backend_factory
+        self._events_ready = threading.Event()
         self.worker = self._new_worker()
         self.cancel = threading.Event()
         self.documents: dict[str, Any] = {}
@@ -620,6 +629,7 @@ class BridgeRuntime:
             self._backend_factory,
             queue_limit=load_command_registry().hardware_queue,
             trace_dir=self._trace_directory,
+            events_ready=self._events_ready,
         )
         worker.start()
         return worker
@@ -685,21 +695,24 @@ class BridgeRuntime:
         )
 
     def _event_loop(self) -> None:
-        while not self._stopped.wait(0.02):
-            with self._worker_lock:
-                worker = self.worker
-            with self._event_apply_lock:
-                events = worker.poll_events()
-                if events:
-                    self._apply_worker_events(events)
+        while True:
+            self._events_ready.wait()
+            # Clear before draining so events arriving during the drain can wake us again.
+            self._events_ready.clear()
+            if self._stopped.is_set():
+                return
+            while not self._stopped.is_set() and self._drain_rust_events():
+                pass
 
-    def _drain_rust_events(self) -> None:
+    def _drain_rust_events(self) -> bool:
+        limit = 100
         with self._worker_lock:
             worker = self.worker
         with self._event_apply_lock:
-            events = worker.poll_events()
+            events = worker.poll_events(limit)
             if events:
                 self._apply_worker_events(events)
+            return len(events) == limit
 
     @staticmethod
     def _event_positions(event: WorkerEvent) -> set[int]:
@@ -2395,6 +2408,7 @@ class BridgeRuntime:
         if self._stopped.is_set():
             return
         self._stopped.set()
+        self._events_ready.set()
         with self._worker_lock:
             self.worker.shutdown()
         self._idle_monitor.join(timeout=1)
@@ -2464,6 +2478,8 @@ def _open_pipe(path: str, *, mode: str, timeout_s: float = 10.0) -> Any:
     deadline = time.monotonic() + timeout_s
     while True:
         try:
+            if mode == "rb" and os.name == "nt":
+                return WindowsPipeReader(path)
             return open(path, mode, buffering=0)
         except OSError:
             if time.monotonic() >= deadline:
@@ -2500,7 +2516,10 @@ def main() -> int:
     request_stream = _open_pipe(request_pipe_name, mode="rb")
     response_stream = _open_pipe(response_pipe_name, mode="wb")
     reader = IncrementalFrameReader(registry.max_frame_bytes)
-    writer = JsonWriter(response_stream, registry.max_frame_bytes)
+    writer = JsonWriter(
+        response_stream, registry.max_frame_bytes,
+        on_failure=request_stream.stop if isinstance(request_stream, WindowsPipeReader) else None,
+    )
     runtime = BridgeRuntime(writer, audit_path=default_audit_path(), library_index_path=default_library_index_path())
     try:
         runtime.worker.wait_ready(timeout_s=10.0)
@@ -2531,7 +2550,10 @@ def main() -> int:
     try:
         while True:
             try:
-                request = reader.read(request_stream, stopped=lambda: writer.failed)
+                request = reader.read(request_stream)
+            except TruncatedFrameError as exc:
+                writer.event("protocol_error", str(exc))
+                break
             except (FrameError, json.JSONDecodeError, UnicodeDecodeError) as exc:
                 writer.event("protocol_error", str(exc))
                 continue

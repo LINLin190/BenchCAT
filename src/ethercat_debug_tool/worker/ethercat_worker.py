@@ -58,11 +58,12 @@ class EtherCatWorker:
 
     def __init__(
         self, backend_factory: Callable[[], EtherCatBackend], *, queue_limit: int = 32,
-        trace_dir: Path | None = None,
+        trace_dir: Path | None = None, events_ready: threading.Event | None = None,
     ) -> None:
         self._backend_factory = backend_factory
         self._tasks: queue.PriorityQueue[_Task] = queue.PriorityQueue(maxsize=queue_limit)
         self._events: queue.SimpleQueue[WorkerEvent] = queue.SimpleQueue()
+        self._events_ready = events_ready
         self._stop = threading.Event()
         self._seq = itertools.count()
         self._thread = threading.Thread(target=self._run, name="EtherCAT Worker", daemon=True)
@@ -119,6 +120,11 @@ class EtherCatWorker:
             future.set_exception(RuntimeError("EtherCAT hardware queue is full"))
         return future
 
+    def _publish_event(self, event: WorkerEvent) -> None:
+        self._events.put(event)
+        if self._events_ready is not None:
+            self._events_ready.set()
+
     def poll_events(self, limit: int = 100) -> list[WorkerEvent]:
         result: list[WorkerEvent] = []
         for _ in range(limit):
@@ -144,6 +150,7 @@ class EtherCatWorker:
         try:
             self._tasks.put_nowait(_Task(-1, next(self._seq), None, Future(), "__wake__"))
         except queue.Full:
+            # A full queue already wakes get(); _stop is checked before executing the item.
             pass
         self._thread.join(timeout)
         return not self._thread.is_alive()
@@ -187,8 +194,6 @@ class EtherCatWorker:
             self._state = WorkerState.BUSY
             if callable(task.operation):
                 result = task.operation(self._backend, *task.args, **task.kwargs)
-            elif task.operation == "__wake__":
-                result = None
             else:
                 result = getattr(self._backend, task.operation)(*task.args, **task.kwargs)
             task.future.set_result(result)
@@ -205,12 +210,14 @@ class EtherCatWorker:
     def _run(self) -> None:
         try:
             self._backend = self._backend_factory()
-            if self._trace_dir is not None and isinstance(self._backend, EthercatBackend):
-                self._backend.on_trace_connect = self._trace_connect
+            if isinstance(self._backend, EthercatBackend):
+                self._backend.events_ready = self._events_ready
+                if self._trace_dir is not None:
+                    self._backend.on_trace_connect = self._trace_connect
         except BaseException as exc:
             self._state = WorkerState.EXITED
             self._startup.set_exception(exc)
-            self._events.put(WorkerEvent("worker_fatal", exc))
+            self._publish_event(WorkerEvent("worker_fatal", exc))
             while True:
                 try:
                     task = self._tasks.get_nowait()
@@ -221,16 +228,15 @@ class EtherCatWorker:
             return
         self._state = WorkerState.READY
         self._startup.set_result(None)
-        self._events.put(WorkerEvent("ready", None))
+        self._publish_event(WorkerEvent("ready", None))
         try:
             while not self._stop.is_set():
-                try:
-                    task = self._tasks.get(timeout=0.05)
-                except queue.Empty:
-                    continue
+                task = self._tasks.get()
+                if self._stop.is_set():
+                    break
                 self._execute(task)
         except OSError as exc:
-            self._events.put(WorkerEvent("worker_fatal", exc))
+            self._publish_event(WorkerEvent("worker_fatal", exc))
         finally:
             if self._capture is not None:
                 sequence = next(self._seq)
@@ -239,8 +245,8 @@ class EtherCatWorker:
                 try:
                     self._backend.disconnect()
                 except Exception as exc:
-                    self._events.put(WorkerEvent("error", exc))
+                    self._publish_event(WorkerEvent("error", exc))
             if self._capture is not None:
                 self._trace_end(disconnected=True)
-            self._events.put(WorkerEvent("stopped", None))
+            self._publish_event(WorkerEvent("stopped", None))
             self._state = WorkerState.EXITED

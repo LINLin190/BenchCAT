@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ctypes.util
 import logging
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
@@ -197,6 +198,7 @@ class EthercatBackend:
 
     def __init__(self) -> None:
         self.on_trace_connect: Callable[[str], None] | None = None
+        self.events_ready: threading.Event | None = None
         self._passive: RustBusTransport | None = None
         self._adapter_name: str | None = None
         self._connected = False
@@ -236,6 +238,8 @@ class EthercatBackend:
 
     def connect(self, adapter_name: str) -> None:
         passive = RustBusTransport(adapter_name)
+        if self.events_ready is not None:
+            passive.events_ready = self.events_ready
         try:
             passive.open()
         except (ConnectionError, OSError, PassiveDiscoveryError) as exc:
@@ -247,6 +251,9 @@ class EthercatBackend:
         self._passive = passive
         self._adapter_name = adapter_name
         self._connected = True
+        if self.events_ready is not None:
+            # Events received during open become visible once _passive is assigned.
+            self.events_ready.set()
         if self.on_trace_connect is not None:
             self.on_trace_connect(adapter_name)
 

@@ -3,13 +3,20 @@ from __future__ import annotations
 import json
 import os
 import struct
-import time
+import threading
 from collections import deque
-from collections.abc import Callable
 from typing import Any, BinaryIO
+
+if os.name == "nt":
+    import _overlapped
+    import _winapi
 
 
 class FrameError(RuntimeError):
+    pass
+
+
+class TruncatedFrameError(FrameError):
     pass
 
 
@@ -42,8 +49,64 @@ def read_frame(stream: BinaryIO, max_bytes: int) -> dict[str, Any]:
     return value
 
 
+class WindowsPipeReader:
+    """Own the request pipe and wait for data or a response-writer failure."""
+
+    def __init__(self, path: str) -> None:
+        self._stop_lock = threading.Lock()
+        self._handle = _winapi.CreateFile(
+            path, _winapi.GENERIC_READ, 0, 0, _winapi.OPEN_EXISTING,
+            _winapi.FILE_FLAG_OVERLAPPED, 0,
+        )
+        try:
+            self._stop_event: int | None = _overlapped.CreateEvent(None, True, False, None)
+        except BaseException:
+            _winapi.CloseHandle(self._handle)
+            raise
+
+    def stop(self) -> None:
+        with self._stop_lock:
+            if self._stop_event is not None:
+                _overlapped.SetEvent(self._stop_event)
+
+    def close(self) -> None:
+        with self._stop_lock:
+            _winapi.CloseHandle(self._stop_event)
+            self._stop_event = None
+        _winapi.CloseHandle(self._handle)
+
+    def read(self, size: int) -> bytes:
+        if _winapi.WaitForSingleObject(self._stop_event, 0) == _winapi.WAIT_OBJECT_0:
+            raise OSError("transport writer stopped")
+        try:
+            operation, status = _winapi.ReadFile(self._handle, size, overlapped=True)
+            if status == _winapi.ERROR_IO_PENDING:
+                try:
+                    signaled = _winapi.WaitForMultipleObjects(
+                        (self._stop_event, operation.event), False, _winapi.INFINITE,
+                    )
+                    if signaled == _winapi.WAIT_OBJECT_0:
+                        raise OSError("transport writer stopped")
+                except BaseException:
+                    operation.cancel()
+                    # Keep the OVERLAPPED and its buffer alive until cancellation completes.
+                    try:
+                        operation.GetOverlappedResult(True)
+                    except OSError:
+                        pass
+                    raise
+            _, status = operation.GetOverlappedResult(False)
+            if status != 0:
+                raise OSError(f"request pipe read failed ({status})")
+            return operation.getbuffer()
+        except OSError as exc:
+            if getattr(exc, "winerror", None) in {_winapi.ERROR_BROKEN_PIPE, _winapi.ERROR_NO_DATA}:
+                return b""
+            raise
+
+
 class IncrementalFrameReader:
-    """Read only bytes already buffered by the pipe and assemble complete frames."""
+    """Assemble complete frames from a blocking byte stream."""
 
     def __init__(self, max_bytes: int) -> None:
         self._max_bytes = max_bytes
@@ -66,53 +129,15 @@ class IncrementalFrameReader:
                 raise FrameError("frame root must be a JSON object")
             self._frames.append(value)
 
-    def read(
-        self,
-        stream: BinaryIO,
-        *,
-        poll_interval_s: float = 0.005,
-        stopped: Callable[[], bool] | None = None,
-    ) -> dict[str, Any]:
-        if self._frames:
-            return self._frames.popleft()
-        if os.name != "nt":
-            return read_frame(stream, self._max_bytes)
-
-        import ctypes
-        import msvcrt
-
-        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        available = ctypes.c_ulong()
-        handle = msvcrt.get_osfhandle(stream.fileno())
-        while True:
-            if stopped is not None and stopped():
-                raise OSError("transport writer stopped")
-            succeeded = kernel32.PeekNamedPipe(
-                ctypes.c_void_p(handle),
-                None,
-                0,
-                None,
-                ctypes.byref(available),
-                None,
-            )
-            if not succeeded:
-                error = ctypes.get_last_error()
-                if error in {109, 232}:  # ERROR_BROKEN_PIPE / ERROR_NO_DATA
-                    if self._buffer:
-                        raise FrameError("transport closed with a truncated frame")
-                    raise EOFError("transport closed while waiting for a frame")
-                raise OSError(error, ctypes.FormatError(error))
-            if available.value:
-                chunk = stream.read(available.value)
-                if not chunk:
-                    if self._buffer:
-                        raise FrameError("transport closed with a truncated frame")
-                    raise EOFError("transport closed while reading a frame")
-                self.feed(chunk)
-                if self._frames:
-                    return self._frames.popleft()
-                continue
-            time.sleep(poll_interval_s)
+    def read(self, stream: BinaryIO | WindowsPipeReader) -> dict[str, Any]:
+        while not self._frames:
+            chunk = stream.read(65_536)
+            if not chunk:
+                if self._buffer:
+                    raise TruncatedFrameError("transport closed with a truncated frame")
+                raise EOFError("transport closed while waiting for a frame")
+            self.feed(chunk)
+        return self._frames.popleft()
 
 
 def write_frame(stream: BinaryIO, message: dict[str, Any], max_bytes: int) -> None:

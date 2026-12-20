@@ -600,34 +600,6 @@ fn write_frame(writer: &mut File, value: &Value, max: usize) -> std::io::Result<
     write_encoded_frame(writer, &encode_frame(value, max)?)
 }
 
-#[cfg(windows)]
-fn pipe_available(pipe: &File) -> std::io::Result<usize> {
-    use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::System::Pipes::PeekNamedPipe;
-
-    let mut available = 0_u32;
-    let succeeded = unsafe {
-        PeekNamedPipe(
-            pipe.as_raw_handle() as _,
-            std::ptr::null_mut(),
-            0,
-            std::ptr::null_mut(),
-            &mut available,
-            std::ptr::null_mut(),
-        )
-    };
-    if succeeded == 0 {
-        Err(std::io::Error::last_os_error())
-    } else {
-        Ok(available as usize)
-    }
-}
-
-#[cfg(not(windows))]
-fn pipe_available(_pipe: &File) -> std::io::Result<usize> {
-    Ok(65_536)
-}
-
 struct IncrementalFrameReader {
     buffer: Vec<u8>,
     frames: VecDeque<Value>,
@@ -671,9 +643,22 @@ impl IncrementalFrameReader {
         if let Some(frame) = self.frames.pop_front() {
             return Ok(frame);
         }
+        let mut chunk = [0_u8; 65_536];
         loop {
-            let available = match pipe_available(reader) {
-                Ok(available) => available,
+            let count = match reader.read(&mut chunk) {
+                Ok(0) if !self.buffer.is_empty() => {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::UnexpectedEof,
+                        "bridge closed with a truncated frame",
+                    ));
+                }
+                Ok(0) => {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::BrokenPipe,
+                        "bridge pipe closed while reading a frame",
+                    ));
+                }
+                Ok(count) => count,
                 Err(error) if !self.buffer.is_empty() => {
                     return Err(std::io::Error::new(
                         std::io::ErrorKind::UnexpectedEof,
@@ -682,22 +667,6 @@ impl IncrementalFrameReader {
                 }
                 Err(error) => return Err(error),
             };
-            if available == 0 {
-                std::thread::sleep(Duration::from_millis(5));
-                continue;
-            }
-            let mut chunk = vec![0_u8; available.min(65_536)];
-            let count = reader.read(&mut chunk)?;
-            if count == 0 {
-                return Err(std::io::Error::new(
-                    if self.buffer.is_empty() {
-                        std::io::ErrorKind::BrokenPipe
-                    } else {
-                        std::io::ErrorKind::UnexpectedEof
-                    },
-                    "bridge pipe closed while reading a frame",
-                ));
-            }
             self.feed(&chunk[..count])?;
             if let Some(frame) = self.frames.pop_front() {
                 return Ok(frame);
@@ -1008,6 +977,7 @@ impl Bridge {
                 let mut ready_tx = Some(ready_tx);
                 let mut reader = response_pipe;
                 let mut frame_reader = IncrementalFrameReader::new(max);
+                // Bridge exit or force_terminate closes the sole peer handle and wakes this read.
                 let reason = loop {
                     match frame_reader.read_next(&mut reader) {
                         Ok(msg) => match msg.get("type").and_then(Value::as_str) {
@@ -2079,9 +2049,20 @@ mod tests {
         let response_name = format!(r"\\.\pipe\ec-response-test-{}-{nonce}", std::process::id());
         let request_handle = create_pipe(&request_name, PipeDirection::HostWrites).unwrap();
         let response_handle = create_pipe(&response_name, PipeDirection::HostReads).unwrap();
-        let script = "import json,os,struct; r=open(os.environ['REQUEST'],'rb',buffering=0); w=open(os.environ['RESPONSE'],'wb',buffering=0); n=struct.unpack('<I',r.read(4))[0]; q=json.loads(r.read(n)); b=json.dumps({'type':'response','id':q['id']}).encode(); w.write(struct.pack('<I',len(b))+b); r.close(); w.close()";
+        let script = r#"
+import os
+from ethercat_debug_tool.framing import IncrementalFrameReader, WindowsPipeReader, write_frame
+
+reader = WindowsPipeReader(os.environ["REQUEST"])
+with open(os.environ["RESPONSE"], "wb", buffering=0) as writer:
+    request = IncrementalFrameReader(1024).read(reader)
+    write_frame(writer, {"type": "response", "id": request["id"]}, 1024)
+    writer.write(b"\x08\x00")
+reader.close()
+"#;
         let mut child = Command::new("python")
             .args(["-c", script])
+            .env("PYTHONPATH", Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src"))
             .env("REQUEST", &request_name)
             .env("RESPONSE", &response_name)
             .stdin(Stdio::null())
@@ -2099,6 +2080,9 @@ mod tests {
         let mut reader = IncrementalFrameReader::new(1024);
         let response = reader.read_next(&mut response_pipe).unwrap();
         assert_eq!(response["id"], 7);
+        let error = reader.read_next(&mut response_pipe).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::UnexpectedEof);
+        assert!(error.to_string().contains("truncated frame"));
         assert!(child.wait().unwrap().success());
     }
 }

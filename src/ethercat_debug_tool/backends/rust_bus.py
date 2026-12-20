@@ -128,6 +128,7 @@ def _build_error(error: dict[str, Any]) -> Exception:
 class RustBusTransport:
     def __init__(self, adapter_name: str) -> None:
         self.adapter_name = adapter_name
+        self.events_ready: threading.Event | None = None
         self._process: subprocess.Popen[bytes] | None = None
         self._request_id = 0
         self._lifecycle = threading.RLock()
@@ -303,6 +304,8 @@ class RustBusTransport:
             self._events.append(("slaves_changed", self._apply_slave_changes(data.get("slaves", [])), session))
         else:
             self._events.append((kind, data, session))
+        if self.events_ready is not None:
+            self.events_ready.set()
 
     def _read_responses(self, process: subprocess.Popen[bytes]) -> None:
         assert process.stdout is not None

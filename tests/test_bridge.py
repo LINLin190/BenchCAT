@@ -13,6 +13,7 @@ from ethercat_debug_tool import bridge
 from ethercat_debug_tool.backends.base import CommunicationError
 from ethercat_debug_tool.backends.ethercat_backend import (
     AlControlWriteError,
+    EthercatBackend,
     ReconfigResult,
     StateReadFailure,
     StateRegisterReadError,
@@ -23,6 +24,7 @@ from ethercat_debug_tool.backends.ethercat_backend import (
 )
 from ethercat_debug_tool.backends.mock import MockBackend
 from ethercat_debug_tool.backends.rust_bus import (
+    RustBusTransport,
     RustLayoutError,
     RustNotSent,
     RustUnconfirmed,
@@ -371,7 +373,7 @@ def test_worker_event_from_expired_session_is_not_forwarded_or_applied(tmp_path)
         writer.events.clear()
         writer.event_sessions.clear()
 
-        runtime.worker._events.put(WorkerEvent("slaves_changed", (), stale_session))
+        runtime.worker._publish_event(WorkerEvent("slaves_changed", (), stale_session))
         deadline = time.monotonic() + 1
         while time.monotonic() < deadline and runtime.worker._events.qsize():
             time.sleep(0.01)
@@ -382,6 +384,37 @@ def test_worker_event_from_expired_session_is_not_forwarded_or_applied(tmp_path)
         assert not any(kind == "slaves_changed" for kind, _payload in writer.events)
     finally:
         runtime.shutdown()
+
+
+def test_bridge_events_wake_for_rust_burst_and_stop_when_idle(monkeypatch) -> None:
+    seen = []
+    delivered = threading.Event()
+
+    class EventWriter(RecordingWriter):
+        def event(self, kind, payload, session_id=None):
+            if kind == "test_event":
+                seen.append(payload)
+                if payload == 100:
+                    delivered.set()
+
+    monkeypatch.setattr(RustBusTransport, "open", lambda self: None)
+    runtime = BridgeRuntime(EventWriter())
+    try:
+        runtime.worker.submit("connect", "mock-adapter").result(timeout=1)
+        backend = runtime.worker._backend
+        assert isinstance(backend, EthercatBackend)
+        channel = backend._passive
+        assert isinstance(channel, RustBusTransport)
+        with channel._lock:
+            for index in range(101):
+                channel._record_event({"event": "test_event", "data": index})
+        assert delivered.wait(1)
+        assert seen == list(range(101))
+    finally:
+        runtime.shutdown()
+    runtime._events.join(1)
+    assert not runtime._events.is_alive()
+    assert not runtime.worker.is_alive
 
 
 def test_exception_event_payload_is_json_serializable() -> None:
