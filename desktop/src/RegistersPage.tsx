@@ -1,7 +1,7 @@
 import { Fragment, lazy, memo, Suspense, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Accordion, AccordionDetails, AccordionSummary, Alert, Box, Button, Card, Checkbox,
-  CircularProgress, Collapse, Dialog, DialogActions, DialogContent, DialogTitle, Divider,
+  CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Divider,
   FormControl, IconButton, Menu, MenuItem, Select, Stack,
   Link, Tab, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Tabs,
   TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography,
@@ -16,6 +16,7 @@ import { registerProfiles } from "./escHardware";
 import { messageHistory, type MessageInput } from "./messageHistory";
 import type { ManualTarget } from "./PdfManualViewer";
 import { operationStore } from "./operationStore";
+import { RegisterDetailsPanel } from "./pageShared";
 import { tokens } from "./theme";
 import { hex, type RegisterDefinition, type RegisterManualReference, type SlaveInfo } from "./types";
 import {
@@ -335,20 +336,6 @@ const VirtualRegisterTable = memo(function VirtualRegisterTable({ definitions, v
   </TableContainer>;
 });
 
-/** Retain the last details through exit without keeping the panel interactive. */
-function RegisterDetailsPanel({ open, animate, children }: { open: boolean; animate: boolean; children: ReactNode }) {
-  const content = useRef<ReactNode>(null);
-  if (open) content.current = children;
-  return <Collapse in={open} orientation="horizontal" easing="ease-out" appear mountOnEnter unmountOnExit
-    timeout={!animate ? 0 : { enter: 180, exit: 140 }}
-    sx={{ flexShrink: 0, height: "100%", "& .MuiCollapse-wrapper, & .MuiCollapse-wrapperInner": { height: "100%" } }}>
-    <Box inert={!open} aria-hidden={!open} sx={{ width: 352, pl: 1.5, height: "100%", boxSizing: "border-box",
-      animation: !animate ? "none" : `${open ? "register-details-enter" : "register-details-exit"} ${open ? 180 : 140}ms ease-out both`,
-      "@keyframes register-details-enter": { from: { opacity: 0, transform: "translateX(12px)" }, to: { opacity: 1, transform: "translateX(0)" } },
-      "@keyframes register-details-exit": { from: { opacity: 1, transform: "translateX(0)" }, to: { opacity: 0, transform: "translateX(12px)" } },
-    }}>{open ? children : content.current}</Box>
-  </Collapse>;
-}
 /** A session snapshot serves all list views; only explicit monitoring repeats reads. */
 export const RegistersPage = memo(function RegistersPage({ slave, run, onError, registerProfile, onOfflineProfileChange, deviceOperationsBlocked, sessionContext }: Props) {
   const offline = !slave;
