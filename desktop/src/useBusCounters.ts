@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { bridgeRequest } from "./api";
 import type { BusCounterSlave, BusPortCounters, BusTopologySlave } from "./types";
 
@@ -123,14 +123,30 @@ export function counterIncrements(samples: readonly CounterSample[]) {
   return increments;
 }
 
+type CounterView = { readings?: ReadonlyMap<number, BusCounterSlave>; increments: CounterIncrements; ready: boolean; key: string };
+
+function counterView(samples: readonly CounterSample[]): CounterView {
+  const readings = samples.at(-1)?.slaves;
+  const increments = counterIncrements(samples);
+  const ready = samples.length >= 2;
+  return { readings, increments, ready, key: JSON.stringify([ready, [...readings?.values() ?? []], [...increments]]) };
+}
+
 export function useBusCounters(position: number | "all", enabled: boolean) {
-  const [samples, setSamples] = useState<CounterSample[]>([]);
+  // Samples live in a ref; the page only re-renders when the readings or the 10 s increments actually change.
+  const samples = useRef<CounterSample[]>([]);
+  const [view, setView] = useState(() => counterView([]));
   const [error, setError] = useState<string>();
   const reading = useRef(false);
   const revision = useRef(0);
+  const update = (next: CounterSample[]) => {
+    samples.current = next;
+    const nextView = counterView(next);
+    setView(previous => previous.key === nextView.key ? previous : nextView);
+  };
   const reset = (positions?: readonly number[]) => {
     revision.current++;
-    setSamples(previous => positions ? previous.map(sample => {
+    update(positions ? samples.current.map(sample => {
       const slaves = new Map(sample.slaves);
       for (const position of positions) slaves.delete(position);
       return { time: sample.time, slaves };
@@ -150,7 +166,7 @@ export function useBusCounters(position: number | "all", enabled: boolean) {
         const time = performance.now();
         if (cancelled || requestRevision !== revision.current) return;
         const sample = { time, slaves: new Map(result.slaves.map(slave => [slave.position, slave])) };
-        setSamples(previous => appendBusCounterSample(previous, sample));
+        update(appendBusCounterSample(samples.current, sample));
         setError(undefined);
       } catch (error) {
         if (!cancelled && requestRevision === revision.current) setError(error instanceof Error ? error.message : String(error));
@@ -166,6 +182,5 @@ export function useBusCounters(position: number | "all", enabled: boolean) {
     };
   }, [enabled, position]);
 
-  const increments = useMemo(() => counterIncrements(samples), [samples]);
-  return { readings: samples.at(-1)?.slaves, increments, sampleCount: samples.length, error, reset };
+  return { readings: view.readings, increments: view.increments, ready: view.ready, error, reset };
 }

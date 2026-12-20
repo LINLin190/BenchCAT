@@ -114,7 +114,7 @@ function BusLinkStatus({ warning, topologyError, topologyReady, counters, links,
   warning?: string; topologyError?: string; topologyReady: boolean; counters: ReturnType<typeof useBusCounters>;
   links: SuspiciousLinks; slaveCount: number;
 }) {
-  const { readings, increments, sampleCount, error } = counters;
+  const { readings, increments, ready, error } = counters;
   const status = (text: string, tone?: "ok" | "warn" | "err") => <span className="bus-link-status" data-tone={tone} title={text}>
     {tone === "ok" && <PortLed tone="ok" />}<span>{text}</span>
   </span>;
@@ -126,7 +126,7 @@ function BusLinkStatus({ warning, topologyError, topologyReady, counters, links,
       `${portLabel(from)}${to === undefined ? "" : ` ↔ ${portLabel(to)}`} 链路异常 · ${linkErrorSummary(errors)}`);
     return status(`${details.join("；")}${links.length > 3 ? ` 等 ${links.length} 处` : ""}`, "err");
   }
-  if (sampleCount < 2 || !topologyReady) return status("正在检查链路…");
+  if (!ready || !topologyReady) return status("正在检查链路…");
   if ([...(readings?.values() ?? [])].some(slave => "error" in slave)) return status("部分从站读取失败", "warn");
   if (increments.size < slaveCount) return status("正在检查链路…");
   return status("链路正常", "ok");
