@@ -20,6 +20,7 @@ const MAX_FRAME_BYTES: usize = 8 * 1024 * 1024;
 #[serde(tag = "method", content = "params", rename_all = "snake_case")]
 enum Request {
     ListAdapters {},
+    LinkUp { adapter: String },
     IsolationStatus { adapter: String },
     Open {
         adapter: String,
@@ -227,10 +228,15 @@ fn dispatch(
             return Ok(Value::Array(
                 devices
                     .into_iter()
-                    .map(|device| json!({"name": device.name, "description": device.description}))
+                    .map(|device| json!({
+                        "name": device.name,
+                        "description": device.description,
+                        "physical_ethernet": device.physical_ethernet,
+                    }))
                     .collect(),
             ));
         }
+        Request::LinkUp { adapter } => return Ok(json!(npcap::link_up(&adapter))),
         Request::IsolationStatus { adapter } => {
             return benchcat_nethelper::authorized(&adapter).map(Value::Bool)
                 .map_err(TransportError::isolation_failed);

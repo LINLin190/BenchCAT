@@ -36,6 +36,7 @@ class PdoDirection(StrEnum):
 class AdapterInfo:
     name: str
     description: str
+    physical_ethernet: bool = False
 
 
 @dataclass(frozen=True, slots=True)

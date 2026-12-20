@@ -381,6 +381,9 @@ class RustBusTransport:
                 self.close()
                 raise
 
+    def link_up(self) -> bool | None:
+        return self._request("link_up", adapter=self.adapter_name)
+
     def isolation_authorized(self) -> bool:
         return bool(self._request("isolation_status", adapter=self.adapter_name))
 

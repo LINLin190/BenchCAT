@@ -3,6 +3,14 @@ use std::fmt;
 use std::ptr::{null, null_mut};
 use std::sync::OnceLock;
 use windows_sys::Win32::Foundation::{FreeLibrary, HANDLE, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::Globalization::{MultiByteToWideChar, CP_ACP};
+use windows_sys::Win32::NetworkManagement::IpHelper::{
+    ConvertInterfaceGuidToLuid, GetIfEntry2, IF_TYPE_ETHERNET_CSMACD, MIB_IF_ROW2,
+};
+use windows_sys::Win32::NetworkManagement::Ndis::{
+    MediaConnectStateConnected, MediaConnectStateDisconnected,
+};
+use windows_sys::Win32::System::Com::IIDFromString;
 use windows_sys::Win32::System::LibraryLoader::{
     GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32,
 };
@@ -37,6 +45,44 @@ fn error(message: String) -> NpcapError {
         NpcapError::MediaDisconnected
     } else {
         NpcapError::Other(message)
+    }
+}
+
+fn ansi(text: &CStr) -> String {
+    let bytes = text.to_bytes();
+    let mut wide = vec![0; bytes.len()];
+    let len = unsafe {
+        MultiByteToWideChar(
+            CP_ACP, 0, bytes.as_ptr(), bytes.len() as i32, wide.as_mut_ptr(), wide.len() as i32,
+        )
+    };
+    String::from_utf16_lossy(&wide[..len as usize])
+}
+
+fn interface(name: &str) -> Option<MIB_IF_ROW2> {
+    let guid = benchcat_nethelper::adapter_guid(name)?;
+    let wide: Vec<_> = guid.encode_utf16().chain([0]).collect();
+    unsafe {
+        let mut id = std::mem::zeroed();
+        let mut row: MIB_IF_ROW2 = std::mem::zeroed();
+        if IIDFromString(wide.as_ptr(), &mut id) != 0
+            || ConvertInterfaceGuidToLuid(&id, &mut row.InterfaceLuid) != 0
+            || GetIfEntry2(&mut row) != 0
+        {
+            return None;
+        }
+        Some(row)
+    }
+}
+
+pub fn link_up(name: &str) -> Option<bool> {
+    let state = interface(name)?.MediaConnectState;
+    if state == MediaConnectStateConnected {
+        Some(true)
+    } else if state == MediaConnectStateDisconnected {
+        Some(false)
+    } else {
+        None
     }
 }
 
@@ -155,7 +201,7 @@ impl Api {
             if detail.is_null() {
                 String::new()
             } else {
-                CStr::from_ptr(detail).to_string_lossy().into_owned()
+                ansi(CStr::from_ptr(detail))
             }
         }
     }
@@ -175,6 +221,7 @@ fn api() -> Result<&'static Api, NpcapError> {
 pub struct Adapter {
     pub name: String,
     pub description: String,
+    pub physical_ethernet: bool,
 }
 
 pub fn list_adapters() -> Result<Vec<Adapter>, NpcapError> {
@@ -183,24 +230,24 @@ pub fn list_adapters() -> Result<Vec<Adapter>, NpcapError> {
     let mut errbuf = [0 as c_char; 256];
     unsafe {
         if (api.findalldevs)(&mut devices, errbuf.as_mut_ptr()) != 0 {
-            return Err(error(
-                CStr::from_ptr(errbuf.as_ptr())
-                    .to_string_lossy()
-                    .into_owned(),
-            ));
+            return Err(error(ansi(CStr::from_ptr(errbuf.as_ptr()))));
         }
         let mut adapters = Vec::new();
         let mut device = devices;
         while !device.is_null() {
             let item = &*device;
+            let name = ansi(CStr::from_ptr(item.name));
+            let physical_ethernet = interface(&name).is_some_and(|row| {
+                // HardwareInterface is bit 0 in MIB_IF_ROW2 (netioapi.h).
+                row.Type == IF_TYPE_ETHERNET_CSMACD && row.InterfaceAndOperStatusFlags._bitfield & 1 != 0
+            });
             adapters.push(Adapter {
-                name: CStr::from_ptr(item.name).to_string_lossy().into_owned(),
+                name,
+                physical_ethernet,
                 description: if item.description.is_null() {
                     String::new()
                 } else {
-                    CStr::from_ptr(item.description)
-                        .to_string_lossy()
-                        .into_owned()
+                    ansi(CStr::from_ptr(item.description))
                 },
             });
             device = item.next;
@@ -230,11 +277,7 @@ impl Handle {
                 errbuf.as_mut_ptr(),
             );
             if handle.is_null() {
-                return Err(NpcapError::Other(
-                    CStr::from_ptr(errbuf.as_ptr())
-                        .to_string_lossy()
-                        .into_owned(),
-                ));
+                return Err(error(ansi(CStr::from_ptr(errbuf.as_ptr()))));
             }
             let result = Self { api, handle };
             if (api.setmintocopy)(handle, 0) != 0 {
@@ -259,7 +302,7 @@ impl Handle {
         unsafe {
             if (self.api.setnonblock)(self.handle, 1, errbuf.as_mut_ptr()) != 0 {
                 return Err(NpcapError::ImmediateReceive(
-                    CStr::from_ptr(errbuf.as_ptr()).to_string_lossy().into_owned(),
+                    ansi(CStr::from_ptr(errbuf.as_ptr())),
                 ));
             }
             let event = (self.api.getevent)(self.handle);
