@@ -802,7 +802,9 @@ export const RegistersPage = memo(function RegistersPage({ slave, run, onError, 
 
   /** Refresh all always targets the full safe catalog, regardless of list filters. */
   const refresh = () => {
-    automaticPaused.current = false; setPageError(""); setWriteError(""); setWriteMessage(""); dirtyRef.current = false;
+    automaticPaused.current = false; setPageError(""); setWriteError(""); setWriteMessage("");
+    // 保留没写入的输入；只有提示过“当前值已变化”时才重新载入。
+    if (writeContext?.conflict) dirtyRef.current = false;
     // Keep safe automatic acquisition rules while reporting this explicit refresh.
     enqueueReads(catalog, true, true, true);
   };
@@ -1061,6 +1063,18 @@ export const RegistersPage = memo(function RegistersPage({ slave, run, onError, 
   const rowActions = useRef({ select: selectDefinition });
   rowActions.current = { select: selectDefinition };
   const selectRow = useCallback((definition: RegisterDefinition) => { setAnimateDetails(true); void rowActions.current.select(definition); }, []);
+  const closeDetails = () => { requestSequence.current += 1; setSelected(undefined); setWriteContext(undefined); };
+  // 和过程数据、CoE 一样：Esc 先还原没写入的输入，再按一次才关闭详情。
+  useEffect(() => {
+    if (!selected || writing) return;
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (dirtyRef.current && writeContext) initializeEditor({ ...writeContext, current: selectedValue?.data, conflict: false });
+      else closeDetails();
+    };
+    document.addEventListener("keydown", escape);
+    return () => document.removeEventListener("keydown", escape);
+  }, [selected, selectedValue, writing, writeContext, writeFormat, format]);
   // Select before paint on re-entry.
   useLayoutEffect(() => {
     if (defaultSelectionDone.current || monitor || writing || (!offline && deviceOperationsBlocked) || !displayed.length) return;
@@ -1128,7 +1142,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, run, onError, 
           {registerDisplayName(selected) !== registerLabel(selected.name) && <Typography fontSize={11} color="text.secondary" sx={{ mt: 0.25 }}>{registerLabel(selected.name)}</Typography>}
           <Typography fontSize={12} color="text.secondary" sx={{ mt: 0.5 }}><Box component="span" className="mono" sx={{ fontWeight: 600, color: "text.primary" }}>{selected.address_text ?? hex(selected.address)}</Box> · {registerWidth(selected)} B · <RegisterAccess access={selected.master_access ?? selected.access} /></Typography>
           {(!ecatAccessible(selected) || selected.address_space !== "esc_core") && <Typography fontSize={11} color="text.secondary">{groupLabels[functionGroup(selected)] ?? selected.address_space_label}{!ecatAccessible(selected) ? <Tooltip title={unavailableReason(selected)}><Box component="span"> · ECAT 不可访问</Box></Tooltip> : offline ? "" : " · 手动读取"}</Typography>}
-        </Box><IconButton size="small" aria-label="关闭寄存器详情" disabled={writing} onClick={() => { requestSequence.current += 1; setSelected(undefined); setWriteContext(undefined); }}><CloseRounded sx={{ fontSize: 17 }} /></IconButton></Stack>
+        </Box><IconButton size="small" aria-label="关闭寄存器详情" disabled={writing} onClick={closeDetails}><CloseRounded sx={{ fontSize: 17 }} /></IconButton></Stack>
         {!offline && <Box className="register-value-well">
           <Stack direction="row" alignItems="center" justifyContent="space-between"><Typography fontSize={11} color="text.secondary">{errors[selectedKey] ? "上次读取值" : "当前值"}</Typography><Stack direction="row" spacing={0.25}>
             <Tooltip title={readHint(selected) || "刷新此寄存器"}><span><IconButton size="small" aria-label="刷新此寄存器" disabled={controlsBlocked || !canRead(selected) || detailLoading || Boolean(detailError) || selected.is_reserved} onClick={() => { setWatching(false); setWriteError(""); setWriteMessage(""); enqueueReads([selected]); }}><RefreshRounded sx={{ fontSize: 17 }} /></IconButton></span></Tooltip>
