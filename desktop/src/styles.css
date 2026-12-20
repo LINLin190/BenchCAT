@@ -333,6 +333,33 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .eeprom-config-bytes { display: flex; flex-wrap: wrap; gap: 2px 4px; min-height: 23px; margin-left: -3px; font-size: 12.5px; }
 .eeprom-config-bytes > span { padding: 2px 3px; border-radius: 3px; }
 .eeprom-byte-changed { background: #FFE9C2; color: #7A4300; font-weight: 600; }
+
+.quick-flash-file { min-width: 0; color: var(--bc-ink-3); font-size: 11.5px; line-height: 18px; }
+.quick-flash-file > div { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.quick-flash-file > div:first-child { color: var(--bc-ink); font-size: 13px; font-weight: 600; line-height: 20px; }
+.quick-flash { display: grid; grid-template-columns: minmax(0, 1fr); grid-auto-rows: max-content; gap: 12px; padding: 16px; overflow: auto; overflow-wrap: anywhere; background: var(--bc-canvas); }
+.quick-flash .eeprom-summary-head { font-size: 13.5px; font-weight: 600; }
+.quick-flash .eeprom-summary-head > span, .quick-flash-raw > span { color: var(--bc-ink-3); font-size: 12px; font-weight: 400; }
+/* A wrapped filename must move the corresponding rows in both cards. */
+.quick-flash .eeprom-comparison { row-gap: 0; }
+.quick-flash .eeprom-comparison .eeprom-summary { display: grid; grid-row: span 6; grid-template-rows: subgrid; grid-template-columns: minmax(0, 1fr); }
+.quick-flash .eeprom-summary-row { grid-template-columns: 92px minmax(0, 1fr); }
+.quick-flash .eeprom-comparison .eeprom-summary-row { margin-inline: 16px; }
+.quick-flash .eeprom-summary-head + .eeprom-summary-row { margin-top: 4px; }
+.quick-flash .eeprom-comparison .eeprom-summary-row:last-child { margin-bottom: 4px; }
+.quick-flash .eeprom-summary-head + .eeprom-summary-row .eeprom-summary-value { font-family: inherit; }
+.quick-flash .MuiInputBase-root { height: 28px; font-size: 12.5px; }
+.quick-flash-raw { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 8px; align-items: center; min-height: 36px; padding: 0 16px; font-size: 12.5px; }
+.quick-flash-raw .eeprom-unsaved { margin-left: 6px; }
+.quick-flash-raw .mono { font-size: 12.5px; letter-spacing: 0; }
+.quick-flash-raw input.mono { padding: 0 10px; }
+.quick-flash-table { width: 100%; table-layout: fixed; border-collapse: collapse; border-top: 1px solid var(--bc-line); }
+.quick-flash-table th, .quick-flash-table td { height: 30px; padding: 0 8px; text-align: left; font-size: 12.5px; font-weight: 400; border-bottom: 1px solid var(--bc-line-soft); }
+.quick-flash-table th, .quick-flash-table td:first-child, .quick-flash-table td:last-child { font-size: 12px; color: var(--bc-ink-3); }
+.quick-flash-table th { height: 32px; }
+.quick-flash-table :is(th, td):first-child { padding-left: 16px; }
+.quick-flash-table tr:last-child td { border-bottom: 0; }
+.quick-flash-table mark { padding: 2px 6px; margin-left: -6px; border-radius: 3px; }
 /* Reserve the scrollable byte viewport only after a read has returned data. */
 .eeprom-data { flex: 0 0 auto; display: flex; flex-direction: column; }
 .eeprom-data-loaded { flex: 1 0 600px; min-height: 600px; }
