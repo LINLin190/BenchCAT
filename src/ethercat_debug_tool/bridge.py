@@ -1588,7 +1588,7 @@ class BridgeRuntime:
                     )
 
                 slaves, link_up = self._submit(_scan_with_link, on_discovered, timeout=30)
-                self._last_scan = {"link_up": link_up}
+                self._last_scan = None if slaves else {"link_up": link_up}
             except BaseException as exc:
                 if not self._worker_stalled:
                     self.master_state.scan_failed(str(exc))

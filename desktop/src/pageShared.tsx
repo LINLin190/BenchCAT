@@ -64,7 +64,9 @@ export function ScanEmptyState({ status, adapter, adapters, attempts, scanning, 
   </div>;
 
   const label = (name: string) => adapters.find(item => item.name === name)?.description || name;
-  const found = attempts.filter(item => item.slave_count > 0);
+  // A reset or a failed scan clears the slaves without a scan result.
+  const rescan = status.connected && !status.last_scan;
+  const found = status.connected ? [] : attempts.filter(item => item.slave_count > 0);
   const checked = found.length ? attempts.filter(item => item.error || item.disconnect_error) : attempts;
   const current = status.connected ? status.last_scan : attempts.find(item => item.adapter === adapter);
   const noLink = current?.link_up === false;
@@ -75,8 +77,8 @@ export function ScanEmptyState({ status, adapter, adapters, attempts, scanning, 
       <strong>在 {label(item.adapter)} 上发现 {item.slave_count} 个从站</strong>
       <Button variant="contained" size="small" disabled={disabled} onClick={() => onConnect(item.adapter)}>连接</Button>
     </div>) : <>
-      <strong>{!scanned ? "网卡未连接" : noLink ? "网卡没有链路" : "未扫描到从站"}</strong>
-      {!scanned ? <span>选择网卡后点“连接”，会自动扫描从站</span> : <ul>
+      <strong>{!scanned ? "网卡未连接" : rescan ? "需要重新扫描" : noLink ? "网卡没有链路" : "未扫描到从站"}</strong>
+      {!scanned ? <span>选择网卡后点“连接”，会自动扫描从站</span> : rescan ? <span>从站列表已清空，重新扫描后继续操作</span> : <ul>
         {noLink && <li>网线是否插好</li>}
         <li>从站是否上电</li>
         {!noLink && <>
