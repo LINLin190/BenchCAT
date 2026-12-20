@@ -17,11 +17,7 @@ type SuspiciousLinks = ReturnType<typeof findSuspiciousLinks>;
 const ports = [0, 1, 2, 3];
 const portTypes = { mii: "MII", ebus: "EBUS", reserved: "保留", unconfigured: "未配置" };
 const counterFields = ["invalid_frame", "rx_error", "forwarded", "lost_link"] as const;
-const portCounterGroups = [
-  { label: "接收错误", fields: ["invalid_frame", "rx_error"] },
-  { label: "转发错误", fields: ["forwarded"] },
-  { label: "链路丢失", fields: ["lost_link"] },
-] as const;
+const counterLabels = ["无效帧", "接收错误", "转发错误", "链路丢失"];
 const entryHint = "进线应接端口 0，否则从站顺序和 DC 会出错";
 const counterText = (value?: number) => value === BUS_COUNTER_MAX ? `${BUS_COUNTER_MAX}+` : value ?? "—";
 
@@ -54,28 +50,24 @@ function BusCounterCell({ value, title, increased, saturated }: {
 function BusCounterCells({ node, counts, delta, error }: {
   node?: BusTopologySlave; counts?: Exclude<BusCounterSlave, { error: string }>; delta?: CounterIncrement; error?: string;
 }) {
-  if (error !== undefined) return <td className="bus-error" colSpan={5} title={error}>读取失败</td>;
-  if (!counts) return <>{Array.from({ length: 5 }, (_, index) => <td key={index} className="mono data-number bus-muted">—</td>)}</>;
+  if (error !== undefined) return <td className="bus-error" colSpan={6} title={error}>读取失败</td>;
+  if (!counts) return <>{Array.from({ length: 6 }, (_, index) => <td key={index} className="mono data-number bus-muted">—</td>)}</>;
   const existingPorts = node ? existingPortIndexes(node) : [];
   return <>
-    {portCounterGroups.map(({ fields }) => {
-      if (!node) return <td key={fields[0]} className="mono data-number bus-muted">—</td>;
+    {counterFields.map(field => {
+      if (!existingPorts.length) return <td key={field} className="mono data-number bus-muted">—</td>;
       // Show the worst port, not a sum: one bad frame passes a slave twice (out and back), so a sum counts it twice.
       let worst = 0;
       let saturated = false;
       let increased = false;
       const details = existingPorts.map(index => {
         const current = counts.ports[index];
-        worst = Math.max(worst, fields.reduce((sum, field) => sum + current[field], 0));
-        for (const field of fields) {
-          saturated ||= current[field] === BUS_COUNTER_MAX;
-          increased ||= Boolean(delta?.ports[index]?.[field]);
-        }
-        return fields.length === 2
-          ? `端口 ${index}：无效帧 ${counterText(current.invalid_frame)}、接收错误 ${counterText(current.rx_error)}`
-          : `端口 ${index}：${counterText(current[fields[0]])}`;
+        worst = Math.max(worst, current[field]);
+        saturated ||= current[field] === BUS_COUNTER_MAX;
+        increased ||= Boolean(delta?.ports[index]?.[field]);
+        return `端口 ${index}：${counterText(current[field])}`;
       });
-      return <BusCounterCell key={fields[0]} value={saturated ? `${worst}+` : worst} title={details.join(" · ")} increased={increased} saturated={saturated} />;
+      return <BusCounterCell key={field} value={saturated ? `${worst}+` : worst} title={details.join(" · ")} increased={increased} saturated={saturated} />;
     })}
     <BusCounterCell value={counterText(counts.processing_unit)} title={`处理单元错误 ${counterText(counts.processing_unit)}`}
       increased={Boolean(delta?.processing_unit)} saturated={counts.processing_unit === BUS_COUNTER_MAX} />
@@ -85,15 +77,11 @@ function BusCounterCells({ node, counts, delta, error }: {
 }
 
 function PortCounterCells({ counts, delta }: { counts?: BusPortCounters; delta?: BusPortCounters }) {
-  return <>{portCounterGroups.map(({ label, fields }) => {
-    if (!counts) return <td key={label} className="mono data-number bus-muted">—</td>;
-    const total = fields.reduce((sum, field) => sum + counts[field], 0);
-    const saturated = fields.some(field => counts[field] === BUS_COUNTER_MAX);
-    const title = fields.length === 2
-      ? `无效帧 ${counterText(counts.invalid_frame)}、接收错误 ${counterText(counts.rx_error)}`
-      : `${label} ${counterText(counts[fields[0]])}`;
-    return <BusCounterCell key={label} value={saturated ? `${total}+` : total} title={title}
-      increased={fields.some(field => Boolean(delta?.[field]))} saturated={saturated} />;
+  return <>{counterFields.map((field, index) => {
+    if (!counts) return <td key={field} className="mono data-number bus-muted">—</td>;
+    const value = counterText(counts[field]);
+    return <BusCounterCell key={field} value={value} title={`${counterLabels[index]} ${value}`}
+      increased={Boolean(delta?.[field])} saturated={counts[field] === BUS_COUNTER_MAX} />;
   })}</>;
 }
 
@@ -132,7 +120,7 @@ function BusLinkStatus({ warning, topologyError, topologyReady, counters, links,
   return status("链路正常", "ok");
 }
 
-const nodeWidth = 156;
+const nodeWidth = 146;
 const nodeHeight = 56;
 const columnWidth = nodeWidth + 40;
 const rowHeight = nodeHeight + 28;
@@ -381,14 +369,14 @@ export function BusPage({ slaves, topology, topologyError, connections, levels, 
         </div>
         <table className="data-table bus-table" aria-label="从站在线状态">
           {/* Columns size to their content; the last column takes the spare width, so nothing is clipped at narrow windows. */}
-          <colgroup><col style={{ width: 24 }} />{Array.from({ length: 10 }, (_, index) => <col key={index} />)}<col style={{ width: "100%" }} /></colgroup>
+          <colgroup><col style={{ width: 24 }} />{Array.from({ length: 11 }, (_, index) => <col key={index} />)}<col style={{ width: "100%" }} /></colgroup>
           <thead><tr>
             {/* The header arrow expands or collapses every slave, like a tree table. */}
             <th>{expandablePositions.length > 0 && <button className="coe-chevron bus-chevron" type="button" title={allExpanded ? "收起全部" : "展开全部"}
               aria-label={allExpanded ? "收起全部端口" : "展开全部端口"} aria-expanded={allExpanded}
               onClick={() => setExpanded(allExpanded ? new Set() : new Set(expandablePositions))}><ChevronRightRounded /></button>}</th>
             <th className="data-number">位置</th><th className="data-number">站地址</th><th>名称</th><th>状态</th><th>端口 0–3</th>
-            {[...portCounterGroups.map(group => group.label), "处理单元错误", "PDI 错误"].map(label => <th key={label} className="data-number">{label}</th>)}<th />
+            {[...counterLabels, "处理单元错误", "PDI 错误"].map(label => <th key={label} className="data-number">{label}</th>)}<th />
           </tr></thead>
           <tbody>
             {slaves.map(slave => {
@@ -497,7 +485,7 @@ export function SlavePortsCard({ position, node, topologyError, connections, ena
     <table className="data-table slave-ports-table">
       <colgroup>{[56, 80, 112, 144, 96, 96, 96, 96].map((width, index) => <col key={index} style={{ width }} />)}<col /></colgroup>
       <thead><tr><th>端口</th><th>类型</th><th>链路</th><th>连接到</th>
-        {["无效帧", "接收错误", "转发错误", "链路丢失"].map(label => <th className="data-number" key={label}>{label}</th>)}<th />
+        {counterLabels.map(label => <th className="data-number" key={label}>{label}</th>)}<th />
       </tr></thead>
       <tbody>{emptyText !== undefined ? <tr><td className="pdo-empty" colSpan={9}>{emptyText}</td></tr>
         : node?.ports.map((port, index) => {

@@ -62,14 +62,14 @@ function DemoCursor({ x, y, label, pulseKey }: { x: number; y: number; label?: s
 }
 
 function cursorPosition(topic: GuideTopic, step: number) {
-  if (topic === "drop") return [[273, 192], [126, 148], [770, 248], [836, 180], [126, 194], [632, 368], [890, 483]][step];
-  if (topic === "manual") return [[32, 131], [436, 213], [768, 392], [560, 240], [648, 103]][step];
+  if (topic === "drop") return [[273, 231], [126, 148], [770, 248], [836, 180], [126, 194], [632, 368], [890, 483]][step];
+  if (topic === "manual") return [[32, 183], [436, 213], [768, 392], [560, 240], [648, 103]][step];
   const explorer = topic === "xml";
   if (step >= (explorer ? 3 : 2)) return step === 2 ? [182, 414] : step === 3 ? [580, 283] : [819, 467];
-  return explorer ? step === 2 ? [436, 277] : [356, 176] : step === 1 ? [196, 158] : [152, 114];
+  return explorer ? step === 2 ? [436, 277] : [356, 176] : step === 1 ? [196, 158] : [178, 111];
 }
 
-type NavId = "overview" | "registers" | "eeprom" | "process";
+type NavId = "bus" | "coe" | "overview" | "registers" | "eeprom" | "process";
 
 function EsiBadge({ x, y }: { x: number; y: number }) {
   return <g transform={`translate(${x}, ${y})`}>
@@ -80,6 +80,8 @@ function EsiBadge({ x, y }: { x: number; y: number }) {
 
 function RailGlyph({ kind, x, y, color }: { kind: NavId | "guide" | "settings"; x: number; y: number; color: string }) {
   return <g transform={`translate(${x}, ${y})`} fill="none" stroke={color} strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+    {kind === "bus" && <><rect x="6" y="2" width="4" height="4" rx=".8" /><rect x="2" y="10" width="4" height="4" rx=".8" /><rect x="10" y="10" width="4" height="4" rx=".8" /><path d="M8 6V8M4 10V8H12V10" /></>}
+    {kind === "coe" && <path d="M6 3C4 3 5 7 3 8C5 9 4 13 6 13M10 3C12 3 11 7 13 8C11 9 12 13 10 13" />}
     {kind === "overview" && <><rect x="2" y="2" width="5" height="5" rx="1" /><rect x="9" y="2" width="5" height="5" rx="1" /><rect x="2" y="9" width="5" height="5" rx="1" /><rect x="9" y="9" width="5" height="5" rx="1" /></>}
     {kind === "registers" && <><path d="M2 4H14M2 8H14M2 12H14" /><circle cx="6" cy="4" r="1.5" fill="var(--bc-surface)" /><circle cx="11" cy="8" r="1.5" fill="var(--bc-surface)" /><circle cx="5" cy="12" r="1.5" fill="var(--bc-surface)" /></>}
     {kind === "eeprom" && <><rect x="4" y="4" width="8" height="8" rx="1.2" /><rect x="6.5" y="6.5" width="3" height="3" /><path d="M6 2V4M10 2V4M6 12V14M10 12V14M2 6H4M2 10H4M12 6H14M12 10H14" /></>}
@@ -131,7 +133,7 @@ function WorkbenchShell({
   const btnH = compact ? 22 : 26;
   const scanX = x + width - 12 - btnW;
   const discX = scanX - 6 - btnW;
-  const navItems: [NavId, string][] = [["overview", "概览"], ["registers", "寄存器"], ["eeprom", "EEPROM"], ["process", "过程数据"]];
+  const navItems: [NavId, string][] = [["bus", "总线"], ["overview", "概览"], ["registers", "寄存器"], ["eeprom", "EEPROM"], ["process", "过程数据"], ["coe", "CoE"]];
   const navStart = y + toolbarH + (compact ? 6 : 8);
   const navStep = compact ? 42 : 52;
   const bottomDivY = y + height - (compact ? 78 : 94);
@@ -192,14 +194,14 @@ function WorkbenchShell({
     {/* Slave list */}
     <text x={listX + (compact ? 10 : 16)} y={y + toolbarH + headerH / 2 + 4} fontSize={compact ? 10 : 11.5} fontWeight="600" fill="var(--bc-ink-3)">从站 · 2</text>
     {[1, 2].map((pos, idx) => {
-      const itemH = compact ? 42 : 48;
+      const itemH = compact ? 28 : 32;
       const iy = bodyY + 6 + idx * (itemH + 4);
       return <g key={pos}>
         {idx === 0 && <rect x={listX + 6} y={iy} width={listW - 12} height={itemH} rx="4" fill="var(--bc-accent-soft)" />}
         <circle cx={listX + (compact ? 14 : 17)} cy={iy + (compact ? 14 : 16)} r={compact ? 3.2 : 3.8} fill="none" stroke="var(--bc-ink-4)" strokeWidth="1.4" />
         <EsiBadge x={listX + (compact ? 21 : 26)} y={iy + (compact ? 8 : 9)} />
-        <text x={listX + (compact ? 41 : 48)} y={iy + (compact ? 18 : 20)} fontSize={compact ? 10 : 12} fontWeight="600">{pos}. 示例从站</text>
-        <text className="guide-mono" x={listX + (compact ? 41 : 48)} y={iy + (compact ? 33 : 37)} fontSize={compact ? 8 : 10} fill="var(--bc-ink-3)">INIT · IN 0 B · OUT 0 B</text>
+        <text x={listX + (compact ? 41 : 48)} y={iy + (compact ? 18 : 20)} fontSize={compact ? 10 : 12} fontWeight={idx === 0 ? 600 : 400}>{pos}　示例从站</text>
+        <text className="guide-mono" x={contentX - 14} textAnchor="end" y={iy + (compact ? 18 : 20)} fontSize={compact ? 8 : 10} fill="var(--bc-ink-3)">INIT</text>
       </g>;
     })}
 
@@ -213,7 +215,10 @@ function WorkbenchShell({
       <circle cx="9" cy="9" r="2.8" fill="none" stroke="var(--bc-ink-4)" strokeWidth="1.3" />
       <text className="guide-mono" x="17" y="13" fontSize="9.5" fontWeight="600" fill="var(--bc-ink-2)">INIT</text>
     </g>}
-    {headerAction && <text x={x + width - 16} y={y + toolbarH + headerH / 2 + 4} textAnchor="end" fontSize="11" fill="var(--bc-ink-2)">{headerAction}</text>}
+    {headerAction && <g>
+      <rect x={x + width - 84} y={y + toolbarH + headerH / 2 - 13} width="68" height="26" rx="4" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
+      <text x={x + width - 50} y={y + toolbarH + headerH / 2 + 4} textAnchor="middle" fontSize="11" fill="var(--bc-ink-2)">{headerAction}</text>
+    </g>}
 
     {/* Content canvas */}
     {children}
@@ -462,23 +467,25 @@ function OverviewContent() {
     <rect x="584" y="262" width="364" height="220" rx="6" fill="var(--bc-surface)" stroke="var(--bc-line)" />
     <text x="600" y="285" fontSize="12.5" fontWeight="600">EEPROM 诊断</text>
     <path d="M584 298H948" stroke="var(--bc-line-soft)" />
-    <rect x="600" y="308" width="332" height="24" rx="4" fill="var(--bc-well)" stroke="var(--bc-line-soft)" />
-    <text className="guide-mono" x="608" y="324" fontSize="10" fill="var(--bc-ink-4)">0000:</text>
-    <text className="guide-mono" x="642" y="324" fontSize="10">80 0E 00 CC 88 13 F0 00 00 00 00 80 00 00</text>
-    {([
-      ["PDI Control (0x0140)", "0x80 · SPI-LAN9252 Compat"],
-      ["EEPROM Algorithm", "2 B 地址"],
-      ["Checksum Error", "校验正常"],
-      ["Loading Status", "已加载"],
-    ] as const).map(([k, v], i) => {
-      const ry = 353 + i * 26;
-      return <g key={k}>
-        <text x="600" y={ry} fontSize="10.5" fill="var(--bc-ink-3)">{k}</text>
-        <text x="756" y={ry} fontSize="10.5">{v}</text>
-        {i < 3 && <path d={`M600 ${ry + 9}H932`} stroke="var(--bc-line-soft)" />}
+    <rect x="686" y="271" width="58" height="19" rx="3" fill="#F0F8F3" stroke="#A8D5BA" />
+    <circle cx="696" cy="280.5" r="3.2" fill="var(--bc-ok-led)" />
+    <text x="703" y="284.5" fontSize="10.5" fontWeight="600" fill="var(--bc-ok)">已加载</text>
+    {[
+      ["读取", "已读取", "0x0502 = 0x0081"],
+      ["校验", "正确", "CRC 0x9D"],
+      ["加载", "已加载", "0x0110 = 0x5A37"],
+      ["配置", "一致", "4 项一致"],
+    ].map(([name, result, detail], i) => {
+      const ry = 321 + i * 27.6;
+      return <g key={name}>
+        <text x="600" y={ry} fontSize="11" fill="var(--bc-ink-3)">{name}</text>
+        <circle cx="758" cy={ry - 4} r="3.2" fill="var(--bc-ok-led)" />
+        <text x="767" y={ry} fontSize="11">{result}</text>
+        <text className={i === 3 ? undefined : "guide-mono"} x="834" y={ry} fontSize="10" fill="var(--bc-ink-3)">{detail}</text>
+        {i < 3 && <path d={`M600 ${ry + 9.5}H932`} stroke="var(--bc-line-soft)" />}
       </g>;
     })}
-    <text x="600" y="470" fontSize="10.5" fontWeight="600" fill="var(--bc-accent)">展开详情 ⌄</text>
+    <text x="600" y="469" fontSize="11" fontWeight="600" fill="var(--bc-accent)">展开详情</text>
   </g>;
 }
 
@@ -523,7 +530,7 @@ function FileDropScene({ step }: { step: number }) {
       })}
       <rect x="471" y="268" width="212" height="79" rx="5" fill="var(--bc-well)" />
       <path d="M470 268H684" stroke="var(--bc-line-soft)" />
-      <text x="482" y="286" fontSize="9.5" fill="var(--bc-ink-3)">ConfigData · 前 14 字节</text>
+      <text x="482" y="286" fontSize="9.5" fill="var(--bc-ink-3)">ConfigData · 前 14 B</text>
       <text className="guide-mono" x="482" y="305" fontSize="9.5">80 0E 00 CC 88 13 F0 00 00 00</text>
       <text x="482" y="326" fontSize="9" fill="var(--bc-ink-3)">PDI 0x80 · SPI-LAN9252 Compat</text>
 
@@ -552,7 +559,7 @@ function FileDropScene({ step }: { step: number }) {
         <text x="706" y="241" fontSize="9.5" fill="var(--bc-ink-3)">目标镜像长度</text>
         <text className="guide-mono" x="778" y="241" fontSize="9.5">2048 B</text>
         <rect x="695" y="269" width="238" height="45" fill="var(--bc-well)" />
-        <text x="706" y="286" fontSize="9" fill="var(--bc-ink-3)">ConfigData · 前 14 字节</text>
+        <text x="706" y="286" fontSize="9" fill="var(--bc-ink-3)">ConfigData · 前 14 B</text>
         <text className="guide-mono" x="706" y="304" fontSize="9.5">80 0E 00 CC 88 13 F0 00 00 00</text>
         <text x="922" y="304" textAnchor="end" fontSize="9" fill="var(--bc-ink-2)">编辑</text>
       </g> : <g>
@@ -603,15 +610,15 @@ function RegisterManualScene({ step }: { step: number }) {
   const reader = step >= 3;
   const tableW = details ? 336 : 644;
   const rows: [string, string, string, string, string][] = details ? [
-    ["0x0500", "EEPROM 控制权", "0x00 00", "RO", "2 B"],
-    ["0x0502", "EEPROM 控制 / 状态", "0x00 80", "DIRECT", "2 B"],
-    ["0x0504", "EEPROM 地址", "0x00 00 00 00", "DIRECT", "4 B"],
+    ["0x0500", "EEPROM 控制权", "0x0000", "RO", "2 B"],
+    ["0x0502", "EEPROM 控制 / 状态", "0x0080", "DIRECT", "2 B"],
+    ["0x0504", "EEPROM 地址", "0x00000000", "DIRECT", "4 B"],
   ] : [
     ["0x0004", "FMMU 数量", "0x03", "RO", "1 B"],
-    ["0x0120", "AL 控制", "0x00 01", "DIRECT", "2 B"],
-    ["0x0134", "AL 状态码", "0x00 00 无错误", "RO", "2 B"],
+    ["0x0120", "AL 控制", "0x0001", "DIRECT", "2 B"],
+    ["0x0134", "AL 状态码", "0x0000 无错误", "RO", "2 B"],
     ["0x0140", "PDI 控制", "0x80", "RO", "1 B"],
-    ["0x0502", "EEPROM 控制 / 状态", "0x00 80", "DIRECT", "2 B"],
+    ["0x0502", "EEPROM 控制 / 状态", "0x0080", "DIRECT", "2 B"],
     ["0x0805", "SyncManager 0 状态", "0x30", "RO", "1 B"],
     ["0x0981", "SYNC 激活", "0x00", "DIRECT", "1 B"],
   ];
@@ -632,7 +639,8 @@ function RegisterManualScene({ step }: { step: number }) {
 
       <rect x="720" y="104" width="84" height="26" rx="4" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
       <text x="762" y="121" textAnchor="middle" fontSize="10.5">原始地址访问</text>
-      <text x="816" y="121" fontSize="10.5" fill="var(--bc-ink-2)">↻ 刷新全部</text>
+      <rect x="810" y="104" width="62" height="26" rx="4" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
+      <text x="841" textAnchor="middle" y="121" fontSize="10.5" fill="var(--bc-ink-2)">刷新全部</text>
       <text x="884" y="121" fontSize="10.5" fill="var(--bc-ink-2)">监视</text>
       <text x="926" y="121" fontSize="12" fill="var(--bc-ink-2)">⋯</text>
 
@@ -776,7 +784,7 @@ function DemoScene({ topic, step }: { topic: GuideTopic; step: number }) {
       <text x="268" y="232" fontSize="13" fill="var(--bc-ink-2)">Device-backup.bin</text>
       <text x="648" y="232" fontSize="12" fill="var(--bc-ink-3)">BIN 文件</text>
       <text x="224" y="484" fontSize="11.5" fill="var(--bc-ink-3)">2 个项目　·　已选择 1 个项目</text>
-    </g> : <WorkbenchShell activeNav="overview" pageTitle="概览" headerAction="↻ 刷新状态">
+    </g> : <WorkbenchShell activeNav="overview" pageTitle="概览" headerAction="刷新状态">
       <OverviewContent />
     </WorkbenchShell>}
 

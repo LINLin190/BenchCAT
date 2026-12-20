@@ -7,7 +7,7 @@ import { cia402Index, isCia402 } from "./cia402";
 import { cycleStore } from "./cycleStore";
 import { EmptyState } from "./pageShared";
 import { isSlaveStateUnknown } from "./slaveState";
-import { hex, slaveInCycle, type PdoEntry, type PdoMapping, type SlaveInfo, type WorkbenchStatus } from "./types";
+import { hex, slaveInCycle, stateLabel, type PdoEntry, type PdoMapping, type SlaveInfo, type WorkbenchStatus } from "./types";
 import { entryHex, formatEntryValue, formatSdoString, littleEndianHex, littleEndianValue, type StringMode } from "./valueCodec";
 import { ValueEditor, type CellEdit, type EditorValue } from "./ValueEditor";
 
@@ -85,12 +85,20 @@ export function ProcessDataPage({ slave, status, run, actionsHost, mappingKey, v
     if (canRead && mappingState === undefined && !readAttempts.current.has(mappingKey)) void load();
   }, [canRead, mappingState, mappingKey, readAttempts, load]);
 
+  const blockedState = knownState === 1 ? "INIT" : knownState === 3 ? "BOOT" : undefined;
   const actions = actionsHost && createPortal(
-    <Button size="small" variant="outlined" disabled={!canRead || mappingBusy || Boolean(edit?.writing) || bytesWriting} onClick={() => {
-      setEdit(undefined);
-      void load();
-    }}>刷新映射</Button>, actionsHost);
+    <span title={blockedState && `当前为 ${blockedState}，切换到 PREOP 后才能读取映射`}>
+      <Button size="small" variant="outlined" disabled={!canRead || mappingBusy || Boolean(edit?.writing) || bytesWriting} onClick={() => {
+        setEdit(undefined);
+        void load();
+      }}>刷新映射</Button>
+    </span>, actionsHost);
   if (!slave) return <>{actions}<EmptyState text="在左侧选择从站后查看过程数据" /></>;
+
+  if (blockedState && typeof mappingState !== "object") return <>
+    {actions}
+    <div className="process-notice">当前为 {blockedState}，切换到 PREOP 后自动读取映射，切换到 OP 后显示在线值</div>
+  </>;
 
   return <>
     {actions}
@@ -117,9 +125,12 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, edit
   const rawOutput = useSyncExternalStore(cycleStore.subscribe, () => cycleStore.snapshot()?.outputs?.[index]);
   const inputImage = inCycle && !inputInvalid ? imageBytes(rawInput) : undefined;
   const outputImage = inCycle ? imageBytes(rawOutput) : undefined;
-  const notice = !inCycle ? "从站未在周期通信中，切换到 SAFEOP 或 OP 后显示在线值"
+  const mapping = typeof mappingState === "object" ? mappingState : undefined;
+  const notice = !inCycle && (knownState === 2 || knownState === 4) ? (mapping && "切换到 OP 后显示在线值")
+    : !inCycle ? (knownState === 1 || knownState === 3 ? `当前为 ${stateLabel(knownState)}，切换到 OP 后显示在线值` : "从站未在周期通信中")
     : inputInvalid ? "该从站输入数据无效，未显示在线值"
-    : knownState === 4 ? "当前为 SAFEOP，输入有效，输出可写入并在 OP 后生效" : undefined;
+    : knownState === 4 && inputImage ? "当前为 SAFEOP，输入有效，输出可写入并在 OP 后生效"
+    : knownState === 4 && !outputImage ? "切换到 OP 后显示在线值" : undefined;
 
   const outputDigits = output.replace(/\s+/g, "");
   const outputBytes = /^([0-9a-fA-F]{2})+$/.test(outputDigits) ? outputDigits.length / 2 : undefined;
@@ -151,7 +162,6 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, edit
     return result === undefined ? reason : undefined;
   };
 
-  const mapping = typeof mappingState === "object" ? mappingState : undefined;
   const cia402 = isCia402(mapping?.device_type, mapping ? [...mapping.rx, ...mapping.tx] : []);
   const modes = new Map<number, number>();
   if (cia402) {
@@ -165,7 +175,6 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, edit
   }
   const mappingMessage = mappingState === "writing" ? "正在写入 PDO 映射…"
     : mappingState === "loading" ? "正在读取映射…"
-    : knownState === 1 ? "当前为 INIT，切换到 PREOP 后自动读取映射"
     : mappingState === "failed" ? "未能读取映射" : !mapping ? "尚未读取映射" : undefined;
 
   function rows(entries: PdoEntry[] | undefined, image: Uint8Array | undefined, outputSection: boolean) {
@@ -203,7 +212,7 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, edit
     image: Uint8Array | undefined, raw: string | undefined, extra?: ReactNode, outputSection = false) =>
     <tbody>
       <tr className="pdo-section"><td colSpan={6}><div className="pdo-section-head">
-        <strong>{title}</strong><span className="mono process-size">{byteSize(size)}</span>{extra}
+        <strong>{title}</strong><span className="mono process-size">{byteSize(mapping && slave.pdo_size_source !== "unknown" ? size : undefined)}</span>{extra}
       </div></td></tr>
       {rows(entries, image, outputSection)}
       {outputSection && inCycle && bytesExpanded && <tr><td className="process-byte-cell" colSpan={6}>

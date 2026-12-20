@@ -65,7 +65,7 @@ export const EepromHexView = memo(function EepromHexView({ data, comparisonData 
     <TableContainer ref={tableRef} className="eeprom-hex-table">
       <Table stickyHeader size="small" aria-label="EEPROM 原始字节">
         {/* Fixed byte columns leave the remaining space to readable ASCII text. */}
-        <colgroup><col style={{ width: 88 }} />{Array.from({ length: 16 }, (_, index) => <col key={index} style={{ width: 40 }} />)}<col /></colgroup>
+        <colgroup><col style={{ width: 88 }} />{Array.from({ length: 16 }, (_, index) => <col key={index} />)}<col style={{ width: 192 }} /></colgroup>
         <TableHead><TableRow><TableCell>字节地址</TableCell>{Array.from({ length: 16 }, (_, index) => <TableCell key={index}>{index.toString(16).toUpperCase().padStart(2, "0")}</TableCell>)}<TableCell>ASCII</TableCell></TableRow></TableHead>
         <TableBody>{rowOffsets.map(offset => {
           const row = bytes.slice(offset, Math.min(offset + 16, end));

@@ -92,7 +92,7 @@ describe("register interpretation", () => {
     const fields = decodeRegisterFields(status, "12 00");
     expect(fields[0].meaning).toBe("PREOP");
     expect(fields[1]).toMatchObject({ value: 1n, meaning: "Has error" });
-    expect(fields[2].reserved).toBe(true);
+    expect(fields).toHaveLength(2);
   });
   it("recognizes field-level ECAT acknowledgements even under a plain RO register", () => {
     const watchdog = { ...status, address: 0x0440 };

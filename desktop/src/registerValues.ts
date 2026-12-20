@@ -4,7 +4,7 @@ import { hex, stateLabel, type RegisterDefinition, type RegisterManualReference 
 
 export type ValueFormat = "hex" | "decimal" | "bytes";
 export interface RegisterValue { position: number; address: number; data: string; wkc: number; duration_ms: number; timestamp: number }
-export interface DecodedRegisterField { bits: string; name: string; value: bigint; meaning: string; reserved: boolean; access: string; shift: number; width: number; enumValues: { value: bigint; meaning: string }[] }
+export interface DecodedRegisterField { bits: string; name: string; value: bigint; meaning: string; access: string; shift: number; width: number; enumValues: { value: bigint; meaning: string }[] }
 
 /** Register identities include address space so local references never alias ESC values. */
 export function definitionKey(definition: RegisterDefinition): string {
@@ -94,10 +94,11 @@ export function registerMeaning(definition: RegisterDefinition, data?: string): 
   return "";
 }
 
-/** Decode each documented field beside its value, including reserved rows. */
+/** Decode each documented field except reserved bits. */
 export function decodeRegisterFields(definition: RegisterDefinition, data: string): DecodedRegisterField[] {
   const value = registerNumber(data);
   return (definition.fields ?? []).flatMap((field) => {
+    if (field.reserved) return [];
     const match = /^(\d+)(?::(\d+))?$/.exec(field.bits);
     if (!match) return [];
     const high = Number(match[1]), low = Number(match[2] ?? match[1]);
@@ -110,7 +111,7 @@ export function decodeRegisterFields(definition: RegisterDefinition, data: strin
     const enumeration = enumValues.find(entry => entry.value === fieldValue);
     const meaning = definition.address === 0x0130 && shift === 0 && width === 4
       ? stateLabel(Number(fieldValue)) : enumeration?.meaning ?? field.description ?? "";
-    return [{ bits: field.bits, name: field.reserved ? "保留" : field.name, value: fieldValue, meaning, reserved: Boolean(field.reserved), access: field.ecat_access ?? field.access ?? "", shift, width, enumValues }];
+    return [{ bits: field.bits, name: field.name, value: fieldValue, meaning, access: field.ecat_access ?? field.access ?? "", shift, width, enumValues }];
   });
 }
 
