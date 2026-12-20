@@ -808,7 +808,7 @@ mod tests {
         }
         assert_eq!(
             slave.mailbox_types,
-            [0x13, 0x23, 0x33, 0x43, 0x53, 0x63, 0x73, 0x13]
+            [0x03, 0x13, 0x23, 0x33, 0x43, 0x53, 0x63, 0x73]
         );
         slave.done();
     }
@@ -820,7 +820,7 @@ mod tests {
             ..Slave::default()
         };
         let mut coe = coe();
-        for _ in 0..7 {
+        for _ in 0..8 {
             slave.expect(&upload_request(), &[expedited_response()]);
             assert_eq!(
                 coe.sdo_read(&mut slave, 0x1234, 1, 0).unwrap(),
@@ -832,7 +832,7 @@ mod tests {
             &[vec![0, 0x30, 0x60, 0x34, 0x12, 1, 0, 0, 0, 0]],
         );
         coe.sdo_write(&mut slave, 0x1234, 1, &[3, 5]).unwrap();
-        assert_eq!(slave.counters, [1, 2, 3, 4, 5, 6, 7, 1]);
+        assert_eq!(slave.counters, [0, 1, 2, 3, 4, 5, 6, 7, 1]);
         slave.done();
     }
 
@@ -1132,7 +1132,7 @@ mod tests {
             }]
         );
         assert_eq!(slave.repeat_writes, [3]);
-        assert_eq!(slave.counters, [1]);
+        assert_eq!(slave.counters, [0]);
         slave.drop_read = true;
         slave.expect(&upload_request(), &[expedited_response()]);
         assert_eq!(
@@ -1140,7 +1140,7 @@ mod tests {
             [0xEF, 0xAB]
         );
         assert_eq!(slave.repeat_writes, [3, 1]);
-        assert_eq!(slave.counters, [1, 2]);
+        assert_eq!(slave.counters, [0, 1]);
         slave.done();
     }
 
@@ -1160,7 +1160,7 @@ mod tests {
             coe.sdo_read(&mut slave, 0x1234, 1, 0),
             Err(CoeError::Mailbox(MailboxError::Timeout("写入 SM0")))
         );
-        assert_eq!(slave.counters, [1, 2]);
+        assert_eq!(slave.counters, [0, 1]);
         slave.done();
     }
 

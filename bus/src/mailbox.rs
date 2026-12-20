@@ -119,11 +119,13 @@ impl Mailbox {
         let deadline = Instant::now() + SEND_TIMEOUT;
         self.wait_bits(bus, SM0_STATUS, FULL, 0, deadline, "等待 SM0 空闲")?;
         let timeout = remaining(deadline, SEND_FRAME_TIMEOUT, "写入 SM0")?;
-        self.counter = self.counter % 7 + 1;
         let mut data = vec![0; usize::from(self.config.sm0_length)];
         data[..2].copy_from_slice(&(payload.len() as u16).to_le_bytes());
         // The local mailbox uses address, channel and priority zero.
+        // A slave already in PREOP may remember our last counter and drop a repeat.
+        // Zero is never taken for a repeat, so every session starts with it.
         data[5] = (self.counter << 4) | protocol;
+        self.counter = self.counter % 7 + 1;
         data[HEADER_LEN..HEADER_LEN + payload.len()].copy_from_slice(payload);
         self.write_once(bus, self.config.sm0_address, &data, timeout, deadline, "写入 SM0")
     }
