@@ -595,7 +595,7 @@ export function CoePage({ slave, busy, scanning, notify, run, actionsHost, cache
         refresh: () => void read(address),
         refreshDisabled: !readable || busy || Boolean(progress || edit?.writing),
         baseline: base,
-        watch: <IconButton size="small" title={watchLabel} aria-label={watchLabel}
+        watch: <IconButton className="coe-watch" size="small" title={watchLabel} aria-label={watchLabel}
           disabled={!access.read || domain || full || edit?.writing} onClick={() => {
             saveWatch({ ...watch, ids: pinned ? watch.ids.filter(key => key !== id) : [...watch.ids, id] });
             if (monitor) select();
@@ -744,7 +744,7 @@ export function CoePage({ slave, busy, scanning, notify, run, actionsHost, cache
           {empty ? <div className="pdo-empty">{empty}
             {bit !== undefined && cache?.dictionaryError && <div><Button size="small" variant="text" onClick={loadDictionary}>重试</Button></div>}
           </div> : <table className="data-table coe-table">
-            <colgroup><col style={{ width: 106 }} /><col /><col style={{ width: 276 }} />
+            <colgroup><col style={{ width: monitor ? 98 : 106 }} /><col /><col style={{ width: monitor && view.selected ? 248 : 276 }} />
               {!view.selected && (comparing ? <col style={{ width: 196 }} /> : <><col style={{ width: 80 }} /><col style={{ width: 116 }} /></>)}</colgroup>
             <thead><tr>
               <th scope="col">索引</th><th scope="col"><div className="coe-name-head">

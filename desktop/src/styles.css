@@ -488,10 +488,11 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 /* ---------- CoE Online ---------- */
 .coe-toolbar { display: flex; align-items: center; gap: 8px; height: 30px; margin-bottom: 12px; }
 .coe-toolbar .register-view-tabs { width: 300px; }
-.coe-toolbar .register-view-tabs .MuiTab-root { white-space: nowrap; padding-inline: 4px; }
+.coe-toolbar:not(.pdo-toolbar) .MuiTab-root { white-space: nowrap; padding-inline: 4px; }
 .pdo-toolbar .register-view-tabs { width: 180px; }
 .coe-toolbar .register-search { width: 280px; flex-shrink: 0; }
 .coe-tools { display: flex; align-items: center; gap: 8px; margin-left: auto; white-space: nowrap; }
+.data-value-actions .coe-watch.Mui-disabled { pointer-events: auto; cursor: default; }
 .coe-notice { margin-bottom: 12px; overflow-wrap: anywhere; }
 .coe-source-warning { color: var(--bc-warn); }
 .coe-address-bar { padding: 10px 0 0; margin-bottom: 12px; }
