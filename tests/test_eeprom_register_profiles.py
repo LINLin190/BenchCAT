@@ -456,7 +456,7 @@ def test_reset_failure_is_separate_from_completed_image(sample_esi, monkeypatch)
         def failed_reset(*args):
             raise CommunicationError("RES write failed")
 
-        monkeypatch.setattr(backend, "register_write", failed_reset)
+        monkeypatch.setattr(backend, "esc_reset", failed_reset)
         device = sample_esi.devices[0]
         result = EepromService(backend, rediscovery_timeout_s=0).flash(
             1, SiiGenerator().generate(device).image, device, auto_reset=True,
