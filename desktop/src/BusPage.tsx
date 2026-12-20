@@ -103,7 +103,7 @@ function BusLinkStatus({ warning, topologyError, topologyReady, counters, links,
   links: SuspiciousLinks; slaveCount: number;
 }) {
   const { readings, increments, ready, error } = counters;
-  const status = (text: string, tone?: "ok" | "warn" | "err") => <span className="bus-link-status" data-tone={tone} title={text}>
+  const status = (text: string, tone?: "ok" | "warn" | "err") => <span className="status-text" data-tone={tone} title={text}>
     {tone === "ok" && <PortLed tone="ok" />}<span>{text}</span>
   </span>;
   if (warning) return status(`无法确定完整拓扑：${warning}`, "warn");

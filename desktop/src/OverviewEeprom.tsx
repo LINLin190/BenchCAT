@@ -16,7 +16,7 @@ function HeadRow({ labels }: { labels: string[] }) {
 
 export function EepromTag({ slave }: { slave: SlaveInfo }) {
   const { tag } = eepromDiagnostics(slave);
-  return <span className="state-tag" data-tone={tag.tone}><span className="led" />EEPROM {tag.text}</span>;
+  return <span className="status-text" data-tone={tag.tone}><span className="led" data-tone={tag.tone} />EEPROM {tag.text}</span>;
 }
 
 export function OverviewEeprom({ slave, profile, disabled, onFlash, onReset }: {

@@ -31,6 +31,7 @@ import {
 import { MemoryRounded, SaveAltRounded, EditRounded, FolderOpenRounded } from "@mui/icons-material";
 import { operationStore } from "./operationStore";
 import { EepromDataView } from "./EepromDataView";
+import { messageTime } from "./messageHistory";
 import { EepromSources } from "./EepromSources";
 import type { ImageSnapshot } from "./eepromViewModel";
 import { BridgeRequestError, bridgeRequest, onFileDrop, pickDirectory, pickFile, revealPath } from "./api";
@@ -104,7 +105,7 @@ function EepromSummaryColumn({ title, tag, rows, config, configLabel, configTag,
       </Stack>
       <Typography variant="caption" color="text.secondary" fontWeight={400} sx={{ display: "block", mt: 0.5, minHeight: 20 }}>{decoded ? `PDI ${hex(decoded.pdiCode, 2)} · ${decoded.pdiLabel}` : "PDI —"}</Typography>
     </Box></>}
-    {footer && <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ px: 2, py: 1.25, borderTop: "1px solid var(--bc-line-soft)" }}>{footer}</Stack>}
+    {footer && <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ px: 2, py: 1.25, borderTop: "1px solid var(--bc-line-soft)", "& .MuiButton-root": { height: 28, minHeight: 28, py: 0 } }}>{footer}</Stack>}
   </Card>;
 }
 
@@ -443,7 +444,18 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
               { label: "Product Code", value: identityKnown && currentIdentity ? hex(currentIdentity.product_code, 8) : "未知" },
               { label: "Revision", value: identityKnown && currentIdentity ? hex(currentIdentity.revision, 8) : "未知" },
               { label: "声明容量", value: slave.eeprom_capacity == null ? "未知" : `${slave.eeprom_capacity} B` },
-            ]} />
+            ]}
+            footer={<>
+              <Stack direction="row" alignItems="center" gap={1}>
+                {effectiveRange !== "custom" && <Typography className="section-label">读取范围</Typography>}
+                <FormControl size="small" sx={{ width: 140, flexShrink: 0, "& .MuiOutlinedInput-root": { height: 28 } }}><Select inputProps={{ "aria-label": "读取范围" }} MenuProps={{ slotProps: { paper: { sx: { "& .MuiMenuItem-root": { minHeight: 30, fontSize: 12 } } } } }} value={effectiveRange} disabled={operationInProgress || deviceOperationsBlocked} onChange={(event) => setReadRange(event.target.value as "device" | "target" | "custom")}><MenuItem value="device">声明容量</MenuItem><MenuItem value="target">目标镜像长度</MenuItem><MenuItem value="custom">自定义长度</MenuItem></Select></FormControl>
+                {effectiveRange === "custom" && <TextField placeholder="字节数" size="small" sx={{ width: 96, flexShrink: 0, "& .MuiOutlinedInput-root": { height: 28 } }} value={readLength} disabled={operationInProgress || deviceOperationsBlocked} error={invalidReadLength} onChange={(event) => setReadLength(event.target.value)} inputProps={{ inputMode: "numeric", "aria-label": "字节数（偶数）" }} />}
+              </Stack>
+              <Stack direction="row" alignItems="center" gap={1}>
+                <Tooltip title={readBlocker}><span><Button variant="outlined" size="small" disableRipple={false} disabled={readDisabled} onClick={() => void readFull()}>读取</Button></span></Tooltip>
+                <Tooltip title={readBlocker || "按所选范围重新读取并导出"}><span><Button variant="outlined" size="small" disableRipple={false} startIcon={<SaveAltRounded />} disabled={readDisabled} onClick={() => void exportBin()}>导出 BIN</Button></span></Tooltip>
+              </Stack>
+            </>} />
           <EepromSources recent={recentEsi} current={sourceEntry} disabled={sourceDisabled} active={fileDropEnabled} onChoose={selectFile} onSelect={selectSource} onRemoveRecent={removeRecentSource}>
             {({ listButton, revealButton, warning }) => <EepromSummaryColumn title="待烧录目标"
               headerActions={listButton} warning={warning} dragOver={sourceDragOver}
@@ -478,22 +490,14 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
         {!operationInProgress && backupPath && <Button size="small" sx={{ alignSelf: "flex-start" }} title={backupPath} onClick={() => void run(() => revealPath(backupPath))}>打开导出位置</Button>}
         {!operationInProgress && operationResult && <Alert severity={operationResult.severity} sx={{ py: 0 }} action={<Button size="small" color="inherit" onClick={() => setDetailsOpen(true)}>详情</Button>}>{operationResult.title}{operationResult.error ? `：${operationResult.error}` : ""}</Alert>}
       </Stack>}
-      <EepromDataView read={readResult} targetId={flashTarget?.target_id} fullRead={fullSiiRead} readBlocker={readBlocker} readControls={
-        <Stack direction="row" alignItems="center" gap={1} sx={{ "& .MuiButton-root": { height: 28 } }}>
-          <Typography className="section-label">读取范围</Typography>
-          <FormControl size="small" sx={{ width: 140, flexShrink: 0, "& .MuiOutlinedInput-root": { height: 28 } }}><Select inputProps={{ "aria-label": "读取范围" }} MenuProps={{ slotProps: { paper: { sx: { "& .MuiMenuItem-root": { minHeight: 30, fontSize: 12 } } } } }} value={effectiveRange} disabled={!slave || operationInProgress || deviceOperationsBlocked} onChange={(event) => setReadRange(event.target.value as "device" | "target" | "custom")}><MenuItem value="device">声明容量</MenuItem><MenuItem value="target">目标镜像长度</MenuItem><MenuItem value="custom">自定义长度</MenuItem></Select></FormControl>
-          {effectiveRange === "custom" ? <TextField label="字节数（偶数）" size="small" sx={{ width: 158, flexShrink: 0, "& .MuiOutlinedInput-root": { height: 28 }, "& .MuiInputLabel-root:not(.MuiInputLabel-shrink)": { transform: "translate(14px, 5px) scale(1)" } }} value={readLength} disabled={!slave || operationInProgress || deviceOperationsBlocked} error={invalidReadLength} onChange={(event) => setReadLength(event.target.value)} inputProps={{ inputMode: "numeric" }} /> : <Typography variant="body2" className="mono" sx={{ minWidth: 78 }}>{capacity == null ? "长度未知" : `${capacity} B`}</Typography>}
-          <Tooltip title={readBlocker}><span><Button variant="outlined" size="small" disableRipple={false} disabled={readDisabled} onClick={() => void readFull()}>读取</Button></span></Tooltip>
-          <Tooltip title={readBlocker || "按所选范围重新读取并导出"}><span><Button variant="outlined" size="small" disableRipple={false} startIcon={<SaveAltRounded />} disabled={readDisabled} onClick={() => void exportBin()}>导出 BIN</Button></span></Tooltip>
-        </Stack>
-      } />
+      <EepromDataView read={readResult} targetId={flashTarget?.target_id} fullRead={fullSiiRead} readBlocker={readBlocker} />
       </Box>
     </>}
     <Dialog open={detailsOpen} onClose={() => setDetailsOpen(false)} maxWidth="md" fullWidth>
       <DialogTitle>EEPROM 操作详情</DialogTitle>
       <DialogContent dividers><Stack spacing={2}>
         {flashTarget && <Box><Typography fontWeight={600}>待烧录目标 · {flashTarget.size} B</Typography><Typography variant="caption" color="text.secondary">SHA-256</Typography><Typography className="mono" variant="body2" sx={{ overflowWrap: "anywhere" }}>{flashTarget.sha256}</Typography></Box>}
-        {readResult && <Box><Typography fontWeight={600}>最近读取 · {readResult.size} B</Typography><Typography variant="body2">{new Date(readResult.read_at).toLocaleString()}</Typography><Typography variant="caption" color="text.secondary">SHA-256</Typography><Typography className="mono" variant="body2" sx={{ overflowWrap: "anywhere" }}>{readResult.sha256}</Typography>{readResult.sii_error && <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>{readResult.sii_error}</Typography>}</Box>}
+        {readResult && <Box><Typography fontWeight={600}>最近读取 · {readResult.size} B</Typography><Typography variant="body2">{messageTime(Date.parse(readResult.read_at), Date.now(), true)}</Typography><Typography variant="caption" color="text.secondary">SHA-256</Typography><Typography className="mono" variant="body2" sx={{ overflowWrap: "anywhere" }}>{readResult.sha256}</Typography>{readResult.sii_error && <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>{readResult.sii_error}</Typography>}</Box>}
         {readResult?.comparison && <Box><Typography fontWeight={600}>读取时的目标对比</Typography><Typography variant="body2">差异 {readResult.comparison.differing_bytes} B · 首个差异地址 {readResult.comparison.first_difference == null ? "无" : hex(readResult.comparison.first_difference, 5)}</Typography><Typography variant="caption" color="text.secondary">当时的目标 SHA-256</Typography><Typography variant="body2" className="mono" sx={{ overflowWrap: "anywhere" }}>{readResult.comparison.target_sha256}</Typography></Box>}
         {backupPath && <Box><Typography fontWeight={600}>BIN 导出位置</Typography><Typography className="mono" variant="body2" sx={{ overflowWrap: "anywhere" }}>{backupPath}</Typography></Box>}
         {operationResult && <Alert severity={operationResult.severity}>{operationResult.title}{operationResult.error ? `：${operationResult.error}` : ""}</Alert>}
