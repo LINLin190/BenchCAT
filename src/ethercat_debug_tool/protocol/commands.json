@@ -29,6 +29,8 @@
     "sdo_write": { "lane": "hardware", "timeout_ms": 30000, "mutating": true },
     "coe_dictionary": { "lane": "hardware", "timeout_ms": 30000, "mutating": false },
     "pdo_mapping": { "lane": "hardware", "timeout_ms": 30000, "mutating": false },
+    "pdo_options": { "lane": "hardware", "timeout_ms": 30000, "mutating": false },
+    "pdo_assign": { "lane": "hardware", "timeout_ms": 90000, "mutating": true },
     "stop_cycle": { "lane": "hardware", "timeout_ms": 30000, "mutating": true },
     "set_output": { "lane": "hardware", "timeout_ms": 30000, "mutating": true },
     "set_output_entry": { "lane": "hardware", "timeout_ms": 30000, "mutating": true },

@@ -95,13 +95,21 @@ class MockBackend:
                     (0x1600, 0): b"\x02",
                     (0x1600, 1): (0x60400010).to_bytes(4, "little"),
                     (0x1600, 2): (0x607A0020).to_bytes(4, "little"),
+                    (0x1601, 0): b"\x02",
+                    (0x1601, 1): (0x60400010).to_bytes(4, "little"),
+                    (0x1601, 2): (0x60FF0020).to_bytes(4, "little"),
                     (0x1A00, 0): b"\x02",
                     (0x1A00, 1): (0x60410010).to_bytes(4, "little"),
                     (0x1A00, 2): (0x60640020).to_bytes(4, "little"),
+                    (0x1A01, 0): b"\x02",
+                    (0x1A01, 1): (0x60410010).to_bytes(4, "little"),
+                    (0x1A01, 2): (0x606C0020).to_bytes(4, "little"),
                     (0x6040, 0): b"\x06\x00",
                     (0x607A, 0): bytes(4),
-                    (0x6041, 0): b"\x37\x12",
+                    (0x6041, 0): b"\x31\x12",
                     (0x6064, 0): bytes(4),
+                    (0x60FF, 0): bytes(4),
+                    (0x606C, 0): bytes(4),
                 }
             )
 
@@ -229,6 +237,15 @@ class MockBackend:
         if (index, subindex) in {(0x1000, 0), (0x1018, 1), (0x1018, 2), (0x1018, 3)}:
             raise CommunicationError("SDO abort 0x06010002: object is read-only")
         self._sdo[position - 1][(index, subindex)] = bytes(data)
+        if index in (0x1C12, 0x1C13) and subindex == 0:
+            direction = PdoDirection.RX if index == 0x1C12 else PdoDirection.TX
+            size = (sum(e.bit_length for e in self.read_pdo_mapping(position, direction)) + 7) // 8
+            i = position - 1
+            if direction is PdoDirection.RX:
+                self._outputs[i] = bytearray(size)
+                self._slaves[i] = replace(self._slaves[i], output_size=size)
+            else:
+                self._slaves[i] = replace(self._slaves[i], input_size=size)
 
     def read_coe_dictionary(self, position: int) -> list[dict[str, Any]]:
         self._check(position)
@@ -242,8 +259,10 @@ class MockBackend:
                 (0x1000, "Device type", 7, 32, 0x07),
                 (0x6040, "Controlword", 6, 16, 0x7F),
                 (0x6041, "Statusword", 6, 16, 0x87),
-                (0x6064, "Position actual value", 4, 32, 0x87),
+                (0x6064, "Position actual", 4, 32, 0x87),
                 (0x607A, "Target position", 4, 32, 0x7F),
+                (0x60FF, "Target velocity", 4, 32, 0x7F),
+                (0x606C, "Velocity actual", 4, 32, 0x87),
             ]
         ]
         objects.insert(1, {
@@ -254,6 +273,21 @@ class MockBackend:
                 for subindex, name in enumerate(("Number of entries", "Vendor ID", "Product code", "Revision", "Serial number"))
             ],
         })
+        for index, name in (
+            (0x1600, "RxPDO-Map"), (0x1601, "Velocity RxPDO"),
+            (0x1A00, "TxPDO-Map"), (0x1A01, "Velocity TxPDO"),
+            (0x1C12, "RxPDO assignment"), (0x1C13, "TxPDO assignment"),
+        ):
+            assignment = index in (0x1C12, 0x1C13)
+            objects.append({
+                "index": index, "name": name, "object_code": 8 if assignment else 9, "max_subindex": 2,
+                "entries": [
+                    {"subindex": sub, "name": f"{name} {sub}", "access": 0x0F if assignment else 0x07,
+                     "data_type": 5 if not sub else 6 if assignment else 7,
+                     "bit_length": 8 if not sub else 16 if assignment else 32}
+                    for sub in range(3)
+                ],
+            })
         return objects
 
     def read_coe_entry_descriptions(
@@ -262,8 +296,6 @@ class MockBackend:
         self._check(position)
         dictionary = self.read_coe_dictionary(position)
         by_object = {int(obj["index"]): str(obj["name"]) for obj in dictionary}
-        by_object.setdefault(0x1600, "RxPDO-Map")
-        by_object.setdefault(0x1A00, "TxPDO-Map")
         by_entry = {
             (int(obj["index"]), int(entry["subindex"])): entry
             for obj in dictionary
@@ -311,15 +343,18 @@ class MockBackend:
 
     def read_pdo_mapping(self, position: int, direction: PdoDirection) -> list[PdoEntry]:
         self._check(position)
-        if direction is PdoDirection.RX:
-            return [
-                PdoEntry(direction, 0x1600, 0x6040, 0, 16, 0, "Controlword", "UINT"),
-                PdoEntry(direction, 0x1600, 0x607A, 0, 32, 16, "Target position", "DINT"),
-            ]
-        return [
-            PdoEntry(direction, 0x1A00, 0x6041, 0, 16, 0, "Statusword", "UINT"),
-            PdoEntry(direction, 0x1A00, 0x6064, 0, 32, 16, "Position actual", "DINT"),
-        ]
+        values = self._sdo[position - 1]
+        assignment = 0x1C12 if direction is PdoDirection.RX else 0x1C13
+        entries = []
+        offset = 0
+        for sub in range(1, values[assignment, 0][0] + 1):
+            index = int.from_bytes(values[assignment, sub], "little")
+            for item in range(1, values[index, 0][0] + 1):
+                raw = int.from_bytes(values[index, item], "little")
+                obj, bits = raw >> 16, raw & 0xFF
+                entries.append(PdoEntry(direction, index, obj, (raw >> 8) & 0xFF, bits, offset))
+                offset += bits
+        return entries
 
     def set_output(self, position: int, data: bytes) -> None:
         self._check(position)

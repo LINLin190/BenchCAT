@@ -67,6 +67,16 @@ from .infrastructure.library_index import LibraryIndex, default_library_index_pa
 from .master_state import MasterStateMachine, StaleMasterSession
 from .models import AccessSemantics, EtherCatState, OperationProgress, PdoDirection, PdoEntry, SlaveInfo
 from .services.eeprom_service import EepromService, compare_images
+from .services.pdo_assignment import (
+    ASSIGNMENT,
+    INTERRUPT_ERRORS,
+    DriveBlocked,
+    PdoError,
+    check_drive,
+    read_options,
+    read_records,
+    validate_changes,
+)
 from .services.sync_mapping import read_sync_mapping
 from .services.manual_service import manual_references
 from .services.register_service import RegisterService, RegisterWritePlan, ResetService
@@ -248,7 +258,7 @@ def _json_value(value: Any) -> Any:
     if isinstance(value, EsiDevice):
         return {field.name: (base64.b64encode(value.icon).decode("ascii") if value.icon else "")
                 if field.name == "icon" else _json_value(getattr(value, field.name))
-                for field in dataclasses.fields(value)}
+                for field in dataclasses.fields(value) if field.name != "slots"}
     if dataclasses.is_dataclass(value):
         return {field.name: _json_value(getattr(value, field.name)) for field in dataclasses.fields(value)}
     if isinstance(value, bytes):
@@ -384,6 +394,15 @@ class JsonWriter:
         self.send({"type": "event", "payload": event})
 
 
+def _pdo_interrupted(exc: BaseException) -> bool:
+    if _find_exception(exc, INTERRUPT_ERRORS):
+        return True
+    failure = _find_exception(exc, StateReadFailure)
+    return isinstance(failure, StateReadFailure) and any(
+        s.state_error_kind == "link_disconnected" for s in failure.slaves
+    )
+
+
 class BridgePreconditionError(RuntimeError):
     """Raised when a request is refused before it reaches the hardware."""
 
@@ -426,6 +445,8 @@ _OPERATION_LABELS = {
     "coe_dictionary": "读取对象字典",
     "sdo_read_batch": "读取对象值",
     "pdo_mapping": "读取 PDO 映射",
+    "pdo_options": "读取 PDO 分配",
+    "pdo_assign": "应用 PDO 分配",
     "bus_topology": "读取总线拓扑",
     "bus_counters": "读取错误计数",
     "clear_counters": "清零错误计数",
@@ -436,6 +457,8 @@ _OPERATION_LABELS = {
 
 # Describe missing XML sources explicitly while preserving other operation errors.
 def _user_error_message(exc: BaseException, code: str, method: str, mutating: bool) -> str:
+    if isinstance(exc, PdoError):
+        return str(exc)
     if method in {"sdo_read", "sdo_write"}:
         abort = _find_exception(exc, RustSdoAbort)
         if isinstance(abort, RustSdoAbort):
@@ -571,6 +594,12 @@ def _structured_error(
     if isinstance(exc, StateRequestDisplayError):
         error["details"] = exc.details
         error["operation_result"] = exc.operation_result
+    if method == "pdo_assign":
+        result = "unknown" if _pdo_interrupted(exc) else getattr(exc, "assignment_result", "unchanged")
+        error["details"] = {**(error.get("details") or {}), "assignment_result": result}
+        if isinstance(exc, DriveBlocked):
+            error["details"]["blocked"] = "drive"
+        error["operation_result"] = "unknown" if result == "unknown" else "failed"
     if snapshot is not None:
         error["snapshot"] = snapshot
     return error
@@ -1254,6 +1283,99 @@ class BridgeRuntime:
             logger.debug("Device type 0x1000:00 read skipped for slave %s: %s", position, exc)
             return None
         return int.from_bytes(data, "little") if data else None
+
+    def _pdo_options(self, position: int) -> dict[str, Any]:
+        slave = self._slave(position)
+        if slave.state_error or slave.state not in (EtherCatState.PRE_OP, EtherCatState.SAFE_OP, EtherCatState.OP):
+            raise PdoError(f"请先将从站 {position} 切换到 PREOP")
+        return self._submit(read_options, position, *self._matching_esi_device_with_exact(position), timeout=30)
+
+    def _write_assignment(self, position: int, index: int, values: list[int]) -> None:
+        def write(sub: int, data: bytes) -> None:
+            try:
+                self._submit("sdo_write", position, index, sub, data, bind_write=True)
+            except Exception as exc:
+                if _pdo_interrupted(exc):
+                    raise
+                abort = _find_exception(exc, RustSdoAbort)
+                reason = f"（{abort.desc}，0x{abort.abort_code:08X}）" if isinstance(abort, RustSdoAbort) else ""
+                raise PdoError(f"写入 0x{index:04X}:{sub:02X} 失败{reason}") from exc
+
+        write(0, b"\x00")
+        for sub, value in enumerate(values, 1):
+            write(sub, value.to_bytes(2, "little"))
+        write(0, bytes([len(values)]))
+        if self._submit(read_records, position, [index])[index] != values:
+            raise PdoError(f"0x{index:04X} 的回读结果与写入值不一致")
+
+    def _pdo_assign(self, params: dict[str, Any]) -> dict[str, Any]:
+        position = int(params["position"])
+        self._dispatch_serial("read_states", {})
+        slave = self._slave(position)
+        if (slave.raw_state or 0) & 0x10:
+            raise PdoError(f"请先清除从站 {position} 的 AL 状态错误")
+        original = slave.state
+        options = self._pdo_options(position)
+        changes = validate_changes(options, params)
+        current = self._submit(read_records, position, ASSIGNMENT.values())
+        for key, index in ASSIGNMENT.items():
+            if current[index] != params[f"expected_{key}"] or current[index] != options[key]["assigned"]:
+                raise PdoError("PDO 分配已变化，请重新读取")
+        if not changes:
+            return {"slaves": self.slaves}
+
+        def request(state: EtherCatState) -> list[SlaveInfo]:
+            return self._dispatch_serial("request_state", {**params, "position": position, "state": state})
+
+        def finish() -> list[SlaveInfo]:
+            if original is EtherCatState.PRE_OP:
+                return self._dispatch_serial("read_states", {})
+            return request(original)
+
+        # The dictionary read can be lengthy. Do not resume a stale OP state.
+        self._dispatch_serial("read_states", {})
+        latest = self._slave(position)
+        if latest.state != original or (latest.raw_state or 0) & 0x10:
+            raise PdoError("从站状态已变化，请重新读取")
+        self._submit(check_drive, position, options)
+        if original is not EtherCatState.PRE_OP:
+            request(EtherCatState.PRE_OP)
+        touched = []
+        try:
+            for key, index in ASSIGNMENT.items():
+                if index in changes:
+                    # A lost response to the first write can already leave :00 cleared.
+                    touched.append(index)
+                    self._write_assignment(position, index, changes[index])
+                    options[key]["assigned"] = changes[index]
+            return {"slaves": finish()}
+        except Exception as cause:
+            if _pdo_interrupted(cause):
+                self._publish_snapshot()
+                raise
+            reason = _user_error_message(cause, "COMMUNICATION", "pdo_assign", True)
+            result = "unknown"
+            try:
+                self._dispatch_serial("read_states", {})
+                now = self._slave(position)
+                if now.state is not EtherCatState.PRE_OP or (now.raw_state or 0) & 0x10:
+                    if now.state in (EtherCatState.SAFE_OP, EtherCatState.OP):
+                        self._submit(check_drive, position, options)
+                    request(EtherCatState.PRE_OP)
+                for index in touched:
+                    self._write_assignment(position, index, current[index])
+                result = "restored"
+                finish()
+            except Exception as recovery:
+                if _pdo_interrupted(recovery):
+                    self._publish_snapshot()
+                    raise
+                if result == "restored":
+                    reason += f"，从站未能回到 {original.label}"
+                else:
+                    reason += "，无法确认原分配"
+                raise PdoError(reason, result) from recovery
+            raise PdoError(reason, result) from cause
 
     def _audited(self, action: str, details: dict[str, Any], operation: Any) -> Any:
         try:
@@ -1951,6 +2073,10 @@ class BridgeRuntime:
                 if device is None or not device.objects:
                     raise CoeDictionaryUnavailable("从站不支持 SDO 信息，且未找到匹配的 ESI 文件") from exc
                 return {"source": "esi", "objects": dictionary_from_esi(device.objects)}
+        if method == "pdo_options":
+            return self._pdo_options(int(params["position"]))
+        if method == "pdo_assign":
+            return self._audited(method, params, lambda: self._pdo_assign(params))
         if method == "pdo_mapping":
             position = int(params["position"])
             rx = self._submit("read_pdo_mapping", position, PdoDirection.RX)

@@ -7,7 +7,9 @@ from ethercat_debug_tool.esi.parser import EsiDocument, EsiParser
 
 @pytest.fixture(scope="session")
 def workspace() -> Path:
-    return Path(__file__).resolve().parents[3]
+    # Linked worktrees sit two levels deeper than the main checkout.
+    parents = Path(__file__).resolve().parents
+    return parents[5] if parents[2].name == ".worktree" else parents[3]
 
 
 @pytest.fixture(scope="session")

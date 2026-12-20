@@ -72,6 +72,14 @@ class EsiPdo:
     entries: tuple[EsiEntry, ...]
     flags: int = 0
     dc_sync: int = 0
+    excludes: tuple[int, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class EsiModule:
+    name: str
+    rx: tuple[EsiPdo, ...]
+    tx: tuple[EsiPdo, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,6 +154,7 @@ class EsiDevice:
     ebus_current: int = 0
     identification_ado: int = 0
     icon: bytes | None = None
+    slots: tuple[tuple[EsiModule, ...], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -180,8 +189,14 @@ class EsiParser:
             _text(_child(group, "Type")): (_localized_name(group), _icon(group))
             for group in (_children(groups_node, "Group") if groups_node is not None else [])
         }
+        modules_node = _child(descriptions, "Modules")
+        modules = {}
+        for module in _children(modules_node, "Module") if modules_node is not None else ():
+            type_node = _child(module, "Type")
+            if type_node is not None and "ModuleIdent" in type_node.attrib:
+                modules[parse_number(type_node.attrib["ModuleIdent"])] = module
         devices = tuple(
-            self._parse_device(i, element, vendor_id, groups)
+            self._parse_device(i, element, vendor_id, groups, modules)
             for i, element in enumerate(_children(devices_node, "Device"))
         )
         if not devices:
@@ -190,7 +205,8 @@ class EsiParser:
 
     # Retain the full ESC configuration and the metadata used by SII General.
     def _parse_device(
-        self, ordinal: int, device: ET.Element, vendor_id: int, groups: dict[str, tuple[str, bytes | None]]
+        self, ordinal: int, device: ET.Element, vendor_id: int, groups: dict[str, tuple[str, bytes | None]],
+        modules: dict[int, ET.Element],
     ) -> EsiDevice:
         type_element = _child(device, "Type")
         if type_element is None:
@@ -270,7 +286,29 @@ class EsiParser:
             parse_number(_text(_child(electrical, "EBusCurrent") if electrical is not None else None), default=0),
             identification,
             _icon(device) or group_icon,
+            self._slots(device, modules),
         )
+
+    def _slots(self, device: ET.Element, modules: dict[int, ET.Element]) -> tuple[tuple[EsiModule, ...], ...]:
+        slots = _child(device, "Slots")
+        if slots is None:
+            return ()
+        pdo_step = parse_number(slots.get("SlotPdoIncrement"), default=0)
+        entry_step = parse_number(slots.get("SlotIndexIncrement"), default=0)
+        result = []
+        for number, slot in enumerate(_children(slots, "Slot")):
+            choices = []
+            for ident in _children(slot, "ModuleIdent"):
+                module = modules.get(parse_number(_text(ident)))
+                if module is None:
+                    continue
+                choices.append(EsiModule(
+                    _text(_child(module, "Type")) or _localized_name(module),
+                    tuple(self._parse_pdo(p, number * pdo_step, number * entry_step) for p in _children(module, "RxPdo")),
+                    tuple(self._parse_pdo(p, number * pdo_step, number * entry_step) for p in _children(module, "TxPdo")),
+                ))
+            result.append(tuple(choices))
+        return tuple(result)
 
     # Preserve explicit EEPROM categories ahead of generated categories, as TwinCAT does.
     def _eeprom_categories(self, eeprom: ET.Element, name: str) -> tuple[tuple[int, bytes], ...]:
@@ -395,7 +433,7 @@ class EsiParser:
         )
 
     @staticmethod
-    def _parse_pdo(element: ET.Element) -> EsiPdo:
+    def _parse_pdo(element: ET.Element, pdo_offset: int = 0, entry_offset: int = 0) -> EsiPdo:
         entries: list[EsiEntry] = []
         for entry in _children(element, "Entry"):
             index_node = _child(entry, "Index")
@@ -407,7 +445,7 @@ class EsiParser:
             )
             entries.append(
                 EsiEntry(
-                    parse_number(_text(_child(entry, "Index"))),
+                    parse_number(_text(index_node)) + (entry_offset if flags else 0),
                     parse_number(_text(_child(entry, "SubIndex")), default=0),
                     parse_number(_text(_child(entry, "BitLen"))),
                     _localized_name(entry, ""),
@@ -426,13 +464,15 @@ class EsiParser:
             flags |= 0x0020
         if index_node is not None and index_node.attrib.get("DependOnSlot", "false").lower() in {"true", "1"}:
             flags |= 0x0200
+        offset = pdo_offset if flags & 0x0200 else 0
         return EsiPdo(
-            parse_number(_text(_child(element, "Index"))),
+            parse_number(_text(index_node)) + offset,
             _localized_name(element, ""),
             parse_number(sm_text) if sm_text else None,
             tuple(entries),
             flags,
             parse_number(element.attrib.get("DcSync"), default=0),
+            tuple(parse_number(_text(item)) + offset for item in _children(element, "Exclude")),
         )
 
     @staticmethod
