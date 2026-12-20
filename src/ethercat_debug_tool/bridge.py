@@ -1509,6 +1509,18 @@ class BridgeRuntime:
             self.master_state.cycle_stopped(self.slaves)
         return self.slaves
 
+    def _rescan_after_reset(self, result: Any) -> None:
+        # Publish the new list once, so the page keeps its selected slave.
+        slaves: list[Any] = []
+        if result.rediscovered:
+            try:
+                slaves = list(self._submit(lambda backend: backend.scan(), timeout=30))
+            except Exception as exc:
+                # The programming result stands; the page asks for a manual scan.
+                logger.warning("Scan after ESC reset failed: %s", exc)
+        self.master_state.topology_changed(slaves, None if slaves else "ESC 已复位，需要重新扫描总线")
+        self._session_changed()
+
     def _dispatch_serial(self, method: str, params: dict[str, Any]) -> Any:
         if method == "enumerate_adapters":
             return self._submit("enumerate_adapters")
@@ -2396,8 +2408,7 @@ class BridgeRuntime:
                 error=None if result.image_success else result.image_verification,
             )
             if result.reset_sequence is not None:
-                self.master_state.topology_changed((), "ESC 已复位，需要重新扫描总线")
-                self._session_changed()
+                self._rescan_after_reset(result)
             return {"success": result.image_success, "result": result, "slaves": self.slaves}
         if method == "eeprom_restore":
             self.cancel.clear()
@@ -2436,8 +2447,7 @@ class BridgeRuntime:
                 error=None if result.image_success else result.image_verification,
             )
             if result.reset_sequence is not None:
-                self.master_state.topology_changed((), "ESC 已复位，需要重新扫描总线")
-                self._session_changed()
+                self._rescan_after_reset(result)
             return {"success": result.image_success, "result": result, "slaves": self.slaves}
         raise ValueError(f"Unknown bridge method: {method}")
 

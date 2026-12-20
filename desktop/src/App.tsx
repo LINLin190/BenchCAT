@@ -59,7 +59,7 @@ import {
 } from "@mui/icons-material";
 import packageInfo from "../package.json";
 import { OverviewEeprom } from "./OverviewEeprom";
-import { EepromPage, type EepromReadResult } from "./EepromPage";
+import { EepromPage, type EepromOperationResult, type EepromReadResult } from "./EepromPage";
 import { RegistersPage } from "./RegistersPage";
 import { SettingsDialog } from "./SettingsDialog";
 import { FeatureGuideDialog } from "./FeatureGuideDialog";
@@ -612,6 +612,9 @@ export default function App() {
   const consumeQuickFlashSource = useCallback(() => setQuickFlashSource(undefined), []);
   const [eepromDetailSelection, setEepromDetailSelection] = useState<EepromDetailSelection>();
   const [eepromReadCache, setEepromReadCache] = useState<Record<string, { read?: EepromReadResult; prefix?: string | null }>>({});
+  // Kept here because an ESC reset starts a new session and remounts the EEPROM page.
+  const [eepromResult, setEepromResult] = useState<{ position?: number; result?: EepromOperationResult }>();
+  const showEepromResult = useCallback((position?: number, result?: EepromOperationResult) => setEepromResult({ position, result }), []);
   const [progress, setProgress] = useState<EepromProgressState>();
   const [registerProfileOverrides, setRegisterProfileOverrides] = useState<Record<string, string>>({});
   const [offlineRegisterProfile, setOfflineRegisterProfile] = useState(() => {
@@ -812,6 +815,7 @@ export default function App() {
     if (sessionChanged) {
       setRegisterProfileOverrides({});
       setEepromReadCache({});
+      setEepromResult(undefined);
       preopPositions.current.clear();
       pdoReadAttempts.current.clear();
       setPdoMappings({});
@@ -1355,8 +1359,8 @@ export default function App() {
       const profile = slave ? registerProfile : offlineRegisterProfile;
       return <RegistersPage key={`${status.host_generation}:${status.session_id}:${selectedSlaveKey}:${profile}`} {...props} onError={reportRegisterError} registerProfile={profile} onOfflineProfileChange={value => { setOfflineRegisterProfile(value); localStorage.setItem("benchcat-registers:offline-profile", value); }} deviceOperationsBlocked={updating} sessionContext={`${status.host_generation}:${status.session_id}`} />;
     }
-    return <EepromPage key={eepromReadCacheKey} {...props} status={status} progress={progress} setProgress={setProgress} readResult={eeprom?.read} configurationChanged={eeprom?.prefix === null} setReadResult={setSelectedEepromReadResult} initialSelection={eepromDetailSelection} onInitialSelectionConsumed={consumeEepromDetailSelection} autoResetEsc={eepromAutoReset} onAutoResetChange={changeEepromAutoReset} fileDropEnabled={!quickFlashOpen} deviceOperationsBlocked={updating} />;
-  }, [page, actionsHost, pdoMappings, storePdoMapping, mappingChange, coeCache, updateCoeCache, changeRegisterProfile, registerProfile, offlineRegisterProfile, selectedSlaveKey, selectedPosition, slave, status, progress, refreshStates, run, reportRegisterError, busy, stateRequestBusy, updating, alLanguage, opCyclePeriodMs, eepromAutoReset, changeEepromAutoReset, quickFlashOpen, eeprom, eepromReadCacheKey, eepromDetailSelection, setSelectedEepromReadResult, consumeEepromDetailSelection, busSession, busMonitoring, topology, topologyError, portConnections, branchLevels, adapterName, openBusSlave, clearBusCounters, clearFrameStats, refreshTopology]);
+    return <EepromPage key={eepromReadCacheKey} {...props} status={status} progress={progress} setProgress={setProgress} readResult={eeprom?.read} configurationChanged={eeprom?.prefix === null} setReadResult={setSelectedEepromReadResult} operationResult={eepromResult && eepromResult.position === slave?.position ? eepromResult.result : undefined} onOperationResult={showEepromResult} initialSelection={eepromDetailSelection} onInitialSelectionConsumed={consumeEepromDetailSelection} autoResetEsc={eepromAutoReset} onAutoResetChange={changeEepromAutoReset} fileDropEnabled={!quickFlashOpen} deviceOperationsBlocked={updating} />;
+  }, [page, actionsHost, pdoMappings, storePdoMapping, mappingChange, coeCache, updateCoeCache, changeRegisterProfile, registerProfile, offlineRegisterProfile, selectedSlaveKey, selectedPosition, slave, status, progress, refreshStates, run, reportRegisterError, busy, stateRequestBusy, updating, alLanguage, opCyclePeriodMs, eepromAutoReset, changeEepromAutoReset, quickFlashOpen, eeprom, eepromResult, showEepromResult, eepromReadCacheKey, eepromDetailSelection, setSelectedEepromReadResult, consumeEepromDetailSelection, busSession, busMonitoring, topology, topologyError, portConnections, branchLevels, adapterName, openBusSlave, clearBusCounters, clearFrameStats, refreshTopology]);
 
   const railItem = (key: string, label: string, icon: ReactNode, onClick: () => void, options: { tooltip?: string; selected?: boolean; disabled?: boolean } = {}) => {
     const button = <ListItemButton key={key} className="app-rail-item" aria-label={options.tooltip ?? label} disabled={options.disabled} selected={options.selected} onClick={onClick}>

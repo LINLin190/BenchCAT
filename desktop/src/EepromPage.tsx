@@ -59,7 +59,7 @@ interface EepromComparisonResult { equal: boolean; differing_bytes: number; firs
 export interface EepromReadResult extends ImageSnapshot { data: string; size: number; sha256: string; read_at: string; sii_valid: boolean; sii_error?: string; identity?: { vendor_id: number; product_code: number; revision: number; serial_number: number }; category_count?: number; categories?: number[]; end_offset?: number; comparison?: EepromComparisonResult }
 interface EepromFlashDetails { bytes_read_back: number; words_written: number; comparison: EepromComparisonResult; sii_valid: boolean; semantic_valid: boolean | null; image_verification: string; reset_sequence?: boolean[] | null; rediscovered?: boolean | null; reload_verified?: boolean | null; reload_error?: string | null }
 interface EepromFlashPayload { success: boolean; result: EepromFlashDetails; slaves: SlaveInfo[] }
-interface EepromOperationResult { title: string; severity: "success" | "warning" | "error" | "info"; payload?: EepromFlashPayload; error?: string }
+export interface EepromOperationResult { title: string; severity: "success" | "warning" | "error" | "info"; payload?: EepromFlashPayload; error?: string }
 interface EepromSourceState {
   esi?: EsiResult; bin?: EepromBinTarget; ordinal: number; target?: TargetResult;
   configData: string; configEditing: boolean; generatedConfig: string; targetContext: string; generationError: string;
@@ -117,6 +117,8 @@ interface EepromPageProps {
   readResult?: EepromReadResult;
   configurationChanged: boolean;
   setReadResult: (value?: EepromReadResult) => void;
+  operationResult?: EepromOperationResult;
+  onOperationResult: (position?: number, result?: EepromOperationResult) => void;
   initialSelection?: EepromDetailSelection;
   onInitialSelectionConsumed: () => void;
   autoResetEsc: boolean;
@@ -126,7 +128,7 @@ interface EepromPageProps {
 }
 
 // ConfigData drafts are written to the selected XML only after an explicit save.
-export const EepromPage = memo(function EepromPage({ slave, status, progress, setProgress, run, readResult, configurationChanged, setReadResult, initialSelection, onInitialSelectionConsumed, autoResetEsc, onAutoResetChange, fileDropEnabled, deviceOperationsBlocked }: EepromPageProps) {
+export const EepromPage = memo(function EepromPage({ slave, status, progress, setProgress, run, readResult, configurationChanged, setReadResult, operationResult, onOperationResult, initialSelection, onInitialSelectionConsumed, autoResetEsc, onAutoResetChange, fileDropEnabled, deviceOperationsBlocked }: EepromPageProps) {
   const sessionKey = `${status.host_generation}:${status.session_id}`;
   const contextKey = `${sessionKey}:${slaveIdentityKey(slave)}`;
   const savedSource = useRef(sourceSession === sessionKey ? sourceCache.get(contextKey) : undefined);
@@ -159,7 +161,7 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
   // Refresh records changed by quick programming when its dialog closes.
   useEffect(() => { if (fileDropEnabled) setRecentEsi(loadRecentEsi()); }, [fileDropEnabled]);
   const [configData, setConfigData] = useState(savedSource.current?.configData ?? "");
-  const [operationResult, setOperationResult] = useState<EepromOperationResult>();
+  const setOperationResult = useCallback((result?: EepromOperationResult) => onOperationResult(slave?.position, result), [onOperationResult, slave?.position]);
   const generationRequestRef = useRef(0);
   const loadRequestRef = useRef(0);
   const generatedConfigRef = useRef(savedSource.current?.generatedConfig ?? "");
@@ -327,10 +329,6 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
   };
   const operation = async <T,>(fn: () => Promise<T>, success: string, failure = "操作失败", resetRequested = true): Promise<T | undefined> => {
     if (["eeprom_read", "eeprom_backup", "eeprom_flash", "eeprom_restore"].some((method) => operationStore.active(method))) return undefined;
-    const requestId = loadRequestRef.current;
-    const showResult = (result: EepromOperationResult) => {
-      if (loadRequestRef.current === requestId) setOperationResult(result);
-    };
     setOperationResult(undefined);
     setProgress({ operation: "eeprom", stage: "准备", completed: 0, total: 100, percent: 0, detail: "正在检查操作条件", tone: "info", cancellable: true });
     try {
@@ -340,35 +338,35 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
         if (!flashPayload.success) {
           const title = "烧录失败";
           setProgress({ operation: "eeprom", stage: title, completed: 100, total: 100, percent: 100, detail: flashPayload.result.image_verification, tone: "error" });
-          showResult({ title, severity: "error", payload: flashPayload, error: flashPayload.result.image_verification });
+          setOperationResult({ title, severity: "error", payload: flashPayload, error: flashPayload.result.image_verification });
           return value;
         }
         const reloadFailed = flashPayload.result.reload_verified === false;
         const hasWarning = reloadFailed || !resetRequested || flashPayload.result.sii_valid === false || flashPayload.result.semantic_valid === false;
         const title = reloadFailed ? "烧录完成，复位后未确认重载" : success;
         setProgress({ operation: "eeprom", stage: title, completed: 100, total: 100, percent: 100, detail: reloadFailed ? "镜像校验通过，但复位后未确认生效，请重新读取" : success, tone: hasWarning ? "warning" : "success" });
-        showResult({ title, severity: hasWarning ? "warning" : "success", payload: flashPayload, error: reloadFailed ? "镜像校验通过，但复位后未确认生效，请重新读取" : undefined });
+        setOperationResult({ title, severity: hasWarning ? "warning" : "success", payload: flashPayload, error: reloadFailed ? "镜像校验通过，但复位后未确认生效，请重新读取" : undefined });
       } else if (value && typeof value === "object" && ((value as Partial<EepromReadResult>).sii_valid === false || (value as Partial<EepromReadResult>).comparison?.equal === false)) {
         const reading = value as Partial<EepromReadResult>;
         const text = reading.sii_valid === false ? "SII 数据无法解析" : "与目标镜像不一致";
         setProgress({ operation: "eeprom", stage: "读取完成，数据存在异常", completed: 100, total: 100, percent: 100, detail: text, tone: "warning" });
-        showResult({ title: "读取完成，数据存在异常", severity: "warning", error: text });
+        setOperationResult({ title: "读取完成，数据存在异常", severity: "warning", error: text });
       } else {
         setProgress({ operation: "eeprom", stage: success, completed: 100, total: 100, percent: 100, detail: success, tone: "success" });
-        showResult({ title: success, severity: "success" });
+        setOperationResult({ title: success, severity: "success" });
       }
       return value;
     } catch (error) {
       const text = error instanceof BridgeRequestError ? error.message : "EEPROM 操作未完成，请检查文件与当前连接";
       if (error instanceof BridgeRequestError && error.code === "CANCELLED") {
         setProgress({ operation: "eeprom", stage: "已取消", completed: 100, total: 100, percent: 100, detail: text, tone: "info" });
-        showResult({ title: "操作已取消", severity: "info", error: text });
+        setOperationResult({ title: "操作已取消", severity: "info", error: text });
         return undefined;
       }
       const severity = error instanceof BridgeRequestError ? error.severity : "error";
       const title = severity === "warning" ? "结果未确认" : failure;
       setProgress({ operation: "eeprom", stage: title, completed: 100, total: 100, percent: 100, detail: text, tone: severity });
-      showResult({ title, severity, error: text });
+      setOperationResult({ title, severity, error: text });
       return undefined;
     }
   };

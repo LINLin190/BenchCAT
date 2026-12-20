@@ -650,7 +650,7 @@ def test_esi_full_flash_flow_uses_scan_init_and_config_override(tmp_path, worksp
         assert flash.reset_sequence == (True, True, True)
         assert flash.rediscovered is True and flash.reload_verified is True
 
-        with pytest.raises(ValueError, match="Slave 1 is not available"):
+        with pytest.raises(RuntimeError, match="从站或连接已变化"):
             runtime.dispatch("eeprom_flash", {"position": 1, "target_id": target["target_id"]})
         runtime.dispatch("scan", {})
         target = runtime.dispatch(
@@ -1104,13 +1104,14 @@ def test_pdo_failure_with_invalid_refresh_keeps_stage_and_per_slave_observations
 
 
 @pytest.mark.parametrize("method", ["eeprom_flash", "eeprom_restore"])
-def test_eeprom_auto_reset_requires_rescan(tmp_path, method):
+def test_eeprom_auto_reset_lists_slaves_again(tmp_path, method):
     runtime = BridgeRuntime(
         RecordingWriter(), backend_factory=MockBackend, audit_path=tmp_path / "audit.jsonl",
         rediscovery_timeout_s=0,
     )  # type: ignore[arg-type]
     try:
         runtime.dispatch("auto_scan", {"preferred_adapter": "demo0"})
+        positions = [slave.position for slave in runtime.slaves]
         source = tmp_path / "target.bin"
         source.write_bytes(b"\xAA\xBB\xCC\xDD")
         if method == "eeprom_flash":
@@ -1123,9 +1124,9 @@ def test_eeprom_auto_reset_requires_rescan(tmp_path, method):
         assert result["result"].reset_sequence == (True, True, True)
         assert result["result"].rediscovered is True
         snapshot = runtime.snapshot()
-        assert snapshot["phase"] == "adapter_open"
-        assert snapshot["slaves"] == []
-        assert snapshot["last_error"] == "ESC 已复位，需要重新扫描总线"
+        assert snapshot["phase"] == "bus_scanned"
+        assert [slave.position for slave in snapshot["slaves"]] == positions
+        assert result["slaves"] == runtime.slaves
     finally:
         runtime.shutdown()
 
