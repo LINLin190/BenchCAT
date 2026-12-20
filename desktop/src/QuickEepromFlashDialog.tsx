@@ -15,7 +15,7 @@ import {
   FLASH_HISTORY_LIMIT, eepromSourceIndex, isBinFile, pdiMeaning, sourcePathKey,
   type EepromBinTarget, type FixedEsiEntry, type FixedEsiState, type FlashHistoryEntry,
 } from "./eepromConfig";
-import { EsiIcon, esiDeviceSelectionLabel } from "./pageShared";
+import { EsiIcon, TargetIdentity, esiDeviceSelectionLabel } from "./pageShared";
 import type { EsiDevice, OperationProgress, SlaveInfo, WorkbenchStatus } from "./types";
 import { hex, slaveInCycle } from "./types";
 
@@ -173,7 +173,7 @@ export function ConfigDataComparison({ current, xml, written = [], notice, unsav
         <td>{name} <span className="mono">{address}</span></td>
         <td className="mono">{value === undefined ? "—" : format(value)}</td>
         <td className="mono">{target === undefined ? "—" : value !== undefined && target !== value
-          ? <mark className="eeprom-byte-changed">{format(target)}</mark> : format(target)}</td>
+          ? <span className="value-different">{format(target)}</span> : format(target)}</td>
         <td>{description}</td>
       </tr>)}</tbody>
     </table>
@@ -685,9 +685,9 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
                     {esi.devices.map((device, index) => <MenuItem key={index} value={index}>{deviceDisplayName(device)}<Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 1 }}>· {hex(device.product_code, 8)} · Rev {hex(Number(device.revision ?? device.revision_number ?? 0), 8)}</Typography></MenuItem>)}
                   </TextField> : <Stack direction="row" alignItems="center" gap={1}><EsiIcon icon={currentDevice?.icon} />{deviceDisplayName(currentDevice)}</Stack>}
                 </SummaryRow>}
-                <SummaryRow label="Vendor ID">{esi ? hex(esi.vendor_id, 8) : "—"}</SummaryRow>
-                <SummaryRow label="Product Code">{currentDevice ? hex(currentDevice.product_code, 8) : "—"}</SummaryRow>
-                <SummaryRow label="Revision">{currentDevice ? hex(Number(currentDevice.revision ?? currentDevice.revision_number ?? 0), 8) : "—"}</SummaryRow>
+                <SummaryRow label="Vendor ID">{esi ? <TargetIdentity value={esi.vendor_id} current={identity?.vendor_id} /> : "—"}</SummaryRow>
+                <SummaryRow label="Product Code">{currentDevice ? <TargetIdentity value={currentDevice.product_code} current={identity?.product_code} /> : "—"}</SummaryRow>
+                <SummaryRow label="Revision">{currentDevice ? <TargetIdentity value={Number(currentDevice.revision ?? currentDevice.revision_number ?? 0)} current={identity?.revision} /> : "—"}</SummaryRow>
               </> : <Stack alignItems="center" justifyContent="center" gap={1} aria-live="polite" sx={{ gridRow: "span 5", px: 2, textAlign: "center", color: "text.secondary" }}>
                 <Button size="small" variant="outlined" startIcon={<FolderOpenRounded />} disabled={operationInProgress || configSaving} onClick={chooseFile}>选择 XML/BIN</Button>
                 <Typography fontWeight={600} color={dragOver ? "primary.main" : undefined}>{dragOver ? "松开以加载 XML/BIN" : sourcePath ? fileName(sourcePath) : "选择文件，或将 XML/BIN 拖入此窗口"}</Typography>

@@ -234,9 +234,9 @@ export function createHistoryRequest(method: string, params: Data, before?: Work
         }
       } else if (method === "eeprom_read") {
         const comparison = object(value.comparison);
-        if (value.sii_valid === false || comparison.equal === false) {
-          record({ result: "warning", text: "EEPROM 数据异常", reason: value.sii_valid === false ? "SII 数据无法解析" : "与目标镜像不一致",
-            details: [value.sii_valid === false ? textOf(value.sii_error) : "", comparison.equal === false ? `与目标镜像差异 ${comparison.differing_bytes} B` : ""].filter(Boolean) });
+        if (value.sii_valid === false) {
+          record({ result: "warning", text: "EEPROM 数据异常", reason: "SII 数据无法解析",
+            details: [textOf(value.sii_error), comparison.equal === false ? `与目标镜像差异 ${comparison.differing_bytes} B` : ""].filter(Boolean) });
           return;
         }
       } else if (method === "register_snapshot") {

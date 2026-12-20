@@ -70,7 +70,7 @@ export const EepromHexView = memo(function EepromHexView({ data, comparisonData,
         <TableBody>{rowOffsets.map(offset => {
           const row = bytes.slice(offset, Math.min(offset + 16, end));
           const differs = (column: number) => comparison[offset + column] !== undefined && row[column] !== undefined && comparison[offset + column] !== row[column];
-          return <TableRow key={offset} hover><TableCell>{hex(offset, 5)}</TableCell>{Array.from({ length: 16 }, (_, column) => <TableCell key={column} title={differs(column) ? `设备值 ${comparison[offset + column]} → 目标值 ${row[column]}` : undefined} className={[offset + column === highlight ? "eeprom-hex-highlight" : "", differs(column) ? "eeprom-hex-different" : ""].join(" ")}>{row[column] ?? ""}</TableCell>)}<TableCell>{row.map((byte) => { const value = Number.parseInt(byte, 16); return value >= 0x20 && value <= 0x7E ? String.fromCharCode(value) : "."; }).join("")}</TableCell></TableRow>;
+          return <TableRow key={offset} hover><TableCell>{hex(offset, 5)}</TableCell>{Array.from({ length: 16 }, (_, column) => <TableCell key={column} title={differs(column) ? `设备值 ${comparison[offset + column]} → 目标值 ${row[column]}` : undefined} className={[offset + column === highlight ? "eeprom-hex-highlight" : "", differs(column) ? "value-different" : ""].join(" ")}>{row[column] ?? ""}</TableCell>)}<TableCell>{row.map((byte) => { const value = Number.parseInt(byte, 16); return value >= 0x20 && value <= 0x7E ? String.fromCharCode(value) : "."; }).join("")}</TableCell></TableRow>;
         })}</TableBody>
       </Table>
     </TableContainer>

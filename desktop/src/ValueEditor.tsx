@@ -199,7 +199,9 @@ export function ValueEditor({ id, edit, setEdit, spec, mode, raw, data, text, re
     onKeyDown={details ? rowKey : undefined}
     onClick={event => { event.stopPropagation(); onSelect?.(); focusRow(); open("click"); }}><span /></button>
     : <span className="value-lamp" data-on={displayed === true} data-missing={displayed === undefined} />;
-  const bitValue = <span className="mono">{displayed === undefined ? "—" : displayed ? "1" : "0"}</span>;
+  // Only the main value is marked, so the row stays calm and its editable background stays visible.
+  const mark = changed ? " value-different" : "";
+  const bitValue = <span className={`mono${mark}`}>{displayed === undefined ? "—" : displayed ? "1" : "0"}</span>;
   const feedback = <span className="value-feedback" aria-live="polite">
     {pending?.writing ? <CircularProgress size={13} aria-label="写入中…" /> : pending?.error
       ? <span className="coe-read-failed" title={pending.error}>!</span> : success && !pending ? <Check aria-label="已写入" /> : null}
@@ -309,7 +311,7 @@ export function ValueEditor({ id, edit, setEdit, spec, mode, raw, data, text, re
       if (!boolean && !pending?.inline && !(event.target as HTMLElement).closest("input")) open();
     }}>
     {before}
-    <td className="value-cell" data-editable={Boolean(write)} data-changed={changed}
+    <td className="value-cell" data-editable={Boolean(write)}
       data-error={Boolean(pending?.error)} title={title || undefined} onClick={event => {
         if ((event.target as HTMLElement).closest("input")) { event.stopPropagation(); return; }
         if (!boolean && write) { event.stopPropagation(); selectRow(); open(); }
@@ -321,8 +323,8 @@ export function ValueEditor({ id, edit, setEdit, spec, mode, raw, data, text, re
           onChange={event => change(event.target.value, true)} />
           : boolean ? <>{switchControl}{bitValue}{failure && <span className="coe-read-failed">{failure}</span>}</>
           : failure ? <span className="coe-read-failed">{failure}</span> : <>
-            {!encoded && <span className={mode === "ascii" ? "" : "mono value-decimal"} data-missing={value === undefined}>{value ?? "—"}</span>}
-            {(encoded || formatted?.decimal !== undefined) && formatted?.hex && <span className="mono value-hex">{formatted.hex}</span>}
+            {!encoded && <span className={`${mode === "ascii" ? "" : "mono value-decimal"}${mark}`} data-missing={value === undefined}>{value ?? "—"}</span>}
+            {(encoded || formatted?.decimal !== undefined) && formatted?.hex && <span className={`mono value-hex${encoded ? mark : ""}`}>{formatted.hex}</span>}
             {meaning && <span className="value-description">{meaning}</span>}
           </>}
         {feedback}

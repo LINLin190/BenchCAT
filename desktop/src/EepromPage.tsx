@@ -48,7 +48,7 @@ import {
 import type { EepromDetailSelection, EepromProgressState } from "./QuickEepromFlashDialog";
 import type { EsiDevice, SlaveInfo, WorkbenchStatus } from "./types";
 import { hex, slaveInCycle } from "./types";
-import { EmptyState, EsiIcon, esiDeviceDisplayName, esiDeviceSelectionLabel, slaveDisplayName, slaveIdentityKey } from "./pageShared";
+import { EmptyState, EsiIcon, TargetIdentity, esiDeviceDisplayName, esiDeviceSelectionLabel, slaveDisplayName, slaveIdentityKey } from "./pageShared";
 type Run = <T>(operation: () => Promise<T>, success?: string) => Promise<T | undefined>;
 const isEepromOperation = (operation?: string) => Boolean(operation?.startsWith("eeprom"));
 
@@ -99,7 +99,7 @@ function EepromSummaryColumn({ title, tag, rows, config, configLabel, configTag,
     <Box className="eeprom-config-summary" sx={footer ? { borderRadius: 0 } : undefined}>
       <Stack direction="row" alignItems="center" gap={1} sx={{ height: 18 }}><Typography variant="caption" color="text.secondary" fontWeight={400}>{configLabel ?? (parsed.bytes ? `ConfigData · ${parsed.bytes.length} B` : "ConfigData")}</Typography>{configTag}</Stack>
       <Stack direction="row" gap={1} alignItems="center" className="eeprom-config-row" sx={{ mt: 0.5 }}>
-        <Box sx={{ flex: 1, minWidth: 0 }}>{configInput ?? <Box className="mono eeprom-config-bytes">{parsed.bytes ? parsed.bytes.map((byte, index) => <span key={index} className={comparison.bytes?.[index] !== undefined && comparison.bytes[index] !== byte ? "eeprom-byte-changed" : undefined}>{byte.toString(16).toUpperCase().padStart(2, "0")}</span>) : <Typography variant="body2" color="text.secondary">{placeholder}</Typography>}</Box>}</Box>
+        <Box sx={{ flex: 1, minWidth: 0 }}>{configInput ?? <Box className="mono eeprom-config-bytes">{parsed.bytes ? parsed.bytes.map((byte, index) => <span key={index} className={comparison.bytes?.[index] !== undefined && comparison.bytes[index] !== byte ? "value-different" : undefined}>{byte.toString(16).toUpperCase().padStart(2, "0")}</span>) : <Typography variant="body2" color="text.secondary">{placeholder}</Typography>}</Box>}</Box>
         {configAction}
       </Stack>
       <Typography variant="caption" color="text.secondary" fontWeight={400} sx={{ display: "block", mt: 0.5, minHeight: 20 }}>{decoded ? `PDI ${hex(decoded.pdiCode, 2)} · ${decoded.pdiLabel}` : "PDI —"}</Typography>
@@ -346,14 +346,16 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
         const title = reloadFailed ? "烧录完成，复位后未确认重载" : success;
         setProgress({ operation: "eeprom", stage: title, completed: 100, total: 100, percent: 100, detail: reloadFailed ? "镜像校验通过，但复位后未确认生效，请重新读取" : success, tone: hasWarning ? "warning" : "success" });
         setOperationResult({ title, severity: hasWarning ? "warning" : "success", payload: flashPayload, error: reloadFailed ? "镜像校验通过，但复位后未确认生效，请重新读取" : undefined });
-      } else if (value && typeof value === "object" && ((value as Partial<EepromReadResult>).sii_valid === false || (value as Partial<EepromReadResult>).comparison?.equal === false)) {
-        const reading = value as Partial<EepromReadResult>;
-        const text = reading.sii_valid === false ? "SII 数据无法解析" : "与目标镜像不一致";
+      } else if (value && typeof value === "object" && (value as Partial<EepromReadResult>).sii_valid === false) {
+        const text = "SII 数据无法解析";
         setProgress({ operation: "eeprom", stage: "读取完成，数据存在异常", completed: 100, total: 100, percent: 100, detail: text, tone: "warning" });
         setOperationResult({ title: "读取完成，数据存在异常", severity: "warning", error: text });
       } else {
-        setProgress({ operation: "eeprom", stage: success, completed: 100, total: 100, percent: 100, detail: success, tone: "success" });
-        setOperationResult({ title: success, severity: "success" });
+        // Before programming, a difference from the target is expected, not a fault.
+        const comparison = (value as Partial<EepromReadResult> | undefined)?.comparison;
+        const title = comparison?.equal === false ? `${success}，与目标镜像有 ${comparison.differing_bytes} B 不同` : success;
+        setProgress({ operation: "eeprom", stage: title, completed: 100, total: 100, percent: 100, detail: title, tone: "success" });
+        setOperationResult({ title, severity: "success" });
       }
       return value;
     } catch (error) {
@@ -433,7 +435,7 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
       <Box className="eeprom-top">
         <Box className="eeprom-comparison">
           <EepromSummaryColumn title="当前从站" tag={<EepromTag slave={slave} />}
-            config={actualConfig} configLabel="ConfigData · 前 14 B" compareConfig={effectiveConfig} placeholder={configurationChanged ? "写入后请重新读取从站配置" : "无从站配置数据"}
+            config={actualConfig} configLabel="ConfigData · 前 14 B" placeholder={configurationChanged ? "写入后请重新读取从站配置" : "无从站配置数据"}
             rows={[
               { label: "从站", value: <Typography variant="body2" fontWeight={600} noWrap title={slaveDisplayName(slave)}>从站 {slave.position} · {slaveDisplayName(slave)}</Typography> },
               { label: "类型", value: slave.product_type || "—" },
@@ -459,9 +461,9 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
                   renderValue={() => currentDevice ? esiDeviceSelectionLabel(currentDevice, esi.devices) : "请选择设备型号"}>
                   <MenuItem value={-1} disabled>请选择设备型号</MenuItem>{esi.devices.map((device, index) => <MenuItem key={index} value={index}>{esiDeviceDisplayName(device)}<Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 1 }}>· {hex(device.product_code, 8)} · Rev {hex(deviceRevision(device), 8)}</Typography></MenuItem>)}
                 </Select></FormControl></Stack> : "—" },
-                { label: "Vendor ID", value: currentDevice && esi ? hex(esi.vendor_id, 8) : "—" },
-                { label: "Product Code", value: currentDevice ? hex(currentDevice.product_code, 8) : "—" },
-                { label: "Revision", value: currentDevice ? hex(deviceRevision(currentDevice), 8) : "—" },
+                { label: "Vendor ID", value: currentDevice && esi ? <TargetIdentity value={esi.vendor_id} current={identityKnown ? currentIdentity?.vendor_id : undefined} /> : "—" },
+                { label: "Product Code", value: currentDevice ? <TargetIdentity value={currentDevice.product_code} current={identityKnown ? currentIdentity?.product_code : undefined} /> : "—" },
+                { label: "Revision", value: currentDevice ? <TargetIdentity value={deviceRevision(currentDevice)} current={identityKnown ? currentIdentity?.revision : undefined} /> : "—" },
                 { label: "目标镜像长度", value: flashTarget ? `${flashTarget.size} B` : generationError ? "生成失败" : esi && ordinal >= 0 ? "生成中…" : "—" },
               ]} />}
           </EepromSources>

@@ -24,6 +24,11 @@ export function slaveDisplayName(slave: SlaveInfo): string {
   return slave.product_model || slave.name;
 }
 
+/** An identity value to be programmed; marked when it differs from the known slave value. */
+export function TargetIdentity({ value, current }: { value: number; current?: number }) {
+  return <span className={current !== undefined && current !== value ? "value-different" : undefined}>{hex(value, 8)}</span>;
+}
+
 export function esiDeviceDisplayName(device: EsiDevice): string {
   return device.type_name || device.name;
 }

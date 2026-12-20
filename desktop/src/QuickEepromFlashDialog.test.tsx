@@ -16,7 +16,7 @@ describe("quick flash ConfigData comparison", () => {
     expect(html).toContain("XML · 10 B");
     expect(html).toContain("一致");
     expect(html.match(/<tr>/g)).toHaveLength(8);
-    expect(html).not.toContain("<mark");
+    expect(html).not.toContain("value-different");
   });
 
   it("highlights changed draft fields once per word, in the XML column", () => {
@@ -25,7 +25,7 @@ describe("quick flash ConfigData comparison", () => {
     expect(html).toContain("未保存");
     expect(html).toContain("3 项不同");
     expect(html).toContain("50 µs");
-    expect(html.match(/<mark[^>]*>[^<]+/g)).toEqual(["0x80", "0x1388", "0x1234"].map(value => `<mark class="eeprom-byte-changed">${value}`));
+    expect(html.match(/<span class="value-different">[^<]+/g)).toEqual(["0x80", "0x1388", "0x1234"].map(value => `<span class="value-different">${value}`));
   });
 
   it("compares what a short draft would write: the XML's remaining bytes, then zeroes", () => {
@@ -34,7 +34,7 @@ describe("quick flash ConfigData comparison", () => {
     const html = renderToStaticMarkup(<ConfigDataComparison current={current} xml={xml} written={written("05 0E 03 44", "05 0E 03 44 10 27 00 00 34 12")} />);
     expect(html).toContain("XML · 4 B");
     expect(html).toContain("1 项不同");
-    expect(html).toContain("<mark class=\"eeprom-byte-changed\">0x1234");
+    expect(html).toContain("<span class=\"value-different\">0x1234");
   });
 
   it("does not call the data identical when only reserved bytes differ", () => {
@@ -48,7 +48,7 @@ describe("quick flash ConfigData comparison", () => {
   it("leaves unread and unselected sources out of the comparison", () => {
     const xml = normalizeConfigData("05 0E 03 44 10 27");
     const unread = renderToStaticMarkup(<ConfigDataComparison current={normalizeConfigData("")} xml={xml} written={written("05 0E 03 44 10 27")} />);
-    expect(unread).not.toMatch(/一致|项不同|<mark/);
+    expect(unread).not.toMatch(/一致|项不同|value-different/);
     expect(unread).toContain("—</td><td class=\"mono\">0x05");
     const empty = renderToStaticMarkup(<ConfigDataComparison current={current} />);
     expect(empty).toContain("0x05</td><td class=\"mono\">—");

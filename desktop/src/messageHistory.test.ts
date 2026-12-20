@@ -258,7 +258,9 @@ describe("operation faults", () => {
       ?.finish({ success: true, result: { sii_valid: true, semantic_valid: true, reload_verified: null } });
     expect(messageHistory.snapshot().entries[0]).toMatchObject({ result: "warning", text: "EEPROM 写入后存在异常" });
   });
-  it("keeps EEPROM parsing and comparison anomalies as warnings", () => {
+  it("warns about unreadable EEPROM data but not about a difference from the target", () => {
+    createHistoryRequest("eeprom_read", { position: 1 })?.finish({ sii_valid: true, comparison: { equal: false, differing_bytes: 2 } });
+    expect(messageHistory.snapshot().entries.filter(entry => entry.result === "warning")).toHaveLength(0);
     createHistoryRequest("eeprom_read", { position: 1 })?.finish({ sii_valid: false, sii_error: "invalid categories", comparison: { equal: false, differing_bytes: 2 } });
     expect(messageHistory.snapshot().entries[0]).toMatchObject({ result: "warning", text: "EEPROM 数据异常" });
     expect(messageHistory.snapshot().entries[0].details).toContain("与目标镜像差异 2 B");
