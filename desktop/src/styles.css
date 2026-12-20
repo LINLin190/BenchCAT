@@ -280,6 +280,13 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .register-workspace .register-search .MuiInputBase-root, .coe-toolbar .register-search .MuiInputBase-root { height: 30px; }
 .register-value-well { background: var(--bc-well); border: 1px solid var(--bc-line-soft); border-radius: 4px; padding: 12px 14px; }
 
+.details-panel { flex: 0 0 352px; width: 352px; height: 100%; padding-left: 12px; box-sizing: border-box; }
+.details-panel[data-entering] { animation: details-panel-in 160ms ease-out; }
+@keyframes details-panel-in { from { opacity: 0; transform: translateX(12px); } }
+/* 300 ms 内加载完就不显示加载圈，避免闪一下。 */
+.register-loading { animation: register-loading-in 0s 300ms both; }
+@keyframes register-loading-in { from { visibility: hidden; } to { visibility: visible; } }
+
 /* Feedback belongs to the affected icon; buttons keep their position and size. */
 .register-star-selected { animation: register-star-confirm 160ms ease-out; }
 .register-copy-confirmed { animation: register-copy-confirm 120ms ease-out; }

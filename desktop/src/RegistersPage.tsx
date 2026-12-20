@@ -42,7 +42,6 @@ const snapshots = new Map<string, CachedRegisters>();
 interface RegisterNavigation { view: CatalogView; group: string; query: string; showReservedAddresses: boolean; selectedKey: string; scrollTop: number }
 const navigation = new Map<string, RegisterNavigation>();
 let cachedSession = "";
-let registerPageVisited = false;
 // Load the PDF engine only when the user opens a reference manual.
 const PdfManualViewer = lazy(() => import("./PdfManualViewer"));
 
@@ -255,7 +254,7 @@ interface RegisterTableProps {
   definitions: RegisterDefinition[]; values: Record<string, RegisterValue>; changes: Record<string, ValueChange>;
   errors: Record<string, string>; favorites: Set<string>; selectedKey: string; favoriteFeedback?: string;
   format: ValueFormat; offline: boolean; monitor: boolean; writing: boolean; reading: boolean; scope: string;
-  loading: boolean; emptyText: string; detailsVisible: boolean; animateDetails: boolean;
+  loading: boolean; emptyText: string; detailsVisible: boolean;
   initialScrollTop: number; onScrollPosition: (top: number) => void;
   onSelect: RegisterRowProps["onSelect"]; onFavorite: RegisterRowProps["onFavorite"];
 }
@@ -264,7 +263,7 @@ const registerOverscan = 8;
 
 /** Keep only viewport rows mounted while spacer rows preserve the full scroll range. */
 const VirtualRegisterTable = memo(function VirtualRegisterTable({ definitions, values, changes, errors, favorites, selectedKey,
-  favoriteFeedback, format, offline, monitor, writing, reading, scope, loading, emptyText, detailsVisible, animateDetails, initialScrollTop, onScrollPosition, onSelect, onFavorite }: RegisterTableProps) {
+  favoriteFeedback, format, offline, monitor, writing, reading, scope, loading, emptyText, detailsVisible, initialScrollTop, onScrollPosition, onSelect, onFavorite }: RegisterTableProps) {
   const container = useRef<HTMLDivElement>(null);
   const pendingScroll = useRef(initialScrollTop);
   const previousScope = useRef(scope);
@@ -316,7 +315,7 @@ const VirtualRegisterTable = memo(function VirtualRegisterTable({ definitions, v
     {/* Keep values beside register names as the detail panel opens. */}
     <Table stickyHeader size="small" aria-rowcount={definitions.length + 1} sx={{ tableLayout: "fixed", "& td, & th": { fontSize: 12, py: 0, borderColor: "var(--bc-line-soft)", boxSizing: "border-box", height: registerRowHeight }, "& th": { height: registerHeaderHeight } }}>
       <TableHead><TableRow aria-rowindex={1}>
-        <TableCell sx={{ width: 88 }}>地址</TableCell><TableCell>寄存器</TableCell>{!offline && <TableCell sx={{ width: detailsVisible ? 200 : "42%", transition: animateDetails ? `width ${detailsVisible ? 180 : 140}ms ease-out` : "none" }}>当前值</TableCell>}
+        <TableCell sx={{ width: 88 }}>地址</TableCell><TableCell>寄存器</TableCell>{!offline && <TableCell sx={{ width: detailsVisible ? 200 : "42%" }}>当前值</TableCell>}
         <TableCell sx={{ width: 80 }}>权限</TableCell>{!detailsVisible && <TableCell sx={{ width: 56 }}>宽度</TableCell>}<TableCell sx={{ width: 32 }} />
       </TableRow></TableHead>
       <TableBody>
@@ -329,7 +328,7 @@ const VirtualRegisterTable = memo(function VirtualRegisterTable({ definitions, v
         })}
         {end < definitions.length && <TableRow aria-hidden><TableCell colSpan={columnCount} style={{ padding: 0, border: 0, height: (definitions.length - end) * registerRowHeight }} /></TableRow>}
         {!definitions.length && <TableRow><TableCell colSpan={columnCount} sx={{ py: "70px !important", textAlign: "center", color: "text.secondary" }}>
-          {loading ? <CircularProgress size={22} /> : emptyText}
+          {loading ? <Box className="register-loading"><CircularProgress size={22} /></Box> : emptyText}
         </TableCell></TableRow>}
       </TableBody>
     </Table>
@@ -343,8 +342,8 @@ export const RegistersPage = memo(function RegistersPage({ slave, run, onError, 
   const context = `${sessionContext}:${identity}:${registerProfile}`;
   const savedNavigation = useRef(cachedSession === sessionContext ? navigation.get(context) : undefined);
   const scrollPosition = useRef(savedNavigation.current?.scrollTop ?? 0);
-  const [animateDetails, setAnimateDetails] = useState(() => !registerPageVisited);
-  useEffect(() => { registerPageVisited = true; }, []);
+  // 只有用户自己点开详情才播动画，程序自动选中时直接显示。
+  const [animateDetails, setAnimateDetails] = useState(false);
   const outerTheme = useTheme();
   // The nested theme also reaches portal menus and dialogs, without affecting other pages.
   const registerTheme = useMemo(() => createTheme(outerTheme, {
@@ -430,6 +429,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, run, onError, 
   const cache = useRef(new Map<string, Promise<RegisterDefinition>>());
   const resolvedDefinitions = useRef(new Map<string, RegisterDefinition>());
   const valuesRef = useRef(values);
+  const selectedRef = useRef(selected);
   const dirtyRef = useRef(false);
   const attempted = useRef(new Set<string>());
   const queue = useRef<ReadJob[]>([]);
@@ -449,6 +449,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, run, onError, 
   const contextRef = useRef(context);
   contextRef.current = context;
   valuesRef.current = values;
+  selectedRef.current = selected;
   blockedRef.current = deviceOperationsBlocked;
 
   // Clear transient copy feedback when it expires or the displayed value changes.
@@ -629,7 +630,11 @@ export const RegistersPage = memo(function RegistersPage({ slave, run, onError, 
     if (!definitions) return;
     if (version !== catalogVersion.current) {
       cache.current = new Map(); resolvedDefinitions.current = new Map();
-      requestSequence.current += 1; setSelected(undefined); setWriteContext(undefined); setDetailLoading(false);
+      // 首次读取可能按实际通道数换目录；选中的寄存器还在就保留，否则详情会自己关掉。
+      const current = selectedRef.current && definitionKey(selectedRef.current);
+      if (!definitions.some((item) => definitionKey(item) === current)) {
+        requestSequence.current += 1; setSelected(undefined); setWriteContext(undefined); setDetailLoading(false);
+      }
     }
     catalogVersion.current = version ?? "";
     setCatalog(definitions);
@@ -1056,7 +1061,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, run, onError, 
   const rowActions = useRef({ select: selectDefinition });
   rowActions.current = { select: selectDefinition };
   const selectRow = useCallback((definition: RegisterDefinition) => { setAnimateDetails(true); void rowActions.current.select(definition); }, []);
-  // Select before paint on re-entry; only the first page visit animates automatically.
+  // Select before paint on re-entry.
   useLayoutEffect(() => {
     if (defaultSelectionDone.current || monitor || writing || (!offline && deviceOperationsBlocked) || !displayed.length) return;
     defaultSelectionDone.current = true;
@@ -1087,13 +1092,13 @@ export const RegistersPage = memo(function RegistersPage({ slave, run, onError, 
         <Box sx={{ flex: 1 }} />
       </> : <>
         {/* Equal segments share one moving thumb; this anchor never follows the function filter. */}
-        <Tabs className="register-view-tabs" value={view} onChange={(_, value: CatalogView) => { setAnimateDetails(true); requestSequence.current += 1; setView(value); setGroup(""); setSelected(undefined); setWriteContext(undefined); }} aria-label="寄存器列表范围">
+        <Tabs className="register-view-tabs" value={view} onChange={(_, value: CatalogView) => { requestSequence.current += 1; setView(value); setGroup(""); setSelected(undefined); setWriteContext(undefined); }} aria-label="寄存器列表范围">
           <Tab value="common" label="常用" disabled={writing} /><Tab value="all" label="全部" disabled={writing} /><Tab value="favorites" label="收藏" disabled={writing} />
         </Tabs>
         <TextField className="register-search" size="small" placeholder="搜索名称、地址或地址范围" inputProps={{ "aria-label": "搜索寄存器" }} value={query} disabled={writing}
-          onChange={(event) => { setAnimateDetails(true); setQuery(event.target.value); requestSequence.current += 1; setSelected(undefined); setWriteContext(undefined); }}
+          onChange={(event) => { setQuery(event.target.value); requestSequence.current += 1; setSelected(undefined); setWriteContext(undefined); }}
           InputProps={{ startAdornment: <SearchRounded sx={{ fontSize: 18, color: "text.secondary", mr: 0.75 }} /> }} sx={{ flex: 1, minWidth: 170 }} />
-        {view === "all" && <FormControl size="small" sx={{ width: 108, flexShrink: 0 }}><Select value={group} displayEmpty disabled={writing} inputProps={{ "aria-label": "功能分组" }} onChange={(event) => { setAnimateDetails(true); requestSequence.current += 1; setGroup(event.target.value); setSelected(undefined); setWriteContext(undefined); }} sx={{ fontSize: 11, height: 30, "& .MuiSelect-select": { pl: 1.25, pr: "28px !important", py: 0.75 }, "& .MuiSelect-icon": { fontSize: 18, right: 7 } }} MenuProps={{ slotProps: { paper: { sx: { "& .MuiMenuItem-root": { fontSize: 12, minHeight: 30, py: 0.5 }, "& .MuiList-root": { py: 0.5 } } } } }}><MenuItem value="">全部功能</MenuItem>{groups.map((item) => <MenuItem key={item} value={item}>{groupLabels[item] ?? item}</MenuItem>)}</Select></FormControl>}
+        {view === "all" && <FormControl size="small" sx={{ width: 108, flexShrink: 0 }}><Select value={group} displayEmpty disabled={writing} inputProps={{ "aria-label": "功能分组" }} onChange={(event) => { requestSequence.current += 1; setGroup(event.target.value); setSelected(undefined); setWriteContext(undefined); }} sx={{ fontSize: 11, height: 30, "& .MuiSelect-select": { pl: 1.25, pr: "28px !important", py: 0.75 }, "& .MuiSelect-icon": { fontSize: 18, right: 7 } }} MenuProps={{ slotProps: { paper: { sx: { "& .MuiMenuItem-root": { fontSize: 12, minHeight: 30, py: 0.5 }, "& .MuiList-root": { py: 0.5 } } } } }}><MenuItem value="">全部功能</MenuItem>{groups.map((item) => <MenuItem key={item} value={item}>{groupLabels[item] ?? item}</MenuItem>)}</Select></FormControl>}
       </>}
       {offline && <FormControl size="small" sx={{ width: 112, flexShrink: 0 }}><Select value={registerProfile} inputProps={{ "aria-label": "ESC 型号" }} onChange={event => onOfflineProfileChange(event.target.value)} sx={{ height: 30, fontSize: 12 }}>
         {registerProfiles.map(profile => <MenuItem key={profile} value={profile}>{profile}</MenuItem>)}
@@ -1107,7 +1112,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, run, onError, 
     <Box sx={{ display: "flex", flex: 1, minHeight: 380 }}>
       <Card variant="outlined" sx={{ flex: 1, minWidth: 0, overflow: "hidden", display: "flex", flexDirection: "column" }}>
         <VirtualRegisterTable definitions={displayed} values={values} changes={changes} errors={errors} favorites={favorites}
-          selectedKey={selectedKey} favoriteFeedback={favoriteFeedback} format={format} offline={offline} monitor={monitor} writing={writing} reading={reading} detailsVisible={Boolean(selected)} animateDetails={animateDetails}
+          selectedKey={selectedKey} favoriteFeedback={favoriteFeedback} format={format} offline={offline} monitor={monitor} writing={writing} reading={reading} detailsVisible={Boolean(selected)}
           scope={`${monitor}:${view}:${group}:${deferredQuery}:${showReservedAddresses}`} loading={catalogLoading}
           initialScrollTop={savedNavigation.current?.scrollTop ?? 0} onScrollPosition={rememberScroll}
           emptyText={monitor ? "从寄存器详情中加入需要监视的项目" : view === "favorites" ? "将鼠标移到寄存器行，点击星标收藏" : "没有匹配的寄存器"}
@@ -1123,7 +1128,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, run, onError, 
           {registerDisplayName(selected) !== registerLabel(selected.name) && <Typography fontSize={11} color="text.secondary" sx={{ mt: 0.25 }}>{registerLabel(selected.name)}</Typography>}
           <Typography fontSize={12} color="text.secondary" sx={{ mt: 0.5 }}><Box component="span" className="mono" sx={{ fontWeight: 600, color: "text.primary" }}>{selected.address_text ?? hex(selected.address)}</Box> · {registerWidth(selected)} B · <RegisterAccess access={selected.master_access ?? selected.access} /></Typography>
           {(!ecatAccessible(selected) || selected.address_space !== "esc_core") && <Typography fontSize={11} color="text.secondary">{groupLabels[functionGroup(selected)] ?? selected.address_space_label}{!ecatAccessible(selected) ? <Tooltip title={unavailableReason(selected)}><Box component="span"> · ECAT 不可访问</Box></Tooltip> : offline ? "" : " · 手动读取"}</Typography>}
-        </Box><IconButton size="small" aria-label="关闭寄存器详情" disabled={writing} onClick={() => { setAnimateDetails(true); requestSequence.current += 1; setSelected(undefined); setWriteContext(undefined); }}><CloseRounded sx={{ fontSize: 17 }} /></IconButton></Stack>
+        </Box><IconButton size="small" aria-label="关闭寄存器详情" disabled={writing} onClick={() => { requestSequence.current += 1; setSelected(undefined); setWriteContext(undefined); }}><CloseRounded sx={{ fontSize: 17 }} /></IconButton></Stack>
         {!offline && <Box className="register-value-well">
           <Stack direction="row" alignItems="center" justifyContent="space-between"><Typography fontSize={11} color="text.secondary">{errors[selectedKey] ? "上次读取值" : "当前值"}</Typography><Stack direction="row" spacing={0.25}>
             <Tooltip title={readHint(selected) || "刷新此寄存器"}><span><IconButton size="small" aria-label="刷新此寄存器" disabled={controlsBlocked || !canRead(selected) || detailLoading || Boolean(detailError) || selected.is_reserved} onClick={() => { setWatching(false); setWriteError(""); setWriteMessage(""); enqueueReads([selected]); }}><RefreshRounded sx={{ fontSize: 17 }} /></IconButton></span></Tooltip>

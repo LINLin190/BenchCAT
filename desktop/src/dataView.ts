@@ -75,7 +75,7 @@ export function useDataView(memory: ViewMemory, key: string, ready: boolean) {
     const escape = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || edit?.writing) return;
       if (edit) setEdit(undefined);
-      else setView(current => ({ ...current, selected: undefined }));
+      else { setAnimate(true); setView(current => ({ ...current, selected: undefined })); }
     };
     document.addEventListener("keydown", escape);
     return () => document.removeEventListener("keydown", escape);
