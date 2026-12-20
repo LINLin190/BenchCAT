@@ -1414,6 +1414,21 @@ def test_rust_bridge_tags_process_data_with_each_cycle_run(monkeypatch) -> None:
         runtime.shutdown()
 
 
+@pytest.mark.parametrize("method", ["eeprom_flash", "eeprom_restore"])
+def test_eeprom_reset_rejects_other_cyclic_stations_before_write(monkeypatch, method):
+    runtime = _rust_test_runtime(monkeypatch, RecordingWriter(), _rust_test_slaves(3))
+    runtime._apply_worker_events([
+        WorkerEvent("cycle_members", {"period_ms": 10, "positions": [3, 1]}, runtime.session_id),
+    ])
+    monkeypatch.setattr(runtime, "_submit", lambda *args, **kwargs: pytest.fail("Unexpected hardware request"))
+    try:
+        with pytest.raises(RuntimeError, match="从站 1、3 正在周期通信，请先停止周期通信，或关闭“写入后复位 ESC”"):
+            runtime.dispatch(method, {"position": 2, "auto_reset": True})
+        assert runtime.snapshot()["cycle_positions"] == [1, 3]
+    finally:
+        runtime.shutdown()
+
+
 def test_rust_bridge_per_station_gates_and_rescan_gate(monkeypatch) -> None:
     writer = RecordingWriter()
     runtime = _rust_test_runtime(

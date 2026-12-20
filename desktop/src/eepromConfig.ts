@@ -1,3 +1,8 @@
+export function resetCycleBlocker(positions: number[] | null | undefined, position: number | undefined, label: string) {
+  const others = positions?.filter(item => item !== position);
+  return others?.length ? `从站 ${others.join("、")} 正在周期通信，请先停止周期通信，或关闭“${label}”` : "";
+}
+
 /** PDI_SELECT values are decoded as the common mode names from PDI.md. */
 const PDI_TYPES: Record<number, string> = {
   0x00: "Interface deactivated",

@@ -596,7 +596,7 @@ export default function App() {
   const [quickFlashBusy, setQuickFlashBusy] = useState(false);
   const consumeQuickFlashSource = useCallback(() => setQuickFlashSource(undefined), []);
   const [eepromDetailSelection, setEepromDetailSelection] = useState<EepromDetailSelection>();
-  const [eepromReadCache, setEepromReadCache] = useState<Record<string, EepromReadResult>>({});
+  const [eepromReadCache, setEepromReadCache] = useState<Record<string, { read?: EepromReadResult; prefix?: string | null }>>({});
   const [progress, setProgress] = useState<EepromProgressState>();
   const [registerProfileOverrides, setRegisterProfileOverrides] = useState<Record<string, string>>({});
   const [offlineRegisterProfile, setOfflineRegisterProfile] = useState(() => {
@@ -638,7 +638,8 @@ export default function App() {
   }, []);
   const slave = status.slaves.find((item) => item.position === selectedPosition);
   const selectedSlaveKey = slaveIdentityKey(slave);
-  const eepromReadCacheKey = `${status.host_generation}:${status.session_id}:${selectedSlaveKey}`;
+  const eepromReadCacheKey = `${status.host_generation}:${status.session_id}:${slave?.position}`;
+  const eeprom = eepromReadCache[eepromReadCacheKey];
   const registerProfile = slave ? registerProfileOverrides[selectedSlaveKey] ?? defaultRegisterProfile(slave.chip_model) : "ET1100";
   const { stateRequestBusy, hardwareBusy, scanning, connecting, configSaveBusy, disconnectHardwareBusy } = useSyncExternalStore(operationStore.subscribeActivity, operationStore.activitySnapshot);
   const eepromExclusive = isEepromOperation(progress?.operation) && progress!.percent < 100;
@@ -1213,11 +1214,10 @@ export default function App() {
   }, [page, updateState]);
   // Clearing a snapshot must also remove its cached copy after programming.
   const setSelectedEepromReadResult = useCallback((value?: EepromReadResult) => {
-    setEepromReadCache((current) => {
-      if (value) return { ...current, [eepromReadCacheKey]: value };
-      const next = { ...current };
-      delete next[eepromReadCacheKey];
-      return next;
+    setEepromReadCache(current => {
+      // null masks the scan prefix after a write until a read covers ConfigData.
+      const prefix = !value ? null : value.size >= 14 ? value.data.trim().split(/\s+/, 16).join(" ") : current[eepromReadCacheKey]?.prefix;
+      return { ...current, [eepromReadCacheKey]: { read: value, prefix } };
     });
   }, [eepromReadCacheKey]);
   const consumeEepromDetailSelection = useCallback(() => setEepromDetailSelection(undefined), []);
@@ -1302,7 +1302,10 @@ export default function App() {
   }, [bridgeAvailable, hasSlaves, status.session_id]);
 
   const content = useMemo(() => {
-    const props = { slave, run };
+    const props = {
+      slave: (page === "overview" || page === "eeprom") && slave && eeprom?.prefix !== undefined ? { ...slave, eeprom_prefix: eeprom.prefix } : slave,
+      run,
+    };
     const countersKey = busMonitoring ? busSession : undefined;
     if (page === "bus") return <BusPage key={countersKey} slaves={status.slaves} topology={topology} topologyError={topologyError} connections={portConnections} levels={branchLevels}
       enabled={busMonitoring} adapterName={adapterName} running={status.cycle_running} selectedPosition={selectedPosition} alLanguage={alLanguage}
@@ -1325,8 +1328,8 @@ export default function App() {
       const profile = slave ? registerProfile : offlineRegisterProfile;
       return <RegistersPage key={`${status.host_generation}:${status.session_id}:${selectedSlaveKey}:${profile}`} {...props} onError={reportRegisterError} registerProfile={profile} onOfflineProfileChange={value => { setOfflineRegisterProfile(value); localStorage.setItem("benchcat-registers:offline-profile", value); }} deviceOperationsBlocked={updating} sessionContext={`${status.host_generation}:${status.session_id}`} />;
     }
-    return <EepromPage key={eepromReadCacheKey} {...props} status={status} progress={progress} setProgress={setProgress} readResult={eepromReadCache[eepromReadCacheKey]} setReadResult={setSelectedEepromReadResult} initialSelection={eepromDetailSelection} onInitialSelectionConsumed={consumeEepromDetailSelection} autoResetEsc={eepromAutoReset} onAutoResetChange={changeEepromAutoReset} fileDropEnabled={!quickFlashOpen} deviceOperationsBlocked={updating} />;
-  }, [page, actionsHost, pdoMappings, storePdoMapping, coeCache, updateCoeCache, changeRegisterProfile, registerProfile, offlineRegisterProfile, selectedSlaveKey, selectedPosition, slave, status, progress, refreshStates, run, reportRegisterError, busy, stateRequestBusy, updating, alLanguage, opCyclePeriodMs, eepromAutoReset, changeEepromAutoReset, quickFlashOpen, eepromReadCache, eepromReadCacheKey, eepromDetailSelection, setSelectedEepromReadResult, consumeEepromDetailSelection, busSession, busMonitoring, topology, topologyError, portConnections, branchLevels, adapterName, openBusSlave, clearBusCounters, clearFrameStats, refreshTopology]);
+    return <EepromPage key={eepromReadCacheKey} {...props} status={status} progress={progress} setProgress={setProgress} readResult={eeprom?.read} configurationChanged={eeprom?.prefix === null} setReadResult={setSelectedEepromReadResult} initialSelection={eepromDetailSelection} onInitialSelectionConsumed={consumeEepromDetailSelection} autoResetEsc={eepromAutoReset} onAutoResetChange={changeEepromAutoReset} fileDropEnabled={!quickFlashOpen} deviceOperationsBlocked={updating} />;
+  }, [page, actionsHost, pdoMappings, storePdoMapping, coeCache, updateCoeCache, changeRegisterProfile, registerProfile, offlineRegisterProfile, selectedSlaveKey, selectedPosition, slave, status, progress, refreshStates, run, reportRegisterError, busy, stateRequestBusy, updating, alLanguage, opCyclePeriodMs, eepromAutoReset, changeEepromAutoReset, quickFlashOpen, eeprom, eepromReadCacheKey, eepromDetailSelection, setSelectedEepromReadResult, consumeEepromDetailSelection, busSession, busMonitoring, topology, topologyError, portConnections, branchLevels, adapterName, openBusSlave, clearBusCounters, clearFrameStats, refreshTopology]);
 
   const railItem = (key: string, label: string, icon: ReactNode, onClick: () => void, options: { tooltip?: string; selected?: boolean; disabled?: boolean } = {}) => {
     const button = <ListItemButton key={key} className="app-rail-item" aria-label={options.tooltip ?? label} disabled={options.disabled} selected={options.selected} onClick={onClick}>
@@ -1464,7 +1467,7 @@ export default function App() {
         <ListItemText primary="烧录 EEPROM" />
       </MenuItem>
     </Menu>
-    <QuickEepromFlashDialog open={quickFlashOpen} slave={slave} onSelectSlave={setSelectedPosition} initialSource={quickFlashSource} onInitialSourceConsumed={consumeQuickFlashSource} onBusyChange={setQuickFlashBusy} status={status} progress={progress} autoResetEsc={eepromAutoReset} setProgress={setProgress} onClose={() => { setQuickFlashOpen(false); setQuickFlashSource(undefined); }} onOpenDetails={(selection) => { setQuickFlashOpen(false); setEepromDetailSelection(selection); navigate("eeprom"); }} />
+    <QuickEepromFlashDialog open={quickFlashOpen} onFlashStart={setSelectedEepromReadResult} slave={slave} onSelectSlave={setSelectedPosition} initialSource={quickFlashSource} onInitialSourceConsumed={consumeQuickFlashSource} onBusyChange={setQuickFlashBusy} status={status} progress={progress} autoResetEsc={eepromAutoReset} setProgress={setProgress} onClose={() => { setQuickFlashOpen(false); setQuickFlashSource(undefined); }} onOpenDetails={(selection) => { setQuickFlashOpen(false); setEepromDetailSelection(selection); navigate("eeprom"); }} />
     {settings &&
       <SettingsDialog onClose={() => setSettings(false)} onOpenGuide={() => { setSettings(false); setFeatureGuideOpen(true); }} alLanguage={alLanguage} onLanguageChange={value => { setAlLanguage(value); window.localStorage.setItem(AL_LANGUAGE_KEY, value); }} opCyclePeriodMs={opCyclePeriodMs} onOpCyclePeriodChange={value => { setOpCyclePeriodMs(value); window.localStorage.setItem(OP_CYCLE_PERIOD_KEY, String(value)); }} autoCheckUpdates={autoCheckUpdates} onAutoCheckChange={enabled => { setAutoCheckUpdates(enabled); window.localStorage.setItem(AUTO_UPDATE_KEY, String(enabled)); }} networkIsolation={networkIsolation} isolationNotice={settingsIsolationNotice} isolationBusy={isolationBusy} isolationActionDisabled={busy || disconnectBusy || eepromExclusive || status.cycle_running} isolationActionHint={status.cycle_running ? "请先停止周期通信" : ""} onAuthorizeIsolation={() => void autoIsolate()} onNetworkIsolationChange={enabled => { setNetworkIsolation(enabled); window.localStorage.setItem(NETWORK_ISOLATION_KEY, String(enabled)); }} updateState={updateState} updateError={updateError ? updateFailureMessage(updateError) : undefined} updateStageLabel={updating ? UPDATE_STAGE_LABELS[updateState as UpdateStage] : undefined} updating={updating} availableVersion={availableUpdate?.version} ignoredUpdateVersion={ignoredUpdateVersion} pendingUpdateReminder={pendingUpdateReminder} visit={visit} checkUpdate={checkUpdate} onShowUpdate={() => setUpdateDialogOpen(true)} onShowAvailableUpdate={() => { setPendingUpdateReminder(false); setUpdateDialogOpen(true); }} />
     }

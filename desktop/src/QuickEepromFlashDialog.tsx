@@ -10,7 +10,7 @@ import {
 } from "@mui/icons-material";
 import { BridgeRequestError, bridgeRequest, onFileDrop, pickFile, revealPath } from "./api";
 import {
-  addFixedEsiEntry, decodeConfigData, fixedEsiEntries, fixedEsiKey, hexByte, hexWord, loadFixedEsiState, loadFlashHistory,
+  addFixedEsiEntry, decodeConfigData, resetCycleBlocker, fixedEsiEntries, fixedEsiKey, hexByte, hexWord, loadFixedEsiState, loadFlashHistory,
   loadQuickFlashTab, loadRecentEsi, normalizeConfigData, removeFixedEsiEntry, removeFlashHistory, sameEepromSource, saveFixedEsiState, saveFlashHistory, saveQuickFlashTab, writeRecentEsi,
   FLASH_HISTORY_LIMIT, eepromSourceIndex, isBinFile, sourcePathKey,
   type EepromBinTarget, type FixedEsiEntry, type FixedEsiState, type FlashHistoryEntry,
@@ -83,6 +83,7 @@ interface Props {
   status: WorkbenchStatus;
   progress?: EepromProgressState;
   autoResetEsc: boolean;
+  onFlashStart: () => void;
   setProgress: (value?: EepromProgressState) => void;
   onClose: () => void;
   onOpenDetails: (selection?: EepromDetailSelection) => void;
@@ -121,7 +122,7 @@ function ConfigSummary({ title, configData, subtle = false, placeholder = "等�
   </Box>;
 }
 
-export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSource, onInitialSourceConsumed, onBusyChange, status, progress, autoResetEsc, setProgress, onClose, onOpenDetails }: Props) {
+export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSource, onInitialSourceConsumed, onBusyChange, status, progress, autoResetEsc, onFlashStart, setProgress, onClose, onOpenDetails }: Props) {
   const [tab, setTab] = useState<0 | 1>(() => loadQuickFlashTab());
   const [query, setQuery] = useState("");
   const [visibleCount, setVisibleCount] = useState(50);
@@ -133,6 +134,8 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
   const [bin, setBin] = useState<EepromBinTarget>();
   const [ordinal, setOrdinal] = useState(-1);
   const [target, setTarget] = useState<TargetResult>();
+  const headerRequest = useRef(0);
+  const [headerStale, setHeaderStale] = useState(false);
   const [header, setHeader] = useState<EepromHeader>();
   const [headerError, setHeaderError] = useState("");
   const [configData, setConfigData] = useState("");
@@ -273,11 +276,13 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
       setHistory(loadFlashHistory());
     }
     setResult(undefined);
+    const headerId = ++headerRequest.current;
+    setHeaderStale(false);
     setHeader(undefined);
     setHeaderError("");
     if (slave) void bridgeRequest<EepromHeader>("eeprom_header", { position: slave.position })
-      .then((value) => { if (openedContextRef.current === contextKey) setHeader(value); })
-      .catch((error) => { if (openedContextRef.current === contextKey) setHeaderError(error instanceof BridgeRequestError ? error.message : "无法读取设备当前配置"); });
+      .then((value) => { if (headerId === headerRequest.current && openedContextRef.current === contextKey) setHeader(value); })
+      .catch((error) => { if (headerId === headerRequest.current && openedContextRef.current === contextKey) setHeaderError(error instanceof BridgeRequestError ? error.message : "无法读取设备当前配置"); });
     requestRef.current += 1;
     loadRequestRef.current += 1;
     setLoading(false);
@@ -387,17 +392,18 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
   const displayedIndex = useMemo(() => eepromSourceIndex<{ path: string }>(tab === 0 ? filteredHistory : filteredLibrary), [tab, filteredHistory, filteredLibrary]);
   useEffect(() => { setVisibleCount(50); }, [search, tab, fixedEntries, history, open]);
 
+  const resetBlocker = autoResetEsc && resetCycleBlocker(status.cycle_positions, slave?.position, "烧录后自动复位 ESC");
   const blocker = operationInProgress ? "EEPROM 操作正在执行"
     : configSaving ? "正在修改 XML 文件"
     : slaveInCycle(status, slave?.position) ? (status.cycle_positions ? "请先将该从站切换到 SAFEOP" : "周期通信运行中，请先停止")
-      : !slave ? "请选择从站"
+      : resetBlocker || (!slave ? "请选择从站"
         : loading ? "正在加载 XML/BIN"
           : generationError ? generationError
             : !esi && !bin ? "请选择 XML/BIN"
               : esi && ordinal < 0 ? "XML 包含多个设备型号，请选择设备型号"
                 : esi && parsedConfig.error ? parsedConfig.error
                   : !flashTarget || targetContextRef.current !== contextKey ? "正在准备烧录目标"
-                    : "";
+                    : "");
 
   // Both file formats share one programming command and one history list.
   const flash = async () => {
@@ -405,6 +411,11 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
     setResult(undefined);
     setProgress({ operation: "eeprom-flash", stage: "准备", completed: 0, total: 100, percent: 0, detail: "准备写入与完整回读", tone: "info", cancellable: true });
     try {
+      onFlashStart();
+      const headerId = ++headerRequest.current;
+      setHeader(undefined);
+      setHeaderError("");
+      setHeaderStale(true);
       const payload = await bridgeRequest<FlashPayload>("eeprom_flash", { position: slave.position, target_id: flashTarget.target_id, auto_reset: autoResetEsc }, { file: bin?.path ?? esi?.path, device: bin ? "原始 BIN" : deviceDisplayName(currentDevice), size: flashTarget.size, successText: "EEPROM 烧录完成" });
       if (!payload.success) {
         const text = payload.result.image_verification;
@@ -430,8 +441,8 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
       setHistory((current) => saveFlashHistory(entry, window.localStorage, current));
       if (contextRef.current === contextKey) {
         void bridgeRequest<EepromHeader>("eeprom_header", { position: slave.position })
-          .then((value) => { if (contextRef.current === contextKey) { setHeader(value); setHeaderError(""); } })
-          .catch(() => { if (contextRef.current === contextKey) setHeaderError("无法读取设备当前配置"); });
+          .then((value) => { if (headerId === headerRequest.current && contextRef.current === contextKey) { setHeader(value); setHeaderStale(false); setHeaderError(""); } })
+          .catch(() => { if (headerId === headerRequest.current && contextRef.current === contextKey) setHeaderError("无法读取设备当前配置"); });
       }
       const reloadFailed = payload.result.reload_verified === false;
       const hasWarning = reloadFailed || !autoResetEsc || payload.result.sii_valid === false || payload.result.semantic_valid === false;
@@ -587,7 +598,7 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
                 </TextField>
                 <Typography variant="body2" fontSize={13} color="text.secondary" noWrap>ESC：{slave?.chip_model || "—"}</Typography>
               </Box>
-              <ConfigSummary title="实际 EEPROM ConfigData" configData={header?.config_data ?? ""} placeholder={!slave ? "等待从站连接…" : headerError ? "读取失败" : "读取中…"} subtle />
+              <ConfigSummary title="实际 EEPROM ConfigData" configData={header?.config_data ?? ""} placeholder={!slave ? "等待从站连接…" : headerError ? "读取失败" : headerStale ? "待重新读取" : "读取中…"} subtle />
             </Box>
             {headerError ? <Alert severity="warning" sx={{ mt: 1 }}>无法读取从站当前配置，仍可烧录</Alert>
               : header?.sii_status === "blank" ? <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>EEPROM 未烧录，可直接烧录</Typography>

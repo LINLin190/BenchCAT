@@ -36,6 +36,7 @@ import type { ImageSnapshot } from "./eepromViewModel";
 import { BridgeRequestError, bridgeRequest, onFileDrop, pickDirectory, pickFile, revealPath } from "./api";
 import {
   decodeConfigData,
+  resetCycleBlocker,
   isBinFile,
   loadRecentEsi,
   normalizeConfigData,
@@ -114,6 +115,7 @@ interface EepromPageProps {
   setProgress: (value?: ProgressState) => void;
   run: Run;
   readResult?: EepromReadResult;
+  configurationChanged: boolean;
   setReadResult: (value?: EepromReadResult) => void;
   initialSelection?: EepromDetailSelection;
   onInitialSelectionConsumed: () => void;
@@ -124,7 +126,7 @@ interface EepromPageProps {
 }
 
 // ConfigData drafts are written to the selected XML only after an explicit save.
-export const EepromPage = memo(function EepromPage({ slave, status, progress, setProgress, run, readResult, setReadResult, initialSelection, onInitialSelectionConsumed, autoResetEsc, onAutoResetChange, fileDropEnabled, deviceOperationsBlocked }: EepromPageProps) {
+export const EepromPage = memo(function EepromPage({ slave, status, progress, setProgress, run, readResult, configurationChanged, setReadResult, initialSelection, onInitialSelectionConsumed, autoResetEsc, onAutoResetChange, fileDropEnabled, deviceOperationsBlocked }: EepromPageProps) {
   const sessionKey = `${status.host_generation}:${status.session_id}`;
   const contextKey = `${sessionKey}:${slaveIdentityKey(slave)}`;
   const savedSource = useRef(sourceSession === sessionKey ? sourceCache.get(contextKey) : undefined);
@@ -143,7 +145,6 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
   const [configSaveError, setConfigSaveError] = useState("");
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [dragOver, setDragOver] = useState(false);
-  const [configurationChanged, setConfigurationChanged] = useState(false);
   // Resolve one explicit range for both reading and exporting; never silently fall back.
   const effectiveRange = readRange ?? (slave?.eeprom_capacity != null ? "device" : flashTarget ? "target" : "custom");
   const capacity = effectiveRange === "device" ? slave?.eeprom_capacity ?? undefined
@@ -168,8 +169,9 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
   const currentDevice = esi?.devices[ordinal];
   const configDataResult = normalizeConfigData(configData);
   const operationInProgress = isEepromOperation(progress?.operation) && progress!.percent < 100;
-  const canFlash = Boolean(slave && flashTarget && !configEditing && !configSaving && (!esi || !configDataResult.error) && !generationError && targetContextRef.current === contextKey && !slaveInCycle(status, slave?.position) && !operationInProgress && !deviceOperationsBlocked);
-  const blockers = [deviceOperationsBlocked && "软件正在更新", operationInProgress && "EEPROM 操作进行中", slaveInCycle(status, slave?.position) && (status.cycle_positions ? "需要将该从站切换到 SAFEOP" : "需要停止周期通信"), configEditing && "请先保存 ConfigData 到 XML", configSaving && "正在保存 XML", !slave && "请选择从站", esi && ordinal < 0 && "请选择设备型号", esi && ordinal >= 0 && configDataResult.error, generationError, !flashTarget && "需要准备 XML/BIN 目标", flashTarget && targetContextRef.current !== contextKey && "目标从站或连接已变化"].filter(Boolean) as string[];
+  const resetBlocker = autoResetEsc && resetCycleBlocker(status.cycle_positions, slave?.position, "写入后复位 ESC");
+  const canFlash = Boolean(!resetBlocker && slave && flashTarget && !configEditing && !configSaving && (!esi || !configDataResult.error) && !generationError && targetContextRef.current === contextKey && !slaveInCycle(status, slave?.position) && !operationInProgress && !deviceOperationsBlocked);
+  const blockers = [resetBlocker, deviceOperationsBlocked && "软件正在更新", operationInProgress && "EEPROM 操作进行中", slaveInCycle(status, slave?.position) && (status.cycle_positions ? "需要将该从站切换到 SAFEOP" : "需要停止周期通信"), configEditing && "请先保存 ConfigData 到 XML", configSaving && "正在保存 XML", !slave && "请选择从站", esi && ordinal < 0 && "请选择设备型号", esi && ordinal >= 0 && configDataResult.error, generationError, !flashTarget && "需要准备 XML/BIN 目标", flashTarget && targetContextRef.current !== contextKey && "目标从站或连接已变化"].filter(Boolean) as string[];
   useEffect(() => {
     if (sourceSession !== sessionKey) { sourceCache.clear(); sourceSession = sessionKey; }
     generationRequestRef.current += 1;
@@ -374,7 +376,7 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
   const readFull = async () => {
     if (!slave || invalidReadLength || readLengthRequired) return;
     const value = await operation(() => bridgeRequest<EepromReadResult>("eeprom_read", { position: slave.position, target_id: flashTarget?.target_id, capacity }), "读取完成");
-    if (value) { setReadResult(value); if (value.size >= 14) setConfigurationChanged(false); }
+    if (value) setReadResult(value);
   };
   // Export the raw bytes under the selected slave's name.
   const exportBin = async () => {
@@ -394,8 +396,10 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
   const flash = () => {
     if (!canFlash || !slave || !flashTarget) return;
     // A write attempt can change bytes even when it fails; discard the old read snapshot.
-    setReadResult(undefined); setConfigurationChanged(true);
-    return operation(() => bridgeRequest<EepromFlashPayload>("eeprom_flash", { position: slave.position, target_id: flashTarget.target_id, auto_reset: autoResetEsc }, { file: bin?.path ?? esi?.path, device: bin ? "原始 BIN" : currentDevice ? esiDeviceDisplayName(currentDevice) : undefined, size: flashTarget.size, successText: "EEPROM 烧录完成" }), autoResetEsc ? "烧录完成" : "烧录完成（未复位 ESC）", "烧录失败", autoResetEsc);
+    return operation(() => {
+      setReadResult(undefined);
+      return bridgeRequest<EepromFlashPayload>("eeprom_flash", { position: slave.position, target_id: flashTarget.target_id, auto_reset: autoResetEsc }, { file: bin?.path ?? esi?.path, device: bin ? "原始 BIN" : currentDevice ? esiDeviceDisplayName(currentDevice) : undefined, size: flashTarget.size, successText: "EEPROM 烧录完成" });
+    }, autoResetEsc ? "烧录完成" : "烧录完成（未复位 ESC）", "烧录失败", autoResetEsc);
   };
 
   // Prefer a complete read snapshot; shorter reads cannot describe the configuration area.
