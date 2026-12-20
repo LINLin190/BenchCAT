@@ -272,13 +272,13 @@ function MasterStatsCard({ enabled, busy, running, snapshot, onClear }: {
     { label: "丢失", cyclic: stats?.cyclic_lost, acyclic: stats?.acyclic_lost, kind: "err", titles: [lateTitle(stats?.cyclic_late), lateTitle(stats?.acyclic_late)] },
   ];
   const cycle = running ? snapshot : undefined;
-  const cycleRows: { label: string; value?: number | string; kind?: "err" }[] = [
+  const cycleRows: { label: string; value?: number | string; kind?: "err"; title?: string }[] = [
     { label: "周期计数", value: cycle?.cycle_count },
     { label: "WKC", value: cycle && `${cycle.actual_wkc} / ${cycle.expected_wkc}` },
     { label: "WKC 错误", value: cycle?.wkc_error_count, kind: "err" },
     // Missed ticks appear only when there are some, same as the status bar.
     ...(cycle?.missed_ticks ? [{ label: "漏发", value: cycle.missed_ticks, kind: "err" as const }] : []),
-    { label: "最大抖动", value: cycle?.max_jitter_us !== undefined ? `${cycle.max_jitter_us} µs` : undefined },
+    { label: "平均抖动", value: cycle?.avg_jitter_us != null ? `${cycle.avg_jitter_us} µs` : undefined, title: "最近 5 秒内发送间隔与周期的平均偏差" },
   ];
   return <Card className="bus-card bus-master-card">
     <div className="panel-head"><Typography className="panel-head-title">主站</Typography>
@@ -313,7 +313,7 @@ function MasterStatsCard({ enabled, busy, running, snapshot, onClear }: {
             <span>运行中{cycle?.period_us ? <> · <span className="mono">{cycle.period_us / 1000} ms</span></> : null}</span>
           </span> : <span data-tone="muted">未运行</span>}
         </th></tr></thead>
-        <tbody>{cycleRows.map(({ label, value, kind }) => <tr className="data-row" key={label}>
+        <tbody>{cycleRows.map(({ label, value, kind, title }) => <tr className="data-row" key={label} title={title}>
           <td>{label}</td>
           <td className="mono data-number" data-tone={typeof value === "string" ? undefined : tone(value, kind)}>{value ?? "—"}</td>
         </tr>)}</tbody>

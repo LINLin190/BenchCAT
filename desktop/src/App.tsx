@@ -496,7 +496,7 @@ function CycleStatusBar({ running, snapshot, slaves, busy, onStop, onOpenBus, ch
         <Button className="status-bar-wkc" aria-haspopup="dialog" onClick={event => setAnchor(event.currentTarget)}>WKC<b>{snapshot.actual_wkc} / {snapshot.expected_wkc}</b></Button>
         <Button className="status-bar-wkc" onClick={onOpenBus}>丢帧<b data-error={snapshot.lost_frames > 0}>{snapshot.lost_frames}</b></Button>
         <Button className="status-bar-wkc" aria-haspopup="dialog" onClick={event => setAnchor(event.currentTarget)}>WKC 错误<b data-error={snapshot.wkc_error_count > 0}>{snapshot.wkc_error_count}</b></Button>
-        <Button className="status-bar-wkc" onClick={onOpenBus}>抖动<b>{snapshot.max_jitter_us !== undefined ? `${snapshot.max_jitter_us} µs` : "—"}</b></Button>
+        <Tooltip title="最近 5 秒内发送间隔与周期的最大偏差"><Button className="status-bar-wkc" onClick={onOpenBus}>抖动<b>{snapshot.max_jitter_us != null ? `${snapshot.max_jitter_us} µs` : "—"}</b></Button></Tooltip>
         {(snapshot.missed_ticks ?? 0) > 0 && <span>漏发<b data-error="true">{snapshot.missed_ticks}</b></span>}
       </>}
     </div>

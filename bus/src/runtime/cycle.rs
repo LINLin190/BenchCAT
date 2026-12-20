@@ -3,7 +3,7 @@ use crate::dc::{Sample, SyncGrid, Timebase};
 use crate::frame::{self, Datagram, Reply};
 use crate::pdo::LogicalSegment;
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::fmt::Write;
 use std::time::{Duration, Instant};
 
@@ -14,6 +14,7 @@ const LRW: u8 = 0x0C;
 const STATION_OVERHEAD: usize = 12 + 12 + 2;
 pub(crate) const MAX_STATION_DATA: usize = frame::MAX_PAYLOAD - STATION_OVERHEAD;
 pub(super) const REPORT_INTERVAL: Duration = Duration::from_millis(100);
+const JITTER_WINDOW: Duration = Duration::from_secs(5);
 const FAULT_ROUNDS: u64 = 5;
 
 #[derive(Clone, Copy)]
@@ -39,7 +40,8 @@ pub struct CycleStats {
     consecutive_errors: u64,
     last_interval_us: u64,
     max_interval_us: u64,
-    max_jitter_us: u64,
+    max_jitter_us: Option<u64>,
+    avg_jitter_us: Option<u64>,
     period_us: u64,
     missed_ticks: u64,
 }
@@ -203,6 +205,7 @@ pub(super) struct Cycle {
     pub next_report: Instant,
     stats: CycleStats,
     last_send: Option<Instant>,
+    jitter_samples: VecDeque<(Instant, u64)>,
     missed_rounds: u64,
     members: BTreeMap<i64, Member>,
     pub pending: Option<Boundary>,
@@ -265,6 +268,7 @@ impl Cycle {
                 ..CycleStats::default()
             },
             last_send: None,
+            jitter_samples: VecDeque::with_capacity((JITTER_WINDOW.as_nanos() / period.as_nanos()) as usize + 1),
             missed_rounds: 0,
             members: BTreeMap::new(),
             pending: None,
@@ -433,7 +437,10 @@ impl Cycle {
             self.stats.max_interval_us =
                 self.stats.max_interval_us.max(self.stats.last_interval_us);
             let jitter = self.stats.last_interval_us.abs_diff(self.stats.period_us);
-            self.stats.max_jitter_us = self.stats.max_jitter_us.max(jitter);
+            while self.jitter_samples.front().is_some_and(|(sent, _)| now - *sent >= JITTER_WINDOW) {
+                self.jitter_samples.pop_front();
+            }
+            self.jitter_samples.push_back((now, jitter));
         }
     }
 
@@ -533,7 +540,7 @@ impl Cycle {
     pub fn clear_stats(&mut self) {
         self.stats.wkc_error_count = 0;
         self.stats.missed_ticks = 0;
-        self.stats.max_jitter_us = 0;
+        self.jitter_samples.clear();
         self.stats.timeout_count = 0;
         self.stats.late_count = 0;
         for member in self.members.values_mut() {
@@ -542,6 +549,17 @@ impl Cycle {
     }
 
     pub fn snapshot(&self, lost_frames: u64) -> ProcessData {
+        let now = Instant::now();
+        let mut count = 0u128;
+        let mut sum = 0u128;
+        let mut max_jitter_us = None;
+        // Samples are timestamped at the end of their send interval and expire even without another send.
+        for (_, jitter) in self.jitter_samples.iter().filter(|(sent, _)| now.saturating_duration_since(*sent) < JITTER_WINDOW) {
+            count += 1;
+            sum += u128::from(*jitter);
+            max_jitter_us = Some(max_jitter_us.unwrap_or(0u64).max(*jitter));
+        }
+        let avg_jitter_us = (count != 0).then(|| ((sum + count / 2) / count) as u64);
         let mut slaves: Vec<_> = self.members.values().map(|member| SlaveSnapshot {
             position: member.config.station.position,
             inputs: hex(&member.inputs),
@@ -570,7 +588,7 @@ impl Cycle {
             }
         }
         ProcessData {
-            stats: CycleStats { lost_frames, ..self.stats },
+            stats: CycleStats { lost_frames, max_jitter_us, avg_jitter_us, ..self.stats },
             slaves,
             dc_reference: self.dc.as_ref().map(|dc| dc.base.reference.position),
         }
