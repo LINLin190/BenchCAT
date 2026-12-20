@@ -645,6 +645,20 @@ export default function App() {
   const busy = hardwareBusy || updating || isolationBusy;
   // A disconnect cancels pending register frames before closing the same Worker.
   const disconnectBusy = disconnecting || updating || disconnectHardwareBusy || isolationBusy;
+  // Settings show whether the connected (or selected) adapter can be isolated.
+  const isolationTarget = status.adapter || adapter;
+  const [settingsIsolation, setSettingsIsolation] = useState<{ installed: boolean; authorized: boolean; enabled: boolean }>();
+  useEffect(() => {
+    let active = true;
+    // Keep the shown state while authorizing; re-read once it finishes.
+    if (isolationBusy) return;
+    setSettingsIsolation(undefined);
+    if (!settings || !networkIsolation || !isolationTarget) return;
+    void networkIsolationStatus(isolationTarget).then(info => { if (active) setSettingsIsolation(info); }).catch(() => undefined);
+    return () => { active = false; };
+  }, [settings, networkIsolation, isolationTarget, isolationBusy, status.isolated]);
+  const settingsIsolationNotice = !settingsIsolation?.enabled ? undefined
+    : !settingsIsolation.installed ? "missing" as const : !settingsIsolation.authorized ? "unauthorized" as const : undefined;
   const updateBlockedReason = eepromExclusive
     ? "EEPROM 操作进行中，完成后可更新"
     : hardwareBusy || stateRequestBusy || isolationBusy ? "从站操作进行中，完成后可更新" : "";
@@ -985,13 +999,18 @@ export default function App() {
     } else if (await run(() => bridgeRequest("connect", { adapter, allow_isolation: networkIsolation }, { successText: "已连接网卡" }))) await scan();
   };
   const autoIsolate = async () => {
-    const target = status.adapter || isolationRetry;
+    const target = status.adapter || isolationRetry || adapter;
     if (busy || status.cycle_running || !target) return;
     setIsolationBusy(true);
     const context = `网卡：${adapters.find(item => item.name === target)?.description || target}`;
     try {
       if (target !== isolationRetry && !await authorizeNetworkIsolation(target)) return;
       const current = await bridgeRequest<WorkbenchStatus>("status");
+      // Authorized from settings while disconnected: the next connect isolates the adapter.
+      if (!current.connected && target !== isolationRetry) {
+        setMessage({ text: "已授权网卡，连接时自动隔离", severity: "success", record: false });
+        return;
+      }
       if (current.host_generation !== status.host_generation || current.session_id !== status.session_id
         || (current.connected && current.adapter !== target)) throw new Error("连接状态已变化，请重新连接网卡");
       if (current.cycle_running) throw new Error("请先停止周期通信");
@@ -1407,7 +1426,7 @@ export default function App() {
     </Menu>
     <QuickEepromFlashDialog open={quickFlashOpen} slave={slave} onSelectSlave={setSelectedPosition} initialSource={quickFlashSource} onInitialSourceConsumed={consumeQuickFlashSource} onBusyChange={setQuickFlashBusy} status={status} progress={progress} autoResetEsc={eepromAutoReset} setProgress={setProgress} onClose={() => { setQuickFlashOpen(false); setQuickFlashSource(undefined); }} onOpenDetails={(selection) => { setQuickFlashOpen(false); setEepromDetailSelection(selection); navigate("eeprom"); }} />
     {settings &&
-      <SettingsDialog onClose={() => setSettings(false)} onOpenGuide={() => { setSettings(false); setFeatureGuideOpen(true); }} alLanguage={alLanguage} onLanguageChange={value => { setAlLanguage(value); window.localStorage.setItem(AL_LANGUAGE_KEY, value); }} opCyclePeriodMs={opCyclePeriodMs} onOpCyclePeriodChange={value => { setOpCyclePeriodMs(value); window.localStorage.setItem(OP_CYCLE_PERIOD_KEY, String(value)); }} autoCheckUpdates={autoCheckUpdates} onAutoCheckChange={enabled => { setAutoCheckUpdates(enabled); window.localStorage.setItem(AUTO_UPDATE_KEY, String(enabled)); }} networkIsolation={networkIsolation} onNetworkIsolationChange={enabled => { setNetworkIsolation(enabled); window.localStorage.setItem(NETWORK_ISOLATION_KEY, String(enabled)); }} updateState={updateState} updateError={updateError ? updateFailureMessage(updateError) : undefined} updateStageLabel={updating ? UPDATE_STAGE_LABELS[updateState as UpdateStage] : undefined} updating={updating} availableVersion={availableUpdate?.version} ignoredUpdateVersion={ignoredUpdateVersion} pendingUpdateReminder={pendingUpdateReminder} visit={visit} checkUpdate={checkUpdate} onShowUpdate={() => setUpdateDialogOpen(true)} onShowAvailableUpdate={() => { setPendingUpdateReminder(false); setUpdateDialogOpen(true); }} />
+      <SettingsDialog onClose={() => setSettings(false)} onOpenGuide={() => { setSettings(false); setFeatureGuideOpen(true); }} alLanguage={alLanguage} onLanguageChange={value => { setAlLanguage(value); window.localStorage.setItem(AL_LANGUAGE_KEY, value); }} opCyclePeriodMs={opCyclePeriodMs} onOpCyclePeriodChange={value => { setOpCyclePeriodMs(value); window.localStorage.setItem(OP_CYCLE_PERIOD_KEY, String(value)); }} autoCheckUpdates={autoCheckUpdates} onAutoCheckChange={enabled => { setAutoCheckUpdates(enabled); window.localStorage.setItem(AUTO_UPDATE_KEY, String(enabled)); }} networkIsolation={networkIsolation} isolationNotice={settingsIsolationNotice} isolationBusy={isolationBusy} isolationActionDisabled={busy || disconnectBusy || eepromExclusive || status.cycle_running} isolationActionHint={status.cycle_running ? "请先停止周期通信" : ""} onAuthorizeIsolation={() => void autoIsolate()} onNetworkIsolationChange={enabled => { setNetworkIsolation(enabled); window.localStorage.setItem(NETWORK_ISOLATION_KEY, String(enabled)); }} updateState={updateState} updateError={updateError ? updateFailureMessage(updateError) : undefined} updateStageLabel={updating ? UPDATE_STAGE_LABELS[updateState as UpdateStage] : undefined} updating={updating} availableVersion={availableUpdate?.version} ignoredUpdateVersion={ignoredUpdateVersion} pendingUpdateReminder={pendingUpdateReminder} visit={visit} checkUpdate={checkUpdate} onShowUpdate={() => setUpdateDialogOpen(true)} onShowAvailableUpdate={() => { setPendingUpdateReminder(false); setUpdateDialogOpen(true); }} />
     }
     {featureGuideOpen &&
       <FeatureGuideDialog onClose={() => setFeatureGuideOpen(false)} />
