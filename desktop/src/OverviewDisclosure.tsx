@@ -4,9 +4,7 @@ import { Box, Button, Stack, Typography } from "@mui/material";
 import { ExpandLessRounded, ExpandMoreRounded } from "@mui/icons-material";
 
 /**
- * One disclosure affordance for every overview card, so "展开…" buttons sit at the same
- * place with the same typography, and the expanded detail is rendered *inside* its own
- * card instead of as a detached card further down the page.
+ * A shared disclosure button for overview cards.
  */
 export function useDisclosure(label: string, controls: string) {
   const [expanded, setExpanded] = useState(false);

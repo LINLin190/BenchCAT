@@ -5,6 +5,7 @@ import { ChevronRight, SearchRounded } from "@mui/icons-material";
 import { BridgeRequestError, bridgeRequest } from "./api";
 import { cia402Index, isCia402 } from "./cia402";
 import { isSlaveStateUnknown } from "./slaveState";
+import { EmptyState } from "./pageShared";
 import { hex, type CoeDictionary, type CoeEntry, type CoeObject, type SlaveInfo } from "./types";
 import { ValueEditor, type CellEdit, type EditorValue } from "./ValueEditor";
 import {
@@ -82,6 +83,11 @@ function AddressAccess({ position, run }: { position: number; run: Run }) {
   const [subindex, setSubindex] = useState("0");
   const [data, setData] = useState("");
   const [busy, setBusy] = useState(false);
+  const indexInput = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    indexInput.current?.closest("main")?.scrollTo({ top: 0 });
+    indexInput.current?.focus({ preventScroll: true });
+  }, []);
   const address = { position, index: Number(index), subindex: Number(subindex) };
 
   const request = async (write: boolean) => {
@@ -110,7 +116,7 @@ function AddressAccess({ position, run }: { position: number; run: Run }) {
   };
 
   return <div className="process-byte-editor coe-address-bar">
-    <TextField label="索引" size="small" sx={{ width: 96, flexShrink: 0 }} value={index}
+    <TextField label="索引" size="small" sx={{ width: 96, flexShrink: 0 }} value={index} inputRef={indexInput}
       onChange={event => setIndex(event.target.value)} inputProps={{ className: "mono" }} />
     <TextField label="子索引" size="small" sx={{ width: 64, flexShrink: 0 }} value={subindex}
       onChange={event => setSubindex(event.target.value)} inputProps={{ className: "mono" }} />
@@ -121,8 +127,9 @@ function AddressAccess({ position, run }: { position: number; run: Run }) {
   </div>;
 }
 
-export function CoePage({ slave, run, actionsHost, cacheKey, cache, readAttempts, onCache }: {
+export function CoePage({ slave, hasSlaves, run, actionsHost, cacheKey, cache, readAttempts, onCache }: {
   slave?: SlaveInfo;
+  hasSlaves: boolean;
   run: Run;
   actionsHost: HTMLElement | null;
   cacheKey: string;
@@ -210,9 +217,6 @@ export function CoePage({ slave, run, actionsHost, cacheKey, cache, readAttempts
   const progress = cache?.progress;
   const query = search.trim().toLowerCase();
   const range = categories[category];
-  const empty = !slave ? "在左侧选择从站后查看 CoE 对象"
-    : bit === undefined ? (isSlaveStateUnknown(slave) || (slave.state !== 1 && slave.state !== 3) ? "从站状态未知，请刷新状态" : `当前为 ${slave.state === 1 ? "INIT" : "BOOT"}，切换到 PREOP 后自动读取`)
-    : cache?.dictionaryError ?? (!dictionary ? "正在读取对象字典…" : undefined);
 
   const actions = actionsHost && createPortal(<>
     <Button size="small" variant="outlined" disabled={bit === undefined || !dictionary || Boolean(progress) || Boolean(edit?.writing)}
@@ -223,6 +227,9 @@ export function CoePage({ slave, run, actionsHost, cacheKey, cache, readAttempts
     <Button size="small" variant="text" disabled={!slave || bit === undefined} aria-expanded={addressOpen}
       onClick={() => setAddressOpen(!addressOpen)}>按索引访问</Button>
   </>, actionsHost);
+  if (!slave) return <>{actions}<EmptyState text={hasSlaves ? "在左侧选择从站后查看 CoE 对象" : "连接网卡并扫描后查看 CoE 对象"} /></>;
+  const empty = bit === undefined ? (isSlaveStateUnknown(slave) || (slave.state !== 1 && slave.state !== 3) ? "从站状态未知，请刷新状态" : `当前为 ${slave.state === 1 ? "INIT" : "BOOT"}，切换到 PREOP 后自动读取`)
+    : cache?.dictionaryError ?? (!dictionary ? "正在读取对象字典…" : undefined);
 
   const submit = async (address: Address, entry: CoeEntry, name: string, parsed: EditorValue) => {
     if (position === undefined || bit === undefined || !(entry.access & (1 << (bit + 3)))) return "当前状态不可写";
@@ -361,7 +368,7 @@ export function CoePage({ slave, run, actionsHost, cacheKey, cache, readAttempts
         {bit !== undefined && cache?.dictionaryError && <div><Button size="small" variant="text" onClick={loadDictionary}>重试</Button></div>}
       </div> : <table className="data-table coe-table">
         <colgroup><col style={{ width: 106 }} /><col /><col style={{ width: 68 }} /><col style={{ width: 116 }} />
-          <col style={{ width: "42%" }} /></colgroup>
+          <col style={{ width: "40%" }} /></colgroup>
         <thead><tr>
           <th scope="col">索引</th><th scope="col"><div className="coe-name-head">
             <button type="button" className="coe-chevron bus-chevron" title={allExpanded ? "收起全部" : "展开全部"}

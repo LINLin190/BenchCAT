@@ -114,7 +114,6 @@ export const MessageHistoryPanel = memo(function MessageHistoryPanel({ messages,
   };
 
   return <>
-    <Tooltip title={open ? "" : unreadErrors ? "有未读错误" : unread ? "有未读警告" : "查看消息历史"}>
       <Button className="status-bar-message" ref={trigger} aria-label="消息历史" aria-expanded={open} aria-controls="message-history-panel"
         onClick={() => open ? close() : setOpen(true)} onKeyDown={event => {
           if (open && event.key === "Escape") { event.stopPropagation(); close(); }
@@ -124,7 +123,6 @@ export const MessageHistoryPanel = memo(function MessageHistoryPanel({ messages,
           {!!unread && <span className="status-bar-message-dot" data-error={Boolean(unreadErrors)} />}
         </span>消息历史
       </Button>
-    </Tooltip>
     <MessageDock entries={entries} messages={messages} onMessagesConsumed={onMessagesConsumed} progress={progress} open={open} onShowRecord={showRecord} onHistorySettled={historySettled}>
     <Box id="message-history-panel" ref={panel} role="region" aria-labelledby="message-history-title" tabIndex={open ? -1 : undefined} onKeyDown={event => {
       if (event.key === "Escape") { event.stopPropagation(); close(); }

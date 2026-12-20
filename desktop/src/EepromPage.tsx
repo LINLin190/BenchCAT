@@ -420,7 +420,7 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
   const showOperationStatus = activeProgress || (!operationInProgress && (backupPath || operationResult));
 
   return <Box className="eeprom-workspace">
-    {!slave ? <Box sx={{ flex: 1 }}><EmptyState text="在左侧选择从站" /></Box> : <>
+    {!slave ? <Box sx={{ flex: 1 }}><EmptyState text={status.slaves.length ? "在左侧选择从站" : "连接网卡并扫描后查看 EEPROM"} /></Box> : <>
       <Box className="eeprom-content">
       <Box className="eeprom-top">
         <Box className="eeprom-comparison">

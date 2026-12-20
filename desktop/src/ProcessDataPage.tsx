@@ -80,7 +80,7 @@ export function ProcessDataPage({ slave, status, snapshot, run, actionsHost, map
       setEdit(undefined);
       void load();
     }}>刷新映射</Button>, actionsHost);
-  if (!slave) return <>{actions}<EmptyState text="在左侧选择从站后查看过程数据" /></>;
+  if (!slave) return <>{actions}<EmptyState text={status.slaves.length ? "在左侧选择从站后查看过程数据" : "连接网卡并扫描后查看过程数据"} /></>;
 
   const inCycle = slaveInCycle(status, slave.position);
   const index = slave.position - 1;
@@ -89,7 +89,7 @@ export function ProcessDataPage({ slave, status, snapshot, run, actionsHost, map
   const rawOutput = snapshot?.outputs?.[index];
   const inputImage = inCycle && !inputInvalid ? imageBytes(rawInput) : undefined;
   const outputImage = inCycle ? imageBytes(rawOutput) : undefined;
-  const notice = !inCycle ? "从站未在周期通信中，在“概览”页切换到 SAFEOP 或 OP 后显示在线值"
+  const notice = !inCycle ? "从站未在周期通信中，切换到 SAFEOP 或 OP 后显示在线值"
     : inputInvalid ? "该从站输入数据无效，未显示在线值"
     : knownState === 4 ? "当前为 SAFEOP，输入有效，输出可写入并在 OP 后生效" : undefined;
 
@@ -177,7 +177,7 @@ export function ProcessDataPage({ slave, status, snapshot, run, actionsHost, map
         <strong>{title}</strong><span className="mono process-size">{byteSize(size)}</span>{extra}
       </div></td></tr>
       {rows(entries, image, outputSection)}
-      {outputSection && bytesExpanded && <tr><td className="process-byte-cell" colSpan={6}>
+      {outputSection && inCycle && bytesExpanded && <tr><td className="process-byte-cell" colSpan={6}>
         <div className="process-byte-editor">
           <TextField fullWidth size="small" placeholder="例如 0F 00 00 00 …" value={output} onChange={event => setOutput(event.target.value)}
             disabled={!inCycle || bytesWriting} error={lengthMismatch} helperText={lengthMismatch ? `长度不符：需要 ${slave.output_size} B，当前 ${outputBytes} B` : undefined}
@@ -210,7 +210,7 @@ export function ProcessDataPage({ slave, status, snapshot, run, actionsHost, map
           </tr></thead>
           {section("输入 · TxPDO", slave.input_size, mapping?.tx, inputImage, rawInput)}
           {section("输出 · RxPDO", slave.output_size, mapping?.rx, outputImage, rawOutput,
-            <Button size="small" variant="text" className="process-byte-toggle" aria-expanded={bytesExpanded} endIcon={<ExpandMore />}
+            inCycle && <Button size="small" variant="text" className="process-byte-toggle" aria-expanded={bytesExpanded} endIcon={<ExpandMore />}
               onClick={() => setBytesExpanded(!bytesExpanded)}>按字节写入</Button>, true)}
         </table>
       </Card>

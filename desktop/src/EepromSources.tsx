@@ -1,4 +1,4 @@
-import { memo, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Alert, Box, Button, IconButton, InputAdornment, List, ListItemButton, Popover, Stack, Tab, Tabs, TextField, Tooltip, Typography } from "@mui/material";
 import { CloseRounded, DeleteOutlineRounded, ExpandMoreRounded, FolderOpenRounded, ListAltRounded, RefreshRounded, SearchRounded, StarOutlineRounded, StarRounded } from "@mui/icons-material";
 import { BridgeRequestError, bridgeRequest, revealPath } from "./api";
@@ -39,6 +39,7 @@ export const EepromSources = memo(function EepromSources({ recent, current, disa
     return () => { cancelled = true; };
   }, [active, revision]);
   const entries = useMemo(() => fixedEsiEntries(fixed, library.entries), [fixed, library]);
+  useLayoutEffect(() => { if (anchor && !recent.length && entries.length) setTab(1); }, [anchor, recent.length, entries.length]);
   const libraryIcons = useMemo(() => new Map(library.entries.map(entry => [fixedEsiKey(entry), entry.icon])), [library.entries]);
   const search = useDeferredValue(query).trim().toLowerCase();
   const recentSearch = useMemo(() => recent.map(path => ({ path, text: path.toLowerCase() })), [recent]);
