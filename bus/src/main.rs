@@ -20,8 +20,11 @@ const MAX_FRAME_BYTES: usize = 8 * 1024 * 1024;
 #[serde(tag = "method", content = "params", rename_all = "snake_case")]
 enum Request {
     ListAdapters {},
+    IsolationStatus { adapter: String },
     Open {
         adapter: String,
+        #[serde(default)]
+        allow_isolation: bool,
     },
     Close {},
     FrameStats {},
@@ -210,6 +213,7 @@ fn dispatch(
     channel: &mut Option<Transport>,
     sessions: &mut CoeSessions,
     process: &mut ProcessDataSession,
+    lease: &mut Option<benchcat_nethelper::Lease>,
     arrival: Instant,
     epoch: u64,
 ) -> Result<Value, TransportError> {
@@ -227,13 +231,24 @@ fn dispatch(
                     .collect(),
             ));
         }
-        Request::Open { adapter } => {
-            *channel = None;
+        Request::IsolationStatus { adapter } => {
+            return benchcat_nethelper::authorized(&adapter).map(Value::Bool)
+                .map_err(TransportError::isolation_failed);
+        }
+        Request::Open { adapter, allow_isolation } => {
+            if channel.is_some() {
+                return Err(TransportError::failed("网卡已连接，请先断开"));
+            }
             sessions.clear();
             process.invalidate();
-            bus.open(adapter)?;
+            *lease = benchcat_nethelper::acquire(&adapter, allow_isolation)
+                .map_err(TransportError::isolation_failed)?;
+            if let Err(error) = bus.open(adapter) {
+                drop(lease.take());
+                return Err(error);
+            }
             *channel = Some(Transport::new(bus.clone()));
-            return Ok(Value::Null);
+            return Ok(json!({"isolated": lease.is_some()}));
         }
         Request::Close {} => {
             let cleanup = channel.as_mut().map_or(Ok(()), |channel| {
@@ -244,8 +259,15 @@ fn dispatch(
             sessions.clear();
             process.invalidate();
             bus.close()?;
+            let result = match lease.take() {
+                Some(active) => match active.release() {
+                    Ok(()) => json!({"restored": true}),
+                    Err(reason) => json!({"restored": false, "restore_error": reason}),
+                },
+                None => Value::Null,
+            };
             cleanup?;
-            return Ok(Value::Null);
+            return Ok(result);
         }
         request => request,
     };
@@ -566,12 +588,13 @@ fn serve(input: impl Read, output: impl Write + Send) -> Result<(), Box<dyn std:
             let mut channel = None;
             let mut sessions = CoeSessions::new();
             let mut process = ProcessDataSession::default();
+            let mut lease = None;
             while let Ok(Job { id, request, arrival, epoch }) = incoming.recv() {
                 let generation = channel.as_ref().map(Transport::topology_generation);
                 let result = if op_bus.is_closing() {
                     Err(TransportError::not_sent())
                 } else {
-                    dispatch(request, op_bus, &mut channel, &mut sessions, &mut process, arrival, epoch)
+                    dispatch(request, op_bus, &mut channel, &mut sessions, &mut process, &mut lease, arrival, epoch)
                 };
                 if generation.zip(channel.as_ref().map(Transport::topology_generation))
                     .is_some_and(|(previous, current)| previous != current) {
@@ -582,14 +605,16 @@ fn serve(input: impl Read, output: impl Write + Send) -> Result<(), Box<dyn std:
             if let Some(channel) = &mut channel {
                 process.clear_disconnected_dc(channel, op_bus);
             }
+            lease
         });
         let read_result = read_requests(input, &jobs, |epoch| bus.cycle_stop(epoch), &outbox);
         bus.cancel_operations();
         let _ = bus.cycle_stop(u64::MAX);
         drop(jobs);
-        operations.join().unwrap();
+        let lease = operations.join().unwrap();
         bus.shutdown();
         bus_thread.join().unwrap();
+        drop(lease);
         outbox.close();
         let write_result = writer.join().unwrap();
         read_result?;
@@ -609,6 +634,15 @@ fn main() -> std::process::ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn open_request_defaults_isolation_to_off() {
+        let request: Request = serde_json::from_value(json!({
+            "method": "open",
+            "params": {"adapter": "adapter"}
+        })).unwrap();
+        assert!(matches!(request, Request::Open { adapter, allow_isolation: false } if adapter == "adapter"));
+    }
 
     #[test]
     fn fault_discards_snapshot_waiting_to_be_written() {

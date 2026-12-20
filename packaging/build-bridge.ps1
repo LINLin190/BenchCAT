@@ -2,6 +2,7 @@ $ErrorActionPreference = 'Stop'
 
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $busRoot = Join-Path $projectRoot 'bus'
+$helperRoot = Join-Path $projectRoot 'nethelper'
 $tauriRoot = Join-Path $projectRoot 'desktop\src-tauri'
 $resourceRoot = Join-Path $tauriRoot 'resources\bridge'
 $workRoot = Join-Path $tauriRoot 'target\pyinstaller'
@@ -38,6 +39,16 @@ if (-not (Test-Path -LiteralPath $busExecutable)) {
     throw "Rust bus executable was not produced: $busExecutable"
 }
 
+$helperTarget = Join-Path $helperRoot 'target'
+& $cargoPath build --release --locked --manifest-path (Join-Path $helperRoot 'Cargo.toml') --target-dir $helperTarget
+if ($LASTEXITCODE -ne 0) {
+    throw "Rust network helper build failed with exit code $LASTEXITCODE."
+}
+$helperExecutable = Join-Path $helperTarget 'release\benchcat-nethelper.exe'
+if (-not (Test-Path -LiteralPath $helperExecutable)) {
+    throw "Rust network helper executable was not produced: $helperExecutable"
+}
+
 New-Item -ItemType Directory -Force -Path $workRoot, $distRoot | Out-Null
 
 python -m PyInstaller `
@@ -61,5 +72,6 @@ if (Test-Path -LiteralPath $resourceRoot) {
 }
 Copy-Item -LiteralPath $builtBridge -Destination $resourceRoot -Recurse
 Copy-Item -LiteralPath $busExecutable -Destination (Join-Path $resourceRoot 'benchcat-bus.exe')
+Copy-Item -LiteralPath $helperExecutable -Destination (Join-Path $resourceRoot 'benchcat-nethelper.exe')
 New-Item -ItemType File -Force -Path (Join-Path $resourceRoot '.gitkeep') | Out-Null
 Write-Host "Bridge onedir resource: $resourceRoot" -ForegroundColor Green

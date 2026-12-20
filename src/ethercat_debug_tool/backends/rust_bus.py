@@ -84,7 +84,12 @@ class RustCoeInfoUnavailable(PassiveDiscoveryError):
     pass
 
 
+class RustIsolationError(PassiveDiscoveryError):
+    adapter_label: str | None = None
+
+
 ERROR_TYPES = {
+    "isolation_failed": RustIsolationError,
     "no_response": PassiveNoResponse,
     "not_sent": RustNotSent,
     "unconfirmed": RustUnconfirmed,
@@ -126,8 +131,10 @@ def _build_error(error: dict[str, Any]) -> Exception:
 
 
 class RustBusTransport:
-    def __init__(self, adapter_name: str) -> None:
+    def __init__(self, adapter_name: str, allow_isolation: bool = False) -> None:
         self.adapter_name = adapter_name
+        self.allow_isolation = allow_isolation
+        self.isolated = False
         self.events_ready: threading.Event | None = None
         self._process: subprocess.Popen[bytes] | None = None
         self._request_id = 0
@@ -365,26 +372,43 @@ class RustBusTransport:
                 return
             self._start_reader()
             try:
-                self._request("open", adapter=self.adapter_name)
+                params: dict[str, Any] = {"adapter": self.adapter_name}
+                if self.allow_isolation:
+                    params["allow_isolation"] = True
+                result = self._request("open", **params)
+                self.isolated = bool(result.get("isolated", False)) if isinstance(result, dict) else False
             except Exception:
                 self.close()
                 raise
 
-    def close(self) -> None:
+    def isolation_authorized(self) -> bool:
+        return bool(self._request("isolation_status", adapter=self.adapter_name))
+
+    def close(self) -> dict[str, Any] | None:
         with self._lifecycle:
             with self._lock:
-                process, self._process = self._process, None
+                process = self._process
+            result = None
             if process is not None:
-                # Keep draining stdout while EOF stops the Rust cycle and releases the NIC.
+                # Keep draining stdout while close stops the cycle and releases the NIC.
                 assert process.stdin is not None and self._reader is not None
+                if self.isolated:
+                    try:
+                        result = self._request("close")
+                    except PassiveDiscoveryError as exc:
+                        result = {"restored": False, "restore_error": str(exc)}
                 process.stdin.close()
                 self._reader.join()
                 process.wait()
                 self._reader = None
+                self.isolated = False
+                with self._lock:
+                    self._process = None
             with self._lock:
                 self._events.clear()
                 self._latest_snapshot = None
                 self._event_session_id = None
+            return result
 
     def cycle_stop(self) -> None:
         self._request("cycle_stop")

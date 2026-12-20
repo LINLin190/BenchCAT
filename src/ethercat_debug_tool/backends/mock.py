@@ -107,10 +107,14 @@ class MockBackend:
     def enumerate_adapters(self) -> list[AdapterInfo]:
         return [AdapterInfo("demo0", "Demo EtherCAT Adapter (no hardware writes)")]
 
-    def connect(self, adapter_name: str) -> None:
+    def connect(self, adapter_name: str, allow_isolation: bool = False) -> bool:
         if adapter_name != "demo0":
             raise CommunicationError(f"Unknown demo adapter: {adapter_name}")
         self._connected = True
+        return False
+
+    def isolation_authorized(self) -> bool:
+        return False
 
     def disconnect(self) -> None:
         self._connected = False

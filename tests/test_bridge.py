@@ -25,6 +25,7 @@ from ethercat_debug_tool.backends.ethercat_backend import (
 from ethercat_debug_tool.backends.mock import MockBackend
 from ethercat_debug_tool.backends.rust_bus import (
     RustBusTransport,
+    RustIsolationError,
     RustLayoutError,
     RustNotSent,
     RustUnconfirmed,
@@ -159,6 +160,46 @@ def test_auto_scan_restores_preferred_selection_and_disconnects_when_empty() -> 
     assert attempts[0]["adapter"] == "adapter-b"
     assert all(attempt["slave_count"] == 0 for attempt in attempts)
     assert backend.connected is False
+
+
+def test_isolation_error_keeps_reason_and_adapter() -> None:
+    exc = RustIsolationError("网卡被其他 BenchCAT 占用")
+    exc.adapter_label = "Adapter A"
+    error = _structured_error(exc, request_id=1, method="auto_scan", spec=None, session_id=1)
+    assert error["code"] == "ISOLATION_FAILED"
+    assert error["adapter_label"] == "Adapter A"
+    assert error["user_message"] == "隔离网卡失败（网卡被其他 BenchCAT 占用）"
+
+
+def test_auto_scan_isolates_only_after_authorized_probe_finds_slaves(tmp_path) -> None:
+    class AuthorizedBackend(MultiAdapterBackend):
+        def isolation_authorized(self) -> bool:
+            return True
+
+        def connect(self, adapter: str, allow_isolation: bool = False) -> bool:
+            self.calls.append(f"connect:{adapter}:{allow_isolation}")
+            self.current = adapter
+            self.connected = True
+            return allow_isolation
+
+        def disconnect(self) -> None:
+            self.calls.append(f"disconnect:{self.current}")
+            self.connected = False
+            self.current = ""
+
+    backend = AuthorizedBackend("adapter-a")
+    runtime = BridgeRuntime(RecordingWriter(), backend_factory=lambda: backend,
+                            audit_path=tmp_path / "audit.jsonl")
+    try:
+        result = runtime._auto_scan("", allow_isolation=True)
+        assert result["connected"] is True
+        assert result["isolated"] is True
+        assert backend.calls == [
+            "connect:adapter-a:False", "scan:adapter-a", "disconnect:adapter-a",
+            "connect:adapter-a:True", "scan:adapter-a",
+        ]
+    finally:
+        runtime.shutdown()
 
 
 def test_auto_scan_records_adapter_timeout_before_faulting_worker(monkeypatch, tmp_path) -> None:

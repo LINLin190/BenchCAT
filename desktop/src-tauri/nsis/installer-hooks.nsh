@@ -24,6 +24,25 @@
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
 !macroend
 
+!macro NSIS_HOOK_PREUNINSTALL
+  ${If} $UpdateMode <> 1
+    ClearErrors
+    ReadRegStr $0 HKLM "SYSTEM\CurrentControlSet\Services\BenchCATNetworkHelper" "ImagePath"
+    IfErrors nethelper_uninstall_done
+      IfFileExists "$INSTDIR\bridge\benchcat-nethelper.exe" 0 nethelper_uninstall_failed
+      ; Run the packaged copy so the service executable can be deleted after it exits.
+      ClearErrors
+      ExecShellWait "runas" "$INSTDIR\bridge\benchcat-nethelper.exe" "uninstall" SW_HIDE
+      IfErrors nethelper_uninstall_failed
+      ClearErrors
+      ReadRegStr $0 HKLM "SYSTEM\CurrentControlSet\Services\BenchCATNetworkHelper" "ImagePath"
+      IfErrors nethelper_uninstall_done
+    nethelper_uninstall_failed:
+      Abort
+    nethelper_uninstall_done:
+  ${EndIf}
+!macroend
+
 !macro NSIS_HOOK_POSTUNINSTALL
   ${If} $UpdateMode <> 1
     DeleteRegKey SHCTX "Software\Classes\SystemFileAssociations\.xml\shell\BenchCAT.EepromFlash"

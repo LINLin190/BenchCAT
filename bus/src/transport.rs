@@ -90,6 +90,10 @@ impl TransportError {
         Self::new("failed", message)
     }
 
+    pub fn isolation_failed(reason: String) -> Self {
+        Self::new("isolation_failed", reason)
+    }
+
     // Argument errors; the Python client raises ValueError like the old channel.
     fn invalid(message: impl Into<String>) -> Self {
         Self::new("invalid", message)

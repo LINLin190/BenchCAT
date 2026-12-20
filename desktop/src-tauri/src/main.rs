@@ -356,6 +356,93 @@ fn take_eeprom_open_requests(state: State<'_, EepromOpenRequests>) -> Vec<String
     std::mem::take(&mut *state.0.lock().unwrap())
 }
 
+#[tauri::command]
+async fn network_isolation_status(
+    adapter: String,
+) -> Result<benchcat_nethelper::Status, String> {
+    tauri::async_runtime::spawn_blocking(move || benchcat_nethelper::status(&adapter))
+        .await
+        .map_err(|error| format!("网卡状态查询失败（{error}）"))?
+}
+
+#[tauri::command]
+async fn authorize_network_isolation(
+    app: tauri::AppHandle,
+    adapter: String,
+) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let guid = benchcat_nethelper::adapter_guid(&adapter)
+            .ok_or_else(|| "无法识别网卡".to_string())?;
+        let sid = benchcat_nethelper::user_sid()?;
+        let executable = network_helper_path(&app)?;
+        run_network_helper_as_admin(&executable, &format!("authorize {guid} {sid}"))
+    })
+    .await
+    .map_err(|error| format!("网卡授权失败（{error}）"))?
+}
+
+fn network_helper_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    #[cfg(debug_assertions)]
+    {
+        let _ = app;
+        Ok(PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../nethelper/target/release/benchcat-nethelper.exe"))
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        app.path()
+            .resolve("bridge/benchcat-nethelper.exe", tauri::path::BaseDirectory::Resource)
+            .map_err(|error| format!("无法定位网卡助手：{error}"))
+    }
+}
+
+#[cfg(windows)]
+fn run_network_helper_as_admin(executable: &Path, arguments: &str) -> Result<bool, String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_CANCELLED};
+    use windows_sys::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject, INFINITE};
+    use windows_sys::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
+
+    let verb: Vec<u16> = "runas".encode_utf16().chain(Some(0)).collect();
+    let file: Vec<u16> = executable.as_os_str().encode_wide().chain(Some(0)).collect();
+    let params: Vec<u16> = arguments.encode_utf16().chain(Some(0)).collect();
+    let mut info: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
+    info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
+    info.fMask = SEE_MASK_NOCLOSEPROCESS;
+    info.lpVerb = verb.as_ptr();
+    info.lpFile = file.as_ptr();
+    info.lpParameters = params.as_ptr();
+    info.nShow = 0;
+    if unsafe { ShellExecuteExW(&mut info) } == 0 {
+        let error = unsafe { GetLastError() };
+        if error == ERROR_CANCELLED {
+            return Ok(false);
+        }
+        return Err(format!("无法启动网卡助手（错误码 {error}）"));
+    }
+    if info.hProcess.is_null() {
+        return Err("无法等待网卡助手完成".into());
+    }
+    let waited = unsafe { WaitForSingleObject(info.hProcess, INFINITE) };
+    let mut exit_code = 1;
+    let queried = unsafe { GetExitCodeProcess(info.hProcess, &mut exit_code) };
+    unsafe { CloseHandle(info.hProcess) };
+    if waited != 0 || queried == 0 || exit_code != 0 {
+        if waited == 0 && queried != 0 && exit_code == 1 {
+            return Err("网卡助手未完成授权，请检查服务状态".into());
+        }
+        return Err(format!(
+            "网卡助手执行失败（等待结果 {waited}，查询结果 {queried}，退出码 {exit_code}）"
+        ));
+    }
+    Ok(true)
+}
+
+#[cfg(not(windows))]
+fn run_network_helper_as_admin(_executable: &Path, _arguments: &str) -> Result<bool, String> {
+    Err("网卡助手仅支持 Windows".into())
+}
+
 #[cfg(windows)]
 fn create_eeprom_open_pipe() -> Result<File, String> {
     use std::os::windows::io::FromRawHandle;
@@ -1759,6 +1846,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             bridge_request,
             bridge_host_state,
+            network_isolation_status,
+            authorize_network_isolation,
             reveal_path,
             open_external,
             read_register_manual,

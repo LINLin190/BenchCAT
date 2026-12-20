@@ -37,6 +37,7 @@ from .rust_bus import (
     RustBusTransport,
     RustCoeInfoUnavailable,
     RustCoeUnsupported,
+    RustIsolationError,
     RustLayoutError,
     RustNotConfigured,
     RustNotInCycle,
@@ -238,14 +239,16 @@ class EthercatBackend:
         except PassiveDiscoveryError as exc:
             raise EnvironmentError(hint) from exc
 
-    def connect(self, adapter_name: str) -> None:
-        passive = RustBusTransport(adapter_name)
+    def connect(self, adapter_name: str, allow_isolation: bool = False) -> bool:
+        passive = RustBusTransport(adapter_name, True) if allow_isolation else RustBusTransport(adapter_name)
         if self.events_ready is not None:
             passive.events_ready = self.events_ready
         try:
             passive.open()
         except (ConnectionError, OSError, PassiveDiscoveryError) as exc:
             passive.close()
+            if isinstance(exc, RustIsolationError):
+                raise
             hint = "请检查网卡状态、管理员权限以及 Npcap 的 WinPcap API-compatible Mode"
             if ctypes.util.find_library("wpcap") is None:
                 hint = "未检测到 Npcap，请安装 Npcap 并启用 WinPcap API-compatible Mode"
@@ -258,16 +261,22 @@ class EthercatBackend:
             self.events_ready.set()
         if self.on_trace_connect is not None:
             self.on_trace_connect(adapter_name)
+        return allow_isolation and passive.isolated
 
-    def disconnect(self) -> None:
+    def disconnect(self) -> dict[str, Any] | None:
+        result = None
         try:
             if self._passive is not None:
-                self._passive.close()
+                result = self._passive.close()
         finally:
             self._passive = None
             self._adapter_name = None
             self._connected = False
             self._slaves = []
+        return result
+
+    def isolation_authorized(self) -> bool:
+        return self._passive is not None and self._passive.isolation_authorized()
 
     def _require_connection(self) -> None:
         if not self._connected or self._passive is None:

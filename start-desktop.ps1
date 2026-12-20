@@ -210,6 +210,18 @@ if ($Check) {
     exit 0
 }
 
+$cargoCommand = Get-Command cargo -ErrorAction Stop
+$helperManifest = Join-Path $PSScriptRoot 'nethelper\Cargo.toml'
+$helperTarget = Join-Path $PSScriptRoot 'nethelper\target'
+$helperExecutable = Join-Path $helperTarget 'release\benchcat-nethelper.exe'
+& $cargoCommand.Source build --release --locked --manifest-path $helperManifest --target-dir $helperTarget
+if ($LASTEXITCODE -ne 0) {
+    throw "Rust network helper build failed with exit code $LASTEXITCODE."
+}
+if (-not (Test-Path -LiteralPath $helperExecutable)) {
+    throw "Rust network helper executable was not produced: $helperExecutable"
+}
+
 Stop-ProjectVite -RejectForeignListener
 
 Push-Location $desktopRoot

@@ -88,6 +88,19 @@ class FakeRustBus(RustBusTransport):
         return self.read_many(0x01, 1 - position, requests, timeout_us)
 
 
+def test_isolated_transport_waits_for_restore(monkeypatch):
+    process = FramedProcess.scripted(
+        {"ok": True, "result": {"isolated": True}},
+        {"ok": True, "result": {"restored": True}},
+    )
+    monkeypatch.setattr(RustBusTransport, "_start", staticmethod(lambda: process))
+    backend = ethercat_backend.EthercatBackend()
+    assert backend.connect("adapter", True) is True
+    assert backend.disconnect() == {"restored": True}
+    assert [request["method"] for request in process.seen] == ["open", "close"]
+    assert process.seen[0]["params"] == {"adapter": "adapter", "allow_isolation": True}
+
+
 def test_frame_stats_round_trip_through_bridge(monkeypatch, tmp_path):
     class Writer:
         def event(self, *args):

@@ -38,6 +38,7 @@ from .backends.rust_bus import (
     RustCoeInfoUnavailable,
     RustCoeUnsupported,
     RustDcSyncError,
+    RustIsolationError,
     RustLayoutError,
     RustNotConfigured,
     RustNotInCycle,
@@ -436,6 +437,8 @@ _OPERATION_LABELS = {
 
 # Describe missing XML sources explicitly while preserving other operation errors.
 def _user_error_message(exc: BaseException, code: str, method: str, mutating: bool) -> str:
+    if code == "ISOLATION_FAILED":
+        return f"隔离网卡失败（{exc}）"
     if isinstance(exc, (CoeDictionaryUnavailable, RustCoeUnsupported)):
         return str(exc)
     if isinstance(exc, RegisterWriteVerificationError):
@@ -508,7 +511,9 @@ def _structured_error(
     session_id: int,
     snapshot: Any | None = None,
 ) -> dict[str, Any]:
-    if isinstance(exc, RegisterWriteVerificationError):
+    if isinstance(exc, RustIsolationError):
+        code = "ISOLATION_FAILED"
+    elif isinstance(exc, RegisterWriteVerificationError):
         code = "REGISTER_WRITE_MISMATCH"
     elif isinstance(exc, StateRequestDisplayError):
         code = "STATE_REQUEST_FAILED"
@@ -553,6 +558,8 @@ def _structured_error(
         "method": method,
         "session_id": session_id,
     }
+    if isinstance(exc, RustIsolationError):
+        error["adapter_label"] = exc.adapter_label
     if isinstance(exc, StateRequestDisplayError):
         error["details"] = exc.details
         error["operation_result"] = exc.operation_result
@@ -617,6 +624,7 @@ class BridgeRuntime:
         self._worker_lock = threading.Lock()
         self._active_hardware_session: int | None = None
         self._worker_stalled = False
+        self._isolated = False
         self._stopped = threading.Event()
         self._events = threading.Thread(target=self._event_loop, name="Bridge events", daemon=True)
         self._events.start()
@@ -665,6 +673,7 @@ class BridgeRuntime:
             "last_error": snapshot.last_error,
             "worker_healthy": not self._worker_stalled,
             "worker_state": self.worker.state.value,
+            "isolated": snapshot.connected and self._isolated,
             "queue_depth": self.worker.queue_depth,
         }
 
@@ -910,7 +919,7 @@ class BridgeRuntime:
                 self._fault_worker(f"通信服务操作超时（{timeout:g} 秒）")
             raise TimeoutError(f"通信服务操作超时（{timeout:g} 秒）") from exc
 
-    def _auto_scan(self, preferred_adapter: str) -> dict[str, Any]:
+    def _auto_scan(self, preferred_adapter: str, allow_isolation: bool = False) -> dict[str, Any]:
         adapters = list(self._submit("enumerate_adapters"))
         ordered = _ordered_adapters(adapters, preferred_adapter)
         attempts: list[dict[str, Any]] = []
@@ -964,12 +973,41 @@ class BridgeRuntime:
                 self.session_id,
             )
             if slaves:
+                isolated = False
+                try:
+                    authorized = allow_isolation and self._submit("isolation_authorized")
+                except BaseException as exc:
+                    if isinstance(exc, RustIsolationError):
+                        exc.adapter_label = description
+                    self._submit("disconnect")
+                    raise
+                if authorized:
+                    self._submit("disconnect")
+                    try:
+                        isolated = self._submit("connect", item.name, True, timeout=90)
+                    except RustIsolationError as exc:
+                        exc.adapter_label = description
+                        raise
+                    try:
+                        slaves = self._submit(
+                            "scan", on_discovered,
+                            timeout=AUTO_SCAN_ADAPTER_TIMEOUT_S,
+                            fault_on_timeout=False,
+                        )
+                    except BaseException:
+                        self._submit("disconnect", timeout=90)
+                        raise
+                    if not slaves:
+                        self._submit("disconnect", timeout=90)
+                        isolated = False
+                    attempt["slave_count"] = len(slaves)
                 return {
                     "adapters": adapters,
                     "selected_adapter": item.name,
-                    "connected": True,
+                    "connected": bool(slaves),
                     "slaves": slaves,
                     "attempts": attempts,
+                    "isolated": isolated and bool(slaves),
                 }
 
         selected = preferred_adapter if any(item.name == preferred_adapter for item in adapters) else ""
@@ -981,6 +1019,7 @@ class BridgeRuntime:
             "connected": False,
             "slaves": [],
             "attempts": attempts,
+            "isolated": False,
         }
 
     # Coalesce telemetry without delaying device requests or hiding stage boundaries.
@@ -1483,14 +1522,16 @@ class BridgeRuntime:
             if self.connected or self.cycle_running:
                 raise RuntimeError("自动扫描前必须先断开当前网卡")
             preferred = str(params.get("preferred_adapter") or "")
+            allow_isolation = bool(params.get("allow_isolation", False))
             try:
-                result = self._auto_scan(preferred)
+                result = self._auto_scan(preferred, allow_isolation)
             except BaseException as exc:
                 if not self._worker_stalled:
                     self.master_state.connect_failed(str(exc))
                     self._session_changed()
                 raise
             selected = str(result["selected_adapter"]) if result["connected"] else None
+            self._isolated = result["isolated"]
             self.master_state.auto_scan_completed(selected, result["slaves"])
             self._session_changed()
             return result
@@ -1498,8 +1539,13 @@ class BridgeRuntime:
             if self.connected:
                 raise RuntimeError("网卡已连接，请先断开")
             adapter = str(params["adapter"])
+            allow_isolation = bool(params.get("allow_isolation", False))
             try:
-                self._submit("connect", adapter)
+                if allow_isolation:
+                    self._isolated = self._submit("connect", adapter, True, timeout=90)
+                else:
+                    self._submit("connect", adapter)
+                    self._isolated = False
             except BaseException as exc:
                 if not self._worker_stalled:
                     self.master_state.connect_failed(str(exc))
@@ -1507,9 +1553,10 @@ class BridgeRuntime:
                 raise
             self.master_state.connect_succeeded(adapter)
             self._session_changed()
-            return {"connected": True}
+            return {"connected": True, "isolated": self._isolated}
         if method == "disconnect":
             failure: BaseException | None = None
+            result: Any = None
             if self._cycle_positions:
                 try:
                     self._stop_rust_cycle()
@@ -1517,7 +1564,7 @@ class BridgeRuntime:
                     self._fault_worker(f"断开前无法安全停止周期通信：{exc}")
                     raise
             try:
-                self._submit("disconnect")
+                result = self._submit("disconnect", timeout=90 if self._isolated else 15)
             except BaseException as exc:
                 failure = exc
             finally:
@@ -1526,7 +1573,7 @@ class BridgeRuntime:
                     self._session_changed()
             if failure is not None:
                 raise failure
-            return {"connected": False}
+            return {"connected": False, **(result if isinstance(result, dict) else {})}
         if method == "scan":
             if self._cycle_positions:
                 raise RuntimeError("请先将处于 OP 的从站切换到 SAFEOP，再重新扫描。")
