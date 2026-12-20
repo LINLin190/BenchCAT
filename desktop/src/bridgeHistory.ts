@@ -28,6 +28,7 @@ const operations: Record<string, string> = {
   esi_load: "打开 XML", eeprom_bin_load: "打开 BIN", esi_config_save: "保存 XML", sii_generate: "准备烧录目标",
   eeprom_flash: "烧录 EEPROM", eeprom_restore: "恢复 EEPROM", eeprom_read: "读取 EEPROM", eeprom_backup: "导出 BIN",
   sdo_read: "SDO 读取", sdo_write: "SDO 写入", coe_dictionary: "读取对象字典", pdo_mapping: "读取 PDO 映射",
+  pdo_options: "读取 PDO 分配", pdo_assign: "应用 PDO 分配",
   register_read: "寄存器读取", register_raw_read: "寄存器读取", register_raw_write: "寄存器写入",
   register_prepare_write: "寄存器写入", register_execute_write: "寄存器写入", register_snapshot: "寄存器读取",
   register_reset: "复位 ESC", stop_cycle: "周期通信", set_output: "写入输出", set_output_entry: "写入输出变量",
@@ -69,6 +70,14 @@ function syncDetail(raw: unknown): string | undefined {
 }
 interface HistoryError { message: string; code: string; failure?: BridgeFailure }
 
+export function assignmentFailure(failure?: BridgeFailure) {
+  const details = failure?.details;
+  const result = details && "assignment_result" in details ? details.assignment_result : "unknown";
+  const title = result === "restored" ? "未能应用，已恢复原来的分配"
+    : result === "unchanged" ? "未能应用" : "未能确认 PDO 分配，请重新读取";
+  return { title, unknown: result === "unknown" };
+}
+
 export function createHistoryRequest(method: string, params: Data, before?: WorkbenchStatus, options: HistoryOptions = {}) {
   if (options.history === false || !operations[method] || method === "enumerate_adapters" && options.history !== true
     || method === "register_snapshot" && options.history !== true && params.automatic !== false) return undefined;
@@ -102,7 +111,18 @@ export function createHistoryRequest(method: string, params: Data, before?: Work
     finish(result?: unknown, error?: HistoryError, after?: WorkbenchStatus) {
       if (finished) return;
       finished = true;
-      if (error?.code === "CANCELLED" || (method === "coe_dictionary" && error?.code === "PAGE_CHANGED")) return;
+      if (error?.code === "CANCELLED" || (["coe_dictionary", "pdo_options"].includes(method) && error?.code === "PAGE_CHANGED")) return;
+      if (method === "pdo_assign") {
+        const indices = (items: unknown) => array(items).map(index => hex(Number(index))).join("、") || "—";
+        const details = ["rx", "tx"].filter(key => params[key] !== undefined).map(key =>
+          `${error ? "请求 " : ""}${key === "rx" ? "0x1C12" : "0x1C13"}：${indices(params["expected_" + key])} → ${indices(params[key])}`);
+        if (error) {
+          const { title, unknown } = assignmentFailure(error.failure);
+          record({ result: unknown ? "warning" : "error", text: title, reason: error.message, historyOnly: true,
+            details: [...details, `错误码：${error.code}`] });
+        } else record({ result: "success", text: "已应用 PDO 分配", details });
+        return;
+      }
       const value = object(result);
       if (error?.code === "ISOLATION_FAILED") {
         const name = error.failure?.adapter_label || options.adapterLabel || adapter;
@@ -168,7 +188,7 @@ export function createHistoryRequest(method: string, params: Data, before?: Work
       } else if (error) {
         const stateDetails = ["read_states", "clear_error", "reconfig"].includes(method)
           ? finalSlaves.filter(slave => (position === 0 || slave.position === position) && !isSlaveStateHealthy(slave)).flatMap(slave => [stateText(slave), ...alReadings(slave)]) : [];
-        record({ result: error.failure?.operation_result === "unknown" ? "warning" : "error",
+        record({ result: error.failure?.operation_result === "unknown" ? "warning" : "error", historyOnly: method === "pdo_options",
           text: `${operation}${error.failure?.operation_result === "unknown" ? "结果未确认" : "失败"}`, reason: error.message,
           details: [...stateDetails, `错误码：${error.code}`, ...(error.failure?.message && error.failure.message !== error.message ? [error.failure.message] : [])] });
         return;

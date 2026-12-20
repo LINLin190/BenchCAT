@@ -1379,7 +1379,28 @@ export default function App() {
       const mappingKey = `${status.host_generation}:${status.session_id}:${slave?.position}`;
       const entry = pdoMappings[mappingKey];
       const version = entry?.version ?? 0;
-      return <ProcessDataPage key={`${mappingKey}:${version}`} {...props} status={status} actionsHost={actionsHost}
+      return <ProcessDataPage key={mappingKey} {...props} status={status} actionsHost={actionsHost}
+        busy={busy || stateRequestBusy}
+        onAssign={async changes => {
+          if (!slave) return;
+          mappingChange(mappingKey, "pending");
+          try {
+            await bridgeRequest("pdo_assign", {
+              position: slave.position, ...changes, cycle_period_ms: opCyclePeriodMs,
+              ...stateRequestParams([slave], slave.state, opCyclePeriodMs),
+            }, { successText: "已应用 PDO 分配" });
+          } finally {
+            // This also runs after navigation and after an inconclusive write.
+            mappingChange(mappingKey, "changed");
+            updateCoeCache(mappingKey, previous => {
+              if (!previous.dictionary) return previous;
+              const affected = (id: string) => [0x1C12, 0x1C13, 0x1C32, 0x1C33].includes(Number(id.split(":")[0]));
+              const values = Object.fromEntries(Object.entries(previous.values ?? {}).filter(([id]) => !affected(id)));
+              const round = previous.round ? Object.fromEntries(Object.entries(previous.round).filter(([id]) => !affected(id))) : values;
+              return { ...previous, values, round, changedValues: previous.changedValues?.filter(id => !affected(id)) };
+            });
+          }
+        }}
         memory={dataViews.current} dictionary={coeCache[mappingKey]?.dictionary}
         onJump={(id, parent) => {
           const key = `coe:${mappingKey}`;

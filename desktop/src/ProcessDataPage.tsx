@@ -6,7 +6,8 @@ import { BridgeRequestError, bridgeRequest } from "./api";
 import { cia402Index, isCia402 } from "./cia402";
 import { cycleStore } from "./cycleStore";
 import { EmptyState, RegisterDetailsPanel } from "./pageShared";
-import { matchesEntry, pdoId, useDataView, type DataNavigation } from "./dataView";
+import { jumpView, matchesEntry, pdoId, useDataView, type DataNavigation } from "./dataView";
+import { blockedDrive, PdoAssignment, usePdoAssignment, type Assign } from "./PdoAssignment";
 import { isSlaveStateUnknown } from "./slaveState";
 import { hex, slaveInCycle, stateLabel, type CoeDictionary, type PdoEntry, type PdoMapping, type SlaveInfo, type WorkbenchStatus } from "./types";
 import { entryHex, formatEntryValue, formatSdoString, littleEndianHex, littleEndianValue, parseSdoString, type StringMode } from "./valueCodec";
@@ -75,7 +76,9 @@ function ImagePosition({ entry, image }: { entry: PdoEntry; image?: Uint8Array }
   </>;
 }
 
-export function ProcessDataPage({ slave, status, run, actionsHost, mappingKey, version, mappingState, readAttempts, onMapping, memory, onJump, dictionary }: DataNavigation & {
+export function ProcessDataPage({ slave, status, run, actionsHost, mappingKey, version, mappingState, readAttempts, onMapping, memory, onJump, dictionary, busy, onAssign }: DataNavigation & {
+  busy: boolean;
+  onAssign: Assign;
   dictionary?: CoeDictionary;
   slave?: SlaveInfo;
   status: WorkbenchStatus;
@@ -93,7 +96,18 @@ export function ProcessDataPage({ slave, status, run, actionsHost, mappingKey, v
   const position = slave?.position;
   const knownState = slave && !isSlaveStateUnknown(slave) ? slave.state : undefined;
   const canRead = knownState === 2 || knownState === 4 || knownState === 8;
-  const mappingBusy = mappingState === "loading" || mappingState === "writing";
+  const assignment = usePdoAssignment(position, version, canRead, onAssign);
+  const mappingBusy = mappingState === "loading" || mappingState === "writing" || assignment.applying;
+  useLayoutEffect(() => {
+    setEdit(undefined);
+    setBytesWriting(false);
+  }, [version, setEdit]);
+  const onControl = (index: number) => {
+    const entry = typeof mappingState === "object" && mappingState.rx.find(item => item.index === index && !item.subindex);
+    if (!entry) return onJump(`${index}:0`, index);
+    assignment.setOpen(false);
+    navigation.setView(jumpView(navigation.view, pdoId(entry)));
+  };
   const load = useCallback(async () => {
     if (position === undefined || !canRead || mappingBusy) return;
     readAttempts.current.add(mappingKey);
@@ -126,20 +140,17 @@ export function ProcessDataPage({ slave, status, run, actionsHost, mappingKey, v
     </span>, actionsHost);
   if (!slave) return <>{actions}<EmptyState text="在左侧选择从站后查看过程数据" /></>;
 
-  if (blockedState && typeof mappingState !== "object") return <>
-    {actions}
-    <div className="process-notice">当前为 {blockedState}，切换到 PREOP 后自动读取映射，切换到 OP 后显示在线值</div>
-  </>;
-
   return <>
     {actions}
-    <ProcessDataPanels slave={slave} inCycle={slaveInCycle(status, slave.position)} knownState={knownState}
+    <ProcessDataPanels key={version} slave={slave} inCycle={slaveInCycle(status, slave.position)} knownState={knownState}
+      assignment={assignment} onControl={onControl} busy={busy} canRead={canRead}
       mappingState={mappingState} run={run} navigation={navigation} dictionary={dictionary} onJump={onJump}
       running={status.cycle_running} bytesWriting={bytesWriting} setBytesWriting={setBytesWriting} />
   </>;
 }
 
-function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navigation, dictionary, onJump, running, bytesWriting, setBytesWriting }: {
+function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navigation, dictionary, onJump, running, bytesWriting, setBytesWriting, assignment, onControl, busy, canRead }: {
+  assignment: ReturnType<typeof usePdoAssignment>; onControl: (index: number) => void; busy: boolean; canRead: boolean;
   slave: SlaveInfo; inCycle: boolean; knownState?: number; mappingState?: PdoMappingState; run: Run;
   navigation: ReturnType<typeof useDataView>; dictionary?: CoeDictionary; onJump: DataNavigation["onJump"]; running: boolean;
   bytesWriting: boolean; setBytesWriting: (writing: boolean) => void;
@@ -160,7 +171,11 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navi
   const inputImage = inCycle && !inputInvalid ? imageBytes(rawInput) : undefined;
   const outputImage = inCycle ? imageBytes(rawOutput) : undefined;
   const mapping = typeof mappingState === "object" ? mappingState : undefined;
-  const notice = !inCycle && (knownState === 2 || knownState === 4) ? (mapping && "切换到 OP 后显示在线值")
+  const assigning = assignment.open && (canRead || assignment.applying);
+  const assignmentHint = !canRead ? `${knownState ? "当前为 " + stateLabel(knownState) : "从站状态未确认"}，切换到 PREOP 后才能读取 PDO 分配`
+    : !mapping || !(mapping.rx.length || mapping.tx.length) ? "没有 PDO 映射，无法读取分配" : undefined;
+  const notice = !mapping && (knownState === 1 || knownState === 3) ? `当前为 ${stateLabel(knownState)}，切换到 PREOP 后自动读取映射，切换到 OP 后显示在线值`
+    : !inCycle && (knownState === 2 || knownState === 4) ? (mapping && "切换到 OP 后显示在线值")
     : !inCycle ? (knownState === 1 || knownState === 3 ? `当前为 ${stateLabel(knownState)}，切换到 OP 后显示在线值` : "从站未在周期通信中")
     : inputInvalid ? "该从站输入数据无效，未显示在线值"
     : knownState === 4 && inputImage ? "当前为 SAFEOP，输入有效，输出可写入并在 OP 后生效"
@@ -197,6 +212,8 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navi
   };
 
   const cia402 = isCia402(mapping?.device_type, mapping ? [...mapping.rx, ...mapping.tx] : []);
+  // Pass only the derived status to the memoized panel, never the cyclic image.
+  const drive = assigning && inputImage && mapping ? blockedDrive(mapping.tx, entry => entryRaw(inputImage, entry)) : undefined;
   const modes = new Map<number, number>();
   if (cia402) {
     for (const [entries, image] of [[mapping?.rx, outputImage], [mapping?.tx, inputImage]] as const) {
@@ -216,7 +233,8 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navi
   const outputs = view.category === 1 ? [] : pdoRows(mapping?.rx ?? [], query);
   const visible = [...inputs, ...outputs].flatMap(row => row.entries);
   const selected = visible.find(entry => pdoId(entry) === view.selected);
-  const columns = selected ? 3 : 6;
+  const details = !!selected || assigning;
+  const columns = details ? 3 : 6;
   useEffect(() => {
     if (mapping && view.selected && !selected) select();
   }, [mapping, selected, view.selected]);
@@ -233,7 +251,7 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navi
     return {
       id, edit, setEdit, spec: entry, mode, raw: mode ? undefined : raw, data,
       text: data !== undefined && mode ? formatSdoString(data, mode) : undefined,
-      selected: entry === selected, onSelect: () => select(id), label: `写入 ${name}`, ciaIndex,
+      selected: entry === selected, onSelect: () => { assignment.setOpen(false); select(id); }, label: `写入 ${name}`, ciaIndex,
       currentMode: ciaIndex === undefined ? undefined : modes.get(entry.index - ciaIndex),
       toggle: outputSection, hint: outputSection && !inCycle ? "周期通信中可写入" : undefined,
       write: writable ? value => writeEntry(entry, value) : undefined,
@@ -251,7 +269,7 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navi
         <strong>{outputSection ? "输出 · RxPDO" : "输入 · TxPDO"}</strong>
         <span className="mono process-size">{byteSize(mapping && slave.pdo_size_source !== "unknown" ? size : undefined)}</span>
         <span className="mono process-image-bytes" title={imageText}>{imageText}</span>
-        {outputSection && inCycle && Boolean(slave.output_size) && <Button size="small" variant="text" className="process-byte-toggle"
+        {outputSection && inCycle && Boolean(slave.output_size) && <Button size="small" variant="text" className="process-byte-toggle" disabled={assignment.applying}
           aria-expanded={bytesExpanded} endIcon={<ExpandMore />} onClick={() => {
             if (!bytesExpanded) setOutput(formatSdoString(rawOutput ?? "", "octets"));
             setBytesExpanded(!bytesExpanded);
@@ -263,7 +281,7 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navi
             disabled={bytesWriting} error={Boolean(outputError)}
             helperText={`已输入 ${outputBytes} / ${slave.output_size} B${outputError ? ` · ${outputError}` : ""}`}
             inputProps={{ className: "mono", "aria-label": "按字节写入输出" }} />
-          <Button size="small" variant="contained" disabled={Boolean(outputError || edit?.writing || bytesWriting)}
+          <Button size="small" variant="contained" disabled={Boolean(outputError || edit?.writing || bytesWriting || assignment.applying)}
             onClick={async () => {
               setEdit(undefined);
               setBytesWriting(true);
@@ -292,7 +310,7 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navi
             </tr> : <ValueEditor {...editor(entry)}
               before={<><td className="mono pdo-index">{entryIndex(entry)}</td>
                 <td className="data-name" title={entry.name}>{entry.name || "—"}</td></>}
-              after={!selected && <><td title={entry.data_type}>{entry.data_type || "—"}</td>
+              after={!details && <><td title={entry.data_type}>{entry.data_type || "—"}</td>
                 <td className="mono data-number">{byteBits(entry.bit_offset)}</td>
                 <td className="data-number">{entry.bit_length} 位</td></>} />}
           </Fragment>;
@@ -317,6 +335,10 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navi
         onChange={event => filter(view.category, event.target.value)} placeholder="搜索名称或索引，例如 6041"
         inputProps={{ "aria-label": "搜索名称或索引" }}
         InputProps={{ startAdornment: <InputAdornment position="start"><SearchRounded sx={{ fontSize: 16 }} /></InputAdornment> }} />
+      <span className="assignment-open" title={assignmentHint}>
+        <Button size="small" variant="outlined" aria-pressed={assigning} disabled={!!assignmentHint || edit?.writing || bytesWriting}
+          onClick={() => { select(); assignment.setOpen(!assigning); }}>PDO 分配</Button>
+      </span>
     </div>
     {notice && <div className="process-notice coe-notice" data-warn={inCycle && inputInvalid}>{notice}</div>}
     <div className="data-workspace">
@@ -324,9 +346,9 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navi
         <div ref={list} className="data-scroll">
           <table className="data-table pdo-table">
             <colgroup><col style={{ width: 106 }} /><col /><col style={{ width: 276 }} />
-              {!selected && <><col style={{ width: 126 }} /><col style={{ width: 86 }} /><col style={{ width: 84 }} /></>}</colgroup>
+              {!details && <><col style={{ width: 126 }} /><col style={{ width: 86 }} /><col style={{ width: 84 }} /></>}</colgroup>
             <thead><tr><th scope="col">索引</th><th scope="col">名称</th><th scope="col">在线值</th>
-              {!selected && <><th scope="col">类型</th><th scope="col" className="data-number">偏移</th><th scope="col" className="data-number">大小</th></>}
+              {!details && <><th scope="col">类型</th><th scope="col" className="data-number">偏移</th><th scope="col" className="data-number">大小</th></>}
             </tr></thead>
             {section(false, inputs)}{section(true, outputs)}
             {query && !visible.length && <tbody><tr><td colSpan={columns} className="pdo-empty">{mappingMessage ?? "没有匹配的条目"}</td></tr></tbody>}
@@ -335,7 +357,9 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navi
         <footer className="data-footer"><span>{visible.length} 项</span>
           <span>通信周期 {running ? period ? `${period / 1000} ms` : "—" : "未运行"}</span></footer>
       </Card>
-      <RegisterDetailsPanel open={Boolean(selected)} animate={animate}>{selected && <ValueEditor key={pdoId(selected)} {...editor(selected)} details={{
+      <RegisterDetailsPanel open={details} animate={animate}>{assigning
+        ? <PdoAssignment assignment={assignment} state={knownState} busy={busy || !mapping} {...drive} onControl={onControl} />
+        : selected && <ValueEditor key={pdoId(selected)} {...editor(selected)} details={{
         name: selected.name || "—", address: entryIndex(selected), close: () => select(),
         meta: `${selected.data_type || "—"} · ${selected.bit_length} 位 · ${selected.direction === "rx" ? "输出" : "输入"}`,
         children: <>

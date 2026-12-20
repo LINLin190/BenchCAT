@@ -397,7 +397,7 @@ export function CoePage({ slave, busy, scanning, notify, run, actionsHost, cache
       return;
     }
     // Keep what this round already read, so one unresponsive object does not blank the page.
-    const fail = (readError: string) => update(previous => ({
+    const fail = (readError: string) => update(previous => previous.round !== round ? { ...previous } : ({
       ...previous, values: { ...previous.values, ...completed }, round: undefined, readError,
     }));
     readAttempts.add(cacheKey);
@@ -410,13 +410,13 @@ export function CoePage({ slave, busy, scanning, notify, run, actionsHost, cache
         }
         const readAt = Date.now();
         const returned = Object.fromEntries(batch.map((item, i) => [addressKey(item), { ...values[i], readAt }]));
-        update(previous => ({ ...previous, round: { ...round, ...returned } }));
+        update(previous => previous.round !== round ? { ...previous } : ({ ...previous, round: { ...round, ...returned } }));
       },
       error => {
         readAttempts.delete(cacheKey);
         if (error instanceof BridgeRequestError && error.code === "PAGE_CHANGED") {
           // A quick return may have mounted a new page before this request settled.
-          update(previous => ({ ...previous, round: { ...round } }));
+          update(previous => ({ ...previous }));
         } else fail(errorText(error));
       },
     );

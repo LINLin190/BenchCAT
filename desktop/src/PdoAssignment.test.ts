@@ -1,0 +1,34 @@
+import { describe, expect, it, vi } from "vitest";
+import { assignmentDiff, assignmentOrder, selectionError, togglePdo } from "./PdoAssignment";
+
+vi.mock("./api", () => ({}));
+
+const pdos = [0x1600, 0x1601, 0x1602].map((index, i) => ({
+  index, name: "", bit_length: 32, mandatory: i === 2, excludes: i < 2 ? [0x1601 - i] : [],
+  entries: [
+    { index: 0x6040, subindex: 0, bit_length: 16, name: "Control Word" },
+    { index: 0x607A + i, subindex: 0, bit_length: 16, name: ["Target Position", "Target Velocity", "Torque"][i] },
+  ],
+}));
+const direction = { assignment: 0x1C12, assigned: [0x1602, 0x1600], editable: true, max_count: 2, pdos };
+
+describe("PDO assignment", () => {
+  it("replaces an excluded PDO even at the limit and keeps mandatory PDOs", () => {
+    const next = togglePdo(direction.assigned, pdos[1]);
+    expect(next).toEqual([0x1602, 0x1601]);
+    expect(selectionError(direction, next)).toBeUndefined();
+    expect(selectionError(direction, [0x1600])).toContain("必须保留");
+    expect(selectionError(direction, [...next, 0x1600])).toContain("最多可选 2");
+    expect(selectionError({ ...direction, max_count: null }, [...next, 0x1600])).toContain("不能同时使用");
+  });
+
+  it("preserves device order only when the set is unchanged", () => {
+    expect(assignmentOrder(direction, [0x1600, 0x1602])).toEqual(direction.assigned);
+    expect(assignmentOrder(direction, [0x1602, 0x1601])).toEqual([0x1601, 0x1602]);
+  });
+
+  it("compares mapped entries including repeated addresses and ignores unchanged entries", () => {
+    expect(assignmentDiff(direction, [0x1602, 0x1601])).toEqual({ removed: ["Target Position"], added: ["Target Velocity"] });
+    expect(assignmentDiff(direction, [0x1602])).toEqual({ removed: ["Control Word", "Target Position"], added: [] });
+  });
+});

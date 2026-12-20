@@ -22,7 +22,7 @@ export interface BridgeFailure {
   session_invalidated?: boolean;
   method?: string;
   category?: string;
-  details?: StateRequestDetails | null;
+  details?: StateRequestDetails | { assignment_result: "unchanged" | "restored" | "unknown"; blocked?: "drive" } | null;
 }
 
 export interface StateRequestDetails {
