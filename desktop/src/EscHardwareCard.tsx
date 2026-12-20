@@ -29,7 +29,17 @@ export function EscHardwareCard({ slave, profile, modelControl, modelNote, ident
           <Typography className="section-label ov-esc-model-label">ESC 型号</Typography>
           <Box className="ov-model-control">{modelControl}</Box>
         </>}
-        {decoded && <>
+        {/* SPRUIZ1B §26.1.2 and Table 26-2 specify the fixed IP core configuration. */}
+        {profile === "F28P65" ? <>
+          <Typography className="section-label">Product ID</Typography>
+          <Typography variant="body2" className="mono ov-strong">{decoded?.value ?? "—"}</Typography>
+          <Typography className="section-label">端口 0 · 1</Typography>
+          <Typography variant="body2" className="mono ov-strong">MII</Typography>
+          <Typography className="section-label">PDI · DC</Typography>
+          <Typography variant="body2" className="mono ov-strong">16 位异步 · 64 位</Typography>
+          <Typography className="section-label">FMMU · SM · RAM</Typography>
+          <Typography variant="body2" className="mono ov-strong">8 · 8 · 16 KB</Typography>
+        </> : decoded && <>
           <Typography className="section-label">{decoded.family === "ET1100" ? "Product ID" : "Chip ID"}</Typography>
           <Typography variant="body2" className="mono ov-strong">{decoded.chipId}</Typography>
           <Typography className="section-label">芯片版本</Typography>

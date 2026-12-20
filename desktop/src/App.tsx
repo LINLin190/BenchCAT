@@ -70,6 +70,7 @@ import { BusPage, SlavePortsCard } from "./BusPage";
 import { busPortConnections, calculateBranchLevels } from "./useBusCounters";
 import { CardHeading } from "./OverviewDisclosure";
 import { EscHardwareCard } from "./EscHardwareCard";
+import { defaultRegisterProfile, registerProfiles } from "./escHardware";
 import { alStatusInfo, type AlStatusLanguage } from "./alStatus";
 import {
   BridgeRequestError,
@@ -150,17 +151,10 @@ const pages: { key: PageKey; label: string; icon: ReactNode }[] = [
 ];
 
 const cardSx = { minWidth: 0 };
-const registerProfiles = ["ET1100", "LAN9252", "LAN9253"];
 const controllableStates = [1, 2, 4, 8];
 
 function isEepromOperation(operation?: string): boolean {
   return Boolean(operation?.startsWith("eeprom"));
-}
-
-function defaultRegisterProfile(chipModel: string | undefined): string {
-  if (chipModel === "LAN9252" || chipModel === "E252") return "LAN9252";
-  if (chipModel === "LAN9253" || chipModel === "E253") return "LAN9253";
-  return "ET1100";
 }
 
 function escModelLabel(chipModel: string | undefined, profile: string): string {

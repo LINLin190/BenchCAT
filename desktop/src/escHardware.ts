@@ -1,6 +1,13 @@
 import definitions from "../../src/ethercat_debug_tool/esc_profiles/data/esc_hardware_fields.json";
 
+export const registerProfiles = ["ET1100", "LAN9252", "LAN9253", "F28P65"];
+
 export const hardwareFamily = (profile: string) => ({ E101: "ET1100", E252: "LAN9252", E253: "LAN9253" }[profile] ?? profile);
+
+export function defaultRegisterProfile(chipModel: string | undefined): string {
+  const family = hardwareFamily(chipModel ?? "");
+  return registerProfiles.includes(family) ? family : "ET1100";
+}
 
 export interface HardwareField {
   location: string;
@@ -15,12 +22,18 @@ export interface HardwareField {
  * CHIPMODE selects ports, not the PDI. Never coerce the whole ID to Number. */
 export function decodeEscHardware(profile: string, raw: string) {
   const family = hardwareFamily(profile);
-  if (family !== "ET1100" && family !== "LAN9252" && family !== "LAN9253") return undefined;
+  if (family !== "ET1100" && family !== "LAN9252" && family !== "LAN9253" && family !== "F28P65") return undefined;
   const parts = raw.trim().split(/\s+/);
   const size = 8;
   if (parts.length !== size || parts.some((part) => !/^[\da-f]{2}$/i.test(part))) return undefined;
-  const bytes = parts.map((part) => parseInt(part, 16));
   const value = `0x${parts.slice(0, family === "ET1100" ? 2 : size).reverse().join("").toUpperCase()}`;
+  // Beckhoff Section II §2.16.4.1 defines one 64-bit ID, without revision or strap subfields.
+  if (family === "F28P65") {
+    const field = definitions.F28P65[0];
+    return { family, bytes: parts.map(part => part.toUpperCase()), value, mismatch: false,
+      fields: [{ location: "0x0E00–0x0E07", name: field.name, value, meaning: field.description, reserved: field.reserved }] };
+  }
+  const bytes = parts.map((part) => parseInt(part, 16));
   const numeric = BigInt(value);
   const hex = (value: number, digits = 4) => `0x${value.toString(16).toUpperCase().padStart(digits, "0")}`;
   const fields: HardwareField[] = definitions[family].map((field) => {

@@ -12,6 +12,7 @@ import {
   PlaylistAddRounded, RefreshRounded, SearchRounded, StarBorderRounded, StarRounded,
 } from "@mui/icons-material";
 import { BridgeRequestError, bridgeRequest } from "./api";
+import { registerProfiles } from "./escHardware";
 import { messageHistory, type MessageInput } from "./messageHistory";
 import type { ManualTarget } from "./PdfManualViewer";
 import { operationStore } from "./operationStore";
@@ -1091,7 +1092,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, run, onError, 
         {view === "all" && <FormControl size="small" sx={{ width: 108, flexShrink: 0 }}><Select value={group} displayEmpty disabled={writing} inputProps={{ "aria-label": "功能分组" }} onChange={(event) => { setAnimateDetails(true); requestSequence.current += 1; setGroup(event.target.value); setSelected(undefined); setWriteContext(undefined); }} sx={{ fontSize: 11, height: 30, "& .MuiSelect-select": { pl: 1.25, pr: "28px !important", py: 0.75 }, "& .MuiSelect-icon": { fontSize: 18, right: 7 } }} MenuProps={{ slotProps: { paper: { sx: { "& .MuiMenuItem-root": { fontSize: 12, minHeight: 30, py: 0.5 }, "& .MuiList-root": { py: 0.5 } } } } }}><MenuItem value="">全部功能</MenuItem>{groups.map((item) => <MenuItem key={item} value={item}>{groupLabels[item] ?? item}</MenuItem>)}</Select></FormControl>}
       </>}
       {offline && <FormControl size="small" sx={{ width: 112, flexShrink: 0 }}><Select value={registerProfile} inputProps={{ "aria-label": "ESC 型号" }} onChange={event => onOfflineProfileChange(event.target.value)} sx={{ height: 30, fontSize: 12 }}>
-        {["ET1100", "LAN9252", "LAN9253"].map(profile => <MenuItem key={profile} value={profile}>{profile}</MenuItem>)}
+        {registerProfiles.map(profile => <MenuItem key={profile} value={profile}>{profile}</MenuItem>)}
       </Select></FormControl>}
       {!offline && <><Button size="small" variant="outlined" sx={{ flexShrink: 0 }} disabled={writing} onClick={() => { setRawOpen(true); setWatching(false); }}>原始地址访问</Button>
       <Tooltip title="刷新整个目录中可自动读取的寄存器"><span><Button size="small" color="inherit" sx={{ flexShrink: 0 }} startIcon={reading ? <CircularProgress size={14} color="inherit" /> : <RefreshRounded sx={{ fontSize: 17 }} />} disabled={controlsBlocked || !catalog.length} onClick={refresh}>刷新全部</Button></span></Tooltip>

@@ -183,6 +183,8 @@ def _chip_from_identification_registers(
     """Resolve the ESC using its authoritative identification registers."""
     if esc_type and esc_type[0] == 0x11:
         return "ET1100", "ET1100_COMPATIBLE"
+    if esc_type and esc_type[0] == 0x91:
+        return "F28P65", "F28P65"
     model = int.from_bytes(chip_id[:2], "little") if len(chip_id) >= 2 else None
     if esc_type and esc_type[0] == _E252_ESC_TYPE and model in _E252_CHIP_IDS:
         return "E252", "LAN9252_COMPATIBLE"

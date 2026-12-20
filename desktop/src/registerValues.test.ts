@@ -9,6 +9,11 @@ const status: RegisterDefinition = { address: 0x0130, address_space: "esc_core",
 ] };
 
 describe("register numeric editing", () => {
+  it("limits the F28P65 DL summary to two ports and links only the IP core manual", () => {
+    const dl = { ...status, address: 0x0110, source_chip: "F28P65" };
+    expect(registerMeaning(dl, "F0 AA")).toBe("通信中：端口 0 · 1");
+    expect(registerManuals(dl).map(item => item.filename)).toEqual(["beckhoff_esc_register_en.pdf"]);
+  });
   it("accepts a complete scalar and sends bytes in address order", () => {
     expect(encodeRegisterInput("0x1234", 2, "hex")).toBe("3412");
     expect(encodeRegisterInput("4660", 2, "decimal")).toBe("3412");

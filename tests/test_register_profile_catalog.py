@@ -33,6 +33,32 @@ def test_domestic_profiles_use_the_same_resource_limits_as_their_original_profil
         assert registry.get(domestic).fixed_sm_count == registry.get(original).fixed_sm_count
 
 
+def test_f28p65_ip_core_catalog() -> None:
+    from ethercat_debug_tool.services.manual_service import manual_references
+
+    catalog = ProfileRegistry().catalog("F28P65")
+    core = {item["address"]: item for item in catalog if item["address_space"] == "esc_core"}
+    assert {item["source_chip"] for item in catalog} == {"F28P65"}
+    assert {item["channel_index"] for item in core.values() if item.get("channel_kind") == "FMMU"} == set(range(8))
+    assert {item["channel_index"] for item in core.values() if item.get("channel_kind") == "SyncManager"} == set(range(8))
+    assert not core.keys() & {0x304, 0x306, 0x30A, 0x30B, 0x312, 0x313, 0x908, 0x90C, 0xF00, 0x1000}
+    for address in (0x07, 0x100, 0x110, 0x141):
+        assert not any(label in field["name"] for field in core[address]["fields"]
+                       for label in ("port 2", "port 3", "端口 2", "端口 3"))
+    assert core[0x140]["fields"][0]["enum_values"] == [{"value": "0x08", "meaning": "16 位异步微控制器接口（ASYNC16）"}]
+    assert [core[a]["reset_value"] for a in (0, 6, 7, 8, 0x150, 0x151, 0x982)] == [
+        "0x91", "0x10", "0x0F", "0x01CC", "0x00", "0x66", "0x000A"]
+    assert core[0x910]["width"] == 8 and core[0x984]["access"] == "RO"
+    assert core[0xE00]["name"] == "Product ID" and core[0xE08]["name"] == "Vendor ID"
+    for address in (0xE00, 0xE08):
+        assert core[address]["width"] == 8 and core[address]["access"] == "RO"
+        assert [ref["pdf_page"] for ref in manual_references(core[address])] == [138]
+    assert core[0xF10]["width"] == core[0xF18]["width"] == 4
+    ram = [item for item in catalog if item["address_space"] == "process_ram"]
+    assert [item["address"] for item in ram] == list(range(0x1000, 0x5000, 4))
+    assert all(item["requires_manual_read"] for item in ram)
+
+
 def test_same_address_has_profile_scoped_meaning() -> None:
     registry = ProfileRegistry()
     et1100 = registry.find("ET1100", "esc_core", 0x0E00)
@@ -78,7 +104,7 @@ def test_local_lan925x_registers_are_documented_but_not_master_accessible() -> N
 
 
 # Conditional tables must never decode overlapping mode-specific meanings together.
-@pytest.mark.parametrize("chip", ["ET1100", "LAN9252", "LAN9253"])
+@pytest.mark.parametrize("chip", ["ET1100", "LAN9252", "LAN9253", "F28P65"])
 def test_register_fields_have_non_overlapping_ranges_in_each_variant(chip: str) -> None:
     for definition in ProfileRegistry().catalog(chip):
         groups = [definition["fields"], *(variant["fields"] for variant in definition["field_variants"])]

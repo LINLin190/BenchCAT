@@ -69,6 +69,7 @@ def scan_backend(monkeypatch):
 
 @pytest.mark.parametrize(("esc_type", "chip_id", "model", "family"), [
     (0x11, 0, "ET1100", "ET1100_COMPATIBLE"),
+    (0x91, 0, "F28P65", "F28P65"),
     (0xC0, 0x9252, "LAN9252", "LAN9252_COMPATIBLE"),
     (0xC0, 0x9253, "LAN9253", "LAN9253_COMPATIBLE"),
     (0xAE, 0x9252, "E252", "LAN9252_COMPATIBLE"),
@@ -83,7 +84,7 @@ def test_rust_scan_uses_authoritative_esc_registers(scan_backend, esc_type, chip
 
     assert (info.chip_model, info.register_family) == (model, family)
     registers = [params["ado"] for method, params in transport.calls if method == "aprd"]
-    assert registers.count(0x0E02) == (0 if esc_type == 0x11 else 1)
+    assert registers.count(0x0E02) == (0 if esc_type in (0x11, 0x91) else 1)
 
 
 def test_rust_scan_reads_serial_number_from_sii(scan_backend):

@@ -12,6 +12,7 @@ from typing import Any
 
 
 class RegisterFamily(StrEnum):
+    F28P65 = "F28P65"
     ET1100_COMPATIBLE = "ET1100_COMPATIBLE"
     LAN9252_COMPATIBLE = "LAN9252_COMPATIBLE"
     LAN9253_COMPATIBLE = "LAN9253_COMPATIBLE"
@@ -43,6 +44,7 @@ _ADDRESS_SPACES = {
     "User RAM": "user_ram",
 }
 _FAMILY_SOURCE = {
+    "F28P65": "F28P65",
     "E101": "ET1100", "ET1100": "ET1100",
     "E252": "LAN9252", "LAN9252": "LAN9252",
     "E253": "LAN9253", "LAN9253": "LAN9253",
@@ -59,6 +61,7 @@ class ProfileRegistry:
 
     def __init__(self) -> None:
         self._profiles = {
+            "F28P65": EscProfile("F28P65", RegisterFamily.F28P65, "Texas Instruments", 0x1000, 0x4FFF, 8, 8, True, documentation="SPRUIZ1B §26.1.2, Tables 26-2, 26-4, 26-14–16"),
             "E101": EscProfile("E101", RegisterFamily.ET1100_COMPATIBLE, "国产", 0x1000, 0x2FFF, 8, 8, True, documentation="按 ET1100 完整同构处理"),
             "E252": EscProfile("E252", RegisterFamily.LAN9252_COMPATIBLE, "国产", 0x1000, 0x1FFF, 3, 4, True, documentation="按 LAN9252 完整同构处理"),
             "E253": EscProfile("E253", RegisterFamily.LAN9253_COMPATIBLE, "国产", 0x1000, 0x2FFF, 8, 8, True, documentation="按 LAN9253 完整同构处理"),

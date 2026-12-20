@@ -158,7 +158,7 @@ def discover(*, transport: Any) -> list[PassiveSlave]:
         al_code = read(0x0134, 2)
         configured = read(0x0010, 2)
         pdi = read(0x0140, 1)
-        chip_id = read(0x0E02, 2) if esc_type[0] != 0x11 else b""
+        chip_id = read(0x0E02, 2) if esc_type[0] not in (0x11, 0x91) else b""
         hardware = read(0x0E00, 8)
         sm_count = read(0x0005, 1)
         sm_data = read(0x0800, min(sm_count[0], 16) * 8) if sm_count and sm_count[0] else b""

@@ -29,13 +29,19 @@ def manual_references(definition: dict[str, Any]) -> list[dict[str, Any]]:
     names = (
         ["microchip_lan9252_register_zh.pdf", "microchip_lan9252_register_en.pdf"] if chip == "LAN9252"
         else ["microchip_lan9253_register_en.pdf"] if chip == "LAN9253"
+        else ["beckhoff_esc_register_en.pdf"] if chip == "F28P65"
         else ["beckhoff_esc_register_en.pdf", "beckhoff_et1100_datasheet_en.pdf"]
     )
     result = []
     for filename in names:
         document = manual_index()[filename]
         key = f"{definition.get('address_space')}|{definition.get('address_text')}"
-        location = document["registers"].get(key)
+        if chip == "F28P65":
+            # The address index for Section II was built for ET1100 PDI and pin tables.
+            source = next(item for item in definition["source"] if item["source_id"] == document["source_id"])
+            location = {"section": source["section"], "pdf_page": source["pdf_page"]}
+        else:
+            location = document["registers"].get(key)
         if location is None:
             # Expanded channels and RAM windows inherit only their own documented sections.
             sections = [section for source in definition.get("source", [])

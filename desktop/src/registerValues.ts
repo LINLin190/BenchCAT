@@ -71,7 +71,8 @@ export function registerMeaning(definition: RegisterDefinition, data?: string): 
   if (definition.address === 0x0110) {
     const dl = Number(value);
     const communicating: number[] = [], linkOnly: number[] = [];
-    for (let port = 0; port < 4; port++) {
+    const portCount = definition.source_chip === "F28P65" ? 2 : 4;
+    for (let port = 0; port < portCount; port++) {
       if (!(dl & (1 << (4 + port)))) continue;
       if (((dl >> (8 + 2 * port)) & 3) === 2) communicating.push(port);
       else linkOnly.push(port);
@@ -242,6 +243,7 @@ export function registerManuals(definition: RegisterDefinition): RegisterManualR
     { filename: "microchip_lan9252_register_en.pdf", title: "LAN9252 官方英文手册（DS00001909C）" },
   ];
   if (chip === "LAN9253") return [{ filename: "microchip_lan9253_register_en.pdf", title: "LAN9253 官方英文手册（DS00003421B）" }];
+  if (chip === "F28P65") return [{ filename: "beckhoff_esc_register_en.pdf", title: "Beckhoff ESC 寄存器说明（英文，3.3）" }];
   return [
     { filename: "beckhoff_esc_register_en.pdf", title: "Beckhoff ESC 寄存器说明（英文，3.3）" },
     { filename: "beckhoff_et1100_datasheet_en.pdf", title: "ET1100 器件手册（英文，2.1，寄存器概览）" },

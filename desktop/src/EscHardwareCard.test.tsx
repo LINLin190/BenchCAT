@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { EscHardwareCard } from "./EscHardwareCard";
+import * as disclosure from "./OverviewDisclosure";
 import type { SlaveInfo } from "./types";
 
 const slave: SlaveInfo = {
@@ -10,6 +11,22 @@ const slave: SlaveInfo = {
 };
 
 describe("hardware scan snapshot card", () => {
+  // The collapsed card unmounts its details, so render that state explicitly for field assertions.
+  function expandDetails() {
+    vi.spyOn(disclosure, "useDisclosure").mockReturnValueOnce({ expanded: true, controls: "esc-hardware-details", button: <span /> });
+  }
+
+  it("shows F28P65 capabilities without decoding ET1100 pins", () => {
+    expandDetails();
+    const html = renderToStaticMarkup(<EscHardwareCard slave={{ ...slave, chip_model: "F28P65", esc_hardware: "01 00 00 00 00 00 00 00" }} profile="F28P65" />);
+    expect(html).toContain("0x0000000000000001");
+    expect(html).toContain("ESC IP 核产品标识");
+    expect(html).toContain("端口 0 · 1");
+    expect(html).toContain("MII");
+    expect(html).toContain("16 位异步 · 64 位");
+    expect(html).toContain("8 · 8 · 16 KB");
+    expect(html).not.toMatch(/芯片版本|Strap|EEPROM 容量引脚|Chip ID/);
+  });
   it("shows a cached value without refresh controls or a timestamp", () => {
     const html = renderToStaticMarkup(<EscHardwareCard slave={slave} profile="LAN9253" />);
     expect(html).not.toContain("Product ID：");
@@ -21,11 +38,14 @@ describe("hardware scan snapshot card", () => {
     expect(html).not.toContain("非实测");
     expect(html).not.toContain("不作状态判断");
     expect(html).not.toContain("不是 EEPROM Revision");
-    expect(html).toContain("地址");
-    expect(html).toContain("ChipMode");
     expect(html).toContain("展开详情");
+    expandDetails();
+    const details = renderToStaticMarkup(<EscHardwareCard slave={slave} profile="LAN9253" />);
+    expect(details).toContain("地址");
+    expect(details).toContain("ChipMode");
   });
   it("uses the requested LAN9252 field names", () => {
+    expandDetails();
     const html = renderToStaticMarkup(<EscHardwareCard slave={{ ...slave, esc_hardware: "01 00 52 92 3C 00 00 00" }} profile="LAN9252" />);
     expect(html).toContain("ChipMode");
     expect(html).toContain("EEPROM Size");

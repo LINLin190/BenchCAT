@@ -7,7 +7,7 @@ import type { SlaveInfo } from "./types";
 /** The EEPROM prefix words share the ESC register numbering, so the profile picks them. */
 function eepromFamily(profile: string): EepromFamily {
   const family = hardwareFamily(profile);
-  return family === "LAN9252" || family === "LAN9253" ? family : "ET1100";
+  return family === "LAN9252" || family === "LAN9253" || family === "F28P65" ? family : "ET1100";
 }
 
 /** The bit position leads the decoded field; the description column owns the flexible width. */

@@ -1,7 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { decodeEscHardware } from "./escHardware";
+import { decodeEscHardware, defaultRegisterProfile, registerProfiles } from "./escHardware";
 
 describe("ESC power-on decoding", () => {
+  it("selects F28P65 online and offline and preserves the complete IP core product ID", () => {
+    expect(defaultRegisterProfile("F28P65")).toBe("F28P65");
+    expect(registerProfiles).toContain("F28P65");
+    const result = decodeEscHardware("F28P65", "01 00 52 92 00 00 00 FF")!;
+    expect(result.value).toBe("0xFF00000092520001");
+    expect(result.fields).toEqual([expect.objectContaining({ name: "Product ID", value: result.value })]);
+    expect(result.chipId).toBeUndefined();
+    expect(result.revision).toBeUndefined();
+    expect(result.strap).toBeUndefined();
+  });
   it("decodes ET1100 ports, including logical port 3 as the third port", () => {
     const result = decodeEscHardware("ET1100", "1E 62 00 00 00 00 00 00")!;
     expect(result.value).toBe("0x621E");

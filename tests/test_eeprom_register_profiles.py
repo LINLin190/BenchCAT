@@ -556,6 +556,7 @@ def test_profiles_are_distinct_and_not_inferred_from_counts() -> None:
 
 
 def test_authoritative_esc_identification_registers() -> None:
+    assert _chip_from_identification_registers(b"\x91\x00", b"\x52\x92") == ("F28P65", "F28P65")
     assert _chip_from_identification_registers(b"\x11", b"\x00\x00") == (
         "ET1100",
         "ET1100_COMPATIBLE",

@@ -98,7 +98,7 @@ export interface EepromWordRow {
   parse: string;
 }
 
-export type EepromFamily = "ET1100" | "LAN9252" | "LAN9253";
+export type EepromFamily = "ET1100" | "LAN9252" | "LAN9253" | "F28P65";
 
 /** Decodes a byte (or a wider field) selected by a consecutive bit range. */
 function bitsOf(byte: number, high: number, low: number) {
@@ -121,19 +121,6 @@ function field(bits: string, name: string, descriptions: readonly string[], byte
 // overview and the EEPROM flashing pages can never disagree.
 const PDI_CONTROL_FIELDS = (pdiCode: number): EepromBitsField[] => [
   { bits: "7:0", name: "Process data interface", value: pdiCode.toString(2).padStart(8, "0"), meaning: pdiMeaning(pdiCode) },
-];
-
-const ESC_CONFIGURATION_FIELDS = (value: number, extended: boolean): EepromBitsField[] => [
-  field("0", "Device emulation", ["AL 状态由 PDI 设置", "AL 状态与 AL 控制值一致"], value),
-  field("1", "Enhanced link detection", ["禁用", "所有端口启用"], value),
-  field("2", "Distributed clocks SYNC unit", ["禁用（省电）", "启用"], value),
-  field("3", "Distributed clocks latch unit", ["禁用（省电）", "启用"], value),
-  field("4", "Enhanced link port 0", ["禁用", "启用"], value),
-  // ET1100 documentation stops at bit 4; only the LAN925x family documents ports 1 and 2.
-  ...(extended ? [
-    field("5", "Enhanced link port 1", ["禁用", "启用"], value),
-    field("6", "Enhanced link port 2", ["禁用", "启用"], value),
-  ] : []),
 ];
 
 const PDI_CONFIGURATION_FIELDS = (value: number): EepromBitsField[] => [
@@ -167,15 +154,15 @@ const driverText = (fields: EepromBitsField[], bits: string, port: string) =>
   `${port}，${fields.find((item) => item.bits === bits)?.meaning ?? ""}`;
 
 /** Compact flag list, e.g. `Enhanced Link Detection All Ports=1、DC SYNC Out=1`. */
-const flagText = (value: number, extended: boolean) => {
-  const limit = extended ? 7 : 5;
+const flagText = (value: number, family: EepromFamily) => {
+  const limit = family === "F28P65" ? 6 : family === "ET1100" ? 5 : 7;
   return Array.from({ length: limit }, (_, bit) => `${ESC_FLAG_NAMES[bit]}=${(value >> bit) & 1}`).join("、");
 };
 
 /**
  * Decodes the first 16 EEPROM bytes (SII words 0x0000–0x0007). The `family` selects the
  * ESC-specific bit definitions of word 0x0141: ET1100 documentation stops at bit 4, while
- * LAN9252/LAN9253 also document enhanced link ports 1 and 2.
+ * F28P65 has ports 0 and 1, and LAN9252/LAN9253 also document port 2.
  */
 export function decodeEepromPrefix(raw: string | null | undefined, family: EepromFamily = "ET1100") {
   const parts = raw?.trim().split(/\s+/);
@@ -185,10 +172,9 @@ export function decodeEepromPrefix(raw: string | null | undefined, family: Eepro
   const wordValue = (index: number) => hexWord(word(index));
   const byteText = (index: number) => `0x${bytes[index].toString(16).toUpperCase().padStart(2, "0")}`;
   const pdiCode = bytes[0];
-  const extended = family !== "ET1100";
+  const fixedPdi = family === "F28P65";
 
   const pdiFields = PDI_CONTROL_FIELDS(pdiCode);
-  const escFields = ESC_CONFIGURATION_FIELDS(bytes[1], extended);
   const pdiConfigFields = PDI_CONFIGURATION_FIELDS(bytes[2]);
   const syncFields = SYNC_LATCH_FIELDS(bytes[3]);
 
@@ -196,21 +182,23 @@ export function decodeEepromPrefix(raw: string | null | undefined, family: Eepro
   // value of the byte itself rather than the enclosing 16-bit word.
   const rows: EepromConfigRow[] = [
     { register: "0x0140", name: "PDI Control", value: byteText(0), headline: pdiFields[0].meaning },
-    { register: "0x0150", name: "PDI Configuration", value: byteText(2), headline: "" },
+    { register: "0x0150", name: "PDI Configuration", value: byteText(2), headline: fixedPdi ? "硬件固定为 0x00" : "" },
   ];
 
   // Full decode of the prefix; word 0x0006 is fully reserved and is not listed.
   const words: EepromWordRow[] = [
-    { word: hexWord(0), value: wordValue(0), parse: `${byteText(0)}：PDI = ${pdiFields[0].meaning}；${byteText(1)}：${flagText(bytes[1], extended)}` },
+    { word: hexWord(0), value: wordValue(0), parse: `${byteText(0)}：PDI = ${pdiFields[0].meaning}；${byteText(1)}：${flagText(bytes[1], family)}` },
     {
       word: hexWord(1),
       value: wordValue(1),
-      parse: `${byteText(2)}：PDI 接口配置（${pdiConfigFields.map((item) => `${item.name} = ${item.meaning}`).join("；")}）；` +
+      // SPRUIZ1B Table 26-15: the EEPROM cannot override these three registers.
+      parse: fixedPdi ? "硬件固定配置为 0x0150 = 0x00 · 0x0151 = 0x66" :
+        `${byteText(2)}：PDI 接口配置（${pdiConfigFields.map((item) => `${item.name} = ${item.meaning}`).join("；")}）；` +
         `${byteText(3)}：${driverText(syncFields, "1:0", "SYNC0")}、${driverText(syncFields, "5:4", "SYNC1")}，` +
         `SYNC0/LATCH0=${syncFields.find((item) => item.bits === "2")?.meaning}，SYNC1/LATCH1=${syncFields.find((item) => item.bits === "6")?.meaning}`,
     },
     // Sync impulse length counts 10 ns units, so the pulse width is the value times 10 ns.
-    { word: hexWord(2), value: wordValue(2), parse: word(2) === 0 ? "SYNC 脉宽：ACK 模式" : `SYNC 脉宽：${(word(2) * 10) / 1000} µs` },
+    { word: hexWord(2), value: wordValue(2), parse: fixedPdi ? "SYNC 脉宽固定为 100 ns" : word(2) === 0 ? "SYNC 脉宽：ACK 模式" : `SYNC 脉宽：${(word(2) * 10) / 1000} µs` },
     { word: hexWord(3), value: wordValue(3), parse: word(3) === 0 ? "扩展 PDI 配置：0" : `扩展 PDI 配置：${wordValue(3)}` },
     { word: hexWord(4), value: wordValue(4), parse: word(4) === 0 ? "站别名：未设置（0）" : `站别名：${word(4)}` },
     { word: hexWord(5), value: wordValue(5), parse: word(5) === 0 ? "ESC 扩展配置：0" : `ESC 扩展配置：${wordValue(5)}` },
