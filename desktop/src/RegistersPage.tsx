@@ -911,7 +911,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, run, onError, 
           if (rawDefinition && registerWidth(rawDefinition) === size) acceptValues([rawDefinition], [result.readback], requestedContext);
         }
       }
-    } catch (error) { if (contextRef.current === requestedContext) { setRawWriteWkc(null); setRawReadWkc(null); setRawError(failureText(error)); } }
+    } catch (error) { if (mounted.current && contextRef.current === requestedContext) { setRawWriteWkc(null); setRawReadWkc(null); setRawError(failureText(error)); } }
     finally {
       busyRef.current = false;
       if (mounted.current && contextRef.current === requestedContext) setWriting(false);
@@ -1266,7 +1266,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, run, onError, 
     <Dialog open={resetConfirm} onClose={() => { if (!writing) setResetConfirm(false); }}><DialogTitle>复位 ESC</DialogTitle><DialogContent><Alert severity="error">复位会中断该从站通信</Alert></DialogContent><DialogActions><Button disabled={writing} onClick={() => setResetConfirm(false)}>取消</Button><Button color="error" variant="contained" disabled={controlsBlocked} onClick={async () => {
       if (!slave) return;
       const requestedContext = context; setWriting(true); setWatching(false);
-      try { const value = await run(() => bridgeRequest("register_reset", { position: slave.position, profile: registerProfile })); if (value && contextRef.current === requestedContext) setResetConfirm(false); }
+      try { const value = await run(() => bridgeRequest("register_reset", { position: slave.position, profile: registerProfile })); if (value && mounted.current && contextRef.current === requestedContext) setResetConfirm(false); }
       finally { if (mounted.current && contextRef.current === requestedContext) setWriting(false); }
     }}>复位</Button></DialogActions></Dialog>
     {manualTarget && <Suspense fallback={<Dialog open={manualOpen} onClose={() => setManualOpen(false)}><DialogContent><CircularProgress size={24} /> 正在加载手册…</DialogContent></Dialog>}>

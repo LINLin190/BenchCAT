@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useState, useSyncExternalStore, type Dispatch, type RefObject, type ReactNode, type SetStateAction } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type Dispatch, type RefObject, type ReactNode, type SetStateAction } from "react";
 import { createPortal } from "react-dom";
 import { Button, Card, TextField } from "@mui/material";
 import { ExpandMore } from "@mui/icons-material";
@@ -92,6 +92,11 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, edit
   edit?: CellEdit; setEdit: Dispatch<SetStateAction<CellEdit | undefined>>;
   bytesWriting: boolean; setBytesWriting: (writing: boolean) => void;
 }) {
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   const [output, setOutput] = useState("");
   const [bytesExpanded, setBytesExpanded] = useState(false);
   const index = slave.position - 1;
@@ -201,7 +206,7 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, edit
                 const successText = `从站 ${slave.position} 输出已写入`;
                 await run(() => bridgeRequest("set_output", { position: slave.position, data: output }, { successText }), successText);
               } finally {
-                setBytesWriting(false);
+                if (mounted.current) setBytesWriting(false);
               }
             }}>{bytesWriting ? "写入中…" : "写入"}</Button>
         </div>

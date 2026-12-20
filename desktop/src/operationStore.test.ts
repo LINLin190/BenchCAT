@@ -57,6 +57,17 @@ describe("operation store lifecycle boundaries", () => {
     expect(operationStore.get(newRequest.id)?.phase).toBe("running");
   });
 
+  it.each(["completed", "failed"] as const)("keeps writes busy across navigation until %s", phase => {
+    const write = operationStore.begin("sdo_write");
+    operationStore.transition(write.id, "running");
+    operationStore.nextPage();
+    expect(operationStore.get(write.id)?.phase).toBe("running");
+    expect(operationStore.activitySnapshot().hardwareBusy).toBe(true);
+    operationStore.transition(write.id, phase);
+    expect(operationStore.get(write.id)?.phase).toBe(phase);
+    expect(operationStore.activitySnapshot().hardwareBusy).toBe(false);
+  });
+
   it("keeps the response source alive when a replacement host generation arrives", () => {
     operationStore.setSnapshotClock(1, 1);
     const status = operationStore.begin("status");

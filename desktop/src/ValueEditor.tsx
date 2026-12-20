@@ -75,8 +75,9 @@ export function ValueEditor({ id, edit, setEdit, spec, mode, raw, text, readErro
     const writing = { id, draft, writing: true, height: pending?.height };
     setEdit(writing);
     const error = await write(result);
+    if (!row.current) return;
     setEdit(current => current !== writing ? current : error ? { id, draft, error, height: writing.height } : undefined);
-    if (!error && row.current) {
+    if (!error) {
       setSuccess(true);
       successTimer.current = setTimeout(() => setSuccess(false), 1500);
       focusRow();

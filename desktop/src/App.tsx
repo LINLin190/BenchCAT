@@ -285,6 +285,7 @@ function StateSelector({ state, disabled, onRequest, label, className = "" }: {
 }) {
   const [pendingState, setPendingState] = useState<number>();
   const requesting = useRef(false);
+  const group = useRef<HTMLDivElement>(null);
   const [requestRunning, setRequestRunning] = useState(false);
   const displayedState = pendingState ?? state;
   const selectedIndex = controllableStates.indexOf(displayedState ?? 0);
@@ -305,10 +306,10 @@ function StateSelector({ state, disabled, onRequest, label, className = "" }: {
       await onRequest(target);
     } finally {
       requesting.current = false;
-      setRequestRunning(false);
+      if (group.current) setRequestRunning(false);
     }
   };
-  return <Box role="group" aria-label={label} aria-busy={requestRunning} className={`state-selector ${className}`}>
+  return <Box ref={group} role="group" aria-label={label} aria-busy={requestRunning} className={`state-selector ${className}`}>
     <Box aria-hidden="true" className="state-selector-thumb" sx={{ opacity: selectedIndex < 0 ? 0 : 1, transform: `translateX(${Math.max(0, selectedIndex) * 100}%)` }} />
     {controllableStates.map((target) => <Button key={target} size="small" disableRipple aria-pressed={displayedState === target} disabled={disabled || requestRunning || pendingState !== undefined} className={pendingState === target ? "state-selector-pending" : undefined} onClick={() => void request(target)}>{stateLabel(target)}</Button>)}
   </Box>;
@@ -382,6 +383,7 @@ function SyncSettingsRow({ slave, periodMs, disabled }: { slave: SlaveInfo; peri
 }
 
 const OverviewPage = memo(function OverviewPage({ slave, status, busy, stateRequestBusy, run, refresh, registerProfile, onRegisterProfileChange, alLanguage, opCyclePeriodMs, portsCard }: { slave?: SlaveInfo; status: WorkbenchStatus; busy: boolean; stateRequestBusy: boolean; run: Run; refresh: () => Promise<void>; registerProfile: string; onRegisterProfileChange: (profile: string) => void; alLanguage: AlStatusLanguage; opCyclePeriodMs: number; portsCard?: ReactNode }) {
+  const cards = useRef<HTMLDivElement>(null);
   const [switchingProfile, setSwitchingProfile] = useState<string>();
   const requestState = (state: number) => run(
     () => bridgeRequest<SlaveInfo[]>("request_state", { position: slave?.position ?? 0, state, ...stateRequestParams(slave ? [slave] : [], state, opCyclePeriodMs) }, {
@@ -398,7 +400,7 @@ const OverviewPage = memo(function OverviewPage({ slave, status, busy, stateRequ
       );
       if (result) onRegisterProfileChange(profile);
     } finally {
-      setSwitchingProfile(undefined);
+      if (cards.current) setSwitchingProfile(undefined);
     }
   };
   const alCode = slave ? currentAlCode(slave) : undefined;
@@ -408,7 +410,7 @@ const OverviewPage = memo(function OverviewPage({ slave, status, busy, stateRequ
   return (
     <>
       {!slave ? <EmptyState text="在左侧选择从站" /> : (
-        <Stack spacing={1.5} className="overview-cards">
+        <Stack ref={cards} spacing={1.5} className="overview-cards">
           {slave.scan_errors?.some(error => !error.includes("0x0130") && !error.includes("0x0134") && !error.includes("AL 状态值")) && <Alert severity="warning">部分从站信息读取失败，可重新扫描</Alert>}
           <Box className="overview-grid">
             <Card sx={cardSx} className="ov-runtime"><CardContent className="ov-card-body">
@@ -1306,7 +1308,7 @@ export default function App() {
       enabled={busMonitoring} adapterName={adapterName} running={status.cycle_running} selectedPosition={selectedPosition} alLanguage={alLanguage}
       onSelect={setSelectedPosition} onOpenOverview={openBusSlave} onClear={clearBusCounters} onClearFrameStats={clearFrameStats} onRefresh={refreshTopology}
       actionsHost={actionsHost} busy={busy || stateRequestBusy} />;
-    if (page === "overview") return <OverviewPage {...props} status={status} busy={busy} stateRequestBusy={stateRequestBusy} refresh={refreshStates} registerProfile={registerProfile} alLanguage={alLanguage} opCyclePeriodMs={opCyclePeriodMs} onRegisterProfileChange={changeRegisterProfile}
+    if (page === "overview") return <OverviewPage key={selectedSlaveKey} {...props} status={status} busy={busy} stateRequestBusy={stateRequestBusy} refresh={refreshStates} registerProfile={registerProfile} alLanguage={alLanguage} opCyclePeriodMs={opCyclePeriodMs} onRegisterProfileChange={changeRegisterProfile}
       portsCard={slave && <SlavePortsCard key={`${countersKey}:${slave.position}`} position={slave.position} node={topology?.slaves.find(node => node.position === slave.position)}
         topologyError={topologyError} connections={portConnections} enabled={busMonitoring} busy={busy || stateRequestBusy} onClear={clearBusCounters} />} />;
     if (page === "process") {

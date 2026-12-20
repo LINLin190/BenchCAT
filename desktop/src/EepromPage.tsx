@@ -325,6 +325,10 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
   };
   const operation = async <T,>(fn: () => Promise<T>, success: string, failure = "操作失败", resetRequested = true): Promise<T | undefined> => {
     if (["eeprom_read", "eeprom_backup", "eeprom_flash", "eeprom_restore"].some((method) => operationStore.active(method))) return undefined;
+    const requestId = loadRequestRef.current;
+    const showResult = (result: EepromOperationResult) => {
+      if (loadRequestRef.current === requestId) setOperationResult(result);
+    };
     setOperationResult(undefined);
     setProgress({ operation: "eeprom", stage: "准备", completed: 0, total: 100, percent: 0, detail: "正在检查操作条件", tone: "info", cancellable: true });
     try {
@@ -334,35 +338,35 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
         if (!flashPayload.success) {
           const title = "烧录失败";
           setProgress({ operation: "eeprom", stage: title, completed: 100, total: 100, percent: 100, detail: flashPayload.result.image_verification, tone: "error" });
-          setOperationResult({ title, severity: "error", payload: flashPayload, error: flashPayload.result.image_verification });
+          showResult({ title, severity: "error", payload: flashPayload, error: flashPayload.result.image_verification });
           return value;
         }
         const reloadFailed = flashPayload.result.reload_verified === false;
         const hasWarning = reloadFailed || !resetRequested || flashPayload.result.sii_valid === false || flashPayload.result.semantic_valid === false;
         const title = reloadFailed ? "烧录完成，复位后未确认重载" : success;
         setProgress({ operation: "eeprom", stage: title, completed: 100, total: 100, percent: 100, detail: reloadFailed ? "镜像校验通过，但复位后未确认生效，请重新读取" : success, tone: hasWarning ? "warning" : "success" });
-        setOperationResult({ title, severity: hasWarning ? "warning" : "success", payload: flashPayload, error: reloadFailed ? "镜像校验通过，但复位后未确认生效，请重新读取" : undefined });
+        showResult({ title, severity: hasWarning ? "warning" : "success", payload: flashPayload, error: reloadFailed ? "镜像校验通过，但复位后未确认生效，请重新读取" : undefined });
       } else if (value && typeof value === "object" && ((value as Partial<EepromReadResult>).sii_valid === false || (value as Partial<EepromReadResult>).comparison?.equal === false)) {
         const reading = value as Partial<EepromReadResult>;
         const text = reading.sii_valid === false ? "SII 数据无法解析" : "与目标镜像不一致";
         setProgress({ operation: "eeprom", stage: "读取完成，数据存在异常", completed: 100, total: 100, percent: 100, detail: text, tone: "warning" });
-        setOperationResult({ title: "读取完成，数据存在异常", severity: "warning", error: text });
+        showResult({ title: "读取完成，数据存在异常", severity: "warning", error: text });
       } else {
         setProgress({ operation: "eeprom", stage: success, completed: 100, total: 100, percent: 100, detail: success, tone: "success" });
-        setOperationResult({ title: success, severity: "success" });
+        showResult({ title: success, severity: "success" });
       }
       return value;
     } catch (error) {
       const text = error instanceof BridgeRequestError ? error.message : "EEPROM 操作未完成，请检查文件与当前连接";
       if (error instanceof BridgeRequestError && error.code === "CANCELLED") {
         setProgress({ operation: "eeprom", stage: "已取消", completed: 100, total: 100, percent: 100, detail: text, tone: "info" });
-        setOperationResult({ title: "操作已取消", severity: "info", error: text });
+        showResult({ title: "操作已取消", severity: "info", error: text });
         return undefined;
       }
       const severity = error instanceof BridgeRequestError ? error.severity : "error";
       const title = severity === "warning" ? "结果未确认" : failure;
       setProgress({ operation: "eeprom", stage: title, completed: 100, total: 100, percent: 100, detail: text, tone: severity });
-      setOperationResult({ title, severity, error: text });
+      showResult({ title, severity, error: text });
       return undefined;
     }
   };
