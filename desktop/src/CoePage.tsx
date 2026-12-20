@@ -463,7 +463,7 @@ export function CoePage({ slave, busy, scanning, notify, run, actionsHost, cache
         setEdit(undefined);
         update(previous => ({ ...previous, round: {}, readError: undefined }));
       }}>刷新值</Button>
-    <Button size="small" variant="text" disabled={!slave || bit === undefined} aria-expanded={addressOpen}
+    <Button className="text-action-end" size="small" variant="text" disabled={!slave || bit === undefined} aria-expanded={addressOpen}
       onClick={() => setAddressOpen(!addressOpen)}>按索引访问</Button>
   </>, actionsHost);
   if (!slave) return <>{actions}<EmptyState text="在左侧选择从站后查看 CoE 对象" /></>;
@@ -748,8 +748,8 @@ export function CoePage({ slave, busy, scanning, notify, run, actionsHost, cache
         <div className="data-scroll" ref={list}>
           {empty ? <div className="pdo-empty">{empty}
             {bit !== undefined && cache?.dictionaryError && <div><Button size="small" variant="text" onClick={loadDictionary}>重试</Button></div>}
-          </div> : <table className="data-table coe-table">
-            <colgroup><col style={{ width: monitor ? 98 : 106 }} /><col /><col style={{ width: monitor && view.selected ? 248 : 276 }} />
+          </div> : <table className="data-table coe-table" data-details={Boolean(view.selected)}>
+            <colgroup><col style={{ width: monitor || view.selected ? 98 : 106 }} /><col /><col style={{ width: monitor && view.selected ? 248 : 276 }} />
               {!view.selected && (comparing ? <col style={{ width: 196 }} /> : <><col style={{ width: 80 }} /><col style={{ width: 116 }} /></>)}</colgroup>
             <thead><tr>
               <th scope="col">索引</th><th scope="col"><div className="coe-name-head">

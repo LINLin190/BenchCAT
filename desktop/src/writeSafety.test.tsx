@@ -6,10 +6,23 @@ import {
 } from "./CoePage";
 import { matchesEntry } from "./dataView";
 import { pdoRows } from "./ProcessDataPage";
+import { registerView } from "./RegistersPage";
 import type { CoeDictionary, PdoEntry } from "./types";
 import { bitDraft, booleanWriteValue, ValueEditor } from "./ValueEditor";
 
 vi.mock("./api", () => ({}));
+
+it("stops register monitoring on every catalog tab and stays paused on return", () => {
+  const monitor = registerView({ view: "all", watch: "off" }, "monitor");
+  expect(monitor).toEqual({ view: "all", watch: "paused" });
+  const active = registerView(monitor, "start");
+  expect(active.watch).toBe("running");
+  for (const view of ["common", "all", "favorites"] as const) {
+    const catalog = registerView(active, view);
+    expect(catalog).toEqual({ view, watch: "off" });
+    expect(registerView(catalog, "monitor")).toEqual({ view, watch: "paused" });
+  }
+});
 
 it("groups continuous channels before filtering without crossing gaps, PDOs or indices", () => {
   const entries: PdoEntry[] = Array.from({ length: 9 }, (_, bit_offset) => ({

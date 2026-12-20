@@ -273,13 +273,16 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 
 /* ---------- Registers ---------- */
 /* Register segments stay anchored and share a single sliding selection surface. */
-.register-workspace .register-view-tabs, .coe-toolbar .register-view-tabs { flex-shrink: 0; width: 180px; min-height: 30px; padding: 2px; background: #EDEFF2; border: 1px solid var(--bc-line); border-radius: 5px; }
+.coe-toolbar .register-view-tabs { flex-shrink: 0; width: 300px; min-height: 30px; padding: 2px; background: #EDEFF2; border: 1px solid var(--bc-line); border-radius: 5px; }
 .register-view-tabs .MuiTabs-flexContainer { min-height: 24px; }
 .register-view-tabs .MuiTab-root { z-index: 1; flex: 1; min-width: 0; min-height: 24px; padding: 2px 10px; font-size: 12px; border-radius: 3px; color: var(--bc-ink-3); transition: color 160ms ease-out; }
 .register-view-tabs .MuiTab-root.Mui-selected { background: transparent; color: var(--bc-ink); }
 .register-view-tabs .MuiTab-root.Mui-focusVisible { outline-offset: -2px; }
 .register-view-tabs .MuiTabs-indicator { bottom: 0; height: 24px; border-radius: 3px; background: var(--bc-surface); box-shadow: 0 0 0 1px rgba(16,18,22,.08), 0 1px 2px rgba(16,18,22,.10); transition: left 180ms ease-out, width 180ms ease-out; pointer-events: none; }
-.register-workspace .register-search .MuiInputBase-root, .coe-toolbar .register-search .MuiInputBase-root { height: 30px; }
+.coe-toolbar .register-search .MuiInputBase-root { height: 30px; }
+.register-table th { background: var(--bc-surface); }
+.register-table .register-address { color: var(--bc-ink); white-space: pre-line; line-height: 14px; }
+.register-table td.register-row-action:last-child { padding: 0 2px; }
 .register-value-well { background: var(--bc-well); border: 1px solid var(--bc-line-soft); border-radius: 4px; padding: 12px 14px; }
 
 .details-panel { flex: 0 0 352px; width: 352px; height: 100%; padding-left: 12px; box-sizing: border-box; }
@@ -540,7 +543,8 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 
 /* ---------- CoE Online ---------- */
 .coe-toolbar { display: flex; align-items: center; gap: 8px; height: 30px; margin-bottom: 12px; }
-.coe-toolbar .register-view-tabs { width: 300px; }
+.register-workspace .register-view-tabs { width: 240px; }
+.register-workspace .register-view-tabs[data-offline="true"] { width: 180px; }
 .coe-toolbar:not(.pdo-toolbar) .MuiTab-root { white-space: nowrap; padding-inline: 4px; }
 .pdo-toolbar .register-view-tabs { width: 180px; }
 .coe-toolbar .register-search { width: 280px; flex-shrink: 0; }
@@ -555,6 +559,7 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .coe-table .coe-index:has(span) { color: var(--bc-ink-2); }
 .coe-index span, .data-row .coe-muted { color: var(--bc-ink-4); }
 .coe-table .coe-access { font-size: 12px; }
+.coe-table[data-details="true"] .data-name { padding-right: 0; }
 .coe-name { display: block; min-width: 0; padding-left: 20px; overflow: hidden; text-overflow: ellipsis; }
 .coe-name[data-child="true"] { padding-left: 28px; }
 .coe-expand { display: flex; align-items: center; width: 100%; padding: 0; border: 0; color: inherit; background: transparent; font: inherit; text-align: left; cursor: pointer; }
