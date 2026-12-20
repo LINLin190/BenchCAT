@@ -56,6 +56,8 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .workbench-toolbar .MuiButton-root { height: 30px; min-width: 56px; }
 .workbench-toolbar .MuiInputBase-root { height: 30px; font-size: 12.5px; }
 .workbench-toolbar .MuiSelect-select { padding-top: 5px; padding-bottom: 5px; }
+/* States which slaves the selector beside it acts on; the overview card names its own slave. */
+.toolbar-scope.MuiTypography-root { flex-shrink: 0; font-size: 12px; font-weight: 600; white-space: nowrap; }
 .toolbar-states { white-space: nowrap; color: var(--bc-ink-3); font-size: 11.5px; flex-shrink: 0; }
 .toolbar-divider { width: 1px; height: 20px; background: var(--bc-line); flex-shrink: 0; margin: 0 6px; }
 .connection-status { display: flex; align-items: center; gap: 8px; min-width: 0; flex-shrink: 1; }
@@ -421,7 +423,8 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .value-row .value-cell[data-changed="true"] .cell-value { background: #FFF2D2; }
 .value-row .value-cell[data-error="true"] .cell-value, .pdo-channel[data-error="true"] { background: var(--bc-err-soft); box-shadow: inset 0 0 0 1px var(--bc-err); }
 .value-hex { color: var(--bc-ink-4); font-size: 12px; }
-.value-description { color: var(--bc-accent); font-size: 12px; }
+/* Neutral: accent text is reserved for links and actions. */
+.value-description { color: var(--bc-ink-2); font-size: 12px; }
 .value-feedback { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); display: inline-flex; align-items: center; justify-content: center; width: 16px; color: var(--bc-ok); }
 .value-feedback:empty { display: none; }
 .cell-value:has(.value-feedback:not(:empty)), .pdo-channel:has(.value-feedback:not(:empty)) { padding-right: 22px; }
@@ -645,16 +648,16 @@ button.bus-topology-node:focus-visible { outline: 2px solid var(--bc-accent); ou
 .bus-port-slot { display: inline-flex; align-items: center; width: 18px; vertical-align: middle; }
 .bus-port { display: inline-flex; align-items: center; gap: 6px; color: var(--bc-ink-2); font-size: 12px; }
 .bus-led.led[data-tone] { box-shadow: none; }
-.bus-table td.bus-counter { color: var(--bc-ink-2); }
-.bus-table td.bus-counter[data-tone="muted"] { color: var(--bc-ink-4); }
-.bus-table td.bus-counter[data-tone="warn"] { color: var(--bc-warn); }
-.bus-table td.bus-counter[data-tone="err"] { color: var(--bc-err); }
+.bus-card td.bus-counter { color: var(--bc-ink); }
+/* Non-zero totals stand out by weight; the port rows below a slave repeat them in regular weight. */
+.bus-slave-row td.bus-counter:not([data-tone="muted"]), .slave-ports-table td.bus-counter:not([data-tone="muted"]) { font-weight: 600; }
+.bus-card td.bus-counter[data-tone="muted"] { color: var(--bc-ink-4); }
+.bus-card td.bus-counter[data-tone="warn"] { color: var(--bc-warn); }
+.bus-card td.bus-counter[data-tone="err"] { color: var(--bc-err); }
 .bus-table td.bus-muted, .bus-muted, .wkc-popover td.bus-muted { color: var(--bc-ink-4); }
-.bus-card [data-saturated="true"] { color: var(--bc-warn); }
-.bus-table td.bus-error, .bus-card [data-increased="true"] { color: var(--bc-err); }
+.bus-table td.bus-error { color: var(--bc-err); }
 .slave-ports-card { grid-column: 1 / -1; }
 .slave-ports-table { min-width: 776px; }
-.slave-ports-table td[data-tone="muted"] { color: var(--bc-ink-4); }
 .slave-ports-table td.pdo-empty { padding: 28px 16px; text-align: center; white-space: normal; }
 
 /* ---------- Status bar ---------- */

@@ -422,7 +422,7 @@ const OverviewPage = memo(function OverviewPage({ slave, status, busy, stateRequ
           {slave.scan_errors?.some(error => !error.includes("0x0130") && !error.includes("0x0134") && !error.includes("AL 状态值")) && <Alert severity="warning">部分从站信息读取失败，可重新扫描</Alert>}
           <Box className="overview-grid">
             <Card sx={cardSx} className="ov-runtime"><CardContent className="ov-card-body">
-              <CardHeading title="状态" />
+              <CardHeading title={`从站 ${slave.position} 状态`} />
               <Box className="ov-runtime-facts">
                 <Typography className="section-label">当前状态</Typography>
                 {isSlaveStateUnknown(slave) ? <UnknownStateChip /> : <StateChip state={slave.state} error={Boolean((slave.raw_state ?? slave.state) & 0x10)} />}
@@ -1472,7 +1472,7 @@ export default function App() {
           </Box>
           {status.connected && status.slaves.length > 0 && status.slaves.length !== 1 && <>
             <Box className="toolbar-divider" />
-            <Typography className="section-label">全部从站</Typography>
+            <Typography className="toolbar-scope">全部从站（{status.slaves.length}）</Typography>
             <Tooltip title={busStateBlockedReason || `全部从站状态控制 · 当前 ${mixedStates || (busState === undefined ? "未知状态" : stateLabel(busState))}`}>
               <span style={{ flexShrink: 0 }}>
                 <StateSelector key={status.session_id} state={busState} disabled={Boolean(busStateBlockedReason)} onRequest={requestBusState} label="全部从站状态控制" />

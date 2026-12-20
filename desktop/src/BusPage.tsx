@@ -497,8 +497,7 @@ export function SlavePortsCard({ position, node, topologyError, connections, ena
             <td>{portLabel(connectedPort(connections, position, index))}</td>
             {counterFields.map(field => {
               const value = counts?.ports[index]?.[field];
-              return <td key={field} className="mono data-number" data-tone={value === 0 ? "muted" : undefined}
-                data-increased={Boolean(delta?.ports[index]?.[field])} data-saturated={value === BUS_COUNTER_MAX}>{counterText(value)}</td>;
+              return <td key={field} className="mono data-number bus-counter" data-tone={chipTone(value, delta?.ports[index]?.[field])}>{counterText(value)}</td>;
             })}<td />
           </tr>;
         })}
