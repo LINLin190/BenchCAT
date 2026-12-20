@@ -6,6 +6,8 @@ import { stateLabel, type SlaveInfo, type WorkbenchStatus } from "./types";
 
 export interface HistoryOptions {
   history?: boolean;
+  /** Repeated background read that must not mark the device busy. */
+  watch?: boolean;
   successText?: string;
   noReadbackText?: string;
   automatic?: boolean;

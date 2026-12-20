@@ -6,6 +6,7 @@ export interface ManagedOperation {
   method: string;
   lane: "control" | "metadata" | "hardware";
   mutating: boolean;
+  watch?: boolean;
   hostGeneration?: number;
   sessionId?: number;
   pageGeneration: number;
@@ -62,11 +63,11 @@ function publish(next: Map<string, ManagedOperation>) {
     if (terminal.has(op.phase)) continue;
     nextActivity.stateRequestBusy ||= op.method === "request_state";
     // Background polling (register monitor, bus error counters) must not mark the device busy.
-    nextActivity.hardwareBusy ||= op.lane === "hardware" && !["register_watch", "bus_counters", "frame_stats", "request_state"].includes(op.method);
+    nextActivity.hardwareBusy ||= op.lane === "hardware" && !op.watch && !["register_watch", "bus_counters", "frame_stats", "request_state"].includes(op.method);
     nextActivity.scanning ||= ["scan", "auto_scan"].includes(op.method);
     nextActivity.connecting ||= ["connect", "disconnect"].includes(op.method);
     nextActivity.configSaveBusy ||= op.method === "esi_config_save";
-    nextActivity.disconnectHardwareBusy ||= op.lane === "hardware" && !["register_snapshot", "register_watch", "bus_counters", "frame_stats", "request_state"].includes(op.method);
+    nextActivity.disconnectHardwareBusy ||= op.lane === "hardware" && !op.watch && !["register_snapshot", "register_watch", "bus_counters", "frame_stats", "request_state"].includes(op.method);
   }
   // Routine request transitions must not redraw the application shell.
   if ((Object.keys(activity) as (keyof OperationActivity)[]).some((key) => activity[key] !== nextActivity[key])) {
@@ -108,7 +109,7 @@ export const operationStore = {
     // The topology belongs to the bus session and is shared by several pages.
     this.invalidate("PAGE_CHANGED", "页面已切换，当前操作已停止", (op) => !op.mutating && op.pageGeneration < pageGeneration && op.method !== "bus_topology");
   },
-  begin(method: string) {
+  begin(method: string, watch = false) {
     const spec = specs[method];
     if (!spec) throw new Error(`未注册前端命令：${method}`);
     // The updater still needs to stop communication and disconnect safely.
@@ -117,7 +118,7 @@ export const operationStore = {
     }
     const id = `ui-${Date.now()}-${++sequence}`;
     if (operations.size > 200) operations = new Map([...operations].filter(([, op]) => !terminal.has(op.phase)).slice(-100));
-    const operation: ManagedOperation = { id, method, lane: spec.lane, mutating: spec.mutating, hostGeneration, sessionId, pageGeneration, phase: "queued" };
+    const operation: ManagedOperation = { id, method, lane: spec.lane, mutating: spec.mutating, watch, hostGeneration, sessionId, pageGeneration, phase: "queued" };
     publish(new Map(operations).set(id, operation));
     return operation;
   },
@@ -136,7 +137,7 @@ export const operationStore = {
     if (changed) publish(next);
   },
   active(method?: string) { return [...operations.values()].some((op) => !terminal.has(op.phase) && (!method || op.method === method)); },
-  activeHardware() { return [...operations.values()].some((op) => !terminal.has(op.phase) && op.lane === "hardware" && !["register_watch", "bus_counters", "frame_stats"].includes(op.method)); },
+  activeHardware() { return [...operations.values()].some((op) => !terminal.has(op.phase) && op.lane === "hardware" && !op.watch && !["register_watch", "bus_counters", "frame_stats"].includes(op.method)); },
 };
 
 export function normalizeBridgeFailure(error: unknown): BridgeFailure {

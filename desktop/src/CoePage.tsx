@@ -307,6 +307,7 @@ export function CoePage({ slave, busy, scanning, notify, run, actionsHost, cache
   });
   const [watching, setWatching] = useState(false);
   const [watchError, setWatchError] = useState("");
+  const [watchedAt, setWatchedAt] = useState<number>();
   const watched = useMemo(() => coeWatchItems(dictionary, watch.ids), [dictionary, watch.ids]);
   const watchIds = new Set(watched.map(item => item.id));
   const watchBatch = bit === undefined ? [] : watched.filter(item => item.access & (1 << bit)).map(item => item.address);
@@ -331,7 +332,7 @@ export function CoePage({ slave, busy, scanning, notify, run, actionsHost, cache
       if (items.length && !readAttempts.has(attempt)) {
         readAttempts.add(attempt);
         try {
-          const { values } = await bridgeRequest<{ values: SdoValue[] }>("sdo_read_batch", { position, items }, { history: false });
+          const { values } = await bridgeRequest<{ values: SdoValue[] }>("sdo_read_batch", { position, items }, { history: false, watch: true });
           if (!active) return;
           if (values.length !== items.length) {
             setWatchError("返回的对象数量不符");
@@ -340,7 +341,8 @@ export function CoePage({ slave, busy, scanning, notify, run, actionsHost, cache
           }
           const readAt = Date.now();
           const returned = Object.fromEntries(items.map((item, i) => [addressKey(item), { ...values[i], readAt }]));
-          update(previous => ({ ...previous, values: { ...previous.values, ...returned }, readAt,
+          setWatchedAt(readAt);
+          update(previous => ({ ...previous, values: { ...previous.values, ...returned },
             changedValues: previous.changedValues?.filter(id => !(id in returned)) }));
         } catch (error) {
           if (!active) return;
@@ -575,13 +577,16 @@ export function CoePage({ slave, busy, scanning, notify, run, actionsHost, cache
 
     const { encoded, decoded, target, destination, targetEntry, mapped, description } = describeCoe(address, spec, raw, objects);
     const base = entry && baseline && differences.has(id) ? coeDisplay(entry, baseline.values[id]) : undefined;
+    // Mapping entries compare as encoded objects, not as decimal numbers.
+    const baseMeaning = base?.raw !== undefined && encoded ? describeCoe(address, spec, base.raw, objects).description : undefined;
+    const baseText = base && (baseMeaning ? `${base.hex} ${baseMeaning}` : base.value);
     const props: ValueEditorProps = {
       id, edit, setEdit, spec: domain ? undefined : spec, mode, raw, data, text, label: `写入 ${name}`, readError,
       readReason: value && "error" in value ? value.reason : undefined, hint: blocked, description, encoded,
       ciaIndex, currentMode: actualMode === undefined ? undefined : Number(BigInt.asIntN(8, actualMode)),
       toggle: Boolean(access.write), changed: changed.has(id), selected: view.selected === id, onSelect: () => select(id),
-      write: editable && entry && !progress && (!busy || watching) ? parsed => submit(address, entry, name, parsed) : undefined,
-      writeDisabled: busy,
+      write: editable && entry ? parsed => submit(address, entry, name, parsed) : undefined,
+      writeDisabled: busy || Boolean(progress),
     };
     if (view.selected === id) {
       const pdoEntry = mapping && [...mapping.tx, ...mapping.rx].find(item => item.index && addressKey(item) === id);
@@ -594,7 +599,7 @@ export function CoePage({ slave, busy, scanning, notify, run, actionsHost, cache
         meta: [spec?.data_type, spec?.bit_length && `${spec.bit_length} 位`, access.flag !== "—" && access.flag].filter(Boolean).join(" · "),
         refresh: () => void read(address),
         refreshDisabled: !readable || busy || Boolean(progress || edit?.writing),
-        baseline: base,
+        baseline: base && { value: baseText!, hex: base.hex },
         watch: <IconButton className="coe-watch" size="small" title={watchLabel} aria-label={watchLabel}
           disabled={!access.read || domain || full || edit?.writing} onClick={() => {
             saveWatch({ ...watch, ids: pinned ? watch.ids.filter(key => key !== id) : [...watch.ids, id] });
@@ -626,7 +631,7 @@ export function CoePage({ slave, busy, scanning, notify, run, actionsHost, cache
     return <ValueEditor key={id} {...props} before={<>
       <td className="mono coe-index">{monitor ? addressText(address) : child ? <><span>{hex(object.index)}</span>:{hex(address.subindex, 2).slice(2)}</> : hex(object.index)}</td>
       <td className="data-name" title={name}><span className={monitor ? undefined : "coe-name"} data-child={child}>{name}</span></td>
-    </>} after={!view.selected && (comparing ? <td className="mono" title={base?.hex}>{base?.value}</td>
+    </>} after={!view.selected && (comparing ? <td className="mono" title={baseMeaning ? baseText : base?.hex}>{baseText}</td>
       : <><td className="mono coe-access" title={access.title}>{entry ? access.flag : "—"}</td>
         <td title={spec?.data_type}>{spec?.data_type ?? "—"}</td></>)} />;
   };
@@ -752,7 +757,7 @@ export function CoePage({ slave, busy, scanning, notify, run, actionsHost, cache
                   aria-label={allExpanded ? "收起全部" : "展开全部"} aria-expanded={allExpanded} disabled={!groupIndexes.length || edit?.writing}
                   onClick={toggleAll}><ChevronRight /></button>}名称
               </div></th><th scope="col">值</th>
-              {!view.selected && (comparing ? <th scope="col">基准</th> : <><th scope="col">标志</th><th scope="col">类型</th></>)}
+              {!view.selected && (comparing ? <th scope="col">基准</th> : <><th scope="col">权限</th><th scope="col">类型</th></>)}
             </tr></thead>
             <tbody>{rows.length ? rows : <tr><td className="pdo-empty" colSpan={view.selected ? 3 : comparing ? 4 : 5}>
               {monitor && !watched.length ? "在对象详情中加入监视" : comparing && !differences.size ? "与基准一致" : "没有匹配的对象"}
@@ -761,10 +766,11 @@ export function CoePage({ slave, busy, scanning, notify, run, actionsHost, cache
         </div>
         <footer className="data-footer" aria-live="polite">
           {progress ? <span><CircularProgress size={12} color="inherit" /> 正在读取值 {progress.done} / {progress.total}</span>
+            : monitor ? <span>{rows.length} 项</span>
             : <span>{values.length - failed} 项{failed > 0 && <span className="coe-read-failed"> · {failed} 项读取失败</span>}
               {cache?.readError && <span className="coe-read-failed"> · 读取失败</span>}
               {dictionary && (dictionary.source === "esi" ? " · 目录来自 ESI，值从从站读取" : " · 来自从站 SDO 信息")}</span>}
-          <span>{watching && "监视中 · "}{readTime(cache?.readAt)}</span>
+          <span>{watching ? `监视中 · ${readTime(watchedAt)}` : readTime(cache?.readAt)}</span>
         </footer>
       </Card>
       <RegisterDetailsPanel open={!empty && Boolean(details)} animate={animate}>{details}</RegisterDetailsPanel>
