@@ -389,6 +389,10 @@ class JsonWriter:
         self.send({"type": "event", "payload": event})
 
 
+class BridgePreconditionError(RuntimeError):
+    """Raised when a request is refused before it reaches the hardware."""
+
+
 class EepromExclusiveError(RuntimeError):
     """Raised when a hardware command is rejected during an EEPROM write/restore."""
 
@@ -439,6 +443,8 @@ _OPERATION_LABELS = {
 def _user_error_message(exc: BaseException, code: str, method: str, mutating: bool) -> str:
     if code == "ISOLATION_FAILED":
         return f"隔离网卡失败（{exc}）"
+    if code == "PRECONDITION":
+        return str(exc)
     if isinstance(exc, (CoeDictionaryUnavailable, RustCoeUnsupported)):
         return str(exc)
     if isinstance(exc, RegisterWriteVerificationError):
@@ -513,6 +519,8 @@ def _structured_error(
 ) -> dict[str, Any]:
     if isinstance(exc, RustIsolationError):
         code = "ISOLATION_FAILED"
+    elif isinstance(exc, BridgePreconditionError):
+        code = "PRECONDITION"
     elif isinstance(exc, RegisterWriteVerificationError):
         code = "REGISTER_WRITE_MISMATCH"
     elif isinstance(exc, StateRequestDisplayError):
@@ -1520,7 +1528,7 @@ class BridgeRuntime:
             return self._submit("enumerate_adapters")
         if method == "auto_scan":
             if self.connected or self.cycle_running:
-                raise RuntimeError("自动扫描前必须先断开当前网卡")
+                raise BridgePreconditionError("自动扫描前必须先断开当前网卡")
             preferred = str(params.get("preferred_adapter") or "")
             allow_isolation = bool(params.get("allow_isolation", False))
             try:
@@ -1537,7 +1545,7 @@ class BridgeRuntime:
             return result
         if method == "connect":
             if self.connected:
-                raise RuntimeError("网卡已连接，请先断开")
+                raise BridgePreconditionError("网卡已连接，请先断开")
             adapter = str(params["adapter"])
             allow_isolation = bool(params.get("allow_isolation", False))
             try:
