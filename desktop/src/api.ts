@@ -326,6 +326,12 @@ export async function revealPath(path: string): Promise<void> {
   await invoke("reveal_path", { path });
 }
 
+export interface NetworkIsolationStatus { installed: boolean; authorized: boolean; enabled: boolean }
+export async function networkIsolationStatus(adapter: string): Promise<NetworkIsolationStatus | undefined> {
+  if (isTauri) return invoke<NetworkIsolationStatus>("network_isolation_status", { adapter });
+}
+export const authorizeNetworkIsolation = (adapter: string) => invoke<boolean>("authorize_network_isolation", { adapter });
+
 export async function openExternal(url: string): Promise<void> {
   if (!isTauri) {
     window.open(url, "_blank", "noopener,noreferrer");

@@ -23,6 +23,9 @@ function handlers() {
 function methods() {
   return native.invoke.mock.calls.filter(([command]) => command === "bridge_request").map(([, args]) => args.method);
 }
+function autoScanArgs() {
+  return native.invoke.mock.calls.find(([command, args]) => command === "bridge_request" && args.method === "auto_scan")?.[1].params;
+}
 beforeEach(() => {
   vi.resetModules();
   vi.clearAllMocks();
@@ -80,6 +83,7 @@ describe("device initialization", () => {
     else { startup.subscribed(); expect(methods()).toEqual([]); await subscribe(); }
     await vi.waitFor(() => expect(callbacks.onLoading).toHaveBeenLastCalledWith(false));
     expect(methods()).toEqual(["status", "auto_scan"]);
+    expect(autoScanArgs()).toMatchObject({ allow_isolation: true });
     expect(callbacks.onAdapters).toHaveBeenCalledExactlyOnceWith(adapters, "npcap0");
     expect(callbacks.onScan).toHaveBeenCalledExactlyOnceWith(scan);
     expect(callbacks.onError.mock.calls.every(([value]) => value === undefined)).toBe(true);
@@ -96,6 +100,33 @@ describe("device initialization", () => {
     await vi.waitFor(() => expect(callbacks.onAdapters).toHaveBeenCalled());
     expect(methods()).toEqual(["status", "enumerate_adapters"]);
     expect(callbacks.onScan).not.toHaveBeenCalled();
+  });
+
+  it("passes the isolation setting into startup scanning", async () => {
+    const { createBridgeStartup } = await import("./bridgeStartup");
+    const callbacks = { ...handlers(), allowIsolation: () => false };
+    const startup = createBridgeStartup(callbacks);
+    startup.ready(1); startup.subscribed();
+    await vi.waitFor(() => expect(callbacks.onScan).toHaveBeenCalled());
+    expect(autoScanArgs()).toMatchObject({ allow_isolation: false });
+  });
+
+  it("reports the isolation failure with the selected adapter", async () => {
+    const message = "网卡被其他 BenchCAT 占用";
+    native.invoke.mockImplementation(async (_command, args) => {
+      if (args.method === "auto_scan") throw { code: "ISOLATION_FAILED", adapter_label: "EtherCAT adapter",
+        message, user_message: `隔离网卡失败（${message}）` };
+      return response(args.method);
+    });
+    const { createBridgeStartup } = await import("./bridgeStartup");
+    const { messageHistory } = await import("./messageHistory");
+    const callbacks = handlers();
+    const startup = createBridgeStartup(callbacks);
+    startup.ready(1); startup.subscribed();
+    await vi.waitFor(() => expect(callbacks.onError).toHaveBeenLastCalledWith(`隔离网卡失败（${message}）`));
+    expect(messageHistory.snapshot().entries[0]).toMatchObject({
+      text: "隔离网卡失败", reason: message, context: "网卡：EtherCAT adapter",
+    });
   });
 
   it("keeps scan failure details in diagnostics and offers explicit adapter reload without repeating scan", async () => {

@@ -16,6 +16,8 @@ interface Props {
   onOpCyclePeriodChange: (value: number) => void;
   autoCheckUpdates: boolean;
   onAutoCheckChange: (value: boolean) => void;
+  networkIsolation: boolean;
+  onNetworkIsolationChange: (value: boolean) => void;
   updateState: string;
   updateError?: string;
   updateStageLabel?: string;
@@ -28,7 +30,7 @@ interface Props {
   onShowUpdate: () => void;
   onShowAvailableUpdate: () => void;
 }
-export function SettingsDialog({ onClose, onOpenGuide, alLanguage, onLanguageChange, opCyclePeriodMs, onOpCyclePeriodChange, autoCheckUpdates, onAutoCheckChange, updateState, updateError, updateStageLabel, updating, availableVersion, ignoredUpdateVersion, pendingUpdateReminder, visit, checkUpdate, onShowUpdate, onShowAvailableUpdate }: Props) {
+export function SettingsDialog({ onClose, onOpenGuide, alLanguage, onLanguageChange, opCyclePeriodMs, onOpCyclePeriodChange, autoCheckUpdates, onAutoCheckChange, networkIsolation, onNetworkIsolationChange, updateState, updateError, updateStageLabel, updating, availableVersion, ignoredUpdateVersion, pendingUpdateReminder, visit, checkUpdate, onShowUpdate, onShowAvailableUpdate }: Props) {
   const [settingsTab, setSettingsTab] = useState(0);
   return <Dialog open onClose={onClose} fullWidth maxWidth="sm">
       <DialogTitle sx={{ pb: 1 }}>设置</DialogTitle>
@@ -43,6 +45,7 @@ export function SettingsDialog({ onClose, onOpenGuide, alLanguage, onLanguageCha
           <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", p: "14px 16px" }}><Box><Typography fontWeight={600} fontSize={13.5}>AL 状态码语言</Typography><Typography variant="body2" fontSize={12.5} color="text.secondary">概览页和总线页的 AL 状态码名称</Typography></Box><FormControl size="small" sx={{ width: 150 }}><Select value={alLanguage} onChange={(event) => onLanguageChange(event.target.value as AlStatusLanguage)}><MenuItem value="zh">中文</MenuItem><MenuItem value="en">English</MenuItem></Select></FormControl></Box>
           <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", p: "14px 16px" }}><Box><Typography fontWeight={600} fontSize={13.5}>通信周期</Typography><Typography variant="body2" fontSize={12.5} color="text.secondary">用于周期通信和 DC SYNC0</Typography></Box><FormControl size="small" sx={{ width: 150 }}><Select value={opCyclePeriodMs} onChange={(event) => onOpCyclePeriodChange(Number(event.target.value))}><MenuItem value={2}>2 ms</MenuItem><MenuItem value={4}>4 ms</MenuItem><MenuItem value={10}>10 ms</MenuItem><MenuItem value={20}>20 ms</MenuItem><MenuItem value={50}>50 ms</MenuItem></Select></FormControl></Box>
           <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 2, p: "14px 16px" }}><Box><Typography fontWeight={600} fontSize={13.5}>自动检查更新</Typography><Typography variant="body2" fontSize={12.5} color="text.secondary">开启后自动弹出更新提醒，关闭后可在“关于”页签手动检查</Typography></Box><Switch checked={autoCheckUpdates} onChange={(event) => onAutoCheckChange(event.target.checked)} /></Box>
+          <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 2, p: "14px 16px" }}><Box><Typography fontWeight={600} fontSize={13.5}>网卡隔离</Typography><Typography variant="body2" fontSize={12.5} color="text.secondary">连接时关闭网卡上的 Windows 协议，断开或退出时恢复</Typography></Box><Switch checked={networkIsolation} onChange={(event) => onNetworkIsolationChange(event.target.checked)} /></Box>
         </Box> : <Stack spacing={2} sx={{ pt: 0.5 }}>
           <Box sx={{ display: "flex", alignItems: "center", gap: 2, p: 2, border: 1, borderColor: "divider", borderRadius: 1.5, bgcolor: "var(--bc-well)" }}>
             <Box component="img" src={brandIconUrl} alt="BenchCAT" sx={{ width: 56, height: 56, borderRadius: 1.5, display: "block", flexShrink: 0 }} />

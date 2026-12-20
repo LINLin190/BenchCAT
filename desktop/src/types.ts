@@ -54,6 +54,7 @@ export interface WorkbenchStatus {
   phase: MasterPhase;
   adapter?: string | null;
   connected: boolean;
+  isolated?: boolean;
   cycle_running: boolean;
   cycle_run_id?: number | null;
   /** Cycle members of the active cycle. */
@@ -80,6 +81,7 @@ export interface AutoScanResult {
   adapters: AdapterInfo[];
   selected_adapter: string;
   connected: boolean;
+  isolated?: boolean;
   slaves: SlaveInfo[];
   attempts: AutoScanAttempt[];
 }

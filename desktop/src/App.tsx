@@ -81,6 +81,8 @@ import {
   initialEepromPath,
   openExternal,
   previewMode,
+  networkIsolationStatus,
+  authorizeNetworkIsolation,
   subscribeBusSnapshot,
   type AdapterInfo,
 } from "./api";
@@ -121,6 +123,7 @@ function loadOpCyclePeriod(): number {
   return (OP_CYCLE_PERIOD_OPTIONS as readonly number[]).includes(stored) ? stored : 20;
 }
 const AUTO_UPDATE_KEY = "benchcat.auto-check-updates";
+const NETWORK_ISOLATION_KEY = "benchcat.network-isolation";
 const IGNORED_UPDATE_KEY = "benchcat.ignored-update-version";
 const PROJECT_URL = "https://github.com/LINLin190/BenchCAT";
 const DOWNLOAD_URL = `${PROJECT_URL}/releases/latest`;
@@ -576,6 +579,13 @@ export default function App() {
   const [opCyclePeriodMs, setOpCyclePeriodMs] = useState(loadOpCyclePeriod);
   const [eepromAutoReset, setEepromAutoReset] = useState(() => loadEepromAutoReset());
   const [autoCheckUpdates, setAutoCheckUpdates] = useState(() => window.localStorage.getItem(AUTO_UPDATE_KEY) === "true");
+  const [networkIsolation, setNetworkIsolation] = useState(() => window.localStorage.getItem(NETWORK_ISOLATION_KEY) !== "false");
+  const networkIsolationRef = useRef(networkIsolation);
+  networkIsolationRef.current = networkIsolation;
+  const [isolationInfo, setIsolationInfo] = useState<{ installed: boolean; authorized: boolean; enabled: boolean }>();
+  const [isolationDismissed, setIsolationDismissed] = useState(false);
+  const [isolationBusy, setIsolationBusy] = useState(false);
+  const [isolationRetry, setIsolationRetry] = useState<string>();
   const autoCheckUpdatesRef = useRef(autoCheckUpdates);
   autoCheckUpdatesRef.current = autoCheckUpdates;
   const [slaveContextMenu, setSlaveContextMenu] = useState<SlaveContextMenu>();
@@ -632,12 +642,12 @@ export default function App() {
   const { stateRequestBusy, hardwareBusy, scanning, connecting, configSaveBusy, disconnectHardwareBusy } = useSyncExternalStore(operationStore.subscribeActivity, operationStore.activitySnapshot);
   const eepromExclusive = isEepromOperation(progress?.operation) && progress!.percent < 100;
   const updating = isUpdateInProgress(updateState);
-  const busy = hardwareBusy || updating;
+  const busy = hardwareBusy || updating || isolationBusy;
   // A disconnect cancels pending register frames before closing the same Worker.
-  const disconnectBusy = disconnecting || updating || disconnectHardwareBusy;
+  const disconnectBusy = disconnecting || updating || disconnectHardwareBusy || isolationBusy;
   const updateBlockedReason = eepromExclusive
     ? "EEPROM 操作进行中，完成后可更新"
-    : hardwareBusy || stateRequestBusy ? "从站操作进行中，完成后可更新" : "";
+    : hardwareBusy || stateRequestBusy || isolationBusy ? "从站操作进行中，完成后可更新" : "";
   const busState = status.slaves.some(isSlaveStateUnknown) ? undefined : minimumBusState(status.slaves);
   const linkDisconnected = status.slaves.some((item) => item.state_error_kind === "link_disconnected");
   useEffect(() => {
@@ -646,7 +656,7 @@ export default function App() {
       cycleFaultRecorded.current = false;
     }
   }, [status.cycle_running]);
-  const connectionObservation = useRef<{ service?: boolean; link?: boolean; adapter?: string; session?: number }>({});
+  const connectionObservation = useRef<{ service?: boolean; link?: boolean; adapter?: string; session?: number; isolated?: boolean }>({});
   const serviceFault = useRef<{ text: string; details: string[] }>({ text: "通信服务不可用，请重启软件", details: [] });
   useEffect(() => {
     const previous = connectionObservation.current;
@@ -660,6 +670,8 @@ export default function App() {
       previous.adapter = status.adapter ?? undefined;
       previous.session = status.session_id;
       const context = status.adapter ? `网卡：${adapters.find(adapter => adapter.name === status.adapter)?.description || status.adapter}` : undefined;
+      if (status.isolated && !previous.isolated) messageHistory.append({ operation: "网卡隔离", result: "success", text: "已隔离网卡", context });
+      previous.isolated = status.isolated;
       if (linkDisconnected && previous.link !== false) messageHistory.append({ operation: "网卡链路", result: "error", text: "网卡链路已断开", context });
       // Missing state responses cannot establish that a disconnected link recovered.
       const linkResponding = status.slaves.some(slave => !slave.state_error && slave.state !== 0 || slave.state_error_kind === "invalid_state");
@@ -668,8 +680,22 @@ export default function App() {
         if (previous.link === false) messageHistory.append({ operation: "网卡链路", result: "recovered", text: "网卡链路已恢复", context });
         previous.link = true;
       }
-    } else previous.link = undefined;
-  }, [bridgeStarting, bridgeAvailable, status.connected, status.adapter, status.session_id, status.slaves, linkDisconnected, adapters]);
+    } else {
+      previous.link = undefined;
+      previous.isolated = false;
+    }
+  }, [bridgeStarting, bridgeAvailable, status.connected, status.adapter, status.isolated, status.session_id, status.slaves, linkDisconnected, adapters]);
+  useEffect(() => {
+    let active = true;
+    setIsolationInfo(undefined);
+    if (status.isolated) setIsolationRetry(undefined);
+    if (!networkIsolation || !status.connected || !status.adapter || !bridgeAvailable || status.isolated || isolationDismissed || adaptersLoading) return;
+    void networkIsolationStatus(status.adapter).then(info => { if (active) setIsolationInfo(info); }).catch(error => {
+      if (active) messageHistory.append({ operation: "网卡隔离", result: "error", text: "无法读取网卡协议",
+        context: `网卡：${adapters.find(item => item.name === status.adapter)?.description || status.adapter}`, details: [String(error)] });
+    });
+    return () => { active = false; };
+  }, [networkIsolation, bridgeAvailable, status.connected, status.adapter, status.isolated, isolationDismissed, adaptersLoading, adapters]);
   const busStateBlockedReason = !bridgeAvailable
     ? "通信服务不可用，请重启软件"
     : !status.connected
@@ -799,6 +825,7 @@ export default function App() {
     let unlistenExit: (() => void) | undefined;
     const startup = createBridgeStartup({
       preferredAdapter: () => window.localStorage.getItem(PREFERRED_ADAPTER_KEY) ?? "",
+      allowIsolation: () => networkIsolationRef.current,
       onAdapters: applyAdapters,
       onScan: applyAutoScan,
       onLoading: setAdaptersLoading,
@@ -948,11 +975,45 @@ export default function App() {
     if (status.connected) {
       setDisconnecting(true);
       try {
-        await run(() => bridgeRequest("disconnect", {}, { successText: "已断开网卡" }), "已断开网卡");
+        const result = await run(() => bridgeRequest<{ restore_error?: string }>("disconnect", {}, { successText: "已断开网卡" }));
+        if (result) setMessage(result.restore_error
+          ? { text: `恢复网卡失败（${result.restore_error}）`, severity: "error", record: false }
+          : { text: "已断开网卡", severity: "success", record: false });
       } finally {
         setDisconnecting(false);
       }
-    } else if (await run(() => bridgeRequest("connect", { adapter }, { successText: "已连接网卡" }))) await scan();
+    } else if (await run(() => bridgeRequest("connect", { adapter, allow_isolation: networkIsolation }, { successText: "已连接网卡" }))) await scan();
+  };
+  const autoIsolate = async () => {
+    const target = status.adapter || isolationRetry;
+    if (busy || status.cycle_running || !target) return;
+    setIsolationBusy(true);
+    const context = `网卡：${adapters.find(item => item.name === target)?.description || target}`;
+    try {
+      if (target !== isolationRetry && !await authorizeNetworkIsolation(target)) return;
+      const current = await bridgeRequest<WorkbenchStatus>("status");
+      if (current.host_generation !== status.host_generation || current.session_id !== status.session_id
+        || (current.connected && current.adapter !== target)) throw new Error("连接状态已变化，请重新连接网卡");
+      if (current.cycle_running) throw new Error("请先停止周期通信");
+      setIsolationRetry(target);
+      if (current.connected) await bridgeRequest("disconnect");
+      const result = await bridgeRequest<{ isolated: boolean }>("connect", { adapter: target, allow_isolation: true });
+      if (!result.isolated) {
+        setIsolationRetry(undefined);
+        throw new Error("网卡助手未启用，请检查服务状态");
+      }
+      setIsolationRetry(undefined);
+      setIsolationInfo(undefined);
+      await scan();
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : typeof error === "string" ? error : "操作未完成";
+      if (error instanceof BridgeRequestError && error.code === "ISOLATION_FAILED") {
+        setMessage({ text: reason, severity: "error", record: false });
+      } else {
+        messageHistory.append({ operation: "网卡隔离", result: "error", text: "隔离网卡失败", reason, context });
+        setMessage({ text: `隔离网卡失败（${reason}）`, severity: "error", record: false });
+      }
+    } finally { setIsolationBusy(false); }
   };
   const checkUpdate = useCallback(async (automatic = false) => {
     if (automatic && startupUpdateCheckedRef.current) return true;
@@ -1080,6 +1141,7 @@ export default function App() {
     undefined, status.slaves.map(item => item.position),
   );
   const selectAdapter = (value: string) => {
+    setIsolationRetry(undefined);
     setAdapter(value);
     window.localStorage.setItem(PREFERRED_ADAPTER_KEY, value);
   };
@@ -1241,7 +1303,8 @@ export default function App() {
           <Box className="connection-status">
             <span className="led" data-tone={connectionTone} />
             <Typography className="connection-status-label">{!bridgeAvailable ? bridgeStarting ? "正在启动" : "通信服务不可用" : status.connected ? "网卡已连接" : "网卡未连接"}</Typography>
-            {!(bridgeAvailable && status.connected) && <Typography className="connection-status-detail">{!bridgeAvailable ? bridgeStarting ? "正在启动通信服务…" : "请重启软件" : "检测网卡并自动扫描 EtherCAT 从站"}</Typography>}
+            {!(bridgeAvailable && status.connected) ? <Typography className="connection-status-detail">{!bridgeAvailable ? bridgeStarting ? "正在启动通信服务…" : "请重启软件" : "检测网卡并自动扫描 EtherCAT 从站"}</Typography>
+              : status.isolated && <Typography className="connection-status-detail">已隔离 Windows 协议</Typography>}
             {previewMode && <Chip size="small" variant="outlined" label="预览" />}
           </Box>
           {status.connected && status.slaves.length > 0 && status.slaves.length !== 1 && <>
@@ -1264,6 +1327,14 @@ export default function App() {
       </AppBar>
       {bridgeAvailable && adapterLoadError && <Alert severity="error" sx={{ borderRadius: 0, flexShrink: 0 }} action={<Button color="inherit" size="small" disabled={!bridgeAvailable || adaptersLoading || eepromExclusive || busy} onClick={() => reloadAdaptersRef.current()}>重新加载网卡</Button>}>{adapterLoadError}</Alert>}
       {bridgeAvailable && linkDisconnected && <Alert severity="error" sx={{ borderRadius: 0, flexShrink: 0 }}>网卡没有链路，请检查网线和从站电源</Alert>}
+      {bridgeAvailable && networkIsolation && !isolationDismissed && !status.isolated
+        && ((status.connected && isolationInfo?.enabled && (!isolationInfo.installed || !isolationInfo.authorized)) || (isolationRetry && isolationRetry === adapter)) &&
+        <Alert severity="warning" sx={{ borderRadius: 0, flexShrink: 0 }} action={<Stack direction="row" alignItems="center" spacing={0.5}>
+          <Tooltip title={status.cycle_running ? "请先停止周期通信" : ""}><span>
+            <Button color="inherit" size="small" disabled={busy || disconnectBusy || eepromExclusive || status.cycle_running} onClick={() => void autoIsolate()}>{isolationBusy ? "隔离中…" : "自动隔离"}</Button>
+          </span></Tooltip>
+          <IconButton color="inherit" size="small" aria-label="关闭" onClick={() => setIsolationDismissed(true)}><CloseRounded fontSize="small" /></IconButton>
+        </Stack>}>这张网卡开着 Windows 协议，它们发出的帧会让从站记转发错误</Alert>}
       {!bridgeStarting && !bridgeAvailable && <Alert severity="error" sx={{ borderRadius: 0, flexShrink: 0 }}>{bridgeExit ? "通信服务已停止" : "通信服务不可用"}，请重启软件</Alert>}
       <Box sx={{ display: "flex", minHeight: 0, flex: 1 }}>
         {status.slaves.length > 0 && <Box component="aside" className="slave-list">
@@ -1336,7 +1407,7 @@ export default function App() {
     </Menu>
     <QuickEepromFlashDialog open={quickFlashOpen} slave={slave} onSelectSlave={setSelectedPosition} initialSource={quickFlashSource} onInitialSourceConsumed={consumeQuickFlashSource} onBusyChange={setQuickFlashBusy} status={status} progress={progress} autoResetEsc={eepromAutoReset} setProgress={setProgress} onClose={() => { setQuickFlashOpen(false); setQuickFlashSource(undefined); }} onOpenDetails={(selection) => { setQuickFlashOpen(false); setEepromDetailSelection(selection); navigate("eeprom"); }} />
     {settings &&
-      <SettingsDialog onClose={() => setSettings(false)} onOpenGuide={() => { setSettings(false); setFeatureGuideOpen(true); }} alLanguage={alLanguage} onLanguageChange={value => { setAlLanguage(value); window.localStorage.setItem(AL_LANGUAGE_KEY, value); }} opCyclePeriodMs={opCyclePeriodMs} onOpCyclePeriodChange={value => { setOpCyclePeriodMs(value); window.localStorage.setItem(OP_CYCLE_PERIOD_KEY, String(value)); }} autoCheckUpdates={autoCheckUpdates} onAutoCheckChange={enabled => { setAutoCheckUpdates(enabled); window.localStorage.setItem(AUTO_UPDATE_KEY, String(enabled)); }} updateState={updateState} updateError={updateError ? updateFailureMessage(updateError) : undefined} updateStageLabel={updating ? UPDATE_STAGE_LABELS[updateState as UpdateStage] : undefined} updating={updating} availableVersion={availableUpdate?.version} ignoredUpdateVersion={ignoredUpdateVersion} pendingUpdateReminder={pendingUpdateReminder} visit={visit} checkUpdate={checkUpdate} onShowUpdate={() => setUpdateDialogOpen(true)} onShowAvailableUpdate={() => { setPendingUpdateReminder(false); setUpdateDialogOpen(true); }} />
+      <SettingsDialog onClose={() => setSettings(false)} onOpenGuide={() => { setSettings(false); setFeatureGuideOpen(true); }} alLanguage={alLanguage} onLanguageChange={value => { setAlLanguage(value); window.localStorage.setItem(AL_LANGUAGE_KEY, value); }} opCyclePeriodMs={opCyclePeriodMs} onOpCyclePeriodChange={value => { setOpCyclePeriodMs(value); window.localStorage.setItem(OP_CYCLE_PERIOD_KEY, String(value)); }} autoCheckUpdates={autoCheckUpdates} onAutoCheckChange={enabled => { setAutoCheckUpdates(enabled); window.localStorage.setItem(AUTO_UPDATE_KEY, String(enabled)); }} networkIsolation={networkIsolation} onNetworkIsolationChange={enabled => { setNetworkIsolation(enabled); window.localStorage.setItem(NETWORK_ISOLATION_KEY, String(enabled)); }} updateState={updateState} updateError={updateError ? updateFailureMessage(updateError) : undefined} updateStageLabel={updating ? UPDATE_STAGE_LABELS[updateState as UpdateStage] : undefined} updating={updating} availableVersion={availableUpdate?.version} ignoredUpdateVersion={ignoredUpdateVersion} pendingUpdateReminder={pendingUpdateReminder} visit={visit} checkUpdate={checkUpdate} onShowUpdate={() => setUpdateDialogOpen(true)} onShowAvailableUpdate={() => { setPendingUpdateReminder(false); setUpdateDialogOpen(true); }} />
     }
     {featureGuideOpen &&
       <FeatureGuideDialog onClose={() => setFeatureGuideOpen(false)} />

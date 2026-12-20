@@ -14,6 +14,7 @@ export interface ManagedOperation {
 }
 export interface BridgeFailure {
   code: string;
+  adapter_label?: string;
   message: string;
   user_message?: string;
   operation_result?: "failed" | "unknown";
@@ -141,7 +142,7 @@ export const operationStore = {
 export function normalizeBridgeFailure(error: unknown): BridgeFailure {
   if (error && typeof error === "object" && "message" in error) {
     const value = error as Partial<BridgeFailure>;
-    return { code: value.code ?? "UNKNOWN", message: String(value.message), user_message: value.user_message, operation_result: value.operation_result, session_invalidated: value.session_invalidated, method: value.method, category: value.category, details: value.details };
+    return { code: value.code ?? "UNKNOWN", message: String(value.message), adapter_label: value.adapter_label, user_message: value.user_message, operation_result: value.operation_result, session_invalidated: value.session_invalidated, method: value.method, category: value.category, details: value.details };
   }
   return { code: "UNKNOWN", message: error instanceof Error ? error.message : String(error) };
 }

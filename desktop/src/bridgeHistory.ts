@@ -101,6 +101,18 @@ export function createHistoryRequest(method: string, params: Data, before?: Work
       finished = true;
       if (error?.code === "CANCELLED") return;
       const value = object(result);
+      if (error?.code === "ISOLATION_FAILED") {
+        const name = error.failure?.adapter_label || options.adapterLabel || adapter;
+        messageHistory.append({ operation: "网卡隔离", result: "error", text: "隔离网卡失败",
+          reason: error.failure?.message, context: name ? `网卡：${name}` : undefined });
+        return;
+      }
+      if (method === "disconnect" && (value.restored || value.restore_error)) {
+        const name = options.adapterLabel || adapter;
+        const reason = textOf(value.restore_error);
+        messageHistory.append({ operation: "网卡隔离", result: reason ? "error" : "recovered",
+          text: reason ? "恢复网卡失败" : "已恢复网卡", reason: reason || undefined, context: name ? `网卡：${name}` : undefined });
+      }
       const finalSlaves = Array.isArray(result) && ["request_state", "read_states", "clear_error", "scan"].includes(method)
         ? result as SlaveInfo[] : after?.slaves ?? [];
       const observed = finalSlaves.find(slave => slave.position === position);
