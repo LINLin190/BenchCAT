@@ -86,9 +86,20 @@ describe("operation faults", () => {
   });
   it("separates an empty scan from a scan without any available adapter", () => {
     createHistoryRequest("scan", {})?.finish([]);
-    expect(messageHistory.snapshot().entries[0]).toMatchObject({ result: "warning", text: "未扫描到从站" });
+    expect(messageHistory.snapshot().entries[0]).toMatchObject({ result: "warning", text: "未扫描到从站", historyOnly: true });
     createHistoryRequest("auto_scan", {})?.finish({ adapters: [], slaves: [], attempts: [] });
     expect(messageHistory.snapshot().entries[0]).toMatchObject({ result: "error", text: "未发现可用网卡" });
+  });
+  it("keeps probe failures out of scan warnings and recognizes discoveries without a connection", () => {
+    const adapters = [{ name: "a" }, { name: "b" }];
+    const failed = { adapter: "a", probe_only: true, error: "failed", slave_count: 0 };
+    const found = { adapter: "b", probe_only: true, slave_count: 2 };
+    createHistoryRequest("auto_scan", {})?.finish({ adapters, slaves: [], attempts: [failed, found] });
+    expect(messageHistory.snapshot().entries).toEqual([]);
+    createHistoryRequest("auto_scan", {})?.finish({ adapters, slaves: [], attempts: [failed] });
+    expect(messageHistory.snapshot().entries[0]).toMatchObject({ text: "未扫描到从站", historyOnly: true });
+    createHistoryRequest("auto_scan", {})?.finish({ adapters, slaves: [], attempts: [{ ...failed, probe_only: false }, found] });
+    expect(messageHistory.snapshot().entries[0]).toMatchObject({ text: "扫描发现异常" });
   });
   it("warns when EEPROM bytes are written but the new configuration has not been loaded", () => {
     createHistoryRequest("eeprom_flash", { position: 1, auto_reset: false })?.finish({ success: true, result: { sii_valid: true, semantic_valid: true, reload_verified: null } });

@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
-import { Box, Stack, Typography } from "@mui/material";
+import { Box, Button, CircularProgress, Stack, Typography } from "@mui/material";
 import { DeveloperBoardRounded } from "@mui/icons-material";
-import { hex, type EsiDevice, type SlaveInfo } from "./types";
+import { hex, type AdapterInfo, type AutoScanAttempt, type EsiDevice, type SlaveInfo, type WorkbenchStatus } from "./types";
 
 export function slaveIdentityKey(slave?: SlaveInfo): string {
   if (!slave) return "none";
@@ -52,4 +52,44 @@ export function EmptyState({ text }: { text: string }) {
       </Stack>
     </Box>
   );
+}
+
+export function ScanEmptyState({ status, adapter, adapters, attempts, scanning, disabled, onConnect, onScan }: {
+  status: WorkbenchStatus; adapter: string; adapters: AdapterInfo[]; attempts: AutoScanAttempt[];
+  scanning: boolean; disabled: boolean; onConnect: (name: string) => void; onScan: () => void;
+}) {
+  if (scanning) return <div className="empty-state scan-empty" role="status">
+    <CircularProgress size={26} />
+    <strong>正在扫描…</strong>
+  </div>;
+
+  const label = (name: string) => adapters.find(item => item.name === name)?.description || name;
+  const found = attempts.filter(item => item.slave_count > 0);
+  const checked = found.length ? attempts.filter(item => item.error || item.disconnect_error) : attempts;
+  const current = status.connected ? status.last_scan : attempts.find(item => item.adapter === adapter);
+  const noLink = current?.link_up === false;
+  const scanned = status.connected || Boolean(current);
+  return <div className="empty-state scan-empty">
+    <DeveloperBoardRounded />
+    {found.length ? found.map(item => <div className={found.length > 1 ? "scan-found-row" : "scan-found"} key={item.adapter}>
+      <strong>在 {label(item.adapter)} 上发现 {item.slave_count} 个从站</strong>
+      <Button variant="contained" size="small" disabled={disabled} onClick={() => onConnect(item.adapter)}>连接</Button>
+    </div>) : <>
+      <strong>{!scanned ? "网卡未连接" : noLink ? "网卡没有链路" : "未扫描到从站"}</strong>
+      {!scanned ? <span>选择网卡后点“连接”，会自动扫描从站</span> : <ul>
+        {noLink && <li>网线是否插好</li>}
+        <li>从站是否上电</li>
+        {!noLink && <>
+          <li>网线是否插在从站的 IN 口</li>
+          <li>网卡是否选对（当前：{label(adapter)}）</li>
+        </>}
+      </ul>}
+      <Button variant="contained" size="small" disabled={disabled}
+        onClick={status.connected ? onScan : () => onConnect(adapter)}>{status.connected ? "重新扫描" : "连接"}</Button>
+    </>}
+    {checked.length > 0 && <div className="scan-checked">已检查：{checked.map(item => {
+      const reason = item.error || item.disconnect_error ? "检查失败" : item.link_up === false ? "无链路" : "无应答";
+      return `${label(item.adapter)}（${reason}）`;
+    }).join(" · ")}</div>}
+  </div>;
 }

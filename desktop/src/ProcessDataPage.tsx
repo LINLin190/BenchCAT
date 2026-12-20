@@ -78,7 +78,7 @@ export function ProcessDataPage({ slave, status, run, actionsHost, mappingKey, m
       setEdit(undefined);
       void load();
     }}>刷新映射</Button>, actionsHost);
-  if (!slave) return <>{actions}<EmptyState text={status.slaves.length ? "在左侧选择从站后查看过程数据" : "连接网卡并扫描后查看过程数据"} /></>;
+  if (!slave) return <>{actions}<EmptyState text="在左侧选择从站后查看过程数据" /></>;
 
   return <>
     {actions}

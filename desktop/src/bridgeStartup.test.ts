@@ -4,7 +4,7 @@ import type { AutoScanResult, WorkbenchStatus } from "./types";
 const native = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: native.invoke }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: native.listen }));
-const adapters = [{ name: "npcap0", description: "EtherCAT adapter" }];
+const adapters = [{ name: "npcap0", description: "EtherCAT adapter", physical_ethernet: true }];
 const scan: AutoScanResult = { adapters, selected_adapter: "npcap0", connected: false, slaves: [], attempts: [] };
 function snapshot(generation = 1, connected = false): WorkbenchStatus {
   return { host_generation: generation, phase: connected ? "adapter_open" : "disconnected",

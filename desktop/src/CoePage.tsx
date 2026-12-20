@@ -130,9 +130,8 @@ function AddressAccess({ position, run }: { position: number; run: Run }) {
   </div>;
 }
 
-export function CoePage({ slave, hasSlaves, run, actionsHost, cacheKey, cache, readAttempts, onCache }: {
+export function CoePage({ slave, run, actionsHost, cacheKey, cache, readAttempts, onCache }: {
   slave?: SlaveInfo;
-  hasSlaves: boolean;
   run: Run;
   actionsHost: HTMLElement | null;
   cacheKey: string;
@@ -230,7 +229,7 @@ export function CoePage({ slave, hasSlaves, run, actionsHost, cacheKey, cache, r
     <Button size="small" variant="text" disabled={!slave || bit === undefined} aria-expanded={addressOpen}
       onClick={() => setAddressOpen(!addressOpen)}>按索引访问</Button>
   </>, actionsHost);
-  if (!slave) return <>{actions}<EmptyState text={hasSlaves ? "在左侧选择从站后查看 CoE 对象" : "连接网卡并扫描后查看 CoE 对象"} /></>;
+  if (!slave) return <>{actions}<EmptyState text="在左侧选择从站后查看 CoE 对象" /></>;
   const empty = bit === undefined ? (isSlaveStateUnknown(slave) || (slave.state !== 1 && slave.state !== 3) ? "从站状态未知，请刷新状态" : `当前为 ${slave.state === 1 ? "INIT" : "BOOT"}，切换到 PREOP 后自动读取`)
     : cache?.dictionaryError ?? (!dictionary ? "正在读取对象字典…" : undefined);
 

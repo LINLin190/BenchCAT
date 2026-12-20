@@ -166,7 +166,7 @@ export function createHistoryRequest(method: string, params: Data, before?: Work
       } else if (method === "scan" || method === "auto_scan") {
         const slaves = (method === "scan" ? array(result) : array(value.slaves)) as SlaveInfo[];
         const attempts = array(value.attempts).map(object);
-        const failed = attempts.filter(attempt => attempt.error || attempt.disconnect_error);
+        const failed = attempts.filter(attempt => !attempt.probe_only && (attempt.error || attempt.disconnect_error));
         const abnormal = slaves.filter(slave => !isSlaveStateHealthy(slave) || slave.scan_errors?.length);
         if (failed.length || abnormal.length) {
           const adapters = array(value.adapters).map(object);
@@ -178,9 +178,12 @@ export function createHistoryRequest(method: string, params: Data, before?: Work
           }, method === "auto_scan" ? label(value.selected_adapter) || undefined : context);
           return;
         }
-        if (!slaves.length) {
-          record({ result: method === "auto_scan" && !array(value.adapters).length ? "error" : "warning",
-            text: method === "auto_scan" && !array(value.adapters).length ? "未发现可用网卡" : "未扫描到从站" });
+        if (method === "auto_scan" && !array(value.adapters).length) {
+          record({ result: "error", text: "未发现可用网卡" });
+          return;
+        }
+        if (!slaves.length && (method === "scan" || attempts.length && !attempts.some(item => item.slave_count))) {
+          record({ result: "warning", text: "未扫描到从站", historyOnly: true });
           return;
         }
       } else if (method === "read_states") {

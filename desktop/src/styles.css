@@ -137,6 +137,14 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .esi-icon-empty .MuiSvgIcon-root { font-size: 15px; }
 .empty-state { min-height: 180px; display: grid; place-items: center; text-align: center; color: var(--bc-ink-3); border: 1px dashed var(--bc-line-strong); border-radius: 6px; background: var(--bc-surface); }
 .empty-state .MuiSvgIcon-root { font-size: 28px; color: #B5BAC1; }
+.scan-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 28px; gap: 8px; font-size: 13px; overflow-wrap: anywhere; }
+.scan-empty strong { color: var(--bc-ink); font-size: 14px; font-weight: 600; }
+.scan-empty ul { margin: 0; padding-left: 18px; text-align: left; line-height: 1.8; }
+.scan-empty .MuiButton-root { height: 30px; min-height: 30px; margin-top: 8px; padding-block: 0; }
+.scan-found { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.scan-found-row { display: flex; align-items: center; gap: 16px; margin-top: 8px; }
+.scan-found-row .MuiButton-root { margin-top: 0; flex-shrink: 0; }
+.scan-checked { margin-top: 8px; font-size: 12px; }
 
 /* Instrument-style readout: label above value, cells divided by hairlines. */
 .readout { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }

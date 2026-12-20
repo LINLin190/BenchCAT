@@ -5,6 +5,7 @@ export interface HistoryMessage {
   operation: string;
   result: MessageResult;
   text: string;
+  historyOnly?: boolean;
   context?: string;
   details?: string[];
   operationId?: string;

@@ -59,7 +59,7 @@ export function MessageDock({ entries, messages, onMessagesConsumed, progress, o
   useEffect(() => {
     const previous = current.current;
     const incoming = entries.filter(entry => entry.lastEvent > consumed.current.event);
-    const candidates = incoming.filter(entry => entry.result !== "success" && (!announced.current.has(entry.id) || entry.id === previous.notice?.historyId
+    const candidates = incoming.filter(entry => !entry.historyOnly && entry.result !== "success" && (!announced.current.has(entry.id) || entry.id === previous.notice?.historyId
       || previous.pending.some(item => item.historyId === entry.id)));
     incoming.forEach(entry => announced.current.add(entry.id));
     const retained = new Set(entries.map(entry => entry.id));

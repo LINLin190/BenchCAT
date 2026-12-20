@@ -5,7 +5,7 @@ import ChevronRightRounded from "@mui/icons-material/ChevronRightRounded";
 import { alStatusInfo, type AlStatusLanguage } from "./alStatus";
 import { cycleStore } from "./cycleStore";
 import { layoutTopology } from "./layoutTopology";
-import { EmptyState, slaveDisplayName } from "./pageShared";
+import { slaveDisplayName } from "./pageShared";
 import { currentAlCode, slaveListStateLabel, slaveStateLabel } from "./slaveState";
 import { BUS_COUNTER_MAX, connectedPort, findSuspiciousLinks, isBranchPort, useBusCounters, type busPortConnections, type CounterIncrement } from "./useBusCounters";
 import { useFrameStats } from "./useFrameStats";
@@ -360,7 +360,7 @@ export function BusPage({ slaves, topology, topologyError, connections, levels, 
 
   return <>
     {actionsHost && createPortal(<Button size="small" variant="outlined" disabled={actionsDisabled} onClick={onRefresh}>刷新拓扑</Button>, actionsHost)}
-    {!slaves.length ? <EmptyState text="连接网卡并扫描后显示总线拓扑" /> : <>
+    {slaves.length > 0 && <>
       <Card className="bus-card bus-topology-card">
         <div className="panel-head"><Typography className="panel-head-title">拓扑</Typography>
           <BusLinkStatus warning={topology?.warning} topologyError={topologyError} topologyReady={Boolean(topology)} counters={counters} links={links} slaveCount={slaves.length} />

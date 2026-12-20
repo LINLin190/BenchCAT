@@ -63,7 +63,7 @@ import { EepromPage, type EepromReadResult } from "./EepromPage";
 import { RegistersPage } from "./RegistersPage";
 import { SettingsDialog } from "./SettingsDialog";
 import { FeatureGuideDialog } from "./FeatureGuideDialog";
-import { EmptyState, EsiIcon, slaveDisplayName, slaveIdentityKey } from "./pageShared";
+import { EmptyState, EsiIcon, ScanEmptyState, slaveDisplayName, slaveIdentityKey } from "./pageShared";
 import { CoePage, type CoeCache } from "./CoePage";
 import { ProcessDataPage, type PdoMappingState } from "./ProcessDataPage";
 import { BusPage, SlavePortsCard } from "./BusPage";
@@ -101,6 +101,7 @@ import type {
   BridgeExitInfo,
   OperationProgress,
   SlaveInfo,
+  AutoScanAttempt,
   AutoScanResult,
   BusTopology,
   BusCounterSlave,
@@ -130,12 +131,8 @@ const PROJECT_URL = "https://github.com/LINLin190/BenchCAT";
 const DOWNLOAD_URL = `${PROJECT_URL}/releases/latest`;
 
 function orderAdapters(items: AdapterInfo[]): AdapterInfo[] {
-  const virtual = /\b(wan miniport|wi-?fi|wireless|loopback|vmware|virtual|wintun|tunnel)\b/i;
-  const ethernet = /\b(ethernet|gbe|gigabit|i21\d|realtek|ethercat)\b/i;
-  return [...items].sort((left, right) => {
-    const score = (item: AdapterInfo) => virtual.test(item.description) ? 2 : ethernet.test(item.description) ? 0 : 1;
-    return score(left) - score(right) || left.description.localeCompare(right.description);
-  });
+  return [...items].sort((left, right) => Number(right.physical_ethernet) - Number(left.physical_ethernet)
+    || left.description.localeCompare(right.description));
 }
 
 interface SlaveContextMenu {
@@ -410,7 +407,7 @@ const OverviewPage = memo(function OverviewPage({ slave, status, busy, stateRequ
   const alInfo = alStatusInfo(alCode ?? 0, alLanguage);
   return (
     <>
-      {!slave ? <EmptyState text={status.slaves.length ? "在左侧选择从站" : "连接网卡并扫描后查看从站概览"} /> : (
+      {!slave ? <EmptyState text="在左侧选择从站" /> : (
         <Stack spacing={1.5} className="overview-cards">
           {slave.scan_errors?.some(error => !error.includes("0x0130") && !error.includes("0x0134") && !error.includes("AL 状态值")) && <Alert severity="warning">部分从站信息读取失败，可重新扫描</Alert>}
           <Box className="overview-grid">
@@ -523,6 +520,7 @@ export default function App() {
   const [status, setStatus] = useState<WorkbenchStatus>({ host_generation: 0, phase: "disconnected", connected: false, cycle_running: false, slaves: [], session_id: 0, revision: 0 });
   const startupEepromPath = initialEepromPath();
   const [adapters, setAdapters] = useState<AdapterInfo[]>([]);
+  const [scanAttempts, setScanAttempts] = useState<AutoScanAttempt[]>([]);
   const [adapter, setAdapter] = useState("");
   const [adaptersLoading, setAdaptersLoading] = useState(true);
   const [adapterLoadError, setAdapterLoadError] = useState<string>();
@@ -844,13 +842,15 @@ export default function App() {
     const ordered = orderAdapters(items);
     const preferred = selected || window.localStorage.getItem(PREFERRED_ADAPTER_KEY) || "";
     setAdapters(ordered);
+    setScanAttempts([]);
     setAdapter(ordered.some((item) => item.name === preferred) ? preferred : ordered[0]?.name ?? "");
     setAdapterLoadError(items.length ? undefined : "未找到可用网卡，请确认已启用后点“重新加载网卡”");
   }, []);
 
   const applyAutoScan = useCallback((result: AutoScanResult) => {
+    if (!result.connected) setScanAttempts(result.attempts);
     if (result.connected && result.slaves.length && result.selected_adapter) window.localStorage.setItem(PREFERRED_ADAPTER_KEY, result.selected_adapter);
-    // The request observer already announces partial scans and missing devices.
+    // The request observer already announces partial scans.
     if (!result.connected || !result.slaves.length
       || result.attempts.some(attempt => attempt.error || attempt.disconnect_error)
       || result.slaves.some(slave => !isSlaveStateHealthy(slave) || slave.scan_errors?.length)) return;
@@ -1016,7 +1016,7 @@ export default function App() {
     return () => { active = false; startup.dispose(); clearPendingProcessData(); reloadAdaptersRef.current = () => undefined; unlisten?.(); unlistenExit?.(); };
   }, [applyAdapters, applyAutoScan, clearCycleSnapshot, clearPendingProcessData, queueProcessData]);
 
-  const connect = async () => {
+  const connect = async (target: string) => {
     if (status.connected) {
       setDisconnecting(true);
       try {
@@ -1027,7 +1027,13 @@ export default function App() {
       } finally {
         setDisconnecting(false);
       }
-    } else if (await run(() => bridgeRequest("connect", { adapter, allow_isolation: networkIsolation }, { successText: "已连接网卡" }))) await scan();
+    } else {
+      if (target !== adapter) selectAdapter(target);
+      if (await run(() => bridgeRequest("connect", { adapter: target, allow_isolation: networkIsolation }, { successText: "已连接网卡" }))) {
+        window.localStorage.setItem(PREFERRED_ADAPTER_KEY, target);
+        await scan();
+      }
+    }
   };
   const autoIsolate = async () => {
     const target = status.adapter || isolationRetry || adapter;
@@ -1181,6 +1187,7 @@ export default function App() {
     return () => { cancelled = true; window.clearTimeout(timer); };
   }, [checkUpdate]);
   const scan = async () => {
+    setScanAttempts([]);
     const found = await run(() => bridgeRequest<SlaveInfo[]>("scan"));
     if (found?.length && found.every(slave => isSlaveStateHealthy(slave) && !slave.scan_errors?.length)) setMessage({ text: `扫描完成，发现 ${found.length} 个从站`, severity: "success", record: false });
   };
@@ -1193,7 +1200,6 @@ export default function App() {
   const selectAdapter = (value: string) => {
     setIsolationRetry(undefined);
     setAdapter(value);
-    window.localStorage.setItem(PREFERRED_ADAPTER_KEY, value);
   };
 
   const navigate = useCallback((nextPage: PageKey) => {
@@ -1310,7 +1316,7 @@ export default function App() {
     }
     if (page === "coe") {
       const cacheKey = `${status.host_generation}:${status.session_id}:${slave?.position}`;
-      return <CoePage key={cacheKey} {...props} hasSlaves={hasSlaves} actionsHost={actionsHost} cacheKey={cacheKey}
+      return <CoePage key={cacheKey} {...props} actionsHost={actionsHost} cacheKey={cacheKey}
         cache={coeCache[cacheKey]} readAttempts={coeReadAttempts.current} onCache={updateCoeCache} />;
     }
     if (page === "registers") {
@@ -1318,7 +1324,7 @@ export default function App() {
       return <RegistersPage key={`${status.host_generation}:${status.session_id}:${selectedSlaveKey}:${profile}`} {...props} onError={reportRegisterError} registerProfile={profile} onOfflineProfileChange={value => { setOfflineRegisterProfile(value); localStorage.setItem("benchcat-registers:offline-profile", value); }} deviceOperationsBlocked={updating} sessionContext={`${status.host_generation}:${status.session_id}`} />;
     }
     return <EepromPage key={eepromReadCacheKey} {...props} status={status} progress={progress} setProgress={setProgress} readResult={eepromReadCache[eepromReadCacheKey]} setReadResult={setSelectedEepromReadResult} initialSelection={eepromDetailSelection} onInitialSelectionConsumed={consumeEepromDetailSelection} autoResetEsc={eepromAutoReset} onAutoResetChange={changeEepromAutoReset} fileDropEnabled={!quickFlashOpen} deviceOperationsBlocked={updating} />;
-  }, [page, actionsHost, pdoMappings, storePdoMapping, coeCache, updateCoeCache, changeRegisterProfile, registerProfile, offlineRegisterProfile, selectedSlaveKey, selectedPosition, slave, hasSlaves, status, progress, refreshStates, run, reportRegisterError, busy, stateRequestBusy, updating, alLanguage, opCyclePeriodMs, eepromAutoReset, changeEepromAutoReset, quickFlashOpen, eepromReadCache, eepromReadCacheKey, eepromDetailSelection, setSelectedEepromReadResult, consumeEepromDetailSelection, busSession, busMonitoring, topology, topologyError, portConnections, branchLevels, adapterName, openBusSlave, clearBusCounters, clearFrameStats, refreshTopology]);
+  }, [page, actionsHost, pdoMappings, storePdoMapping, coeCache, updateCoeCache, changeRegisterProfile, registerProfile, offlineRegisterProfile, selectedSlaveKey, selectedPosition, slave, status, progress, refreshStates, run, reportRegisterError, busy, stateRequestBusy, updating, alLanguage, opCyclePeriodMs, eepromAutoReset, changeEepromAutoReset, quickFlashOpen, eepromReadCache, eepromReadCacheKey, eepromDetailSelection, setSelectedEepromReadResult, consumeEepromDetailSelection, busSession, busMonitoring, topology, topologyError, portConnections, branchLevels, adapterName, openBusSlave, clearBusCounters, clearFrameStats, refreshTopology]);
 
   const railItem = (key: string, label: string, icon: ReactNode, onClick: () => void, options: { tooltip?: string; selected?: boolean; disabled?: boolean } = {}) => {
     const button = <ListItemButton key={key} className="app-rail-item" aria-label={options.tooltip ?? label} disabled={options.disabled} selected={options.selected} onClick={onClick}>
@@ -1333,7 +1339,12 @@ export default function App() {
     return (matches.find((entry) => entry.revision === item.identity.revision) ?? matches[0])?.icon;
   };
   const connectionTone = !bridgeAvailable ? bridgeStarting ? "busy" : "err" : status.connected ? "ok" : undefined;
-  const fillPage = page === "eeprom" || page === "registers";
+  const fillPage = (page === "eeprom" && hasSlaves) || page === "registers";
+  const scanningNow = bridgeStarting || adaptersLoading || scanning || (connecting && !disconnecting);
+  const showScanState = !hasSlaves && page !== "registers";
+  const scanState = showScanState && (scanningNow || (bridgeAvailable && !adapterLoadError && displayedAdapter)) &&
+    <ScanEmptyState status={status} adapter={displayedAdapter} adapters={adapters} attempts={scanAttempts}
+      scanning={scanningNow} disabled={busy || eepromExclusive || status.cycle_running} onConnect={connect} onScan={scan} />;
 
   return <Box sx={{ display: "flex", height: "100vh", bgcolor: "background.default" }}>
     <Drawer variant="permanent" PaperProps={{ className: "app-rail" }}>
@@ -1370,7 +1381,7 @@ export default function App() {
             {/* While connected the adapter cannot change, so its name replaces the select in the same place. */}
             {status.connected && <Typography className="toolbar-adapter" title={adapterName}>{adapterName}</Typography>}
             {!status.connected && <FormControl size="small" sx={{ width: 350, minWidth: 280 }}><Select displayEmpty title={adapterName} inputProps={{ "aria-label": "网卡" }} MenuProps={{ PaperProps: { sx: { width: 350, maxWidth: 380 } } }} value={adapter} disabled={!bridgeAvailable || adaptersLoading || eepromExclusive || status.connected || busy} onChange={(e) => selectAdapter(e.target.value)}>{adapters.map((item) => <MenuItem value={item.name} key={item.name} title={item.description || item.name} sx={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: 12 }}>{item.description || item.name}</MenuItem>)}</Select></FormControl>}
-            <Button className={status.connected && status.slaves.length > 0 ? "connection-disconnect" : undefined} size="small" variant={status.connected ? "outlined" : "contained"} color={status.connected ? "error" : "primary"} startIcon={connecting ? <CircularProgress size={18} color="inherit" /> : <LanRounded />} disabled={!bridgeAvailable || eepromExclusive || (status.connected ? disconnectBusy : busy || adaptersLoading) || (!status.connected && !adapter)} onClick={connect} sx={{ flexShrink: 0, whiteSpace: "nowrap", ...(status.connected && status.slaves.length > 0 ? { color: "text.secondary", borderColor: "divider", transition: "color 0s 800ms, border-color 0s 800ms, background-color 150ms", "&.Mui-disabled": { transition: "none" } } : {}) }}>{status.connected ? "断开" : "连接"}</Button>
+            <Button className={status.connected && status.slaves.length > 0 ? "connection-disconnect" : undefined} size="small" variant={status.connected ? "outlined" : "contained"} color={status.connected ? "error" : "primary"} startIcon={connecting ? <CircularProgress size={18} color="inherit" /> : <LanRounded />} disabled={!bridgeAvailable || eepromExclusive || (status.connected ? disconnectBusy : busy || adaptersLoading) || (!status.connected && !adapter)} onClick={() => connect(adapter)} sx={{ flexShrink: 0, whiteSpace: "nowrap", ...(status.connected && status.slaves.length > 0 ? { color: "text.secondary", borderColor: "divider", transition: "color 0s 800ms, border-color 0s 800ms, background-color 150ms", "&.Mui-disabled": { transition: "none" } } : {}) }}>{status.connected ? "断开" : "连接"}</Button>
             <Button size="small" variant="outlined" startIcon={<RefreshRounded className={scanning ? "operation-icon-spinning" : undefined} />} disabled={!bridgeAvailable || adaptersLoading || eepromExclusive || busy || !status.connected || status.cycle_running} onClick={scan} sx={{ flexShrink: 0, whiteSpace: "nowrap" }}>{scanning ? "扫描中…" : "扫描"}</Button>
           </Box>
         </Toolbar>
@@ -1421,7 +1432,7 @@ export default function App() {
               <Box component="span" ref={setActionsHost} sx={{ display: "contents" }} />
             </Box>}
           </Box>
-        <Box component="main" sx={{ flex: 1, minWidth: 0, minHeight: 0, overflow: fillPage ? "hidden" : "auto", p: 2 }}><Box sx={{ width: "100%", maxWidth: 1840, mx: "auto", ...(fillPage ? { height: "100%", minHeight: 0, display: "flex", flexDirection: "column" } : {}) }}>{content}</Box></Box>
+        <Box component="main" sx={{ flex: 1, minWidth: 0, minHeight: 0, overflow: fillPage ? "hidden" : "auto", p: 2 }}><Box sx={{ width: "100%", maxWidth: 1840, mx: "auto", ...(fillPage ? { height: "100%", minHeight: 0, display: "flex", flexDirection: "column" } : {}) }}>{showScanState ? scanState : content}</Box></Box>
         </Box>
       </Box>
       <CycleStatusBar running={status.cycle_running} slaves={status.slaves} busy={busy || stateRequestBusy} onStop={stopCycle} onOpenBus={() => navigate("bus")}>

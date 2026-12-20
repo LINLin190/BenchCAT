@@ -3,6 +3,7 @@ export type MasterPhase = "disconnected" | "adapter_open" | "bus_scanned" | "pdo
 export interface AdapterInfo {
   name: string;
   description: string;
+  physical_ethernet: boolean;
   volatile?: boolean;
 }
 
@@ -66,10 +67,13 @@ export interface WorkbenchStatus {
   session_id: number;
   revision: number;
   last_error?: string | null;
+  last_scan?: { link_up: boolean | null } | null;
 }
 
 export interface AutoScanAttempt {
   adapter: string;
+  probe_only: boolean;
+  link_up?: boolean | null;
   slave_count: number;
   elapsed_ms: number;
   timed_out?: boolean;
