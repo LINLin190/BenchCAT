@@ -67,7 +67,7 @@ import { EmptyState, EsiIcon, slaveDisplayName, slaveIdentityKey } from "./pageS
 import { CoePage, type CoeCache } from "./CoePage";
 import { ProcessDataPage, type PdoMappingState } from "./ProcessDataPage";
 import { BusPage, SlavePortsCard } from "./BusPage";
-import { busPortConnections, calculateBranchLevels } from "./useBusCounters";
+import { BUS_COUNTER_MAX, busPortConnections, calculateBranchLevels } from "./useBusCounters";
 import { CardHeading } from "./OverviewDisclosure";
 import { EscHardwareCard } from "./EscHardwareCard";
 import { defaultRegisterProfile, registerProfiles } from "./escHardware";
@@ -103,6 +103,7 @@ import type {
   SlaveInfo,
   AutoScanResult,
   BusTopology,
+  BusCounterSlave,
   FrameStats,
   WorkbenchStatus,
 } from "./types";
@@ -664,6 +665,36 @@ export default function App() {
     : hardwareBusy || stateRequestBusy || isolationBusy ? "从站操作进行中，完成后可更新" : "";
   const busState = status.slaves.some(isSlaveStateUnknown) ? undefined : minimumBusState(status.slaves);
   const linkDisconnected = status.slaves.some((item) => item.state_error_kind === "link_disconnected");
+  // Counts from before isolation are mostly Windows frames, so an isolated connect starts from zero.
+  // Earlier non-zero values are kept in the message history.
+  const isolationCountersCleared = useRef(false);
+  useEffect(() => {
+    if (!status.connected) { isolationCountersCleared.current = false; return; }
+    if (!status.isolated || !status.slaves.length || isolationCountersCleared.current) return;
+    isolationCountersCleared.current = true;
+    const context = `网卡：${adapters.find(item => item.name === status.adapter)?.description || status.adapter}`;
+    void (async () => {
+      try {
+        const { slaves } = await bridgeRequest<{ slaves: BusCounterSlave[] }>("bus_counters", {}, { history: false });
+        const show = (value: number) => value === BUS_COUNTER_MAX ? `${value}+` : String(value);
+        const details = slaves.flatMap(slave => {
+          if ("error" in slave) return [];
+          const portMax = (field: "invalid_frame" | "rx_error" | "forwarded" | "lost_link") => Math.max(...slave.ports.map(port => port[field]));
+          const counts = [
+            ["无效帧", portMax("invalid_frame")], ["接收错误", portMax("rx_error")], ["转发错误", portMax("forwarded")],
+            ["链路丢失", portMax("lost_link")], ["处理单元错误", slave.processing_unit], ["PDI 错误", slave.pdi],
+          ] as const;
+          const text = counts.filter(([, value]) => value > 0).map(([label, value]) => `${label} ${show(value)}`).join(" · ");
+          return text ? [`从站 ${slave.position}：${text}`] : [];
+        });
+        await bridgeRequest("clear_counters", {}, { history: false });
+        if (details.length) messageHistory.append({ operation: "网卡隔离", result: "success", text: "已清零连接前的错误计数", details, context });
+      } catch (error) {
+        messageHistory.append({ operation: "网卡隔离", result: "error", text: "清零错误计数失败",
+          reason: error instanceof Error ? error.message : String(error), context });
+      }
+    })();
+  }, [status.connected, status.isolated, status.slaves.length, status.adapter, adapters]);
   useEffect(() => {
     if (status.cycle_running && cycleFaultRecorded.current) {
       messageHistory.append({ operation: "周期通信", result: "recovered", text: "周期通信已恢复" });
