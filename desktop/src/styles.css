@@ -65,11 +65,7 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 
 .slave-list { width: 208px; flex-shrink: 0; background: var(--bc-surface); border-right: 1px solid var(--bc-line); overflow: auto; }
 /* Same height and bottom line as .page-header, so the rule runs across the window. */
-.slave-list-head { display: flex; align-items: center; justify-content: space-between; height: 48px; padding: 0 16px; border-bottom: 1px solid var(--bc-line); color: var(--bc-ink-3); font-size: 12px; font-weight: 600; }
-.slave-list-bus.MuiButton-root { gap: 4px; height: 28px; min-width: 0; padding: 0 8px; border-radius: 4px; font-size: 12px; font-weight: 400; color: var(--bc-ink-2); }
-.slave-list-bus .MuiSvgIcon-root { font-size: 16px; }
-.slave-list-bus.MuiButton-root:hover { background: var(--bc-hover); }
-.slave-list-bus.MuiButton-root[aria-pressed="true"] { color: var(--bc-accent); background: var(--bc-accent-soft); font-weight: 600; }
+.slave-list-head { display: flex; align-items: center; height: 48px; padding: 0 16px; border-bottom: 1px solid var(--bc-line); color: var(--bc-ink-3); font-size: 12px; font-weight: 600; }
 .slave-list .MuiList-root { padding: 6px; }
 .slave-item.MuiListItemButton-root { height: 30px; min-height: 30px; padding: 0 10px; align-items: center; gap: 6px; }
 .slave-item + .slave-item { margin-top: 1px; }

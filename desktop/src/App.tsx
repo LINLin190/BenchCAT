@@ -1338,7 +1338,7 @@ export default function App() {
   return <Box sx={{ display: "flex", height: "100vh", bgcolor: "background.default" }}>
     <Drawer variant="permanent" PaperProps={{ className: "app-rail" }}>
       <Box className="app-rail-brand"><Box component="img" src={appIconUrl} alt="BenchCAT" /></Box>
-      <List className="app-rail-nav">{pages.filter(item => item.key !== "bus").map((item) => railItem(item.key, item.label, item.icon, () => navigate(item.key), {
+      <List className="app-rail-nav">{pages.map((item) => railItem(item.key, item.label, item.icon, () => navigate(item.key), {
         selected: page === item.key, disabled: (updateState === "preparing" && item.key !== page) || (eepromExclusive && item.key !== "eeprom"),
       }))}</List>
       <Box sx={{ flexGrow: 1 }} />
@@ -1352,9 +1352,9 @@ export default function App() {
         <Toolbar sx={{ flexWrap: "wrap", rowGap: 0.75, "&:hover .connection-disconnect:not(.Mui-disabled)": { color: "error.main", borderColor: "error.main", transitionDelay: "300ms, 300ms, 0s" } }}>
           <Box className="connection-status">
             <span className="led" data-tone={connectionTone} />
-            <Typography className="connection-status-label">{!bridgeAvailable ? bridgeStarting ? "正在启动" : "通信服务不可用" : status.connected ? "网卡已连接" : "网卡未连接"}</Typography>
-            {!(bridgeAvailable && status.connected) ? <Typography className="connection-status-detail">{!bridgeAvailable ? bridgeStarting ? "正在启动通信服务…" : "请重启软件" : "检测网卡并自动扫描 EtherCAT 从站"}</Typography>
-              : status.isolated && <Typography className="connection-status-detail">已隔离 Windows 协议</Typography>}
+            <Typography className="connection-status-label">{!bridgeAvailable ? bridgeStarting ? "正在启动" : "通信服务不可用" : status.connected ? "网卡已连接" : scanning ? "正在扫描…" : "网卡未连接"}</Typography>
+            {!bridgeAvailable ? <Typography className="connection-status-detail">{bridgeStarting ? "正在启动通信服务…" : "请重启软件"}</Typography>
+              : status.connected && status.isolated && <Typography className="connection-status-detail">已隔离 Windows 协议</Typography>}
             {previewMode && <Chip size="small" variant="outlined" label="预览" />}
           </Box>
           {status.connected && status.slaves.length > 0 && status.slaves.length !== 1 && <>
@@ -1388,12 +1388,8 @@ export default function App() {
       {!bridgeStarting && !bridgeAvailable && <Alert severity="error" sx={{ borderRadius: 0, flexShrink: 0 }}>{bridgeExit ? "通信服务已停止" : "通信服务不可用"}，请重启软件</Alert>}
       <Box sx={{ display: "flex", minHeight: 0, flex: 1 }}>
         {status.slaves.length > 0 && <Box component="aside" className="slave-list">
-          <Box className="slave-list-head"><span>从站 · {status.slaves.length}</span>
-            <Tooltip title="总线拓扑与全部从站状态" describeChild>
-              <Button className="slave-list-bus" size="small" aria-pressed={page === "bus"} onClick={() => navigate("bus")}
-                disabled={eepromExclusive || (updateState === "preparing" && page !== "bus")}><AccountTreeRounded />总线</Button>
-            </Tooltip>
-          </Box><List dense>{status.slaves.map((item) => {
+          <Box className="slave-list-head">从站 · {status.slaves.length}</Box>
+          <List dense>{status.slaves.map((item) => {
           const errorFlag = Boolean((item.raw_state ?? item.state) & 0x10);
           const stateError = !item.state_error && errorFlag;
           const shortState = slaveListStateLabel(item);
@@ -1413,17 +1409,17 @@ export default function App() {
           {/* One header for every page: page name, selected slave, and page-level actions. */}
           <Box className="page-header">
             <Typography component="h1" className="page-header-title">{pageTitles[page]}</Typography>
-            {page === "bus" ? <Typography noWrap className="page-header-slave">
+            {page === "bus" && hasSlaves ? <Typography noWrap className="page-header-slave">
               {status.slaves.length} 个从站
             </Typography> : slave && <>
               <Typography noWrap className="page-header-slave" onContextMenu={(event) => openSlaveContextMenu(event, slave.position)} title={slaveDisplayName(slave)}><EsiIcon icon={slaveIcon(slave)} />从站 {slave.position} · {slaveDisplayName(slave)}</Typography>
               {page !== "overview" && (isSlaveStateUnknown(slave) ? <UnknownStateChip /> : page === "registers" && slave.state === 1 ? null : <StateChip state={slave.state} error={Boolean((slave.raw_state ?? slave.state) & 0x10)} />)}
             </>}
             {page === "registers" && !slave && <Typography className="page-header-slave">未连接从站 · 只能查看说明</Typography>}
-            <Box className="page-header-actions">
+            {(hasSlaves || page === "registers") && <Box className="page-header-actions">
               {page === "overview" && <Button size="small" className="text-action-end" disabled={busy} startIcon={<RefreshRounded className={busy ? "operation-icon-spinning" : undefined} />} onClick={() => run(refreshStates)}>刷新状态</Button>}
               <Box component="span" ref={setActionsHost} sx={{ display: "contents" }} />
-            </Box>
+            </Box>}
           </Box>
         <Box component="main" sx={{ flex: 1, minWidth: 0, minHeight: 0, overflow: fillPage ? "hidden" : "auto", p: 2 }}><Box sx={{ width: "100%", maxWidth: 1840, mx: "auto", ...(fillPage ? { height: "100%", minHeight: 0, display: "flex", flexDirection: "column" } : {}) }}>{content}</Box></Box>
         </Box>
