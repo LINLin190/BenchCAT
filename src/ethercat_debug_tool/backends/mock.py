@@ -41,6 +41,8 @@ def _demo_eeprom(identity: SlaveIdentity, size: int = 2048) -> bytearray:
 class MockBackend:
     """Stateful deterministic backend used for automated tests."""
 
+    scan_link_up = None
+
     def __init__(self) -> None:
         self._connected = False
         identities = (

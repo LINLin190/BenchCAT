@@ -205,6 +205,7 @@ class EthercatBackend:
         self._passive: RustBusTransport | None = None
         self._adapter_name: str | None = None
         self._connected = False
+        self.scan_link_up: bool | None = None
         self._slaves: list[SlaveInfo] = []
 
     @property
@@ -238,6 +239,20 @@ class EthercatBackend:
             return RustBusTransport.list_adapters()
         except PassiveDiscoveryError as exc:
             raise EnvironmentError(hint) from exc
+
+    def probe_adapter(self, adapter_name: str) -> tuple[int, bool | None]:
+        # Keep unselected buses out of discovery and station address assignment.
+        channel = RustBusTransport(adapter_name)
+        try:
+            try:
+                _, count = channel.brd(0x0000, 2)
+            except PassiveMediaDisconnected:
+                return 0, False
+            except PassiveNoResponse:
+                count = 0
+            return count, channel.link_up() if not count else None
+        finally:
+            channel.close()
 
     def connect(self, adapter_name: str, allow_isolation: bool = False) -> bool:
         passive = RustBusTransport(adapter_name, True) if allow_isolation else RustBusTransport(adapter_name)
@@ -304,10 +319,14 @@ class EthercatBackend:
             channel = self._passive
             if isinstance(channel, RustBusTransport):
                 channel.invalidate_topology()
+            self.scan_link_up = None
             try:
                 discovered = passive_discover(transport=self._passive)
+                if not discovered:
+                    self.scan_link_up = channel.link_up()
             except PassiveMediaDisconnected:
                 logger.info("Passive scan link disconnected: adapter=%s", self._adapter_name)
+                self.scan_link_up = False
                 discovered = []
             except (PassiveDiscoveryError, OSError) as exc:
                 raise CommunicationError(f"扫描从站失败：{exc}") from exc

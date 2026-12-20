@@ -37,8 +37,6 @@ from ethercat_debug_tool.bridge import (
     StateRequestDisplayError,
     _handle_request,
     _json_value,
-    _ordered_adapters,
-    _scan_adapter,
     _structured_error,
 )
 from ethercat_debug_tool.command_registry import load_command_registry
@@ -70,6 +68,8 @@ class RecordingWriter:
 
 
 class MultiAdapterBackend:
+    scan_link_up = True
+
     def __init__(self, slave_adapter: str | None) -> None:
         self.connected = False
         self.current = ""
@@ -78,10 +78,14 @@ class MultiAdapterBackend:
 
     def enumerate_adapters(self) -> list[AdapterInfo]:
         return [
-            AdapterInfo("adapter-a", "Adapter A"),
-            AdapterInfo("adapter-b", "Adapter B"),
-            AdapterInfo("adapter-c", "Adapter C"),
+            AdapterInfo("adapter-a", "Adapter A", True),
+            AdapterInfo("adapter-b", "Realtek PCIe GbE Family Controller", False),
+            AdapterInfo("adapter-c", "Adapter C", True),
         ]
+
+    def probe_adapter(self, adapter: str) -> tuple[int, bool]:
+        self.calls.append(f"probe:{adapter}")
+        return (2, True) if adapter == self.slave_adapter else (0, False)
 
     def connect(self, adapter: str) -> None:
         self.calls.append(f"connect:{adapter}")
@@ -101,65 +105,24 @@ class MultiAdapterBackend:
         self.current = ""
 
 
-def test_auto_scan_prioritizes_preferred_adapter_and_stops_on_first_slave() -> None:
+@pytest.mark.parametrize("preferred", ["", "missing", "adapter-b"])
+def test_auto_scan_only_probes_other_physical_adapters(tmp_path, preferred) -> None:
     backend = MultiAdapterBackend("adapter-c")
-
-    attempts = []
-    selected = ""
-    slaves: list[str] = []
-    for item in _ordered_adapters(backend.enumerate_adapters(), "adapter-b"):
-        attempt, slaves = _scan_adapter(backend, item.name)
-        attempts.append(attempt)
-        if slaves:
-            selected = item.name
-            break
-
-    assert selected == "adapter-c"
-    assert slaves == ["slave"]
-    assert all(attempt["elapsed_ms"] >= 0 for attempt in attempts)
-    assert backend.calls == [
-        "connect:adapter-b",
-        "scan:adapter-b",
-        "disconnect:adapter-b",
-        "connect:adapter-a",
-        "scan:adapter-a",
-        "disconnect:adapter-a",
-        "connect:adapter-c",
-        "scan:adapter-c",
-    ]
-
-
-def test_auto_scan_prioritizes_physical_ethernet_before_virtual_adapters() -> None:
-    class OrderedBackend(MultiAdapterBackend):
-        def enumerate_adapters(self) -> list[AdapterInfo]:
-            return [
-                AdapterInfo("wifi", "Qualcomm Wireless Adapter"),
-                AdapterInfo("ethernet", "Realtek PCIe GbE Family Controller"),
-                AdapterInfo("vm", "VMware Virtual Ethernet Adapter"),
-            ]
-
-    backend = OrderedBackend("ethernet")
-
-    ordered = _ordered_adapters(backend.enumerate_adapters())
-    attempt, slaves = _scan_adapter(backend, ordered[0].name)
-
-    assert ordered[0].name == "ethernet"
-    assert attempt["slave_count"] == 1
-    assert slaves == ["slave"]
-    assert backend.calls == ["connect:ethernet", "scan:ethernet"]
-
-
-def test_auto_scan_restores_preferred_selection_and_disconnects_when_empty() -> None:
-    backend = MultiAdapterBackend(None)
-
-    attempts = [
-        _scan_adapter(backend, item.name)[0]
-        for item in _ordered_adapters(backend.enumerate_adapters(), "adapter-b")
-    ]
-
-    assert attempts[0]["adapter"] == "adapter-b"
-    assert all(attempt["slave_count"] == 0 for attempt in attempts)
-    assert backend.connected is False
+    runtime = BridgeRuntime(RecordingWriter(), backend_factory=lambda: backend,
+                            audit_path=tmp_path / "audit.jsonl")
+    try:
+        result = runtime.dispatch("auto_scan", {"preferred_adapter": preferred, "allow_isolation": True})
+        assert not result["connected"] and not backend.connected
+        assert not result["slaves"] and not result["isolated"]
+        assert result["selected_adapter"] == ("adapter-b" if preferred == "adapter-b" else "adapter-a")
+        assert len(result["adapters"]) == 3
+        assert [item["slave_count"] for item in result["attempts"] if item["probe_only"]] == [0, 2]
+        assert result["attempts"][-2]["link_up"] is False
+        assert all(item["elapsed_ms"] >= 0 for item in result["attempts"])
+        expected = ["connect:adapter-b", "scan:adapter-b", "disconnect:adapter-b"] if preferred == "adapter-b" else []
+        assert backend.calls == [*expected, "probe:adapter-a", "probe:adapter-c"]
+    finally:
+        runtime.shutdown()
 
 
 def test_isolation_error_keeps_reason_and_adapter() -> None:
@@ -191,7 +154,7 @@ def test_auto_scan_isolates_only_after_authorized_probe_finds_slaves(tmp_path) -
     runtime = BridgeRuntime(RecordingWriter(), backend_factory=lambda: backend,
                             audit_path=tmp_path / "audit.jsonl")
     try:
-        result = runtime._auto_scan("", allow_isolation=True)
+        result = runtime._auto_scan("adapter-a", allow_isolation=True)
         assert result["connected"] is True
         assert result["isolated"] is True
         assert backend.calls == [
@@ -214,7 +177,7 @@ def test_auto_scan_records_adapter_timeout_before_faulting_worker(monkeypatch, t
     monkeypatch.setattr(runtime, "_submit", submit)
     try:
         with pytest.raises(TimeoutError, match="Realtek PCIe GbE Family Controller"):
-            runtime.dispatch("auto_scan", {})
+            runtime.dispatch("auto_scan", {"preferred_adapter": "ethernet"})
         timeout_events = [payload for kind, payload in writer.events if kind == "auto_scan_attempt"]
         assert timeout_events[-1]["adapter"] == "ethernet"
         assert timeout_events[-1]["timed_out"] is True

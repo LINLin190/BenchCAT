@@ -167,6 +167,43 @@ def test_rust_bus_translates_framed_transport_errors(monkeypatch, kind, exceptio
         channel.close()
 
 
+def test_auto_scan_probe_only_sends_brd_and_closes_without_assigning_addresses(monkeypatch):
+    process = FramedProcess.scripted({"ok": True, "result": None}, {"ok": True, "result": ["1100", 3]})
+    monkeypatch.setattr(RustBusTransport, "_start", staticmethod(lambda: process))
+    backend = ethercat_backend.EthercatBackend()
+    assert backend.probe_adapter("other") == (3, None)
+    assert not backend.connected and process.stdin.closed
+    assert process.seen == [
+        {"id": 1, "method": "open", "params": {"adapter": "other"}},
+        {"id": 2, "method": "brd", "params": {"ado": 0, "length": 2, "timeout_us": None}},
+    ]
+
+
+@pytest.mark.parametrize("link_up", [True, False, None])
+def test_empty_scan_preserves_link_state(monkeypatch, tmp_path, link_up):
+    process = FramedProcess.scripted(
+        {"ok": True, "result": None},
+        {"ok": True, "result": None},
+        {"ok": False, "error": {"kind": "no_response", "message": "no response"}},
+        {"ok": True, "result": link_up},
+    )
+    monkeypatch.setattr(RustBusTransport, "_start", staticmethod(lambda: process))
+
+    class Writer:
+        def event(self, *_args, **_kwargs):
+            pass
+
+    runtime = BridgeRuntime(Writer(), audit_path=tmp_path / "audit.jsonl")
+    try:
+        runtime.dispatch("connect", {"adapter": "manual"})
+        assert runtime.dispatch("scan", {}) == []
+        assert runtime.snapshot()["last_scan"] == {"link_up": link_up}
+        runtime.dispatch("disconnect", {})
+        assert runtime.snapshot()["last_scan"] is None
+    finally:
+        runtime.shutdown()
+
+
 def test_rust_bus_forwards_brd_timeout(monkeypatch):
     process = FramedProcess.scripted({"ok": True, "result": None}, {"ok": True, "result": ["1100", 1]})
     monkeypatch.setattr(RustBusTransport, "_start", staticmethod(lambda: process))
@@ -310,7 +347,8 @@ def test_rust_session_reads_through_one_engine_and_checks_state(
     runtime = BridgeRuntime(Writer(), audit_path=tmp_path / "audit.jsonl")
     try:
         assert runtime.dispatch("enumerate_adapters", {})[0].name == "adapter"
-        assert runtime.dispatch(connect_method, {"adapter": "adapter"})["connected"]
+        key = "preferred_adapter" if connect_method == "auto_scan" else "adapter"
+        assert runtime.dispatch(connect_method, {key: "adapter"})["connected"]
         assert runtime.dispatch("enumerate_adapters", {})[0].name == "adapter"
         slave, = runtime.dispatch("scan", {})
         assert slave.configured_address == 0x1001

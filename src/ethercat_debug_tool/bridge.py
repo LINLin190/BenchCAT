@@ -8,7 +8,6 @@ import json
 import logging
 import os
 import queue
-import re
 import sys
 import threading
 import time
@@ -255,44 +254,30 @@ def _json_value(value: Any) -> Any:
     return value
 
 
-def _ordered_adapters(adapters: list[Any], preferred_adapter: str = "") -> list[Any]:
-    virtual = re.compile(r"\b(wan miniport|wi-?fi|wireless|loopback|vmware|virtual|wintun|tunnel)\b", re.I)
-    ethernet = re.compile(r"\b(ethernet|gbe|gigabit|i21\d|realtek|ethercat)\b", re.I)
-
-    def adapter_priority(item: Any) -> int:
-        description = str(getattr(item, "description", ""))
-        if virtual.search(description):
-            return 2
-        if ethernet.search(description):
-            return 0
-        return 1
-
-    ordered = sorted(adapters, key=adapter_priority)
-    preferred = next((item for item in adapters if item.name == preferred_adapter), None)
-    if preferred is not None:
-        ordered = [preferred, *(item for item in ordered if item.name != preferred_adapter)]
-    return ordered
+def _scan_with_link(backend: Any, on_discovered: Callable[[list[Any]], None]) -> tuple[list[Any], bool | None]:
+    slaves = list(backend.scan(on_discovered))
+    return slaves, None if slaves else backend.scan_link_up
 
 
 def _scan_adapter(
     backend: Any,
     adapter_name: str,
-    on_discovered: Callable[[list[Any]], None] | None = None,
+    on_discovered: Callable[[list[Any]], None],
+    probe_only: bool,
 ) -> tuple[dict[str, Any], list[Any]]:
     """Run one bounded-by-caller adapter attempt and leave it connected only on success."""
     started = time.perf_counter()
-    attempt: dict[str, Any] = {"adapter": adapter_name, "slave_count": 0}
+    attempt: dict[str, Any] = {"adapter": adapter_name, "slave_count": 0, "probe_only": probe_only}
     slaves: list[Any] = []
     if backend.connected:
         backend.disconnect()
     try:
-        backend.connect(adapter_name)
-        slaves = (
-            list(backend.scan(on_discovered))
-            if on_discovered is not None
-            else list(backend.scan())
-        )
-        attempt["slave_count"] = len(slaves)
+        if probe_only:
+            attempt["slave_count"], attempt["link_up"] = backend.probe_adapter(adapter_name)
+        else:
+            backend.connect(adapter_name)
+            slaves, attempt["link_up"] = _scan_with_link(backend, on_discovered)
+            attempt["slave_count"] = len(slaves)
     except Exception as exc:
         attempt["error"] = str(exc)
     finally:
@@ -633,6 +618,7 @@ class BridgeRuntime:
         self._active_hardware_session: int | None = None
         self._worker_stalled = False
         self._isolated = False
+        self._last_scan: dict[str, Any] | None = None
         self._stopped = threading.Event()
         self._events = threading.Thread(target=self._event_loop, name="Bridge events", daemon=True)
         self._events.start()
@@ -679,6 +665,7 @@ class BridgeRuntime:
             "session_id": snapshot.session_id,
             "revision": snapshot.revision,
             "last_error": snapshot.last_error,
+            "last_scan": self._last_scan,
             "worker_healthy": not self._worker_stalled,
             "worker_state": self.worker.state.value,
             "isolated": snapshot.connected and self._isolated,
@@ -929,7 +916,8 @@ class BridgeRuntime:
 
     def _auto_scan(self, preferred_adapter: str, allow_isolation: bool = False) -> dict[str, Any]:
         adapters = list(self._submit("enumerate_adapters"))
-        ordered = _ordered_adapters(adapters, preferred_adapter)
+        ordered = [item for item in adapters if item.name == preferred_adapter]
+        ordered.extend(item for item in adapters if item.name != preferred_adapter and item.physical_ethernet)
         attempts: list[dict[str, Any]] = []
         for item in ordered:
             description = str(getattr(item, "description", "") or item.name)
@@ -950,7 +938,7 @@ class BridgeRuntime:
                     )
 
                 def scan_adapter(backend: Any, name: str = item.name) -> tuple[dict[str, Any], list[Any]]:
-                    return _scan_adapter(backend, name, on_discovered)
+                    return _scan_adapter(backend, name, on_discovered, name != preferred_adapter)
 
                 attempt, slaves = self._submit(
                     scan_adapter,
@@ -997,18 +985,18 @@ class BridgeRuntime:
                         exc.adapter_label = description
                         raise
                     try:
-                        slaves = self._submit(
-                            "scan", on_discovered,
+                        slaves, attempt["link_up"] = self._submit(
+                            _scan_with_link, on_discovered,
                             timeout=AUTO_SCAN_ADAPTER_TIMEOUT_S,
                             fault_on_timeout=False,
                         )
                     except BaseException:
                         self._submit("disconnect", timeout=90)
                         raise
+                    attempt["slave_count"] = len(slaves)
                     if not slaves:
                         self._submit("disconnect", timeout=90)
-                        isolated = False
-                    attempt["slave_count"] = len(slaves)
+                        continue
                 return {
                     "adapters": adapters,
                     "selected_adapter": item.name,
@@ -1018,9 +1006,7 @@ class BridgeRuntime:
                     "isolated": isolated and bool(slaves),
                 }
 
-        selected = preferred_adapter if any(item.name == preferred_adapter for item in adapters) else ""
-        if not selected and ordered:
-            selected = ordered[0].name
+        selected = ordered[0].name if ordered else ""
         return {
             "adapters": adapters,
             "selected_adapter": selected,
@@ -1529,6 +1515,7 @@ class BridgeRuntime:
         if method == "auto_scan":
             if self.connected or self.cycle_running:
                 raise BridgePreconditionError("自动扫描前必须先断开当前网卡")
+            self._last_scan = None
             preferred = str(params.get("preferred_adapter") or "")
             allow_isolation = bool(params.get("allow_isolation", False))
             try:
@@ -1546,6 +1533,7 @@ class BridgeRuntime:
         if method == "connect":
             if self.connected:
                 raise BridgePreconditionError("网卡已连接，请先断开")
+            self._last_scan = None
             adapter = str(params["adapter"])
             allow_isolation = bool(params.get("allow_isolation", False))
             try:
@@ -1563,6 +1551,7 @@ class BridgeRuntime:
             self._session_changed()
             return {"connected": True, "isolated": self._isolated}
         if method == "disconnect":
+            self._last_scan = None
             failure: BaseException | None = None
             result: Any = None
             if self._cycle_positions:
@@ -1587,6 +1576,7 @@ class BridgeRuntime:
                 raise RuntimeError("请先将处于 OP 的从站切换到 SAFEOP，再重新扫描。")
             if not self.connected:
                 raise RuntimeError("网卡未连接，无法扫描从站")
+            self._last_scan = None
             try:
                 adapter = self.master_state.snapshot().adapter
 
@@ -1597,9 +1587,8 @@ class BridgeRuntime:
                         self.session_id,
                     )
 
-                slaves = list(
-                    self._submit(lambda backend: backend.scan(on_discovered), timeout=30)
-                )
+                slaves, link_up = self._submit(_scan_with_link, on_discovered, timeout=30)
+                self._last_scan = {"link_up": link_up}
             except BaseException as exc:
                 if not self._worker_stalled:
                     self.master_state.scan_failed(str(exc))
