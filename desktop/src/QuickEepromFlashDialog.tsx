@@ -657,7 +657,7 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
     </DialogContent>
     <Divider />
     <DialogActions sx={{ px: 2, py: 1, justifyContent: "space-between" }}>
-      <Button className="text-action-start" disabled={(!bin && (!esi || ordinal < 0)) || operationInProgress || loading || configSaving} onClick={() => onOpenDetails({ path: bin?.path ?? esi!.path, ordinal: bin ? -1 : ordinal, configData: bin ? "" : originalConfigData })}>进入 EEPROM 详情</Button>
+      <Button className="text-action-start" disabled={(!bin && (!esi || ordinal < 0 || (Boolean(parsedConfig.error) && configData !== originalConfigData))) || operationInProgress || loading || configSaving} onClick={() => onOpenDetails({ path: bin?.path ?? esi!.path, ordinal: bin ? -1 : ordinal, configData: bin ? "" : configData })}>进入 EEPROM 详情</Button>
       <Stack direction="row" gap={1} alignItems="center"><Typography variant="caption" color="text.secondary" sx={{ maxWidth: 420, textAlign: "right" }}>{blocker || (autoResetEsc ? "烧录后自动复位 ESC" : "烧录后不复位 ESC")}</Typography><Button disabled={operationInProgress || configSaving} onClick={() => handleClose()}>取消</Button><Button variant="contained" disableRipple={false} startIcon={operationInProgress ? <CircularProgress size={16} color="inherit" /> : <MemoryRounded />} disabled={Boolean(blocker)} onClick={flash}>烧录</Button></Stack>
     </DialogActions>
   </Dialog>;

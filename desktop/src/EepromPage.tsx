@@ -13,7 +13,6 @@ import {
   Box,
   Button,
   Card,
-  Chip,
   CircularProgress,
   Dialog,
   DialogActions,
@@ -78,9 +77,9 @@ function deviceConfigData(device?: EsiDevice): string {
 }
 
 /** Align current and target facts, and mark only known differing configuration bytes. */
-function EepromSummaryColumn({ title, tag, rows, config, compareConfig, placeholder, configInput, configAction, emptyState, headerActions, warning, footer, dragOver }: {
+function EepromSummaryColumn({ title, tag, rows, config, configLabel, configTag, compareConfig, placeholder, configInput, configAction, emptyState, headerActions, warning, footer, dragOver }: {
   title: string; tag?: ReactNode; rows: { label: string; value: ReactNode }[];
-  config: string; compareConfig?: string; placeholder: string;
+  config: string; configLabel?: string; configTag?: ReactNode; compareConfig?: string; placeholder: string;
   configInput?: ReactNode; configAction?: ReactNode; emptyState?: ReactNode;
   headerActions?: ReactNode; warning?: ReactNode; footer?: ReactNode; dragOver?: boolean;
 }) {
@@ -89,7 +88,7 @@ function EepromSummaryColumn({ title, tag, rows, config, compareConfig, placehol
   const decoded = decodeConfigData(config);
   return <Card className="eeprom-summary" variant="outlined" sx={dragOver ? { borderColor: "primary.main", bgcolor: "var(--bc-accent-soft)" } : undefined}>
     <Stack direction="row" className="eeprom-summary-head">
-      <Typography fontSize={13.5} fontWeight={600}>{title}</Typography>{typeof tag === "string" ? <Chip size="small" label={tag} variant="outlined" /> : tag}
+      <Typography fontSize={13.5} fontWeight={600} noWrap>{title}</Typography>{tag}
       {headerActions && <Box sx={{ flex: 1 }} />}
       {dragOver && <Typography variant="caption" color="primary.main" aria-live="polite" sx={{ whiteSpace: "nowrap" }}>松开以加载 XML/BIN</Typography>}
       {headerActions}
@@ -98,7 +97,7 @@ function EepromSummaryColumn({ title, tag, rows, config, compareConfig, placehol
     {/* An unloaded target replaces all placeholder facts and configuration bytes. */}
     {emptyState ?? <><Box sx={{ px: 2, py: 0.5 }}>{rows.map((row) => <Box key={row.label} className="eeprom-summary-row"><Typography variant="caption" color="text.secondary">{row.label}</Typography><Box className="eeprom-summary-value">{row.value}</Box></Box>)}</Box>
     <Box className="eeprom-config-summary" sx={footer ? { borderRadius: 0 } : undefined}>
-      <Typography variant="caption" color="text.secondary" fontWeight={400}>ConfigData · 前 14 B</Typography>
+      <Stack direction="row" alignItems="center" gap={1} sx={{ height: 18 }}><Typography variant="caption" color="text.secondary" fontWeight={400}>{configLabel ?? (parsed.bytes ? `ConfigData · ${parsed.bytes.length} B` : "ConfigData")}</Typography>{configTag}</Stack>
       <Stack direction="row" gap={1} alignItems="center" className="eeprom-config-row" sx={{ mt: 0.5 }}>
         <Box sx={{ flex: 1, minWidth: 0 }}>{configInput ?? <Box className="mono eeprom-config-bytes">{parsed.bytes ? parsed.bytes.map((byte, index) => <span key={index} className={comparison.bytes?.[index] !== undefined && comparison.bytes[index] !== byte ? "eeprom-byte-changed" : undefined}>{byte.toString(16).toUpperCase().padStart(2, "0")}</span>) : <Typography variant="body2" color="text.secondary">{placeholder}</Typography>}</Box>}</Box>
         {configAction}
@@ -405,6 +404,8 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
   const actualConfig = useMemo(() => configurationChanged ? "" : readResult && readResult.size >= 14
     ? readResult.data.trim().split(/\s+/, 14).join(" ")
     : slave?.eeprom_prefix?.trim().split(/\s+/, 14).join(" ") ?? "", [configurationChanged, readResult, slave?.eeprom_prefix]);
+  // A draft carried over from quick programming is flashed as shown but not yet in the XML.
+  const configUnsaved = Boolean(currentDevice && configDataResult.formatted) && configDataResult.formatted !== normalizeConfigData(deviceConfigData(currentDevice)).formatted;
   const effectiveConfig = bin ? "" : configEditing ? configData : target?.effective_config_data ?? configData;
   const currentIdentity = readResult?.identity ?? slave?.identity;
   const identityKnown = Boolean(readResult?.identity || slave?.identity_valid !== false);
@@ -432,17 +433,18 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
       <Box className="eeprom-top">
         <Box className="eeprom-comparison">
           <EepromSummaryColumn title="当前从站" tag={<EepromTag slave={slave} />}
-            config={actualConfig} compareConfig={effectiveConfig} placeholder={configurationChanged ? "写入后请重新读取从站配置" : "无从站配置数据"}
+            config={actualConfig} configLabel="ConfigData · 前 14 B" compareConfig={effectiveConfig} placeholder={configurationChanged ? "写入后请重新读取从站配置" : "无从站配置数据"}
             rows={[
               { label: "从站", value: <Typography variant="body2" fontWeight={600} noWrap title={slaveDisplayName(slave)}>从站 {slave.position} · {slaveDisplayName(slave)}</Typography> },
+              { label: "类型", value: slave.product_type || "—" },
               { label: "Vendor ID", value: identityKnown && currentIdentity ? hex(currentIdentity.vendor_id, 8) : "未知" },
               { label: "Product Code", value: identityKnown && currentIdentity ? hex(currentIdentity.product_code, 8) : "未知" },
               { label: "Revision", value: identityKnown && currentIdentity ? hex(currentIdentity.revision, 8) : "未知" },
               { label: "声明容量", value: slave.eeprom_capacity == null ? "未知" : `${slave.eeprom_capacity} B` },
             ]} />
           <EepromSources recent={recentEsi} current={sourceEntry} disabled={sourceDisabled} active={fileDropEnabled} onChoose={selectFile} onSelect={selectSource} onRemoveRecent={removeRecentSource}>
-            {({ listButton, revealButton, warning }) => <EepromSummaryColumn title="待烧录目标" tag={bin ? "BIN" : esi ? "XML" : undefined}
-              headerActions={<>{sourcePath && <Typography variant="body2" fontWeight={600} noWrap title={sourcePath} sx={{ minWidth: 0, maxWidth: 260 }}>{sourcePath.split(/[\\/]/).at(-1)}</Typography>}{revealButton}{listButton}</>} warning={warning} dragOver={sourceDragOver}
+            {({ listButton, revealButton, warning }) => <EepromSummaryColumn title="待烧录目标"
+              headerActions={listButton} warning={warning} dragOver={sourceDragOver}
               footer={<>
                 <Stack component="label" direction="row" alignItems="center" sx={{ flexShrink: 0 }}><Switch size="small" checked={autoResetEsc} disabled={operationInProgress || deviceOperationsBlocked} onChange={(event) => onAutoResetChange(event.target.checked)} inputProps={{ "aria-label": "写入后复位 ESC" }} /><Typography variant="body2">写入后复位 ESC</Typography></Stack>
                 <Tooltip title={blockers.join("；")}><span><Button size="small" variant="contained" disableRipple={false} disabled={!canFlash} startIcon={<MemoryRounded />} onClick={() => void flash()}>烧录 EEPROM</Button></span></Tooltip>
@@ -450,8 +452,9 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
               emptyState={!esi && !bin ? <Stack spacing={0.75} alignItems="center" justifyContent="center" sx={{ flex: 1, minHeight: 100, p: 3, textAlign: "center" }}><Button size="small" variant="outlined" disableRipple={false} startIcon={<FolderOpenRounded />} disabled={sourceDisabled} onClick={() => void selectFile()}>选择 XML/BIN</Button>{!dragOver && <Typography variant="body2" color="text.secondary">选择或拖入 XML/BIN 文件</Typography>}</Stack> : undefined}
               configInput={configEditing ? <TextField fullWidth size="small" value={configData} disabled={configSaving || operationInProgress || deviceOperationsBlocked} error={Boolean(configDataResult.error || configSaveError)} helperText={configSaveError || configDataResult.error || "保存会修改当前设备型号的 ConfigData"} onChange={(event) => { setConfigData(event.target.value.toUpperCase()); setConfigSaveError(""); }} onBlur={() => configDataResult.formatted && setConfigData(configDataResult.formatted)} inputProps={{ "aria-label": "XML ConfigData", className: "mono", spellCheck: false }} /> : undefined}
               configAction={esi && ordinal >= 0 ? <Button size="small" variant={configEditing ? "contained" : "text"} className={configEditing ? undefined : "text-action-end"} sx={{ flexShrink: 0 }} startIcon={configSaving ? <CircularProgress size={14} color="inherit" /> : configEditing ? undefined : <EditRounded />} disabled={configSaving || operationInProgress || deviceOperationsBlocked || (configEditing && Boolean(configDataResult.error))} onClick={() => { if (configEditing) void saveConfig(); else { generationRequestRef.current += 1; setConfigSaveError(""); setConfigEditing(true); } }}>{configEditing ? "保存到 XML" : "编辑"}</Button> : undefined}
-              config={effectiveConfig} compareConfig={actualConfig} placeholder={bin ? "BIN 按原始字节写入，不编辑 ConfigData" : ordinal < 0 && esi ? "请选择设备型号" : "选择 XML 后显示配置"}
+              config={effectiveConfig} configTag={configUnsaved && <span className="state-tag eeprom-unsaved" data-tone="warn">未保存</span>} compareConfig={actualConfig} placeholder={bin ? "BIN 按原始字节写入，不编辑 ConfigData" : ordinal < 0 && esi ? "请选择设备型号" : "选择 XML 后显示配置"}
               rows={[
+                { label: "文件", value: <Stack direction="row" alignItems="center" justifyContent="space-between" gap={1}><Typography variant="body2" fontWeight={600} noWrap title={sourcePath}>{sourcePath?.split(/[\\/]/).at(-1)}</Typography>{revealButton}</Stack> },
                 { label: "设备型号", value: esi ? <Stack direction="row" alignItems="center" gap={1}><EsiIcon icon={currentDevice?.icon} /><FormControl fullWidth size="small" sx={{ minWidth: 0 }}><Select value={ordinal} inputProps={{ "aria-label": "设备型号" }} disabled={operationInProgress || configSaving || deviceOperationsBlocked} onChange={(event) => void changeDevice(Number(event.target.value))}
                   renderValue={() => currentDevice ? esiDeviceSelectionLabel(currentDevice, esi.devices) : "请选择设备型号"}>
                   <MenuItem value={-1} disabled>请选择设备型号</MenuItem>{esi.devices.map((device, index) => <MenuItem key={index} value={index}>{esiDeviceDisplayName(device)}<Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 1 }}>· {hex(device.product_code, 8)} · Rev {hex(deviceRevision(device), 8)}</Typography></MenuItem>)}
@@ -473,7 +476,7 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
         {!operationInProgress && backupPath && <Button size="small" sx={{ alignSelf: "flex-start" }} title={backupPath} onClick={() => void run(() => revealPath(backupPath))}>打开导出位置</Button>}
         {!operationInProgress && operationResult && <Alert severity={operationResult.severity} sx={{ py: 0 }} action={<Button size="small" color="inherit" onClick={() => setDetailsOpen(true)}>详情</Button>}>{operationResult.title}{operationResult.error ? `：${operationResult.error}` : ""}</Alert>}
       </Stack>}
-      <EepromDataView read={readResult} targetId={flashTarget?.target_id} fullRead={fullSiiRead} readControls={
+      <EepromDataView read={readResult} targetId={flashTarget?.target_id} fullRead={fullSiiRead} readBlocker={readBlocker} readControls={
         <Stack direction="row" alignItems="center" gap={1} sx={{ "& .MuiButton-root": { height: 28 } }}>
           <Typography className="section-label">读取范围</Typography>
           <FormControl size="small" sx={{ width: 140, flexShrink: 0, "& .MuiOutlinedInput-root": { height: 28 } }}><Select inputProps={{ "aria-label": "读取范围" }} MenuProps={{ slotProps: { paper: { sx: { "& .MuiMenuItem-root": { minHeight: 30, fontSize: 12 } } } } }} value={effectiveRange} disabled={!slave || operationInProgress || deviceOperationsBlocked} onChange={(event) => setReadRange(event.target.value as "device" | "target" | "custom")}><MenuItem value="device">声明容量</MenuItem><MenuItem value="target">目标镜像长度</MenuItem><MenuItem value="custom">自定义长度</MenuItem></Select></FormControl>

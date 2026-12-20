@@ -7,7 +7,7 @@ import { type ImageSnapshot } from "./eepromViewModel";
 type ReadSnapshot = ImageSnapshot & { read_at: string; sii_valid: boolean; category_count?: number; sii_error?: string };
 
 // Keep target bytes attached to the frozen image without issuing another device read.
-export const EepromDataView = memo(function EepromDataView({ read, targetId, fullRead, readControls }: { read?: ReadSnapshot; targetId?: string; fullRead: boolean; readControls?: ReactNode }) {
+export const EepromDataView = memo(function EepromDataView({ read, targetId, fullRead, readBlocker, readControls }: { read?: ReadSnapshot; targetId?: string; fullRead: boolean; readBlocker: string; readControls?: ReactNode }) {
   const [source, setSource] = useState<"read" | "target">("read");
   const [snapshot, setSnapshot] = useState<{ id: string; image?: ImageSnapshot; error?: string }>();
   useEffect(() => {
@@ -43,6 +43,6 @@ export const EepromDataView = memo(function EepromDataView({ read, targetId, ful
     </Stack>}
     {targetError && <Alert severity="error">{targetError}</Alert>}
     {/* Only target bytes receive difference colors; unread device bytes stay unclassified. */}
-    <EepromHexView key={source} data={displayed?.data} comparisonData={source === "target" ? read?.data : undefined} />
+    <EepromHexView key={source} data={displayed?.data} readBlocker={readBlocker} comparisonData={source === "target" ? read?.data : undefined} />
   </Card>;
 });

@@ -320,6 +320,7 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .eeprom-summary-value { min-width: 0; font-size: 12.5px; font-family: var(--bc-mono); }
 .eeprom-summary-value .MuiInputBase-root { font-size: 12.5px; font-family: inherit; }
 .eeprom-summary-value .MuiSelect-select { padding-top: 4px; padding-bottom: 4px; }
+.state-tag.eeprom-unsaved { height: 18px; padding: 0 6px; font-size: 11px; }
 /* Stretch matching byte rows so the edit action cannot offset the PDI captions. */
 .eeprom-config-summary { flex: 1; display: flex; flex-direction: column; padding: 10px 16px 12px; background: var(--bc-well); border-top: 1px solid var(--bc-line-soft); border-radius: 0 0 6px 6px; }
 .eeprom-config-row { min-height: 32px; }
@@ -632,7 +633,8 @@ button.bus-topology-node:focus-visible { outline: 2px solid var(--bc-accent); ou
 .bus-name-text { min-width: 0; max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
 .bus-branch { flex-shrink: 0; margin-right: 4px; color: var(--bc-ink-4); font-size: 12px; }
 .bus-entry { min-width: 0; margin-left: 8px; color: var(--bc-warn); font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
-.bus-state-content { display: block; width: max-content; min-width: 48px; max-width: 108px; overflow: hidden; text-overflow: ellipsis; }
+/* Room for "SAFEOP · 0x001B", so a slave error does not move the columns after it. */
+.bus-state-content { display: block; width: max-content; min-width: 96px; max-width: 108px; overflow: hidden; text-overflow: ellipsis; }
 .bus-table .slave-item-state { font-size: 11.5px; }
 .bus-al { color: var(--bc-err); }
 .bus-table .data-row[data-open="true"] td { border-bottom-color: transparent; }

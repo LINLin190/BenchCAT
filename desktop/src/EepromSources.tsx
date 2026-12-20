@@ -89,7 +89,7 @@ export const EepromSources = memo(function EepromSources({ recent, current, disa
   const choose = () => { setAnchor(null); onChoose(); };
 
   const listButton = <Button size="small" variant="outlined" disableRipple={false} startIcon={<ListAltRounded />} aria-label="XML/BIN 列表" aria-haspopup="dialog" aria-expanded={Boolean(anchor)} endIcon={<ExpandMoreRounded />} disabled={disabled} onClick={event => setAnchor(event.currentTarget)} sx={{ flexShrink: 0 }}>XML/BIN 列表</Button>;
-  const revealButton = current && <Tooltip title="在文件夹中显示"><span><IconButton size="small" aria-label="在文件夹中显示" title={current.path} disabled={disabled} onClick={() => void openLocation()}><FolderOpenRounded fontSize="small" /></IconButton></span></Tooltip>;
+  const revealButton = current && <Tooltip title="在文件夹中显示"><span><IconButton size="small" sx={{ mr: "-5px" }} aria-label="在文件夹中显示" title={current.path} disabled={disabled} onClick={() => void openLocation()}><FolderOpenRounded fontSize="small" /></IconButton></span></Tooltip>;
   const warning = error && !anchor && <Alert severity="warning" sx={{ mx: 2, mt: 1 }}>{error}</Alert>;
 
   return <>

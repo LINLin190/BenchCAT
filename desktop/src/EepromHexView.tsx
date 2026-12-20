@@ -6,7 +6,7 @@ import { imageBytes } from "./eepromViewModel";
 const PAGE_BYTES = 512;
 
 /** Keep large EEPROM images readable without mounting thousands of table rows. */
-export const EepromHexView = memo(function EepromHexView({ data, comparisonData }: { data?: string; comparisonData?: string }) {
+export const EepromHexView = memo(function EepromHexView({ data, comparisonData, readBlocker }: { data?: string; comparisonData?: string; readBlocker: string }) {
   const bytes = useMemo(() => imageBytes(data), [data]);
   const comparison = useMemo(() => imageBytes(comparisonData), [comparisonData]);
   const [page, setPage] = useState(0);
@@ -53,7 +53,7 @@ export const EepromHexView = memo(function EepromHexView({ data, comparisonData 
     catch { setCopyMessage("复制失败，请手动选中复制"); }
   };
 
-  if (!bytes.length) return <Box className="eeprom-hex-empty"><Typography fontWeight={600}>尚未读取 EEPROM 数据</Typography><Typography variant="body2" color="text.secondary">选择上方读取范围，点“读取”查看数据</Typography></Box>;
+  if (!bytes.length) return <Box className="eeprom-hex-empty"><Typography fontWeight={600}>尚未读取 EEPROM 数据</Typography><Typography variant="body2" color="text.secondary">{readBlocker || "选择上方读取范围，点“读取”查看数据"}</Typography></Box>;
 
   return <Box className="eeprom-hex-view">
     <Stack direction="row" alignItems="center" gap={1} className="eeprom-hex-tools">
