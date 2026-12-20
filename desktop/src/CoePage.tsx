@@ -78,6 +78,11 @@ function matchesChild(object: CoeObject, entry: CoeEntry, query: string) {
   return prefix !== "" && (sub.startsWith(prefix) || sub.padStart(2, "0").startsWith(prefix));
 }
 
+export function isPdoMappingIndex(index: number) {
+  return (index >= 0x1600 && index <= 0x17FF) || (index >= 0x1A00 && index <= 0x1BFF)
+    || index === 0x1C12 || index === 0x1C13;
+}
+
 export function parseCoeAddress(index: string, subindex: string) {
   return {
     index: /^[\da-f]{1,4}$/i.test(index) ? parseInt(index, 16) : undefined,
@@ -143,7 +148,7 @@ function AddressAccess({ position, run, blocked, write }: {
   </div>;
 }
 
-export function CoePage({ slave, busy, run, actionsHost, cacheKey, cache, readAttempts, onCache }: {
+export function CoePage({ slave, busy, run, actionsHost, cacheKey, cache, readAttempts, onCache, onMappingChange }: {
   slave?: SlaveInfo;
   busy: boolean;
   run: Run;
@@ -151,6 +156,7 @@ export function CoePage({ slave, busy, run, actionsHost, cacheKey, cache, readAt
   cacheKey: string;
   cache?: CoeCache;
   readAttempts: Set<string>;
+  onMappingChange: (key: string, phase: "pending" | "changed" | "failed") => void;
   onCache: (key: string, change: (previous: CoeCache) => CoeCache) => void;
 }) {
   const [category, setCategory] = useState(0);
@@ -249,6 +255,9 @@ export function CoePage({ slave, busy, run, actionsHost, cacheKey, cache, readAt
 
   const write = async (address: Address, data: string, successText: string) => {
     let reason = "未能写入对象";
+    const affectsMapping = isPdoMappingIndex(address.index);
+    let mappingChanged = true;
+    if (affectsMapping) onMappingChange(cacheKey, "pending");
     const result = await run(async () => {
       try {
         const response = await bridgeRequest<SdoWrite>("sdo_write", { position, ...address, data }, { successText });
@@ -263,8 +272,11 @@ export function CoePage({ slave, busy, run, actionsHost, cacheKey, cache, readAt
         }
         return response;
       } catch (error) {
+        mappingChanged = !(error instanceof BridgeRequestError && error.failure.operation_result === "failed");
         reason = errorText(error);
         throw error;
+      } finally {
+        if (affectsMapping) onMappingChange(cacheKey, mappingChanged ? "changed" : "failed");
       }
     }, successText);
     return result ? undefined : reason;

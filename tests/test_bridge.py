@@ -1422,8 +1422,14 @@ def test_eeprom_reset_rejects_other_cyclic_stations_before_write(monkeypatch, me
     ])
     monkeypatch.setattr(runtime, "_submit", lambda *args, **kwargs: pytest.fail("Unexpected hardware request"))
     try:
-        with pytest.raises(RuntimeError, match="从站 1、3 正在周期通信，请先停止周期通信，或关闭“写入后复位 ESC”"):
+        with pytest.raises(bridge.BridgePreconditionError) as caught:
             runtime.dispatch(method, {"position": 2, "auto_reset": True})
+        error = _structured_error(
+            caught.value, request_id=1, method=method, spec=load_command_registry().require(method),
+            session_id=runtime.session_id,
+        )
+        assert error["operation_result"] == "failed"
+        assert error["user_message"] == "从站 1、3 正在周期通信，请先停止周期通信，或关闭“写入后复位 ESC”"
         assert runtime.snapshot()["cycle_positions"] == [1, 3]
     finally:
         runtime.shutdown()

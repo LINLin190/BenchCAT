@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
-import { parseCoeAddress, validCoeData } from "./CoePage";
+import { isPdoMappingIndex, parseCoeAddress, validCoeData } from "./CoePage";
 import { booleanWriteValue, ValueEditor } from "./ValueEditor";
 
 vi.mock("./api", () => ({}));
@@ -14,6 +14,11 @@ it("parses both CoE fields as hex and requires complete bytes", () => {
   expect(parseCoeAddress("ffff", "100").subindex).toBeUndefined();
   expect(validCoeData("ff00 0A")).toBe(true);
   for (const bad of ["", "a b", "112", "01 xx"]) expect(validCoeData(bad)).toBe(false);
+});
+
+it("invalidates only PDO mapping and assignment indices", () => {
+  for (const index of [0x1600, 0x17FF, 0x1A00, 0x1BFF, 0x1C12, 0x1C13]) expect(isPdoMappingIndex(index)).toBe(true);
+  for (const index of [0x15FF, 0x1800, 0x19FF, 0x1C00, 0x1C11, 0x1C14]) expect(isPdoMappingIndex(index)).toBe(false);
 });
 
 it("requires an explicit choice for unknown switches and toggles known values", () => {

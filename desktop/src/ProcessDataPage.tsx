@@ -12,7 +12,7 @@ import { entryHex, formatEntryValue, formatSdoString, littleEndianHex, littleEnd
 import { ValueEditor, type CellEdit, type EditorValue } from "./ValueEditor";
 
 type Run = <T>(operation: () => Promise<T>, success?: string) => Promise<T | undefined>;
-export type PdoMappingState = PdoMapping | "loading" | "failed";
+export type PdoMappingState = PdoMapping | "loading" | "failed" | "writing";
 
 const byteBits = (bits: number) => `${Math.floor(bits / 8)}.${bits % 8}`;
 const byteSize = (value?: number | null) => value == null ? "—" : `${value} B`;
@@ -46,35 +46,47 @@ function ProcessImage({ raw, image }: { raw?: string; image?: Uint8Array }) {
   </div>;
 }
 
-export function ProcessDataPage({ slave, status, run, actionsHost, mappingKey, mappingState, readAttempts, onMapping }: {
+export function ProcessDataPage({ slave, status, run, actionsHost, mappingKey, version, mappingState, readAttempts, onMapping }: {
   slave?: SlaveInfo;
   status: WorkbenchStatus;
   run: Run;
   actionsHost: HTMLElement | null;
   mappingKey: string;
+  version: number;
   mappingState?: PdoMappingState;
   readAttempts: RefObject<Set<string>>;
-  onMapping: (key: string, state: PdoMappingState) => void;
+  onMapping: (key: string, version: number, state?: PdoMappingState) => void;
 }) {
   const [bytesWriting, setBytesWriting] = useState(false);
   const [edit, setEdit] = useState<CellEdit>();
   const position = slave?.position;
   const knownState = slave && !isSlaveStateUnknown(slave) ? slave.state : undefined;
   const canRead = knownState === 2 || knownState === 4 || knownState === 8;
+  const mappingBusy = mappingState === "loading" || mappingState === "writing";
   const load = useCallback(async () => {
-    if (position === undefined || !canRead || mappingState === "loading") return;
+    if (position === undefined || !canRead || mappingBusy) return;
     readAttempts.current.add(mappingKey);
-    onMapping(mappingKey, "loading");
-    const mapping = await run(() => bridgeRequest<PdoMapping>("pdo_mapping", { position }));
-    onMapping(mappingKey, mapping ?? "failed");
-  }, [position, canRead, mappingState, mappingKey, onMapping, readAttempts, run]);
+    onMapping(mappingKey, version, "loading");
+    const mapping = await run(async () => {
+      try {
+        return await bridgeRequest<PdoMapping>("pdo_mapping", { position });
+      } catch (error) {
+        if (error instanceof BridgeRequestError && error.code === "PAGE_CHANGED") return "cancelled" as const;
+        throw error;
+      }
+    });
+    if (mapping === "cancelled") {
+      readAttempts.current.delete(mappingKey);
+      onMapping(mappingKey, version, undefined);
+    } else onMapping(mappingKey, version, mapping ?? "failed");
+  }, [position, canRead, mappingBusy, mappingKey, version, onMapping, readAttempts, run]);
 
   useEffect(() => {
     if (canRead && mappingState === undefined && !readAttempts.current.has(mappingKey)) void load();
   }, [canRead, mappingState, mappingKey, readAttempts, load]);
 
   const actions = actionsHost && createPortal(
-    <Button size="small" variant="outlined" disabled={!canRead || mappingState === "loading" || Boolean(edit?.writing) || bytesWriting} onClick={() => {
+    <Button size="small" variant="outlined" disabled={!canRead || mappingBusy || Boolean(edit?.writing) || bytesWriting} onClick={() => {
       setEdit(undefined);
       void load();
     }}>刷新映射</Button>, actionsHost);
@@ -151,7 +163,8 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, edit
       }
     }
   }
-  const mappingMessage = mappingState === "loading" ? "正在读取映射…"
+  const mappingMessage = mappingState === "writing" ? "正在写入 PDO 映射…"
+    : mappingState === "loading" ? "正在读取映射…"
     : knownState === 1 ? "当前为 INIT，切换到 PREOP 后自动读取映射"
     : mappingState === "failed" ? "未能读取映射" : !mapping ? "尚未读取映射" : undefined;
 

@@ -556,10 +556,25 @@ export default function App() {
   const [settings, setSettings] = useState(false);
   // ESI files in the library folder, used only to show device icons.
   const [esiLibrary, setEsiLibrary] = useState<FixedEsiEntry[]>([]);
-  // PDO mappings outlive the process page so switching to OP elsewhere keeps them; a new scan clears them.
+  const preopPositions = useRef(new Set<number>());
   const pdoReadAttempts = useRef(new Set<string>());
-  const [pdoMappings, setPdoMappings] = useState<Record<string, PdoMappingState>>({});
-  const storePdoMapping = useCallback((key: string, mapping: PdoMappingState) => setPdoMappings((current) => ({ ...current, [key]: mapping })), []);
+  const [pdoMappings, setPdoMappings] = useState<Record<string, { version: number; value?: PdoMappingState; writing?: boolean }>>({});
+  const storePdoMapping = useCallback((key: string, version: number, value?: PdoMappingState) => {
+    setPdoMappings(current => {
+      const entry = current[key];
+      if ((entry?.version ?? 0) !== version) return current;
+      return { ...current, [key]: { ...entry, version, value } };
+    });
+  }, []);
+  const mappingChange = useCallback((key: string, phase: "pending" | "changed" | "failed") => {
+    if (phase === "changed") pdoReadAttempts.current.delete(key);
+    setPdoMappings(current => {
+      const entry = current[key] ?? { version: 0 };
+      // A read started before this change must never restore obsolete offsets.
+      if (phase === "changed") return { ...current, [key]: { version: entry.version + 1 } };
+      return { ...current, [key]: { ...entry, writing: phase === "pending" } };
+    });
+  }, []);
   const coeReadAttempts = useRef(new Set<string>());
   const [coeCache, setCoeCache] = useState<Record<string, CoeCache>>({});
   const updateCoeCache = useCallback((key: string, change: (previous: CoeCache) => CoeCache) =>
@@ -796,12 +811,20 @@ export default function App() {
     if (sessionChanged) {
       setRegisterProfileOverrides({});
       setEepromReadCache({});
+      preopPositions.current.clear();
       pdoReadAttempts.current.clear();
       setPdoMappings({});
       coeReadAttempts.current.clear();
       setCoeCache({});
     }
-  }), [clearCycleSnapshot]);
+    for (const item of next.slaves) {
+      if (isSlaveStateUnknown(item)) continue;
+      if (item.state === 2) preopPositions.current.add(item.position);
+      else if (preopPositions.current.delete(item.position) && (item.state === 4 || item.state === 8)) {
+        mappingChange(`${next.host_generation}:${next.session_id}:${item.position}`, "changed");
+      }
+    }
+  }), [clearCycleSnapshot, mappingChange]);
 
   const refresh = useCallback(async () => {
     await bridgeRequest<WorkbenchStatus>("status");
@@ -1316,20 +1339,23 @@ export default function App() {
         topologyError={topologyError} connections={portConnections} enabled={busMonitoring} busy={busy || stateRequestBusy} onClear={clearBusCounters} />} />;
     if (page === "process") {
       const mappingKey = `${status.host_generation}:${status.session_id}:${slave?.position}`;
-      return <ProcessDataPage key={mappingKey} {...props} status={status} actionsHost={actionsHost}
-        mappingKey={mappingKey} mappingState={pdoMappings[mappingKey]} readAttempts={pdoReadAttempts} onMapping={storePdoMapping} />;
+      const entry = pdoMappings[mappingKey];
+      const version = entry?.version ?? 0;
+      return <ProcessDataPage key={`${mappingKey}:${version}`} {...props} status={status} actionsHost={actionsHost}
+        mappingKey={mappingKey} version={version} mappingState={entry?.writing ? "writing" : entry?.value}
+        readAttempts={pdoReadAttempts} onMapping={storePdoMapping} />;
     }
     if (page === "coe") {
       const cacheKey = `${status.host_generation}:${status.session_id}:${slave?.position}`;
       return <CoePage key={cacheKey} {...props} busy={busy} actionsHost={actionsHost} cacheKey={cacheKey}
-        cache={coeCache[cacheKey]} readAttempts={coeReadAttempts.current} onCache={updateCoeCache} />;
+        cache={coeCache[cacheKey]} readAttempts={coeReadAttempts.current} onCache={updateCoeCache} onMappingChange={mappingChange} />;
     }
     if (page === "registers") {
       const profile = slave ? registerProfile : offlineRegisterProfile;
       return <RegistersPage key={`${status.host_generation}:${status.session_id}:${selectedSlaveKey}:${profile}`} {...props} onError={reportRegisterError} registerProfile={profile} onOfflineProfileChange={value => { setOfflineRegisterProfile(value); localStorage.setItem("benchcat-registers:offline-profile", value); }} deviceOperationsBlocked={updating} sessionContext={`${status.host_generation}:${status.session_id}`} />;
     }
     return <EepromPage key={eepromReadCacheKey} {...props} status={status} progress={progress} setProgress={setProgress} readResult={eeprom?.read} configurationChanged={eeprom?.prefix === null} setReadResult={setSelectedEepromReadResult} initialSelection={eepromDetailSelection} onInitialSelectionConsumed={consumeEepromDetailSelection} autoResetEsc={eepromAutoReset} onAutoResetChange={changeEepromAutoReset} fileDropEnabled={!quickFlashOpen} deviceOperationsBlocked={updating} />;
-  }, [page, actionsHost, pdoMappings, storePdoMapping, coeCache, updateCoeCache, changeRegisterProfile, registerProfile, offlineRegisterProfile, selectedSlaveKey, selectedPosition, slave, status, progress, refreshStates, run, reportRegisterError, busy, stateRequestBusy, updating, alLanguage, opCyclePeriodMs, eepromAutoReset, changeEepromAutoReset, quickFlashOpen, eeprom, eepromReadCacheKey, eepromDetailSelection, setSelectedEepromReadResult, consumeEepromDetailSelection, busSession, busMonitoring, topology, topologyError, portConnections, branchLevels, adapterName, openBusSlave, clearBusCounters, clearFrameStats, refreshTopology]);
+  }, [page, actionsHost, pdoMappings, storePdoMapping, mappingChange, coeCache, updateCoeCache, changeRegisterProfile, registerProfile, offlineRegisterProfile, selectedSlaveKey, selectedPosition, slave, status, progress, refreshStates, run, reportRegisterError, busy, stateRequestBusy, updating, alLanguage, opCyclePeriodMs, eepromAutoReset, changeEepromAutoReset, quickFlashOpen, eeprom, eepromReadCacheKey, eepromDetailSelection, setSelectedEepromReadResult, consumeEepromDetailSelection, busSession, busMonitoring, topology, topologyError, portConnections, branchLevels, adapterName, openBusSlave, clearBusCounters, clearFrameStats, refreshTopology]);
 
   const railItem = (key: string, label: string, icon: ReactNode, onClick: () => void, options: { tooltip?: string; selected?: boolean; disabled?: boolean } = {}) => {
     const button = <ListItemButton key={key} className="app-rail-item" aria-label={options.tooltip ?? label} disabled={options.disabled} selected={options.selected} onClick={onClick}>
