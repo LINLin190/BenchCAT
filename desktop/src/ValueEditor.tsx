@@ -20,7 +20,7 @@ export function booleanWriteValue(current: boolean | undefined, key: string) {
   return current ? "0" : "1";
 }
 
-export function ValueEditor({ id, edit, setEdit, spec, mode, raw, data, text, readError, hint, label, ciaIndex, currentMode,
+export function ValueEditor({ id, edit, setEdit, spec, mode, raw, data, text, readError, readReason, hint, label, ciaIndex, currentMode,
   toggle, changed, write, before, after, className = "" }: EditState & {
     id: string;
     spec?: ValueSpec;
@@ -29,6 +29,7 @@ export function ValueEditor({ id, edit, setEdit, spec, mode, raw, data, text, re
     data?: string;
     text?: string;
     readError?: string;
+    readReason?: string;
     hint?: string;
     label: string;
     ciaIndex?: number;
@@ -166,6 +167,7 @@ export function ValueEditor({ id, edit, setEdit, spec, mode, raw, data, text, re
   const description = raw !== undefined ? cia402Description(ciaIndex, raw) : undefined;
   const draftDescription = draftRaw !== undefined ? cia402Description(ciaIndex, draftRaw) : undefined;
   const showSuccess = success && !pending;
+  const failure = readError && `读取失败：${readReason ?? readError}`;
   return <tr ref={row} className={`data-row value-row ${className}`} data-value-row="" data-active={Boolean(pending) || undefined}
     tabIndex={0} onKeyDown={rowKey} onClick={event => {
       if (!(event.target as HTMLElement).closest("button, input")) {
@@ -199,10 +201,10 @@ export function ValueEditor({ id, edit, setEdit, spec, mode, raw, data, text, re
             onClick={event => { event.stopPropagation(); focusRow(); open("click"); }}><span /></button>
             : <span className="value-lamp" data-on={displayed === true} data-missing={displayed === undefined} />}
           <span className="mono">{displayed === undefined ? "—" : displayed ? "1" : "0"}</span>
-          {readError && <span className="coe-read-failed">读取失败</span>}
+          {failure && <span className="coe-read-failed">{failure}</span>}
         </> : <>
           <span className={readError ? "coe-read-failed" : mode === "ascii" ? "" : "mono"}
-            data-missing={value === undefined && !readError || undefined}>{readError ? "读取失败" : value ?? "—"}</span>
+            data-missing={value === undefined && !readError || undefined}>{failure ?? value ?? "—"}</span>
           {formatted?.decimal !== undefined && formatted.hex && <span className="mono value-hex">{formatted.hex}</span>}
           {description && <span className="value-description">{description}</span>}
         </>}

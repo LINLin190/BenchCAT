@@ -196,11 +196,16 @@ describe("operation faults", () => {
     expect(messageHistory.snapshot().entries[0]).toMatchObject({ result: "error", reason: "写入值与回读值不一致", context: "从站 1 · 对象 0x2000:0x01" });
     expect(messageHistory.snapshot().entries[0].wkc).toBeUndefined();
   });
+  it("does not report an interrupted dictionary request as a communication failure", () => {
+    const before = messageHistory.snapshot().entries.length;
+    createHistoryRequest("coe_dictionary", { position: 2 })?.finish(undefined, { code: "PAGE_CHANGED", message: "页面已切换" });
+    expect(messageHistory.snapshot().entries).toHaveLength(before);
+  });
   it("keeps the acknowledged SDO write and the readback failure together", () => {
-    createHistoryRequest("sdo_write", { data: "08" }, undefined, { successText: "模式 已写入 8" })
+    createHistoryRequest("sdo_write", { data: "08" }, undefined, { successText: "模式 已写入 8", noReadbackText: "模式 已写入，无法回读" })
       ?.finish({ verified: null, readback: null, read_error: "从站拒绝读取：对象只写", read_detail: "0x06010001" });
     expect(messageHistory.snapshot().entries[0]).toMatchObject({
-      result: "success", text: "模式 已写入 8，无法回读", details: ["写入值：08", "从站拒绝读取：对象只写", "0x06010001"],
+      result: "success", text: "模式 已写入，无法回读", details: ["写入值：08", "从站拒绝读取：对象只写", "0x06010001"],
     });
   });
   it("records write details for successful SDO, PDO entry, and raw output writes", () => {

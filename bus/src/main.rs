@@ -463,7 +463,10 @@ fn dispatch(
                 for item in items {
                     match coe.sdo_read(bus, item.index, item.subindex, 0) {
                         Ok(data) => values.push(json!({"data": hex(&data)})),
-                        Err(error @ CoeError::Abort(_)) => values.push(json!({"error": error.to_string()})),
+                        Err(error @ CoeError::Abort(code)) => values.push(json!({
+                            "error": error.to_string(),
+                            "reason": benchcat_bus::coe::abort_description(code),
+                        })),
                         Err(error) => return Err(error),
                     }
                 }

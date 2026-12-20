@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Button, Card, CircularProgress, InputAdornment, Tab, Tabs, TextField } from "@mui/material";
 import { ChevronRight, SearchRounded } from "@mui/icons-material";
@@ -13,7 +13,7 @@ import {
   type StringMode, type ValueSpec,
 } from "./valueCodec";
 
-type SdoValue = { data: string } | { error: string };
+type SdoValue = { data: string } | { error: string; reason?: string };
 type SdoWrite = { verified: boolean; readback: string } | { verified: null; readback: null; read_error: string };
 type Run = <T>(operation: () => Promise<T>, success?: string | ((result: T) => string | undefined)) => Promise<T | undefined>;
 type Address = { index: number; subindex: number };
@@ -22,7 +22,7 @@ export interface CoeCache {
   dictionary?: CoeDictionary;
   dictionaryError?: string;
   values?: Record<string, SdoValue>;
-  progress?: { done: number; total: number };
+  round?: Record<string, SdoValue>;
   readAt?: number;
   changedValues?: string[];
   readError?: string;
@@ -43,6 +43,32 @@ const categories = [
   { label: "设备", from: 0x6000, to: 0x9FFF },
 ];
 const addressKey = ({ index, subindex }: Address) => `${index}:${subindex}`;
+
+export function planCoeRead(dictionary: CoeDictionary, bit: number, round: Record<string, SdoValue>) {
+  const completed: Record<string, SdoValue> = {};
+  const batch: Address[] = [];
+  let total = 0;
+  for (const object of dictionary.objects) {
+    for (const entry of object.entries) {
+      if (entry.data_type === 0x0F || !(entry.access & (1 << bit))) continue;
+      total++;
+      const address = { index: object.index, subindex: entry.subindex };
+      const key = addressKey(address);
+      if (round[key]) completed[key] = round[key];
+      else if (batch.length < 32) batch.push(address);
+    }
+  }
+  return { completed, batch, total, done: Object.keys(completed).length };
+}
+
+export function changedCoeValues(before: Record<string, SdoValue>, after: Record<string, SdoValue>) {
+  return Object.keys(after).filter(key => {
+    const old = before[key], current = after[key];
+    return old && "data" in old && "data" in current
+      && old.data.replace(/\s+/g, "").toUpperCase() !== current.data.replace(/\s+/g, "").toUpperCase();
+  });
+}
+
 const errorText = (error: unknown) => error instanceof BridgeRequestError ? error.message : "操作未完成，请检查连接后重试";
 const typeName = (entry: CoeEntry) => entry.data_type >= 0x30 && entry.data_type <= 0x37 ? `BIT${entry.data_type - 0x2F}`
   : typeNames[entry.data_type] || entry.type_name || hex(entry.data_type);
@@ -99,7 +125,7 @@ function AddressAccess({ position, run, blocked, write, storeValue }: {
   run: Run;
   blocked: boolean;
   storeValue: (address: Address, value: SdoValue) => void;
-  write: (address: Address, data: string, success: string, showReadback: (value: string) => void) => Promise<string | undefined>;
+  write: (address: Address, data: string, name: string, displayed: string, showReadback: (value: string) => void) => Promise<string | undefined>;
 }) {
   const [index, setIndex] = useState("6060");
   const [subindex, setSubindex] = useState("00");
@@ -136,7 +162,7 @@ function AddressAccess({ position, run, blocked, write, storeValue }: {
       }
       const objectLabel = `${hex(idx)}:${hex(sub, 2).slice(2)}`;
       const written = data.replace(/\s+/g, "").toUpperCase().match(/../g)!.join(" ");
-      await write(address, written, `${objectLabel} 已写入 ${written}`, setData);
+      await write(address, written, objectLabel, written, setData);
     } finally {
       if (indexInput.current) setBusy(false);
     }
@@ -177,76 +203,71 @@ export function CoePage({ slave, busy, run, actionsHost, cacheKey, cache, readAt
   const [collapsedSearch, setCollapsedSearch] = useState<Set<number>>(() => new Set());
   const position = slave?.position;
   const bit = slave && !isSlaveStateUnknown(slave) ? readingBit[slave.state] : undefined;
-  const activeBit = useRef<number>(undefined);
-
-  useLayoutEffect(() => {
-    activeBit.current = bit;
-    return () => { activeBit.current = undefined; };
-  }, [bit]);
-
+  const dictionary = cache?.dictionary;
+  const round = cache?.round;
+  const progress = useMemo(() => dictionary && round && bit !== undefined
+    ? planCoeRead(dictionary, bit, round) : undefined, [dictionary, bit, round]);
   const update = useCallback((change: (previous: CoeCache) => CoeCache) => onCache(cacheKey, change), [cacheKey, onCache]);
-  const readValues = useCallback(async (dictionary: CoeDictionary, target: number, readBit: number, baseline?: Record<string, SdoValue>) => {
-    if (activeBit.current !== readBit) return;
-    const items = dictionary.objects.flatMap(object => object.entries
-      .filter(entry => entry.data_type !== 0x0F && (entry.access & (1 << readBit)))
-      .map(entry => ({ index: object.index, subindex: entry.subindex })));
-    update(previous => ({ ...previous, readError: undefined, progress: { done: 0, total: items.length } }));
-    const changed: string[] = [];
-    try {
-      for (let offset = 0; offset < items.length && activeBit.current === readBit; offset += 32) {
-        const batch = items.slice(offset, offset + 32);
-        const { values } = await bridgeRequest<{ values: SdoValue[] }>("sdo_read_batch", { position: target, items: batch }, { history: false });
-        const returned = Object.fromEntries(batch.map((item, i) => [addressKey(item), values[i]]));
-        if (baseline) {
-          for (const [key, value] of Object.entries(returned)) {
-            const before = baseline[key];
-            if (before && "data" in before && value && "data" in value
-              && before.data.replace(/\s+/g, "").toUpperCase() !== value.data.replace(/\s+/g, "").toUpperCase()) changed.push(key);
-          }
-        }
-        const done = offset + batch.length;
-        update(previous => ({
-          ...previous, values: { ...previous.values, ...returned },
-          progress: { done, total: items.length }, readAt: done === items.length ? Date.now() : previous.readAt,
-          changedValues: baseline && done === items.length ? changed : previous.changedValues,
-        }));
-      }
-      if (!items.length) update(previous => ({ ...previous, readAt: Date.now(), changedValues: baseline ? [] : previous.changedValues }));
-    } catch (error) {
-      if (!(error instanceof BridgeRequestError && error.code === "PAGE_CHANGED")) {
-        const message = errorText(error);
-        update(previous => ({ ...previous, readError: message }));
-      }
-    } finally {
-      update(previous => ({ ...previous, progress: undefined }));
-    }
-  }, [update]);
 
   const loadDictionary = useCallback(async () => {
-    if (position === undefined || bit === undefined) return;
+    if (position === undefined || bit === undefined || readAttempts.has(cacheKey)) return;
     readAttempts.add(cacheKey);
     update(previous => ({ ...previous, dictionaryError: undefined }));
     let reason = "未能读取对象字典";
-    const dictionary = await run(async () => {
+    const result = await run(async () => {
       try {
         return await bridgeRequest<CoeDictionary>("coe_dictionary", { position });
       } catch (error) {
+        if (error instanceof BridgeRequestError && error.code === "PAGE_CHANGED") return "cancelled" as const;
         reason = errorText(error);
         throw error;
       }
     });
-    update(previous => ({ ...previous, dictionary, dictionaryError: dictionary ? undefined : reason }));
-    if (dictionary && activeBit.current !== undefined) await readValues(dictionary, position, activeBit.current);
-  }, [position, bit, readAttempts, cacheKey, run, update, readValues]);
+    readAttempts.delete(cacheKey);
+    if (result === "cancelled") update(previous => ({ ...previous, dictionaryError: undefined }));
+    else update(previous => ({ ...previous, dictionary: result, dictionaryError: result ? undefined : reason,
+      round: result ? {} : undefined }));
+  }, [position, bit, readAttempts, cacheKey, run, update]);
 
+  // Each mounted page starts only the next batch. The session cache owns the unfinished round.
   useEffect(() => {
-    if (position !== undefined && bit !== undefined && !readAttempts.has(cacheKey) && !cache?.dictionary) {
+    if (position === undefined || bit === undefined || readAttempts.has(cacheKey)) return;
+    if (!dictionary && !cache?.dictionaryError) {
       void loadDictionary();
+      return;
     }
-  }, [position, bit, readAttempts, cacheKey, cache?.dictionary, loadDictionary]);
+    if (!progress || !round) return;
+    const { batch, completed } = progress;
+    if (!batch.length) {
+      const readAt = Date.now();
+      update(previous => ({ ...previous, values: completed, round: undefined, readAt,
+        changedValues: changedCoeValues(previous.values ?? {}, completed) }));
+      return;
+    }
+    readAttempts.add(cacheKey);
+    void bridgeRequest<{ values: SdoValue[] }>("sdo_read_batch", { position, items: batch }, { history: false }).then(
+      ({ values }) => {
+        readAttempts.delete(cacheKey);
+        if (values.length !== batch.length) {
+          update(previous => ({ ...previous, round: undefined, readError: "返回的对象数量不符" }));
+          return;
+        }
+        const returned = Object.fromEntries(batch.map((item, i) => [addressKey(item), values[i]]));
+        update(previous => ({ ...previous, round: { ...round, ...returned } }));
+      },
+      error => {
+        readAttempts.delete(cacheKey);
+        if (error instanceof BridgeRequestError && error.code === "PAGE_CHANGED") {
+          // A quick return may have mounted a new page before this request settled.
+          update(previous => ({ ...previous, round: { ...round } }));
+        } else update(previous => ({ ...previous, round: undefined, readError: errorText(error) }));
+      },
+    );
+  }, [position, bit, readAttempts, cacheKey, dictionary, cache, loadDictionary, progress, round, update]);
 
-  const dictionary = cache?.dictionary;
-  const progress = cache?.progress;
+  const displayedValues = progress ? { ...cache?.values, ...progress.completed } : cache?.values;
+  const values = Object.values(cache?.values ?? {});
+  const failed = values.filter(value => "error" in value).length;
   const query = search.trim().toLowerCase();
   const range = categories[category];
 
@@ -254,7 +275,7 @@ export function CoePage({ slave, busy, run, actionsHost, cacheKey, cache, readAt
     <Button size="small" variant="outlined" disabled={busy || bit === undefined || !dictionary || Boolean(progress) || Boolean(edit?.writing)}
       onClick={() => {
         setEdit(undefined);
-        if (dictionary && bit !== undefined && position !== undefined) void readValues(dictionary, position, bit, cache?.values ?? {});
+        update(previous => ({ ...previous, round: {}, readError: undefined }));
       }}>刷新值</Button>
     <Button size="small" variant="text" disabled={!slave || bit === undefined} aria-expanded={addressOpen}
       onClick={() => setAddressOpen(!addressOpen)}>按索引访问</Button>
@@ -276,14 +297,16 @@ export function CoePage({ slave, busy, run, actionsHost, cacheKey, cache, readAt
     });
   };
 
-  const write = async (address: Address, data: string, successText: string, showReadback?: (value: string) => void) => {
+  const write = async (address: Address, data: string, name: string, displayed: string, showReadback?: (value: string) => void) => {
+    const successText = `${name} 已写入 ${displayed}`;
+    const noReadbackText = `${name} 已写入，无法回读`;
     let reason = "未能写入对象";
     const affectsMapping = isPdoMappingIndex(address.index);
     let mappingChanged = true;
     if (affectsMapping) onMappingChange(cacheKey, "pending");
     const result = await run(async () => {
       try {
-        const response = await bridgeRequest<SdoWrite>("sdo_write", { position, ...address, data }, { successText });
+        const response = await bridgeRequest<SdoWrite>("sdo_write", { position, ...address, data }, { successText, noReadbackText });
         showReadback?.(response.readback ?? "");
         if (response.verified === null) {
           storeValue(address, { error: response.read_error });
@@ -306,7 +329,7 @@ export function CoePage({ slave, busy, run, actionsHost, cacheKey, cache, readAt
       } finally {
         if (affectsMapping) onMappingChange(cacheKey, mappingChanged ? "changed" : "failed");
       }
-    }, response => response.verified === null ? `${successText}，无法回读` : successText);
+    }, response => response.verified === null ? noReadbackText : successText);
     return result ? undefined : reason;
   };
 
@@ -318,11 +341,11 @@ export function CoePage({ slave, busy, run, actionsHost, cacheKey, cache, readAt
     const displayed = "raw" in parsed
       ? `${formatEntryValue(parsed.raw, spec).decimal ?? parsed.raw}（${entryHex(parsed.raw, spec.bit_length)}）`
       : formatSdoString(data, mode!);
-    return write(address, data, `${name} 已写入 ${displayed}`);
+    return write(address, data, name, displayed);
   };
 
   const cachedRaw = (index: number, bits: number) => {
-    const value = cache?.values?.[addressKey({ index, subindex: 0 })];
+    const value = displayedValues?.[addressKey({ index, subindex: 0 })];
     return value && "data" in value ? littleEndianValue(value.data, bits) : undefined;
   };
   const deviceType = cachedRaw(0x1000, 32);
@@ -336,7 +359,7 @@ export function CoePage({ slave, busy, run, actionsHost, cacheKey, cache, readAt
     const name = (child ? entry?.name || object.name : object.name || entry?.name) || "—";
     const address = { index: object.index, subindex: entry?.subindex ?? 0 };
     const id = addressKey(address);
-    const value = cache?.values?.[id];
+    const value = displayedValues?.[id];
     const mode = entry && stringMode(entry);
     const spec = entry && valueSpec(entry);
     const domain = entry?.data_type === 0x0F;
@@ -353,7 +376,8 @@ export function CoePage({ slave, busy, run, actionsHost, cacheKey, cache, readAt
     const actualMode = ciaIndex === undefined ? undefined : cachedRaw(address.index - ciaIndex + 0x6061, 8);
 
     return <ValueEditor key={id} id={id} edit={edit} setEdit={setEdit} spec={domain ? undefined : spec}
-      mode={mode} raw={raw} data={data} text={text} label={`写入 ${name}`} readError={readError} hint={blocked}
+      mode={mode} raw={raw} data={data} text={text} label={`写入 ${name}`} readError={readError}
+      readReason={value && "error" in value ? value.reason : undefined} hint={blocked}
       ciaIndex={ciaIndex} currentMode={actualMode === undefined ? undefined : Number(BigInt.asIntN(8, actualMode))}
       toggle={Boolean(access.write)} changed={changed.has(id)}
       write={editable && entry && !progress && !busy ? parsed => submit(address, entry, name, parsed) : undefined}
@@ -423,11 +447,12 @@ export function CoePage({ slave, busy, run, actionsHost, cacheKey, cache, readAt
           : dictionary && <>
             {dictionary.source === "esi" ? <>目录来自 ESI<span className="coe-source-warning">（值从从站读取）</span></>
               : "来源：从站 SDO 信息"}
-            <span>· {Object.keys(cache?.values ?? {}).length} 项{cache?.readAt ? ` · 读取于 ${new Date(cache.readAt).toLocaleTimeString("zh-CN", { hour12: false })}` : ""}</span>
+            <span>· {values.length - failed} 项{failed > 0 && <span className="coe-read-failed"> · {failed} 项读取失败</span>}
+              {cache?.readAt ? ` · 读取于 ${new Date(cache.readAt).toLocaleTimeString("zh-CN", { hour12: false })}` : ""}</span>
           </>}
-        {cache?.readError && <span className="coe-read-failed" title={cache.readError}>读取值失败 · {cache.readError}</span>}
       </div>
     </div>
+    {cache?.readError && <div className="process-notice coe-notice" data-warn role="alert">读取值失败 · {cache.readError}</div>}
     {addressOpen && position !== undefined && bit !== undefined && <AddressAccess position={position} run={run} blocked={busy || Boolean(progress || edit?.writing)} write={write} storeValue={storeValue} />}
     <Card className="coe-card">
       {empty ? <div className="pdo-empty">{empty}

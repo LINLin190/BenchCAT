@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
-import { isPdoMappingIndex, parseCoeAddress, validCoeData } from "./CoePage";
+import { changedCoeValues, type CoeCache, isPdoMappingIndex, parseCoeAddress, planCoeRead, validCoeData } from "./CoePage";
+import type { CoeDictionary } from "./types";
 import { booleanWriteValue, ValueEditor } from "./ValueEditor";
 
 vi.mock("./api", () => ({}));
@@ -19,6 +20,33 @@ it("parses both CoE fields as hex and requires complete bytes", () => {
 it("invalidates only PDO mapping and assignment indices", () => {
   for (const index of [0x1600, 0x17FF, 0x1A00, 0x1BFF, 0x1C12, 0x1C13]) expect(isPdoMappingIndex(index)).toBe(true);
   for (const index of [0x15FF, 0x1800, 0x19FF, 0x1C00, 0x1C11, 0x1C14]) expect(isPdoMappingIndex(index)).toBe(false);
+});
+
+it("resumes only unfinished readable addresses and compares both sides of a page change", () => {
+  const dictionary: CoeDictionary = { source: "sdo_info", objects: [{
+    name: "Inputs", index: 123, object_code: 9, max_subindex: 34,
+    entries: Array.from({ length: 35 }, (_, subindex) => ({
+      subindex, name: "", bit_length: 8, data_type: subindex === 34 ? 15 : 5,
+      access: subindex === 0 ? 1 : subindex === 33 ? 4 : 7,
+    })),
+  }] };
+  const first = planCoeRead(dictionary, 0, {});
+  expect(first.batch).toHaveLength(32);
+  const round: NonNullable<CoeCache["round"]> = Object.fromEntries(first.batch.map(item => [`123:${item.subindex}`, { data: "01" }]));
+  round["123:2"] = { error: "对象不存在" };
+  expect(planCoeRead(dictionary, 0, round)).toMatchObject({ done: 32, total: 33, batch: [{ index: 123, subindex: 32 }] });
+  const resumed = planCoeRead(dictionary, 2, round);
+  expect(resumed).toMatchObject({ done: 31, total: 33, batch: [{ index: 123, subindex: 32 }, { index: 123, subindex: 33 }] });
+  expect(resumed.completed).not.toHaveProperty("123:0");
+  const before = { "123:1": { data: "02" }, "123:2": { data: "02" }, "123:32": { data: "02" } };
+  expect(changedCoeValues(before, { ...resumed.completed, "123:32": { data: "01" } })).toEqual(["123:1", "123:32"]);
+});
+
+it("shows a short read failure and keeps the complete reason on hover", () => {
+  const html = renderToStaticMarkup(<ValueEditor id="x" label="x" before={null}
+    readReason="对象不存在" readError="SDO 中止 0x06020000：对象不存在" edit={undefined} setEdit={() => {}} />);
+  expect(html).toContain("读取失败：对象不存在");
+  expect(html).toContain('title="SDO 中止 0x06020000：对象不存在"');
 });
 
 it("requires an explicit choice for unknown switches and toggles known values", () => {

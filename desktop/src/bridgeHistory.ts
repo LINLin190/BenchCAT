@@ -7,6 +7,7 @@ import { stateLabel, type SlaveInfo, type WorkbenchStatus } from "./types";
 export interface HistoryOptions {
   history?: boolean;
   successText?: string;
+  noReadbackText?: string;
   automatic?: boolean;
   file?: string;
   device?: string;
@@ -241,7 +242,7 @@ export function createHistoryRequest(method: string, params: Data, before?: Work
         }
       } else if (method === "register_execute_write" || method === "sdo_write") {
         if (method === "sdo_write" && value.read_error) {
-          record({ result: "success", text: `${options.successText ?? "SDO 已写入"}，无法回读`,
+          record({ result: "success", text: options.noReadbackText ?? "SDO 已写入，无法回读",
             details: [`写入值：${params.data}`, textOf(value.read_error), textOf(value.read_detail)].filter(Boolean) });
           return;
         }
