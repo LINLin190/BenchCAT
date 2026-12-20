@@ -119,23 +119,29 @@ export function createHistoryRequest(method: string, params: Data, before?: Work
       if (method === "request_state") {
         const target = Number(params.state);
         const affected = position > 0 ? [position] : (initialSlaves.length ? initialSlaves : finalSlaves).map(slave => slave.position);
-        let unknown = 0;
+        const missed: number[] = [], unknown: number[] = [], reached: number[] = [];
         const failures = affected.flatMap(item => {
           const slave = finalSlaves.find(slave => slave.position === item);
           // A failed command can only be described using its fresh response snapshot.
-          if (!slave || error && error.code !== "STATE_REQUEST_FAILED") { unknown++; return [`从站 ${item} · 无法确认请求结果`]; }
-          if (isSlaveStateUnknown(slave)) { unknown++; return [stateText(slave), ...alReadings(slave)]; }
-          return isSlaveStateHealthy(slave) && slave.state === target ? [] : [stateText(slave), ...alReadings(slave)];
+          if (!slave || error && error.code !== "STATE_REQUEST_FAILED") {
+            unknown.push(item);
+            return [`从站 ${item} · 无法确认请求结果`];
+          }
+          if (isSlaveStateUnknown(slave)) unknown.push(item);
+          else if (!isSlaveStateHealthy(slave) || slave.state !== target) missed.push(item);
+          else { reached.push(item); return []; }
+          return [stateText(slave), ...alReadings(slave)];
         });
-        const failedCount = affected.filter(item => {
-          const slave = finalSlaves.find(slave => slave.position === item);
-          return slave && (!error || error.code === "STATE_REQUEST_FAILED") && !isSlaveStateUnknown(slave) && (!isSlaveStateHealthy(slave) || slave.state !== target);
-        }).length;
         if (error || failures.length) {
-          record({ result: failedCount || error && !unknown && error.failure?.operation_result !== "unknown" ? "error" : "warning",
-            text: `${stateLabel(target)} 状态请求${unknown && !failedCount ? "未确认" : "失败"}`,
-            reason: position > 0 ? failures[0] || error?.message : failedCount || unknown ? `未达到 ${failedCount} 个 · 未确认 ${unknown} 个` : error?.message,
-            details: [...failures, ...(error ? [error.message] : [])] });
+          const stations = (items: number[]) => `从站 ${items.slice(0, 3).join("、")}${items.length > 3 ? ` 等 ${items.length} 个` : ""}`;
+          const summary = [missed.length && `${stations(missed)} 未到 ${stateLabel(target)}`,
+            unknown.length && `${stations(unknown)} 未确认`,
+            reached.length && `其余 ${reached.length} 个已到 ${stateLabel(target)}`].filter(Boolean).join(" · ");
+          const cause = error?.message && !/^(无法确认请求结果|从站 \d+：状态请求失败|状态请求失败)$/.test(error.message) ? error.message : undefined;
+          record({ result: missed.length || error && !unknown.length && error.failure?.operation_result !== "unknown" ? "error" : "warning",
+            text: `${stateLabel(target)} 状态请求${unknown.length && !missed.length ? "未确认" : "失败"}`,
+            reason: cause || (position > 0 ? failures[0] : summary) || error?.message,
+            details: [...failures, ...(reached.length ? [`从站 ${reached.join("、")} 已到 ${stateLabel(target)}`] : []), ...(error ? [error.message] : [])] });
           return;
         }
         if (options.successText) {

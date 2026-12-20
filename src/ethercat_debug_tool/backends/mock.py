@@ -71,6 +71,9 @@ class MockBackend:
             self._registers[i][0x130:0x132] = int(slave.state).to_bytes(2, "little")
             self._registers[i][0x134:0x136] = b"\x00\x00"
             self._registers[i][0x0502:0x0504] = b"\xc0\x00"
+            self._registers[i][0x0110] = 1
+            self._registers[i][0x0140:0x0142] = self._eeprom[i][:2]
+            self._registers[i][0x0150:0x0152] = self._eeprom[i][2:4]
             hardware = ("4C 24 00 00 00 00 00 00", "01 00 52 92 25 00 00 00", "02 00 53 92 2D 68 00 00")
             self._registers[i][0x0E00:0x0E08] = bytes.fromhex(hardware[i])
         self._sdo: list[dict[tuple[int, int], bytes]] = []
@@ -146,7 +149,7 @@ class MockBackend:
         headers = [inspect_sii_header(bytes(raw[:128])) for raw in self._eeprom]
         self._slaves = [
             replace(info, esc_hardware=bytes(self._registers[i][0x0E00:0x0E08]).hex(" ").upper(),
-                    eeprom_status=int.from_bytes(self._registers[i][0x0502:0x0504], "little"),
+                    eeprom_written=False, **self._eeprom_registers(i),
                     eeprom_prefix=bytes(self._eeprom[i][:16]).hex(" ").upper(),
                     identity=SlaveIdentity(*struct.unpack_from("<IIII", self._eeprom[i], 0x10))
                     if headers[i].identity_valid else SlaveIdentity(0, 0, 0),
@@ -159,11 +162,23 @@ class MockBackend:
             on_discovered(list(self._slaves))
         return list(self._slaves)
 
+    def update_eeprom_info(self, position: int, **changes: Any) -> SlaveInfo:
+        i = position - 1
+        self._slaves[i] = replace(self._slaves[i], **changes, **self._eeprom_registers(i))
+        return self._slaves[i]
+
+    def _eeprom_registers(self, i: int) -> dict[str, int]:
+        regs = self._registers[i]
+        return dict(eeprom_status=int.from_bytes(regs[0x502:0x504], "little"),
+                    dl_status=int.from_bytes(regs[0x110:0x112], "little"),
+                    pdi_type=regs[0x140], esc_config=regs[0x141],
+                    pdi_config=regs[0x150], sync_latch_config=regs[0x151])
+
     def read_states(self, refresh_eeprom: bool = False) -> list[SlaveInfo]:
         self._check()
         if refresh_eeprom:
             self._slaves = [
-                replace(info, eeprom_status=int.from_bytes(self._registers[i][0x0502:0x0504], "little"))
+                replace(info, **self._eeprom_registers(i))
                 for i, info in enumerate(self._slaves)
             ]
         return list(self._slaves)
@@ -289,6 +304,11 @@ class MockBackend:
                 values.append({"error": "SDO 中止 0x06020000：对象不存在"})
         return values
 
+    def sm_expectations(self, position: int, mailbox_ready: bool) -> list[tuple[int, int | None]]:
+        sizes = [sum(entry.bit_length for entry in self.read_pdo_mapping(position, direction)) // 8
+                 if mailbox_ready else None for direction in (PdoDirection.RX, PdoDirection.TX)]
+        return [(1, 128), (2, 128), (3, sizes[0]), (4, sizes[1])]
+
     def read_pdo_mapping(self, position: int, direction: PdoDirection) -> list[PdoEntry]:
         self._check(position)
         if direction is PdoDirection.RX:
@@ -364,6 +384,10 @@ class MockBackend:
         if not data or address < 0 or address + len(data) > 0x10000:
             raise ValueError("Register range is invalid")
         if address == 0x0040 and data in (b"R", b"E", b"S"):
+            if data == b"S":
+                i = position - 1
+                self._registers[i][0x0140:0x0142] = self._eeprom[i][:2]
+                self._registers[i][0x0150:0x0152] = self._eeprom[i][2:4]
             return
         self._registers[position - 1][address : address + len(data)] = data
 

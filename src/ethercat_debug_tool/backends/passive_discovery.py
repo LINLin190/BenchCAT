@@ -48,6 +48,9 @@ class PassiveSlave:
     identity_valid: bool | None = None
     scan_errors: tuple[str, ...] = ()
     pdi_config: int | None = None
+    dl_status: int | None = None
+    esc_config: int | None = None
+    sync_latch_config: int | None = None
 
 
 def _u16(data: bytes, offset: int = 0) -> int:
@@ -158,9 +161,9 @@ def discover(*, transport: Any) -> list[PassiveSlave]:
             errors.append(f"AL 状态值无效：0x{_u16(state_data):04X}")
         al_code = read(0x0134, 2)
         configured = read(0x0010, 2)
-        pdi = read(0x0140, 1)
-        # F28P65 ignores the EEPROM PDI words, so its live 0x0150 is shown instead (SPRUIZ1B Table 26-15).
-        pdi_config = read(0x0150, 1) if esc_type[0] == 0x91 else b""
+        dl_status = read(0x0110, 2)
+        pdi = read(0x0140, 2)
+        pdi_config = read(0x0150, 2)
         chip_id = read(0x0E02, 2) if esc_type[0] not in (0x11, 0x91) else b""
         hardware = read(0x0E00, 8)
         sm_count = read(0x0005, 1)
@@ -175,16 +178,19 @@ def discover(*, transport: Any) -> list[PassiveSlave]:
         sii_status, sii_error, capacity = "unreadable", None, None
         try:
             fixed = channel.eeprom_read(position, 0, 64)
+            if len(fixed) >= 16:
+                eeprom_prefix = fixed[:16]
             if len(fixed) != 128:
                 raise PassiveDiscoveryError("EEPROM 固定区读取不完整")
-            eeprom_prefix = fixed[:16]
             header = inspect_sii_header(fixed)
             sii_status, sii_error, capacity = header.status, header.error, header.capacity
             identity_valid = header.identity_valid
             if identity_valid:
                 identity = tuple(_u32(fixed, offset) for offset in (0x10, 0x14, 0x18, 0x1C))
         except PassiveDiscoveryError as exc:
-            eeprom_prefix_error = sii_error = str(exc)
+            sii_error = str(exc)
+            if eeprom_prefix is None:
+                eeprom_prefix_error = sii_error
         try:
             category_words = min(max(capacity // 2 - 0x40, 0), 256) if capacity else 0
             if category_words:
@@ -220,6 +226,9 @@ def discover(*, transport: Any) -> list[PassiveSlave]:
                 identity_valid,
                 tuple(errors),
                 pdi_config[0] if pdi_config else None,
+                _u16(dl_status) if dl_status else None,
+                pdi[1] if pdi else None,
+                pdi_config[1] if pdi_config else None,
             )
         )
     return result

@@ -20,7 +20,8 @@ class DiscoveryTransport:
         self.failed_address = None
         self.registers = {
             0x0000: b"\x11\x00", 0x0130: b"\x08\x00", 0x0134: bytes(2),
-            0x0010: bytes(2), 0x0140: b"\x05", 0x0005: b"\x03", 0x0502: b"\xC0\x00",
+            0x0010: bytes(2), 0x0140: b"\x05\x0e", 0x0005: b"\x03", 0x0502: b"\xC0\x00",
+            0x0110: b"\x01\x10", 0x0150: b"\x03\x44",
             0x0E00: b"\x4C\x24" + bytes(6),
             # Nonstandard placement/direction: SM0 IN, SM1 OUT, SM2 mailbox.
             0x0800: b"".join(struct.pack("<HHBBBB", 0x1000 + i * 256, size, control, 0, 1, 0)
@@ -47,6 +48,7 @@ def test_discovery_uses_live_sm_and_never_writes_al_or_configuration(sample_esi)
     channel = DiscoveryTransport(SiiGenerator().generate(sample_esi.devices[0]).image)
     info, = discover(transport=channel)
     assert info.state == 8 and info.configured_address == 0
+    assert (info.dl_status, info.pdi_type, info.esc_config, info.pdi_config, info.sync_latch_config) == (0x1001, 5, 14, 3, 68)
     assert (info.sm_input_size, info.sm_output_size) == (232, 226)
     assert info.sii_status == "header_valid" and info.identity_valid
     assert info.eeprom_capacity == 2048
@@ -81,6 +83,12 @@ def test_missing_eeprom_does_not_hide_slave():
     info, = discover(transport=channel)
     assert info.state == 8 and info.sii_status == "unreadable"
     assert info.eeprom_prefix_error and info.eeprom_capacity is None
+
+
+def test_partial_fixed_area_still_preserves_successful_prefix():
+    info, = discover(transport=DiscoveryTransport(bytes(range(16))))
+    assert info.eeprom_prefix == bytes(range(16)) and info.eeprom_prefix_error is None
+    assert info.sii_status == "unreadable" and info.sii_error
 
 
 def test_link_failure_is_not_an_empty_success(monkeypatch):

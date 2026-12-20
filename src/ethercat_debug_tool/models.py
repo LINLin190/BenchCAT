@@ -82,6 +82,10 @@ class SlaveInfo:
     last_confirmed_raw_state: int | None = None
     last_confirmed_al_status: int | None = None
     pdi_config: int | None = None
+    dl_status: int | None = None
+    esc_config: int | None = None
+    sync_latch_config: int | None = None
+    eeprom_written: bool = False
 
 
 @dataclass(frozen=True, slots=True)

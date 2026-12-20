@@ -79,6 +79,7 @@ struct Configured {
 #[derive(Default)]
 pub struct ProcessDataSession {
     stations: BTreeMap<i64, Configured>,
+    overview_sii: BTreeMap<i64, SiiData>,
     next_revision: u64,
 }
 
@@ -99,6 +100,63 @@ impl StateRequest {
 impl ProcessDataSession {
     pub fn invalidate(&mut self) {
         self.stations.clear();
+        self.overview_sii.clear();
+    }
+
+    pub fn invalidate_sii(&mut self, position: i64) {
+        self.overview_sii.remove(&position);
+    }
+
+    pub fn sm_expectations(
+        &mut self, channel: &mut Transport, sessions: &mut CoeSessions, position: i64, mailbox_ready: bool,
+    ) -> Result<Vec<(u8, Option<usize>)>, TransportError> {
+        if let std::collections::btree_map::Entry::Vacant(entry) = self.overview_sii.entry(position) {
+            entry.insert(channel.read_process_sii(position)?);
+        }
+        let sii = &self.overview_sii[&position];
+        let has_coe = sii.coe_details.is_some_and(|details| details.supported);
+        let mut expected = Vec::new();
+        // Re-read assignment objects independently of the master's configured layout.
+        let number = |kind| sii.sync_managers.iter().take(16).position(|sm| sm.sm_type == kind);
+        // The mailbox layer always uses SM0/SM1; other layouts have no expected PDO length.
+        let usable = has_coe && mailbox_ready && number(1) == Some(0) && number(2) == Some(1)
+            && process_sms(sii).any(|sm| sm.is_some());
+        let mut mailbox = if usable {
+            let mut bus = channel.mailbox_bus(position, false)?;
+            match coe_session(sessions, position, &mut bus) {
+                Ok(coe) => Some((coe, bus)),
+                Err(error) if error.kind == "failed" => {
+                    eprintln!("Slave {position}: {}", error.message);
+                    None
+                }
+                Err(error) => return Err(error),
+            }
+        } else {
+            None
+        };
+        for (index, sm) in sii.sync_managers.iter().take(16).enumerate() {
+            let size = match sm.sm_type {
+                1 | 2 => Some(usize::from(sm.length)),
+                SM_TYPE_OUTPUT | SM_TYPE_INPUT => {
+                    let assignment = match mailbox.as_mut() {
+                        Some((coe, bus)) => match read_assignment(coe, bus, index as u8) {
+                            Ok(value) => Some(value),
+                            Err(error) if error.kind == "failed" => {
+                                eprintln!("SM{index}: {}", error.detail.unwrap_or(error.message));
+                                None
+                            }
+                            Err(error) => return Err(error),
+                        },
+                        None if !has_coe => Some(CoeAssignment::Absent),
+                        None => None,
+                    };
+                    assignment.and_then(|value| expected_pdo_bytes(sii, index, value))
+                }
+                _ => None,
+            };
+            expected.push((sm.sm_type, size));
+        }
+        Ok(expected)
     }
 
     pub fn clear_dc(&mut self, channel: &mut Transport, bus: &BusClient) -> Result<(), TransportError> {
@@ -363,6 +421,7 @@ impl ProcessDataSession {
         let sii = channel
             .read_process_sii(position)
             .map_err(|error| layout_error(position, error))?;
+        self.overview_sii.insert(position, sii.clone());
         let coe = if sii.coe_details.is_some_and(|details| details.supported) {
             Some(
                 read_coe_mapping(channel, sessions, position, &sii)
@@ -430,7 +489,7 @@ impl ProcessDataSession {
             // PRE-OP does not reset FMMUs left by a previous master session.
             let block = channel
                 .fp_rd(position, FMMU_BASE, usize::from(fmmu_count) * usize::from(FMMU_SIZE))
-                .map_err(|error| layout_error(position, error))?;
+                .map_err(|error| register_error(position, "FMMU 配置读取失败", error))?;
             for (index, registers) in block.chunks_exact(usize::from(FMMU_SIZE)).enumerate() {
                 if registers[12] & 1 != 0 {
                     disable_fmmu(channel, position, index as u8)?;
@@ -440,19 +499,17 @@ impl ProcessDataSession {
         for (index, sm) in sm_registers {
             let register = SM_BASE + index as u16 * 8;
             let expected = sm.encode();
-            (|| {
-                channel.fp_wr(position, register + 6, &[0])?;
-                channel.fp_wr(position, register, &expected[..5])?;
-                if sm.activate {
-                    channel.fp_wr(position, register + 6, &expected[6..7])?;
-                }
-                let actual = channel.fp_rd(position, register, 8)?;
-                if actual[..5] != expected[..5] || actual[6] & 1 != expected[6] {
-                    return Err(TransportError::failed(format!("SM{index} 配置回读不符")));
-                }
-                Ok(())
-            })()
-            .map_err(|error| layout_error(position, error))?;
+            let write_error = |error| register_error(position, &format!("SM{index} 配置写入失败"), error);
+            channel.fp_wr(position, register + 6, &[0]).map_err(write_error)?;
+            channel.fp_wr(position, register, &expected[..5]).map_err(write_error)?;
+            if sm.activate {
+                channel.fp_wr(position, register + 6, &expected[6..7]).map_err(write_error)?;
+            }
+            let actual = channel.fp_rd(position, register, 8)
+                .map_err(|error| register_error(position, &format!("SM{index} 配置回读失败"), error))?;
+            if actual[..5] != expected[..5] || actual[6] & 1 != expected[6] {
+                return Err(layout_error(position, TransportError::failed(format!("SM{index} 配置回读不符"))));
+            }
         }
 
         let active = channel
@@ -549,7 +606,7 @@ impl ProcessDataSession {
             configured.fmmus.push((index, expected));
             channel
                 .fp_wr(position, register, &expected.encode())
-                .map_err(|error| layout_error(position, error))?;
+                .map_err(|error| register_error(position, &format!("FMMU{index} 配置写入失败"), error))?;
             if read_fmmu(channel, position, register)? != expected {
                 return Err(layout_error(
                     position,
@@ -613,69 +670,75 @@ fn read_coe_mapping(
     for (sm, _) in process_sms(sii).flatten() {
         let sm =
             u8::try_from(sm).map_err(|_| TransportError::failed("过程数据 SM 编号超出范围"))?;
-        let assignment = pdo::pdo_assignment_index(sm);
-        let mapping = match coe.sdo_read(&mut bus, assignment, 0, 1) {
-            Ok(count) => {
-                let [count]: [u8; 1] = exact_sdo(assignment, 0, count)?;
-                let mut pdos = Vec::new();
-                for subindex in 1..=count {
-                    let index = u16::from_le_bytes(exact_sdo(
-                        assignment,
-                        subindex,
-                        coe.sdo_read(&mut bus, assignment, subindex, 2)
-                            .map_err(coe_error)?,
-                    )?);
-                    let [count]: [u8; 1] = exact_sdo(
-                        index,
-                        0,
-                        coe.sdo_read(&mut bus, index, 0, 1).map_err(coe_error)?,
-                    )?;
-                    let mut entries = Vec::new();
-                    for subindex in 1..=count {
-                        entries.push(u32::from_le_bytes(exact_sdo(
-                            index,
-                            subindex,
-                            coe.sdo_read(&mut bus, index, subindex, 4)
-                                .map_err(coe_error)?,
-                        )?));
-                    }
-                    pdos.push(CoePdo { index, entries });
-                }
-                CoeAssignment::Present(pdos)
-            }
-            Err(CoeError::Abort(OBJECT_NOT_FOUND)) => CoeAssignment::Absent,
-            Err(error) => return Err(coe_error(error)),
-        };
-        data.assignments.insert(sm, mapping);
+        data.assignments.insert(sm, read_assignment(coe, &mut bus, sm)?);
     }
     Ok(data)
 }
 
-fn exact_sdo<const N: usize>(
-    index: u16,
-    subindex: u8,
-    data: Vec<u8>,
-) -> Result<[u8; N], TransportError> {
-    data.try_into().map_err(|_| {
-        TransportError::failed(format!(
-            "SDO 0x{index:04X}:{subindex:02X} 读取长度不符，期望 {N} 字节"
-        ))
-    })
+fn expected_pdo_bytes(sii: &SiiData, index: usize, assignment: CoeAssignment) -> Option<usize> {
+    let bits: usize = match assignment {
+        CoeAssignment::Present(pdos) => pdos.iter().flat_map(|pdo| &pdo.entries)
+            .map(|entry| (entry & 0xff) as usize).sum(),
+        CoeAssignment::Absent => {
+            let pdos = if sii.sync_managers[index].sm_type == SM_TYPE_OUTPUT { &sii.rx_pdos } else { &sii.tx_pdos };
+            let mut matches = pdos.iter().filter(|pdo| usize::from(pdo.sm) == index).peekable();
+            matches.peek()?;
+            matches.flat_map(|pdo| &pdo.entries).map(|entry| usize::from(entry.bit_length)).sum()
+        }
+    };
+    Some(bits.div_ceil(8))
 }
 
-fn coe_error(error: CoeError) -> TransportError {
-    use crate::mailbox::{BusError, MailboxError};
-    match error {
-        CoeError::Mailbox(MailboxError::Bus(BusError::Failed { kind, message }))
-            if matches!(
-                kind,
-                "station_address" | "not_sent" | "media_disconnected" | "pcap"
-            ) =>
-        {
-            TransportError::new(kind, message)
+fn read_assignment(
+    coe: &mut crate::coe::Coe, bus: &mut impl crate::mailbox::MailboxBus, sm: u8,
+) -> Result<CoeAssignment, TransportError> {
+    let assignment = pdo::pdo_assignment_index(sm);
+    let count = match coe.sdo_read(bus, assignment, 0, 1) {
+        Ok(data) => exact_sdo::<1>("分配", assignment, 0, data)?[0],
+        Err(CoeError::Abort(OBJECT_NOT_FOUND)) => return Ok(CoeAssignment::Absent),
+        Err(error) => return Err(sdo_error("分配", assignment, 0, error)),
+    };
+    let mut pdos = Vec::new();
+    for subindex in 1..=count {
+        let data = coe.sdo_read(bus, assignment, subindex, 2)
+            .map_err(|error| sdo_error("分配", assignment, subindex, error))?;
+        let index = u16::from_le_bytes(exact_sdo("分配", assignment, subindex, data)?);
+        let data = coe.sdo_read(bus, index, 0, 1)
+            .map_err(|error| sdo_error("映射", index, 0, error))?;
+        let [count] = exact_sdo("映射", index, 0, data)?;
+        let mut entries = Vec::new();
+        for subindex in 1..=count {
+            let data = coe.sdo_read(bus, index, subindex, 4)
+                .map_err(|error| sdo_error("映射", index, subindex, error))?;
+            entries.push(u32::from_le_bytes(exact_sdo("映射", index, subindex, data)?));
         }
-        error => TransportError::failed(error.to_string()),
+        pdos.push(CoePdo { index, entries });
     }
+    Ok(CoeAssignment::Present(pdos))
+}
+
+fn exact_sdo<const N: usize>(
+    stage: &str, index: u16, subindex: u8, data: Vec<u8>,
+) -> Result<[u8; N], TransportError> {
+    data.try_into().map_err(|_| TransportError::failed(format!(
+        "PDO {stage}（0x{index:04X}:{subindex:02X}）读取长度不符"
+    )))
+}
+
+fn sdo_error(stage: &str, index: u16, subindex: u8, error: CoeError) -> TransportError {
+    use crate::mailbox::{BusError, MailboxError};
+    let object = format!("PDO {stage}（0x{index:04X}:{subindex:02X}）");
+    let mut failure = match error {
+        CoeError::Mailbox(MailboxError::Timeout("等待 SM1 响应")) =>
+            TransportError::failed(format!("邮箱没有响应，读不到 {object}")),
+        CoeError::Mailbox(MailboxError::Bus(BusError::Failed { kind, message }))
+            if matches!(kind, "station_address" | "not_sent" | "media_disconnected" | "pcap") =>
+            TransportError::new(kind, message),
+        error => TransportError::failed(format!("读取 {object}失败，{error}")),
+    };
+    failure.detail = Some(if failure.kind == "failed" { failure.message.clone() }
+        else { format!("读取 {object}失败，{}", failure.message) });
+    failure
 }
 
 fn fmmu_register(index: u8) -> u16 {
@@ -690,7 +753,7 @@ fn disable_fmmu<T: FrameExchange>(
     let register = fmmu_register(index);
     channel
         .fp_wr(position, register + 12, &[0])
-        .map_err(|error| layout_error(position, error))?;
+        .map_err(|error| register_error(position, &format!("FMMU{index} 停用失败"), error))?;
     if read_fmmu(channel, position, register)?.active {
         return Err(layout_error(
             position,
@@ -705,11 +768,17 @@ fn read_fmmu<T: FrameExchange>(
     position: i64,
     register: u16,
 ) -> Result<FmmuConfig, TransportError> {
+    let index = (register - FMMU_BASE) / FMMU_SIZE;
     let bytes = channel
         .fp_rd(position, register, usize::from(FMMU_SIZE))
-        .map_err(|error| layout_error(position, error))?;
+        .map_err(|error| register_error(position, &format!("FMMU{index} 配置回读失败"), error))?;
     FmmuConfig::decode(&bytes)
-        .map_err(|error| layout_error(position, TransportError::failed(error.to_string())))
+        .map_err(|_| layout_error(position, TransportError::failed(format!("FMMU{index} 回读值无效"))))
+}
+
+fn register_error(position: i64, stage: &str, mut error: TransportError) -> TransportError {
+    error.detail = Some(format!("{stage}，{}", error.message));
+    layout_error(position, error)
 }
 
 fn layout_error(position: i64, error: TransportError) -> TransportError {
@@ -717,10 +786,12 @@ fn layout_error(position: i64, error: TransportError) -> TransportError {
         "station_address" | "unconfirmed" | "not_sent" | "media_disconnected" | "pcap" => error,
         _ => {
             eprintln!("从站 {position} 过程数据配置：{}", error.message);
-            TransportError::new(
+            let mut failure = TransportError::new(
                 "layout",
                 format!("从站 {position}：无法确认输入和输出配置，未能切换到 SAFEOP"),
-            )
+            ).at_position(position);
+            failure.detail = Some(error.detail.unwrap_or(error.message));
+            failure
         }
     }
 }
@@ -868,6 +939,32 @@ impl<T: FrameExchange> Transition<'_, T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn overview_distinguishes_empty_and_missing_assignments() {
+        let mut sii = SiiData::default();
+        sii.sync_managers.push(crate::sii::SmEntry {
+            start_address: 0, length: 99, control: 0, activate: 0, sm_type: SM_TYPE_INPUT,
+        });
+        assert_eq!(expected_pdo_bytes(&sii, 0, CoeAssignment::Absent), None);
+        assert_eq!(expected_pdo_bytes(&sii, 0, CoeAssignment::Present(vec![])), Some(0));
+        let pdo = CoePdo { index: 0x1a00, entries: vec![3, 6] };
+        assert_eq!(expected_pdo_bytes(&sii, 0, CoeAssignment::Present(vec![pdo])), Some(2));
+    }
+
+    #[test]
+    fn only_sm1_response_timeout_reports_an_unanswered_mailbox() {
+        use crate::mailbox::MailboxError;
+        for (error, reason) in [
+            (CoeError::Mailbox(MailboxError::Timeout("等待 SM1 响应")), "邮箱没有响应"),
+            (CoeError::Mailbox(MailboxError::Timeout("写入 SM0")), "写入 SM0"),
+            (CoeError::Abort(0x06010001), "0x06010001"),
+        ] {
+            let detail = layout_error(2, sdo_error("映射", 0x1601, 3, error)).detail.unwrap();
+            assert!(detail.contains("PDO 映射（0x1601:03）") && detail.contains(reason));
+            assert_eq!(detail.contains("邮箱没有响应"), reason == "邮箱没有响应");
+        }
+    }
 
     #[test]
     fn op_request_inherits_active_dc_only_in_safe_op_or_op() {

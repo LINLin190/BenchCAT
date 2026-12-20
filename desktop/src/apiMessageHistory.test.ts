@@ -24,7 +24,7 @@ describe("bridge history integration", () => {
     const { messageHistory } = await import("./messageHistory");
     await bridgeRequest("status");
     await expect(bridgeRequest("request_state", { position: 0, state: 8 })).rejects.toMatchObject({ historyRecorded: true });
-    expect(messageHistory.snapshot().entries[0]).toMatchObject({ result: "warning", text: "OP 状态请求未确认", reason: "未达到 0 个 · 未确认 1 个" });
+    expect(messageHistory.snapshot().entries[0]).toMatchObject({ result: "warning", text: "OP 状态请求未确认", reason: "从站 1 未确认" });
   });
   it("uses the rejection snapshot to record the actual invalid status and AL code", async () => {
     const failed: WorkbenchStatus = { ...initial, revision: 2, slaves: [{ ...initial.slaves[0], state_error: "invalid", raw_state: 0x1600, al_status: 0x1600, observed_al_status: 0x1600 }] };

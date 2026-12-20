@@ -40,6 +40,7 @@ enum Request {
     SetOutput { position: i64, data: String },
     SetOutputEntry { position: i64, bit_offset: i64, bit_length: i64, value: String },
     ProcessLayout { position: i64 },
+    SmExpectations { position: i64, mailbox_ready: bool },
     CycleStop {},
     InvalidateTopology {},
     BuildTopology { fingerprints: Vec<Vec<(u16, String)>> },
@@ -321,6 +322,8 @@ fn dispatch(
             .set_output_entry(position, bit_offset, bit_length, &value, epoch)
             .map(|(cycle_count, data)| json!({"cycle_count": cycle_count, "data": hex(&data)})),
         Request::ProcessLayout { position } => process.layout(position).map(|layout| json!(layout)),
+        Request::SmExpectations { position, mailbox_ready } => process
+            .sm_expectations(channel, sessions, position, mailbox_ready).map(|items| json!(items)),
         Request::CheckWriteTopology { position } =>
             channel.check_write_topology(position).map(|()| Value::Null),
         Request::BusTopology {} => channel.bus_topology().map(|topology| json!(topology)),
@@ -369,6 +372,7 @@ fn dispatch(
                 return Err(TransportError::failed("Expected a positional register write"));
             }
             let position = i64::from(1u16.wrapping_sub(adp as u16));
+            if ado == 0x0040 { process.invalidate_sii(position); }
             channel.station_write_raw(position, ado as u16, &unhex(&data)?, timeout_us)
                 .map(|wkc| json!(wkc))
         }
@@ -377,9 +381,11 @@ fn dispatch(
             ado,
             data,
             timeout_us,
-        } => channel
-            .station_write(position, ado as u16, &unhex(&data)?, timeout_us)
-            .map(|()| Value::Null),
+        } => {
+            if ado == 0x0040 { process.invalidate_sii(position); }
+            channel.station_write(position, ado as u16, &unhex(&data)?, timeout_us)
+                .map(|()| Value::Null)
+        }
         Request::FpRd {
             position,
             ado,
@@ -398,9 +404,11 @@ fn dispatch(
             position,
             word_address,
             data,
-        } => channel
-            .eeprom_write(position, word_address, &unhex(&data)?)
-            .map(|()| Value::Null),
+        } => {
+            process.invalidate_sii(position);
+            channel.eeprom_write(position, word_address, &unhex(&data)?)
+                .map(|()| Value::Null)
+        }
         Request::ReadMailboxSmConfig { position, .. } => channel
             .read_mailbox_sm_config(position, deadline.unwrap())
             .map(|data| json!(hex(&data))),

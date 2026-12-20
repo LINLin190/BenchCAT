@@ -28,6 +28,11 @@ export interface SlaveInfo {
   raw_state?: number | null;
   pdi_type?: number | null;
   pdi_config?: number | null;
+  dl_status?: number | null;
+  esc_config?: number | null;
+  sync_latch_config?: number | null;
+  eeprom_written?: boolean;
+  diagnostic_profile?: string;
   pdo_size_source?: "mapped" | "cache" | "sii" | "sm" | "unknown";
   esc_hardware?: string | null;
   esc_hardware_error?: string | null;

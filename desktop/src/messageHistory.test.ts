@@ -138,15 +138,25 @@ describe("operation faults", () => {
       { code: "STATE_REQUEST_FAILED", message: "从站 2：状态请求失败" }, status([slave(1, { state: 8, raw_state: 8 }), failed]));
     failed.raw_state = 2; failed.observed_al_status = 0;
     const entry = messageHistory.snapshot().entries[0];
-    expect(entry.reason).toBe("未达到 0 个 · 未确认 1 个");
-    expect(entry.details?.join(" ")).not.toContain("从站 1");
+    expect(entry.reason).toBe("从站 2 未确认 · 其余 1 个已到 OP");
+    expect(entry.details).toContain("从站 1 已到 OP");
     expect(entry.details?.join(" ")).toContain("未知状态（0x00）");
     expect(entry.details).toContain("从站 2：AL 状态 0x0130 = 0x1600");
+  });
+  it("names affected stations and keeps the concrete backend reason first", () => {
+    const items = [1, 2, 3, 4, 5, 6].map(position => slave(position, position === 1 ? { state: 8, raw_state: 8 } :
+      position === 3 ? { state_error: "lost" } : { state: 1, raw_state: 1 }));
+    createHistoryRequest("request_state", { state: 8, position: 0 }, status(items))?.finish(items);
+    expect(messageHistory.snapshot().entries[0].reason).toBe("从站 2、4、5 等 4 个 未到 OP · 从站 3 未确认 · 其余 1 个已到 OP");
+    const message = "从站 2 的邮箱没有响应，读不到 PDO 分配（0x1C12）";
+    createHistoryRequest("request_state", { state: 8, position: 0 }, status(items))?.finish(undefined,
+      { code: "STATE_REQUEST_FAILED", message }, status(items));
+    expect(messageHistory.snapshot().entries[0].reason).toBe(message);
   });
   it("does not claim cached OP confirms a failed batch", () => {
     createHistoryRequest("request_state", { state: 8, position: 0 }, status([slave(1, { state: 8, raw_state: 8 })]))?.finish(undefined,
       { code: "STATE_REQUEST_FAILED", message: "无法确认请求结果", failure: { code: "STATE_REQUEST_FAILED", message: "write not acknowledged", operation_result: "unknown" } });
-    expect(messageHistory.snapshot().entries[0]).toMatchObject({ result: "warning", text: "OP 状态请求未确认", reason: "未达到 0 个 · 未确认 1 个" });
+    expect(messageHistory.snapshot().entries[0]).toMatchObject({ result: "warning", text: "OP 状态请求未确认", reason: "从站 1 未确认" });
     expect(messageHistory.snapshot().entries[0].details?.join(" ")).not.toMatch(/已进入|AL 状态/);
   });
   it("keeps an invalid state with a zero AL code distinct from an unread state", () => {

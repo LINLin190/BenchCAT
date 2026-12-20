@@ -1,26 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { decodeEepromPrefix, decodeEepromStatus } from "./eepromDiagnostics";
+import { decodeEepromPrefix, decodeEepromStatus, eepromDiagnostics } from "./eepromDiagnostics";
 
 describe("EEPROM control/status decoding", () => {
-  it("decodes 0x40C0 into the documented bit order", () => {
-    const result = decodeEepromStatus(0x40C0)!;
-    expect(result.binary).toBe("0100 0000 1100 0000");
-    expect(result.summary.map((field) => `${field.bits}|${field.name}|${field.binary}|${field.description}`)).toEqual([
-      "7|EEPROM Algorithm|1|2 B 地址",
-      "5|EEPROM Emulation|0|物理 I²C EEPROM",
-      "3|EEPROM Availability|0|存在",
-      "11|Checksum Error|0|校验正常",
-      "12|Loading Status|0|已加载",
-    ]);
-    // The capacity range belongs to the addressing algorithm itself.
-    expect(result.summary[0].detail).toBe("32 Kbit–4 Mbit EEPROM");
-    expect(result.summary[1].detail).toBeUndefined();
-  });
-
-  it("keeps the error outside the summary visible in the full decode", () => {
-    const result = decodeEepromStatus(0x40C0)!;
-    expect(result.fields.find((field) => field.bits === "14")).toMatchObject({ binary: "1", error: true });
-    expect(result.summary.some((field) => field.bits === "14")).toBe(false);
+  it("omits undefined availability and keeps capacity and fault fields in details", () => {
+    for (const family of ["LAN9252", "LAN9253"] as const) {
+      const result = decodeEepromStatus(0x40c0, family)!;
+      expect(result.fields.find(field => field.shift === 3)).toBeUndefined();
+      expect(result.fields.find(field => field.shift === 7)?.detail).toBe("32 Kbit–4 Mbit EEPROM");
+      expect(result.fields.find(field => field.shift === 14)?.error).toBe(true);
+    }
   });
 
   it("lists only documented bits, so no row carries an empty value or description", () => {
@@ -52,16 +40,6 @@ describe("EEPROM control/status decoding", () => {
 const PREFIX = "8D 0E 03 44 88 13 00 00 00 00 00 00 00 00 E4 00";
 
 describe("EEPROM configuration prefix decoding", () => {
-  it("summarises the two configuration bytes an operator compares with the ESI file", () => {
-    const result = decodeEepromPrefix(PREFIX, "LAN9252")!;
-    expect(result.rows.map((row) => `${row.register}|${row.name}|${row.value}|${row.headline}`)).toEqual([
-      "0x0140|PDI Control|0x8D|HBI Index 16bit",
-      "0x0150|PDI Configuration|0x03|",
-    ]);
-    expect(result.raw).toBe(PREFIX);
-    expect(result.pdiControl).toBe("0x8D");
-  });
-
   it("lists one row per documented word with its 16-bit value and a one-line decode", () => {
     const result = decodeEepromPrefix(PREFIX, "LAN9252")!;
     expect(result.words.map((row) => `${row.word}|${row.value}`)).toEqual([
@@ -114,15 +92,13 @@ describe("EEPROM configuration prefix decoding", () => {
 
   it("falls back to a neutral marker for an unpublished PDI type", () => {
     const unknown = decodeEepromPrefix(PREFIX.replace("8D", "7F"))!;
-    expect(unknown.rows[0].headline).toBe("未知");
     expect(unknown.words[0].parse).toContain("PDI = 未知");
   });
 
   it("names enhanced link ports 1 and 2 only where the ESC family defines them", () => {
-    // ET1100 documentation stops at bit 4, so its decode lists five flags.
     const et = decodeEepromPrefix(PREFIX, "ET1100")!.words[0].parse;
-    expect(et).not.toContain("Enhanced Link Port 1");
-    expect(et.split("、")).toHaveLength(5);
+    expect(et).not.toContain("Enhanced Link Port 0");
+    expect(et.split("、")).toHaveLength(4);
     for (const family of ["LAN9252", "LAN9253"] as const) {
       const parse = decodeEepromPrefix(PREFIX, family)!.words[0].parse;
       expect(parse).toContain("Enhanced Link Port 2=0");
@@ -140,5 +116,54 @@ describe("EEPROM configuration prefix decoding", () => {
     expect(decodeEepromPrefix(null)).toBeUndefined();
     expect(decodeEepromPrefix(PREFIX.slice(3))).toBeUndefined();
     expect(decodeEepromPrefix(PREFIX.replace("8D", "XX"))).toBeUndefined();
+  });
+});
+
+const station = {
+  position: 1, name: "test", identity: { vendor_id: 1, product_code: 2, revision: 3, serial_number: 4 },
+  state: 2, al_status: 0, input_size: 0, output_size: 0, chip_model: "E252", register_family: "LAN9252",
+  eeprom_status: 0x81, dl_status: 0x5a37, eeprom_prefix: PREFIX,
+  pdi_type: 0x8d, esc_config: 2, pdi_config: 0, sync_latch_config: 0x44,
+};
+
+describe("EEPROM diagnostics", () => {
+  it("requires both registers, distinguishes contradictions and only treats busy reload as loading", () => {
+    expect(eepromDiagnostics(station).config.note).toBe("4 项一致");
+    expect(eepromDiagnostics({ ...station, dl_status: null }).tag).toEqual({ text: "未确认", note: "0x0502 = 0x0081 · 0x0110 = —" });
+    expect(eepromDiagnostics({ ...station, dl_status: 0 }).tag).toMatchObject({ text: "加载未确认", tone: "warn" });
+    expect(eepromDiagnostics({ ...station, eeprom_status: 0x8400 }).tag.text).toBe("加载中");
+    expect(eepromDiagnostics({ ...station, eeprom_status: 0x8100 }).tag.text).toBe("已加载");
+    expect(eepromDiagnostics({ ...station, state_error: "offline" }).tag.text).toBe("未确认");
+  });
+  it("uses real data, rather than bit 13, and avoids wiring advice for PDI emulation", () => {
+    const failed = { ...station, eeprom_prefix_error: "error", eeprom_status: 0x2000 };
+    expect(eepromDiagnostics(failed).read.text).toBe("已读取");
+    const unread = eepromDiagnostics({ ...failed, eeprom_prefix: null });
+    expect(unread.tag.text).toBe("已加载");
+    expect(unread.read.text).toBe("无应答");
+    const emulated = eepromDiagnostics({ ...failed, eeprom_prefix: null, eeprom_status: 0x3020, dl_status: 0 });
+    expect(emulated.warning).not.toContain("接线");
+    expect(emulated.action).toBeUndefined();
+  });
+  it("checks local CRC, suppresses comparisons on failure, and distinguishes blank from unread", () => {
+    const bad = eepromDiagnostics({ ...station, eeprom_prefix: PREFIX.replace("E4", "E5") });
+    expect(bad.crc.note).toBe("应为 0xE4，实际 0xE5");
+    expect(bad.tag.text).toBe("校验错误");
+    expect(bad.config.text).toBe("—");
+    for (const value of ["FF", "00"]) {
+      const blank = { ...station, eeprom_prefix: Array(16).fill(value).join(" ") };
+      expect(eepromDiagnostics(blank).tag).toEqual({ text: "配置区空白", tone: "warn" });
+      expect(eepromDiagnostics({ ...blank, dl_status: 0, eeprom_status: 0x1000 }).tag).toEqual({ text: "配置区空白", tone: "err" });
+    }
+  });
+  it("uses variant masks, recognizes fixed values and requires a write before offering reset", () => {
+    const changed = { ...station, pdi_config: 4 };
+    expect(eepromDiagnostics(changed).tag.text).toBe("配置不一致");
+    expect(eepromDiagnostics({ ...changed, eeprom_written: true }).action).toBe("复位 ESC");
+    expect(eepromDiagnostics({ ...changed, esc_config: 0x0e }, "F28P65").config.note).toBe("1 项一致 · 3 项由芯片固定");
+    const spi = { ...station, eeprom_prefix: "05 0E 03 44 10 27 00 00 00 00 00 00 00 00 3C 00", pdi_type: 5, pdi_config: 7 };
+    expect(eepromDiagnostics(spi, "LAN9253").config.text).toBe("一致");
+    expect(eepromDiagnostics(spi, "ET1100").rows[2].different).toBe(true);
+    expect(eepromDiagnostics({ ...station, pdi_type: 0x81 }).rows[2].note).toBe("未对照");
   });
 });

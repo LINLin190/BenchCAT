@@ -43,6 +43,7 @@ class EepromFlashResult:
     reload_verified: bool | None
     attempts: int = 1
     reload_error: str | None = None
+    readback_prefix: bytes = b""
 
     @property
     def image_success(self) -> bool:
@@ -332,6 +333,7 @@ class EepromService:
         return EepromFlashResult(
             len(readback), words_written, comparison, sii_valid, semantic_valid,
             verification, reset, rediscovered, reload_verified, reload_error=reload_error,
+            readback_prefix=readback[:16],
         )
 
     def restore(self, position: int, backup_path: Path, **kwargs: object) -> EepromFlashResult:

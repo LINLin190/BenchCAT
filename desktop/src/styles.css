@@ -3,7 +3,7 @@
   --bc-ink: #1B1D21;
   --bc-ink-2: #41464E;
   --bc-ink-3: #60666F;
-  --bc-ink-4: #8C929A;
+  --bc-ink-4: #60666F;
   --bc-line: #DEE1E5;
   --bc-line-strong: #C9CED4;
   --bc-line-soft: #EBEDF0;
@@ -15,7 +15,7 @@
   --bc-accent-soft: #EAF2FB;
   --bc-ok: #0F7B3E;
   --bc-ok-led: #1FB25A;
-  --bc-warn: #A86200;
+  --bc-warn: #905300;
   --bc-warn-led: #E8A010;
   --bc-warn-soft: #FFF5E1;
   --bc-err: #C42B1C;
@@ -56,6 +56,7 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .workbench-toolbar .MuiButton-root { height: 30px; min-width: 56px; }
 .workbench-toolbar .MuiInputBase-root { height: 30px; font-size: 12.5px; }
 .workbench-toolbar .MuiSelect-select { padding-top: 5px; padding-bottom: 5px; }
+.toolbar-states { white-space: nowrap; color: var(--bc-ink-3); font-size: 11.5px; flex-shrink: 0; }
 .toolbar-divider { width: 1px; height: 20px; background: var(--bc-line); flex-shrink: 0; margin: 0 6px; }
 .connection-status { display: flex; align-items: center; gap: 8px; min-width: 0; flex-shrink: 1; }
 .connection-status-label { font-size: 13px; font-weight: 600; white-space: nowrap; }
@@ -92,6 +93,7 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 @keyframes led-breathe { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
 .slave-led { position: relative; width: 10px; height: 10px; flex-shrink: 0; }
 /* Block display keeps the dot off the text baseline, which pushed it about 4px low. */
+.slave-led .slave-eeprom-error { display: block; margin: -3px; font-size: 16px; color: var(--bc-err); }
 .slave-led .led { display: block; width: 10px; height: 10px; }
 .slave-led .led[data-state="8"] { background: var(--bc-ok-led); box-shadow: 0 0 0 3px rgba(31,178,90,.16); }
 .slave-led .led[data-state="2"] { animation: slave-preop-led 400ms steps(1, end) infinite; }
@@ -187,7 +189,6 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .ov-sync-state { margin-left: auto; }
 .ov-section-title { font-size: 12px !important; font-weight: 600 !important; color: var(--bc-ink-2); margin: 2px 0 6px !important; }
 .ov-section-title + * { margin-top: 0 !important; }
-.ov-pdi-name { display: inline-block; min-width: 132px; }
 .ov-strong { font-weight: 400; color: var(--bc-ink); }
 .ov-state-flow { display: block; margin-top: 6px; line-height: 1.45; }
 .ov-runtime-actions .overview-clear-error { min-height: 28px; }
@@ -224,25 +225,40 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .ov-raw-row { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; padding: 6px 10px; background: var(--bc-well); border: 1px solid var(--bc-line-soft); border-radius: 4px; }
 .ov-raw-row .MuiTypography-caption { color: var(--bc-ink-4); }
 .ov-hexline { letter-spacing: 0.04em; overflow-wrap: anywhere; }
-.ov-binary { letter-spacing: 0.06em; }
 .ov-group-title { display: block; margin-bottom: 6px; color: var(--bc-ink-3); }
 .ov-group-title b { color: var(--bc-ink); }
 
-/* EEPROM summary tables: label and register suffix stay on one line. */
 .ov-word-table .MuiTableCell-root:first-of-type { width: 76px; }
 .ov-word-table .MuiTableCell-root:nth-of-type(2) { width: 92px; }
 .ov-word-table .ov-col-text { font-size: 12px; line-height: 1.5; }
-.ov-pair-table .MuiTableCell-root, .ov-word-table .MuiTableCell-root { height: 32px; padding-top: 4px; padding-bottom: 4px; }
-.ov-pair-table .MuiTableCell-root.MuiTableCell-root:first-of-type, .ov-word-table .MuiTableCell-root.MuiTableCell-root:first-of-type { padding-left: 0; }
-.ov-pair-table .MuiTableCell-root.MuiTableCell-root:last-of-type, .ov-word-table .MuiTableCell-root.MuiTableCell-root:last-of-type { padding-right: 0; }
-.ov-pair-table .MuiTableCell-root:first-of-type { width: 40%; white-space: nowrap; color: var(--bc-ink-3); }
-.ov-pair-table .MuiTableRow-root:last-child .MuiTableCell-root { border-bottom: 0; }
+.ov-word-table .MuiTableCell-root { height: 32px; padding-top: 4px; padding-bottom: 4px; }
+.ov-word-table .MuiTableCell-root.MuiTableCell-root:first-of-type { padding-left: 0; }
+.ov-word-table .MuiTableCell-root.MuiTableCell-root:last-of-type { padding-right: 0; }
 .ov-card-tail { padding-top: 10px; }
 .ov-card-body { display: flex; flex-direction: column; }
-/* Stack unequal summary groups to avoid an empty half-card beside the PDI rows. */
-.ov-eeprom-pair { display: flex; flex-direction: column; flex: 1; gap: 12px; }
-.ov-eeprom-pair > section { min-width: 0; }
-.ov-eeprom-pair > section + section { border-top: 1px solid var(--bc-line-soft); padding-top: 12px; }
+.ov-eeprom-head.panel-head { justify-content: flex-start; gap: 10px; }
+.ov-eeprom-head .MuiButton-root { margin-left: auto; }
+.ov-fault { display: flex; align-items: flex-start; gap: 8px; margin-top: 12px; padding: 8px 12px; background: var(--bc-err-soft); border: 1px solid var(--bc-line-soft); border-radius: 4px; font-size: 12.5px; line-height: 20px; color: var(--bc-err); }
+.ov-fault b + div { color: var(--bc-ink-2); }
+.ov-check.kv-identity, .ov-config.kv-identity { height: 32px; gap: 8px; font-size: 12px; color: var(--bc-ink-3); }
+.ov-check.kv-identity { grid-template-columns: 166px 88px minmax(0, 1fr); }
+.ov-check > .mono { font-size: 11.5px; }
+.ov-config.kv-identity { grid-template-columns: 166px 88px 84px minmax(0, 1fr); }
+.ov-config small { color: var(--bc-ink-4); font-size: 11px; }
+.ov-config > span:last-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ov-result { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--bc-ink); }
+.ov-result .led[data-tone] { width: 7px; height: 7px; box-shadow: none; }
+.ov-diagnostic-card span[data-tone="err"]:not(.state-tag), .ov-mapping .ov-result[data-tone="err"] { color: var(--bc-err); }
+.ov-diagnostic-card span[data-tone="warn"]:not(.state-tag) { color: var(--bc-warn); }
+.ov-diagnostic-card .ov-raw-row { min-height: 34px; }
+.ov-diagnostic-card .ov-hexline { font-size: 12px; letter-spacing: 0; }
+.ov-mapping { grid-column: 1 / -1; }
+.ov-mapping-grid { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: 28px; font-size: 12.5px; }
+.ov-mapping-grid .ov-mapping-title, .ov-mapping-grid .MuiTableCell-head { background: transparent; color: var(--bc-ink-3); font-size: 12px; height: 32px; line-height: 24px; padding-block: 4px; border-bottom: 1px solid var(--bc-line-soft); }
+.ov-mapping-grid .kv-identity { grid-template-columns: 100px minmax(0, 1fr); gap: 8px; }
+.ov-mapping-grid .MuiTable-root { align-self: start; }
+.ov-mapping-grid .MuiTableCell-root { white-space: nowrap; height: 32px; padding: 4px 6px; }
+.ov-mapping-grid .MuiTableCell-root.MuiTableCell-root:first-of-type { padding-left: 0; }
 .ov-eeprom-details { display: grid; gap: 12px; padding-top: 12px; margin-top: 12px; border-top: 1px solid var(--bc-line-soft); }
 .ov-eeprom-details > section + section { border-top: 1px solid var(--bc-line-soft); padding-top: 14px; }
 .ov-disclosure.MuiButton-root { min-height: 26px; padding: 2px 6px; margin-left: -6px; font-weight: 600; font-size: 12.5px; color: var(--bc-accent); }
@@ -328,7 +344,7 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .eeprom-hex-tools .MuiTypography-caption { font-size: 11.5px; }
 /* Fit the header and sixteen 24px rows, including the 0x000F0 row, before scrolling. */
 .eeprom-hex-table { flex: 1; min-height: 408px; overflow: auto; border-top: 1px solid var(--bc-line-soft); }
-.eeprom-hex-table table { min-width: 928px; table-layout: fixed; }
+.eeprom-hex-table table { width: 100%; table-layout: fixed; }
 .eeprom-hex-table .MuiTableCell-root { height: 24px; padding: 2px 3px; line-height: 19px; text-align: center; font-size: 12px; font-family: var(--bc-mono); white-space: nowrap; border-bottom-color: #F1F2F4; }
 .eeprom-hex-table .MuiTableCell-head { color: var(--bc-ink-4); font-weight: 400; }
 .eeprom-hex-table .MuiTableCell-root:first-child { text-align: left; padding-left: 16px; color: var(--bc-ink-3); }
@@ -348,7 +364,7 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .pdo-section-head { display: flex; align-items: center; gap: 12px; min-height: 38px; color: var(--bc-ink); font-size: 13px; }
 .pdo-section-head strong { font-weight: 600; }
 .process-size { color: var(--bc-ink-3); font-size: 12px; }
-.process-notice { display: flex; align-items: center; height: 32px; padding: 0 12px; color: var(--bc-ink-2); background: var(--bc-well); border: 1px solid var(--bc-line-soft); border-radius: 4px; font-size: 12.5px; }
+.process-notice { display: flex; align-items: center; padding: 10px 12px; color: var(--bc-ink-2); background: var(--bc-well); border: 1px solid var(--bc-line-soft); border-radius: 4px; font-size: 12.5px; }
 .process-notice[data-warn="true"] { background: var(--bc-warn-soft); border-color: #E6C690; color: var(--bc-warn); }
 .data-table .process-image-cell, .data-table .process-byte-cell { padding: 0; }
 .process-image { display: flex; align-items: center; gap: 12px; min-height: 36px; padding: 6px 16px; border-top: 1px solid var(--bc-line-soft); }

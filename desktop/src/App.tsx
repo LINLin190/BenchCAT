@@ -48,6 +48,7 @@ import {
   LanRounded,
   CloseRounded,
   DashboardRounded,
+  ErrorRounded,
   DataObjectRounded,
   GitHub as GitHubIcon,
   MemoryRounded,
@@ -58,6 +59,8 @@ import {
   TuneRounded,
 } from "@mui/icons-material";
 import packageInfo from "../package.json";
+import { eepromDiagnostics } from "./eepromDiagnostics";
+import { OverviewSync, SyncMappingCard } from "./OverviewSync";
 import { OverviewEeprom } from "./OverviewEeprom";
 import { EepromPage, type EepromOperationResult, type EepromReadResult } from "./EepromPage";
 import { RegistersPage } from "./RegistersPage";
@@ -86,7 +89,7 @@ import {
   subscribeBusSnapshot,
   type AdapterInfo,
 } from "./api";
-import { minimumBusState } from "./busState";
+import { busStateSummary } from "./busState";
 import { operationStore } from "./operationStore";
 import { cycleStore, type DcStatus, type ProcessDataSnapshot } from "./cycleStore";
 import { currentAlCode, isSlaveStateHealthy, isSlaveStateUnknown, slaveListStateLabel, slaveStateLabel } from "./slaveState";
@@ -382,8 +385,10 @@ function SyncSettingsRow({ slave, periodMs, disabled }: { slave: SlaveInfo; peri
   </Box>;
 }
 
-const OverviewPage = memo(function OverviewPage({ slave, status, busy, stateRequestBusy, run, refresh, registerProfile, onRegisterProfileChange, alLanguage, opCyclePeriodMs, portsCard }: { slave?: SlaveInfo; status: WorkbenchStatus; busy: boolean; stateRequestBusy: boolean; run: Run; refresh: () => Promise<void>; registerProfile: string; onRegisterProfileChange: (profile: string) => void; alLanguage: AlStatusLanguage; opCyclePeriodMs: number; portsCard?: ReactNode }) {
+const OverviewPage = memo(function OverviewPage({ slave, status, busy, stateRequestBusy, run, mappingRevision, openEeprom, registerProfile, onRegisterProfileChange, alLanguage, opCyclePeriodMs, portsCard }: { slave?: SlaveInfo; status: WorkbenchStatus; busy: boolean; stateRequestBusy: boolean; run: Run; mappingRevision: number; openEeprom: () => void; registerProfile: string; onRegisterProfileChange: (profile: string) => void; alLanguage: AlStatusLanguage; opCyclePeriodMs: number; portsCard?: ReactNode }) {
   const cards = useRef<HTMLDivElement>(null);
+  const [confirmReset, setConfirmReset] = useState(false);
+  const warning = slave && eepromDiagnostics(slave, registerProfile).warning;
   const [switchingProfile, setSwitchingProfile] = useState<string>();
   const requestState = (state: number) => run(
     () => bridgeRequest<SlaveInfo[]>("request_state", { position: slave?.position ?? 0, state, ...stateRequestParams(slave ? [slave] : [], state, opCyclePeriodMs) }, {
@@ -405,8 +410,10 @@ const OverviewPage = memo(function OverviewPage({ slave, status, busy, stateRequ
   };
   const alCode = slave ? currentAlCode(slave) : undefined;
   const stationInCycle = slaveInCycle(status, slave?.position);
+  const resetBlocked = busy || stateRequestBusy || stationInCycle || !status.connected;
   const clearErrorBlocked = !status.cycle_positions && status.cycle_running;
   const alInfo = alStatusInfo(alCode ?? 0, alLanguage);
+  const alAdvice = alStatusInfo(alCode ?? 0);
   return (
     <>
       {!slave ? <EmptyState text="在左侧选择从站" /> : (
@@ -422,6 +429,12 @@ const OverviewPage = memo(function OverviewPage({ slave, status, busy, stateRequ
                 <Typography className="mono ov-strong">{alCode === undefined ? "—" : `${hex(alCode)} · ${alInfo.name}`}</Typography>
                 <Typography className="ov-pdo-label">过程数据 输入 <b className="mono">{slave.input_size == null ? "—" : `${slave.input_size} B`}</b> · 输出 <b className="mono">{slave.output_size == null ? "—" : `${slave.output_size} B`}</b></Typography>
               </Box>
+              {warning && <div className="ov-fault"><ErrorRounded fontSize="small" />
+                <div><b>EEPROM 未加载，从站程序不能访问过程数据</b><div>{warning}</div></div>
+              </div>}
+              {!!alCode && <div className="ov-fault"><ErrorRounded fontSize="small" />
+                <div><b>{alAdvice.detail}</b><div>{alAdvice.action}</div></div>
+              </div>}
               <Box className="ov-runtime-actions">
                 <Typography className="section-label">状态请求</Typography>
                 <StateSelector key={`${status.session_id}:${slaveIdentityKey(slave)}`} state={isSlaveStateUnknown(slave) ? undefined : slave.state} disabled={busy || stateRequestBusy} onRequest={requestState} label="从站状态请求" className="overview-state-buttons" />
@@ -460,8 +473,22 @@ const OverviewPage = memo(function OverviewPage({ slave, status, busy, stateRequ
                 {`正在切换为 ${switchingProfile} 并重新配置…`}
               </Typography>}
             />
-            <OverviewEeprom key={`eeprom-${slave.position}`} slave={slave} profile={registerProfile} />
+            <OverviewEeprom key={`eeprom-${slave.position}`} slave={slave} profile={registerProfile}
+              disabled={resetBlocked} onFlash={openEeprom} onReset={() => setConfirmReset(true)} />
             </Box>
+            {isSlaveStateUnknown(slave) || !status.connected ? <SyncMappingCard error="从站状态未确认" />
+              : <OverviewSync position={slave.position} revision={`${mappingRevision}:${slave.eeprom_written}`} />}
+            <Dialog open={confirmReset} onClose={() => setConfirmReset(false)}>
+              <DialogTitle>复位 ESC</DialogTitle>
+              <DialogContent><Alert severity="error">复位会中断该从站通信</Alert></DialogContent>
+              <DialogActions>
+                <Button onClick={() => setConfirmReset(false)}>取消</Button>
+                <Button color="error" variant="contained" disabled={resetBlocked} onClick={() => {
+                  setConfirmReset(false);
+                  void run(() => bridgeRequest("register_reset", { position: slave.position, profile: registerProfile }));
+                }}>复位</Button>
+              </DialogActions>
+            </Dialog>
           </Box>
         </Stack>
       )}
@@ -611,7 +638,8 @@ export default function App() {
   const [quickFlashBusy, setQuickFlashBusy] = useState(false);
   const consumeQuickFlashSource = useCallback(() => setQuickFlashSource(undefined), []);
   const [eepromDetailSelection, setEepromDetailSelection] = useState<EepromDetailSelection>();
-  const [eepromReadCache, setEepromReadCache] = useState<Record<string, { read?: EepromReadResult; prefix?: string | null }>>({});
+  const [mappingRevision, setMappingRevision] = useState(0);
+  const [eepromReadCache, setEepromReadCache] = useState<Record<string, EepromReadResult | undefined>>({});
   // Kept here because an ESC reset starts a new session and remounts the EEPROM page.
   const [eepromResult, setEepromResult] = useState<{ position?: number; result?: EepromOperationResult }>();
   const showEepromResult = useCallback((position?: number, result?: EepromOperationResult) => setEepromResult({ position, result }), []);
@@ -682,7 +710,7 @@ export default function App() {
   const updateBlockedReason = eepromExclusive
     ? "EEPROM 操作进行中，完成后可更新"
     : hardwareBusy || stateRequestBusy || isolationBusy ? "从站操作进行中，完成后可更新" : "";
-  const busState = status.slaves.some(isSlaveStateUnknown) ? undefined : minimumBusState(status.slaves);
+  const { state: busState, summary: mixedStates } = busStateSummary(status.slaves);
   const linkDisconnected = status.slaves.some((item) => item.state_error_kind === "link_disconnected");
   // Counts from before isolation are mostly Windows frames, so an isolated connect starts from zero.
   // Earlier non-zero values are kept in the message history.
@@ -840,6 +868,7 @@ export default function App() {
   const run: Run = useCallback(async (operation, success, statePositions) => {
     try {
       const result = await operation();
+      if (statePositions) setMappingRevision(value => value + 1);
       backgroundErrorRecorded.current = false;
       const completion = typeof success === "function" ? success(result) : success;
       if (completion) setMessage({ text: completion, severity: "success", record: false });
@@ -860,7 +889,11 @@ export default function App() {
       await refresh();
       return;
     }
-    await bridgeRequest<SlaveInfo[]>("read_states", { refresh_eeprom: true });
+    try {
+      await bridgeRequest<SlaveInfo[]>("read_states", { refresh_eeprom: true });
+    } finally {
+      setMappingRevision(value => value + 1);
+    }
   }, [refresh, status.connected, status.slaves.length]);
 
   const stopCycle = () => run(async () => {
@@ -1242,11 +1275,7 @@ export default function App() {
   }, [page, updateState]);
   // Clearing a snapshot must also remove its cached copy after programming.
   const setSelectedEepromReadResult = useCallback((value?: EepromReadResult) => {
-    setEepromReadCache(current => {
-      // null masks the scan prefix after a write until a read covers ConfigData.
-      const prefix = !value ? null : value.size >= 14 ? value.data.trim().split(/\s+/, 16).join(" ") : current[eepromReadCacheKey]?.prefix;
-      return { ...current, [eepromReadCacheKey]: { read: value, prefix } };
-    });
+    setEepromReadCache(current => ({ ...current, [eepromReadCacheKey]: value }));
   }, [eepromReadCacheKey]);
   const consumeEepromDetailSelection = useCallback(() => setEepromDetailSelection(undefined), []);
 
@@ -1331,7 +1360,9 @@ export default function App() {
 
   const content = useMemo(() => {
     const props = {
-      slave: (page === "overview" || page === "eeprom") && slave && eeprom?.prefix !== undefined ? { ...slave, eeprom_prefix: eeprom.prefix } : slave,
+      slave: (page === "overview" || page === "eeprom") && slave && (!status.connected || eepromExclusive)
+        ? { ...slave, eeprom_status: null, dl_status: null, eeprom_prefix: null, eeprom_prefix_error: null }
+        : page === "eeprom" && slave ? { ...slave, diagnostic_profile: registerProfile } : slave,
       run,
     };
     const countersKey = busMonitoring ? busSession : undefined;
@@ -1339,7 +1370,7 @@ export default function App() {
       enabled={busMonitoring} adapterName={adapterName} running={status.cycle_running} selectedPosition={selectedPosition} alLanguage={alLanguage}
       onSelect={setSelectedPosition} onOpenOverview={openBusSlave} onClear={clearBusCounters} onClearFrameStats={clearFrameStats} onRefresh={refreshTopology}
       actionsHost={actionsHost} busy={busy || stateRequestBusy} />;
-    if (page === "overview") return <OverviewPage key={selectedSlaveKey} {...props} status={status} busy={busy} stateRequestBusy={stateRequestBusy} refresh={refreshStates} registerProfile={registerProfile} alLanguage={alLanguage} opCyclePeriodMs={opCyclePeriodMs} onRegisterProfileChange={changeRegisterProfile}
+    if (page === "overview") return <OverviewPage key={eepromReadCacheKey} {...props} status={status} busy={busy} stateRequestBusy={stateRequestBusy} mappingRevision={mappingRevision} openEeprom={() => navigate("eeprom")} registerProfile={registerProfile} alLanguage={alLanguage} opCyclePeriodMs={opCyclePeriodMs} onRegisterProfileChange={changeRegisterProfile}
       portsCard={slave && <SlavePortsCard key={`${countersKey}:${slave.position}`} position={slave.position} node={topology?.slaves.find(node => node.position === slave.position)}
         topologyError={topologyError} connections={portConnections} enabled={busMonitoring} busy={busy || stateRequestBusy} onClear={clearBusCounters} />} />;
     if (page === "process") {
@@ -1359,8 +1390,8 @@ export default function App() {
       const profile = slave ? registerProfile : offlineRegisterProfile;
       return <RegistersPage key={`${status.host_generation}:${status.session_id}:${selectedSlaveKey}:${profile}`} {...props} onError={reportRegisterError} registerProfile={profile} onOfflineProfileChange={value => { setOfflineRegisterProfile(value); localStorage.setItem("benchcat-registers:offline-profile", value); }} deviceOperationsBlocked={updating} sessionContext={`${status.host_generation}:${status.session_id}`} />;
     }
-    return <EepromPage key={eepromReadCacheKey} {...props} status={status} progress={progress} setProgress={setProgress} readResult={eeprom?.read} configurationChanged={eeprom?.prefix === null} setReadResult={setSelectedEepromReadResult} operationResult={eepromResult && eepromResult.position === slave?.position ? eepromResult.result : undefined} onOperationResult={showEepromResult} initialSelection={eepromDetailSelection} onInitialSelectionConsumed={consumeEepromDetailSelection} autoResetEsc={eepromAutoReset} onAutoResetChange={changeEepromAutoReset} fileDropEnabled={!quickFlashOpen} deviceOperationsBlocked={updating} />;
-  }, [page, actionsHost, pdoMappings, storePdoMapping, mappingChange, coeCache, updateCoeCache, changeRegisterProfile, registerProfile, offlineRegisterProfile, selectedSlaveKey, selectedPosition, slave, status, progress, refreshStates, run, reportRegisterError, busy, stateRequestBusy, updating, alLanguage, opCyclePeriodMs, eepromAutoReset, changeEepromAutoReset, quickFlashOpen, eeprom, eepromResult, showEepromResult, eepromReadCacheKey, eepromDetailSelection, setSelectedEepromReadResult, consumeEepromDetailSelection, busSession, busMonitoring, topology, topologyError, portConnections, branchLevels, adapterName, openBusSlave, clearBusCounters, clearFrameStats, refreshTopology]);
+    return <EepromPage key={eepromReadCacheKey} {...props} status={status} progress={progress} setProgress={setProgress} readResult={eeprom} configurationChanged={Boolean(slave?.eeprom_written && !slave.eeprom_prefix)} setReadResult={setSelectedEepromReadResult} operationResult={eepromResult && eepromResult.position === slave?.position ? eepromResult.result : undefined} onOperationResult={showEepromResult} initialSelection={eepromDetailSelection} onInitialSelectionConsumed={consumeEepromDetailSelection} autoResetEsc={eepromAutoReset} onAutoResetChange={changeEepromAutoReset} fileDropEnabled={!quickFlashOpen} deviceOperationsBlocked={updating} />;
+  }, [page, actionsHost, pdoMappings, storePdoMapping, mappingChange, coeCache, updateCoeCache, changeRegisterProfile, registerProfile, offlineRegisterProfile, selectedSlaveKey, selectedPosition, slave, status, progress, mappingRevision, navigate, eepromExclusive, run, reportRegisterError, busy, stateRequestBusy, updating, alLanguage, opCyclePeriodMs, eepromAutoReset, changeEepromAutoReset, quickFlashOpen, eeprom, eepromResult, showEepromResult, eepromReadCacheKey, eepromDetailSelection, setSelectedEepromReadResult, consumeEepromDetailSelection, busSession, busMonitoring, topology, topologyError, portConnections, branchLevels, adapterName, openBusSlave, clearBusCounters, clearFrameStats, refreshTopology]);
 
   const railItem = (key: string, label: string, icon: ReactNode, onClick: () => void, options: { tooltip?: string; selected?: boolean; disabled?: boolean } = {}) => {
     const button = <ListItemButton key={key} className="app-rail-item" aria-label={options.tooltip ?? label} disabled={options.disabled} selected={options.selected} onClick={onClick}>
@@ -1396,7 +1427,7 @@ export default function App() {
     </Drawer>
     <Box sx={{ ml: "64px", flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
       <AppBar className="workbench-toolbar" position="static" color="inherit" elevation={0}>
-        <Toolbar sx={{ flexWrap: "wrap", rowGap: 0.75, "&:hover .connection-disconnect:not(.Mui-disabled)": { color: "error.main", borderColor: "error.main", transitionDelay: "300ms, 300ms, 0s" } }}>
+        <Toolbar sx={{ flexWrap: "nowrap", "&:hover .connection-disconnect:not(.Mui-disabled)": { color: "error.main", borderColor: "error.main", transitionDelay: "300ms, 300ms, 0s" } }}>
           <Box className="connection-status">
             <span className="led" data-tone={connectionTone} />
             <Typography className="connection-status-label">{!bridgeAvailable ? bridgeStarting ? "正在启动" : "通信服务不可用" : status.connected ? "网卡已连接" : scanning ? "正在扫描…" : "网卡未连接"}</Typography>
@@ -1407,11 +1438,12 @@ export default function App() {
           {status.connected && status.slaves.length > 0 && status.slaves.length !== 1 && <>
             <Box className="toolbar-divider" />
             <Typography className="section-label">全部从站</Typography>
-            <Tooltip title={busStateBlockedReason || `全部从站状态控制 · 当前 ${busState === undefined ? "未知状态" : stateLabel(busState)}`}>
-              <span>
+            <Tooltip title={busStateBlockedReason || `全部从站状态控制 · 当前 ${mixedStates || (busState === undefined ? "未知状态" : stateLabel(busState))}`}>
+              <span style={{ flexShrink: 0 }}>
                 <StateSelector key={status.session_id} state={busState} disabled={Boolean(busStateBlockedReason)} onRequest={requestBusState} label="全部从站状态控制" />
               </span>
             </Tooltip>
+            {mixedStates && <span className="toolbar-states mono">{mixedStates}</span>}
           </>}
           <Box sx={{ display: "flex", alignItems: "center", justifyContent: "flex-end", flex: "0 1 auto", minWidth: 0, ml: "auto", gap: 1 }}>
             {/* While connected the adapter cannot change, so its name replaces the select in the same place. */}
@@ -1439,13 +1471,15 @@ export default function App() {
           <List dense>{status.slaves.map((item) => {
           const errorFlag = Boolean((item.raw_state ?? item.state) & 0x10);
           const stateError = !item.state_error && errorFlag;
+          const eepromWarning = item.eeprom_status != null && (item.eeprom_status & 0x1000) ? eepromDiagnostics(item).warning : "";
           const shortState = slaveListStateLabel(item);
           const stateTone = errorFlag || item.al_status ? "err" : shortState === "未知" ? "warn" : undefined;
           const name = slaveDisplayName(item);
           const branchLevel = branchLevels.get(item.position) ?? 0;
           return <ListItemButton className="slave-item" style={branchLevel ? { paddingLeft: 10 + 12 * branchLevel } : undefined} disabled={eepromExclusive} key={item.position} selected={item.position === selectedPosition} onClick={() => page === "bus" ? openBusSlave(item.position) : setSelectedPosition(item.position)} onContextMenu={(event) => openSlaveContextMenu(event, item.position)}>
             {/* RUN indicator, with the ERR indicator beside it when the AL error flag is set. */}
-            <span className="slave-led"><span className="led" data-state={item.state_error ? 0 : item.state} />{stateError && <span className="led-err" role="img" aria-label="状态错误" title="状态错误" />}</span>
+            {eepromWarning ? <span className="slave-led" title={`EEPROM 未加载，${eepromWarning}`}><ErrorRounded className="slave-eeprom-error" aria-label="EEPROM 未加载" /></span>
+              : <span className="slave-led"><span className="led" data-state={item.state_error ? 0 : item.state} />{stateError && <span className="led-err" role="img" aria-label="状态错误" title="状态错误" />}</span>}
             <EsiIcon icon={slaveIcon(item)} />
             <span className="mono slave-item-position" style={{ width: `${String(status.slaves.length).length}ch` }}>{item.position}</span>
             <span className="slave-item-name" title={name}>{name}</span>
@@ -1464,7 +1498,7 @@ export default function App() {
             </>}
             {page === "registers" && !slave && <Typography className="page-header-slave">未连接从站 · 只能查看说明</Typography>}
             {(hasSlaves || page === "registers") && <Box className="page-header-actions">
-              {page === "overview" && <Button size="small" className="text-action-end" disabled={busy} startIcon={<RefreshRounded className={busy ? "operation-icon-spinning" : undefined} />} onClick={() => run(refreshStates)}>刷新状态</Button>}
+              {page === "overview" && <Button size="small" variant="outlined" disabled={busy} onClick={() => run(refreshStates)}>刷新状态</Button>}
               <Box component="span" ref={setActionsHost} sx={{ display: "contents" }} />
             </Box>}
           </Box>

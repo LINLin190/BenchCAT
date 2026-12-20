@@ -66,6 +66,7 @@ from .infrastructure.library_index import LibraryIndex, default_library_index_pa
 from .master_state import MasterStateMachine, StaleMasterSession
 from .models import AccessSemantics, EtherCatState, OperationProgress, PdoDirection, PdoEntry, SlaveInfo
 from .services.eeprom_service import EepromService, compare_images
+from .services.sync_mapping import read_sync_mapping
 from .services.manual_service import manual_references
 from .services.register_service import RegisterService, RegisterWritePlan, ResetService
 from .sii.generator import SiiGenerationReport, SiiGenerator
@@ -107,6 +108,14 @@ def _rust_layout_message(exc: BaseException, position: int | None = None) -> str
         position = getattr(exc, "position", None)
     if position is None:
         return str(exc)
+    detail = getattr(exc, "detail", None)
+    if detail:
+        if detail.startswith("邮箱没有响应，读不到"):
+            return f"从站 {position} 的{detail.replace(':00）', '）')}"
+        if detail.startswith("从站 "):
+            return detail
+        if detail.startswith(("读取", "写入", "PDO ", "SM", "FMMU", "邮箱", "SDO", "SII")):
+            return f"从站 {position}：{detail}"
     return f"从站 {position}：无法确认输入和输出配置，未能切换到 SAFEOP"
 
 
@@ -1509,7 +1518,21 @@ class BridgeRuntime:
             self.master_state.cycle_stopped(self.slaves)
         return self.slaves
 
-    def _rescan_after_reset(self, result: Any) -> None:
+    def _update_eeprom_info(self, position: int, **changes: Any) -> None:
+        slaves = self.slaves
+        if not 1 <= position <= len(slaves):
+            return
+        slaves[position - 1] = self._submit("update_eeprom_info", position, **changes)
+        self.master_state.states_updated(slaves)
+        self._publish_snapshot()
+
+    def _after_programming(self, position: int, result: Any) -> None:
+        if result.reset_sequence is None:
+            prefix = result.readback_prefix
+            self._update_eeprom_info(position, eeprom_written=result.words_written > 0,
+                                     eeprom_prefix=prefix.hex(" ").upper() if len(prefix) == 16 else None,
+                                     eeprom_prefix_error=None)
+            return
         # Publish the new list once, so the page keeps its selected slave.
         slaves: list[Any] = []
         if result.rediscovered:
@@ -1620,6 +1643,10 @@ class BridgeRuntime:
                 slaves = refreshed
             self._session_changed()
             return slaves
+        if method == "sync_mapping":
+            position = int(params["position"])
+            self._slave(position)
+            return self._submit(read_sync_mapping, position, timeout=30)
         if method == "read_states":
             try:
                 slaves = list(self._submit("read_states", **({"refresh_eeprom": True} if params.get("refresh_eeprom") else {})))
@@ -1761,6 +1788,7 @@ class BridgeRuntime:
                 )
                 rust_layout = _find_exception(exc, RustLayoutError)
                 if rust_layout is not None:
+                    details["layout_detail"] = getattr(rust_layout, "detail", None)
                     layout_position = failure_position if failure_position is not None else getattr(rust_layout, "position", None)
                     raise StateRequestDisplayError(
                         _rust_layout_message(rust_layout, layout_position), details, "failed",
@@ -1801,19 +1829,19 @@ class BridgeRuntime:
                         if (raw_state & 0x0F) in (1, 2, 3, 4, 8):
                             current_label = EtherCatState(raw_state & 0x0F).label
                             state_separator = " "
+                    if current_label.startswith("未知状态") and raw_state is None:
+                        return f"从站 {slave.position} 状态未确认"
                     if al_code and not (raw_state or 0) & 0x40:
                         name = al_status_info(al_code).name
                         if name == "未知 AL 状态码":
                             name = "未知状态码"
                         return f"{prefix}；当前为{state_separator}{current_label}；AL 状态码 0x{al_code:04X}（{name}）"
+                    if current_label.startswith("未知状态"):
+                        return f"从站 {slave.position} 状态未确认"
                     if timed_out:
-                        transition = f"从站 {slave.position}：{current_label} → {state.label} 超时"
-                        # Only a transition timeout means the slave did not answer the AL request.
-                        return f"{transition}，从站未响应" if phase == "transition" else transition
+                        return f"从站 {slave.position} 请求 {state.label} 超时，仍为 {current_label}"
                     if write_unconfirmed:
                         return f"{prefix}；无法确认请求结果"
-                    if slave.state_error and slave.raw_state is None:
-                        return f"{prefix}；无法读取从站状态"
                     return f"{prefix}；当前为{state_separator}{current_label}"
 
                 message = "；".join(describe(slave) for slave in targets) or f"{state.label} 请求未完成；无法读取从站状态"
@@ -2118,6 +2146,7 @@ class BridgeRuntime:
             if not profile.reset_supported:
                 raise RuntimeError(f"{profile_name} 不支持软件复位 ESC")
             self._require_rust_station_out_of_cycle(position)
+            result = None
             try:
                 result = self._audited(
                     "register_reset_ecat",
@@ -2128,9 +2157,11 @@ class BridgeRuntime:
                 )
             finally:
                 try:
+                    if result is not None:
+                        self._submit("update_eeprom_info", position, eeprom_written=False)
                     slaves = list(self._submit("read_states"))
-                except BaseException:
-                    pass
+                except BaseException as exc:
+                    self._record_state_read_failure(exc)
                 else:
                     self.master_state.states_updated(slaves)
                 self.write_plans.clear()
@@ -2141,13 +2172,19 @@ class BridgeRuntime:
             position = int(params["position"])
             self._require_rust_station_out_of_cycle(position)
             self.cancel.clear()
-            raw = self._submit(
-                lambda backend: EepromService(backend).read_full(
-                    int(params["position"]), progress=self._progress, cancel=self.cancel.is_set,
-                    capacity=int(params["capacity"]) if params.get("capacity") is not None else None,
-                ),
-                timeout=300,
-            )
+            try:
+                raw = self._submit(
+                    lambda backend: EepromService(backend).read_full(
+                        position, progress=self._progress, cancel=self.cancel.is_set,
+                        capacity=int(params["capacity"]) if params.get("capacity") is not None else None,
+                    ),
+                    timeout=300,
+                )
+            except CommunicationError as exc:
+                self._update_eeprom_info(position, eeprom_prefix=None, eeprom_prefix_error=str(exc))
+                raise
+            if len(raw) >= 16:
+                self._update_eeprom_info(position, eeprom_prefix=raw[:16].hex(" ").upper(), eeprom_prefix_error=None)
             response: dict[str, Any] = {
                 "data": raw,
                 "size": len(raw),
@@ -2393,6 +2430,8 @@ class BridgeRuntime:
                 )
             except BaseException as exc:
                 self.audit.record("eeprom_flash", details, outcome="failed", error=str(exc))
+                if isinstance(exc, CommunicationError):
+                    self._update_eeprom_info(position, eeprom_written=False, eeprom_prefix=None, eeprom_prefix_error=None)
                 raise
             details.update(
                 {
@@ -2407,8 +2446,7 @@ class BridgeRuntime:
                 outcome="succeeded" if result.image_success else "failed",
                 error=None if result.image_success else result.image_verification,
             )
-            if result.reset_sequence is not None:
-                self._rescan_after_reset(result)
+            self._after_programming(position, result)
             return {"success": result.image_success, "result": result, "slaves": self.slaves}
         if method == "eeprom_restore":
             self.cancel.clear()
@@ -2432,6 +2470,8 @@ class BridgeRuntime:
                 )
             except BaseException as exc:
                 self.audit.record("eeprom_restore", details, outcome="failed", error=str(exc))
+                if isinstance(exc, CommunicationError):
+                    self._update_eeprom_info(position, eeprom_written=False, eeprom_prefix=None, eeprom_prefix_error=None)
                 raise
             details.update(
                 {
@@ -2446,8 +2486,7 @@ class BridgeRuntime:
                 outcome="succeeded" if result.image_success else "failed",
                 error=None if result.image_success else result.image_verification,
             )
-            if result.reset_sequence is not None:
-                self._rescan_after_reset(result)
+            self._after_programming(position, result)
             return {"success": result.image_success, "result": result, "slaves": self.slaves}
         raise ValueError(f"Unknown bridge method: {method}")
 

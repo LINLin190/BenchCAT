@@ -1,3 +1,4 @@
+import { EepromTag } from "./OverviewEeprom";
 import {
   memo,
   useCallback,
@@ -78,7 +79,7 @@ function deviceConfigData(device?: EsiDevice): string {
 
 /** Align current and target facts, and mark only known differing configuration bytes. */
 function EepromSummaryColumn({ title, tag, rows, config, compareConfig, placeholder, configInput, configAction, emptyState, headerActions, warning, footer, dragOver }: {
-  title: string; tag?: string; rows: { label: string; value: ReactNode }[];
+  title: string; tag?: ReactNode; rows: { label: string; value: ReactNode }[];
   config: string; compareConfig?: string; placeholder: string;
   configInput?: ReactNode; configAction?: ReactNode; emptyState?: ReactNode;
   headerActions?: ReactNode; warning?: ReactNode; footer?: ReactNode; dragOver?: boolean;
@@ -88,7 +89,7 @@ function EepromSummaryColumn({ title, tag, rows, config, compareConfig, placehol
   const decoded = decodeConfigData(config);
   return <Card className="eeprom-summary" variant="outlined" sx={dragOver ? { borderColor: "primary.main", bgcolor: "var(--bc-accent-soft)" } : undefined}>
     <Stack direction="row" className="eeprom-summary-head">
-      <Typography fontSize={13.5} fontWeight={600}>{title}</Typography>{tag && <Chip size="small" label={tag} variant="outlined" />}
+      <Typography fontSize={13.5} fontWeight={600}>{title}</Typography>{typeof tag === "string" ? <Chip size="small" label={tag} variant="outlined" /> : tag}
       {headerActions && <Box sx={{ flex: 1 }} />}
       {dragOver && <Typography variant="caption" color="primary.main" aria-live="polite" sx={{ whiteSpace: "nowrap" }}>松开以加载 XML/BIN</Typography>}
       {headerActions}
@@ -97,7 +98,7 @@ function EepromSummaryColumn({ title, tag, rows, config, compareConfig, placehol
     {/* An unloaded target replaces all placeholder facts and configuration bytes. */}
     {emptyState ?? <><Box sx={{ px: 2, py: 0.5 }}>{rows.map((row) => <Box key={row.label} className="eeprom-summary-row"><Typography variant="caption" color="text.secondary">{row.label}</Typography><Box className="eeprom-summary-value">{row.value}</Box></Box>)}</Box>
     <Box className="eeprom-config-summary" sx={footer ? { borderRadius: 0 } : undefined}>
-      <Typography variant="caption" color="text.secondary" fontWeight={400}>ConfigData · 前 14 字节</Typography>
+      <Typography variant="caption" color="text.secondary" fontWeight={400}>ConfigData · 前 14 B</Typography>
       <Stack direction="row" gap={1} alignItems="center" className="eeprom-config-row" sx={{ mt: 0.5 }}>
         <Box sx={{ flex: 1, minWidth: 0 }}>{configInput ?? <Box className="mono eeprom-config-bytes">{parsed.bytes ? parsed.bytes.map((byte, index) => <span key={index} className={comparison.bytes?.[index] !== undefined && comparison.bytes[index] !== byte ? "eeprom-byte-changed" : undefined}>{byte.toString(16).toUpperCase().padStart(2, "0")}</span>) : <Typography variant="body2" color="text.secondary">{placeholder}</Typography>}</Box>}</Box>
         {configAction}
@@ -430,7 +431,7 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
       <Box className="eeprom-content">
       <Box className="eeprom-top">
         <Box className="eeprom-comparison">
-          <EepromSummaryColumn title="当前从站" tag={configurationChanged ? "待重新读取" : undefined}
+          <EepromSummaryColumn title="当前从站" tag={<EepromTag slave={slave} />}
             config={actualConfig} compareConfig={effectiveConfig} placeholder={configurationChanged ? "写入后请重新读取从站配置" : "无从站配置数据"}
             rows={[
               { label: "从站", value: <Typography variant="body2" fontWeight={600} noWrap title={slaveDisplayName(slave)}>从站 {slave.position} · {slaveDisplayName(slave)}</Typography> },

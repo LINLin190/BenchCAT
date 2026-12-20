@@ -900,7 +900,7 @@ def test_overview_op_timeout_reports_the_slave_that_failed_before_cleanup(monkey
         runtime.dispatch("auto_scan", {"preferred_adapter": "demo0"})
         with pytest.raises(StateRequestDisplayError) as caught:
             runtime.dispatch("request_state", {"position": 0, "state": 8})
-        assert str(caught.value) == "从站 2：SAFEOP → OP 超时，从站未响应"
+        assert str(caught.value) == "从站 2 请求 OP 超时，仍为 SAFEOP"
         assert not runtime.cycle_running
     finally:
         runtime.shutdown()
@@ -954,22 +954,22 @@ def test_state_request_timeout_uses_actual_wait_and_transition(monkeypatch):
         monkeypatch.setattr(runtime, "_submit", time_out)
         with pytest.raises(StateRequestDisplayError) as caught:
             runtime.dispatch("request_state", {"position": 1, "state": int(EtherCatState.PRE_OP)})
-        assert str(caught.value) == "从站 1：INIT → PREOP 超时，从站未响应"
+        assert str(caught.value) == "从站 1 请求 PREOP 超时，仍为 INIT"
     finally:
         runtime.shutdown()
 
 
 @pytest.mark.parametrize("phase,cause,requested,step,current,expected", [
     ("transition", StateTransitionTimeoutError("pending PDI"), 4, 2, 1,
-     "从站 1：INIT → SAFEOP 超时，从站未响应"),
+     "从站 1 请求 SAFEOP 超时，仍为 INIT"),
     ("transition", StateTransitionTimeoutError("target state not reached"), 4, 4, 2,
-     "从站 1：PREOP → SAFEOP 超时，从站未响应"),
+     "从站 1 请求 SAFEOP 超时，仍为 PREOP"),
     ("pdo_mapping", StateTransitionTimeoutError("mapping deadline reached"), 4, 4, 2,
-     "从站 1：PREOP → SAFEOP 超时"),
+     "从站 1 请求 SAFEOP 超时，仍为 PREOP"),
     ("initialization", StateTransitionTimeoutError("initialization deadline reached"), 4, 2, 1,
-     "从站 1：INIT → SAFEOP 超时"),
+     "从站 1 请求 SAFEOP 超时，仍为 INIT"),
     ("transition", StateTransitionTimeoutError("pending PDI"), 2, 2, 1,
-     "从站 1：INIT → PREOP 超时，从站未响应"),
+     "从站 1 请求 PREOP 超时，仍为 INIT"),
     ("initialization", RuntimeError("native initialization failed"), 4, 2, 1,
      "从站 1：SAFEOP 请求未完成；当前为 INIT"),
     ("pdo_mapping", RuntimeError("config_map failed"), 4, 4, 2,
@@ -1033,7 +1033,7 @@ def test_manual_state_failure_keeps_al_code_when_later_refresh_clears_or_fails(m
         assert caught.value.details["observations"] == [{"position": 1, "raw_state": 0x11, "al_status": 0x0016}]
         assert "AL 状态码 0x0016" not in str(caught.value)
         if refresh_fails:
-            assert str(caught.value) == "从站 1：PREOP 请求未完成；无法读取从站状态"
+            assert str(caught.value) == "从站 1 状态未确认"
             assert runtime.slaves[0].state_error_kind == "read_failed"
     finally:
         runtime.shutdown()
@@ -1089,7 +1089,7 @@ def test_pdo_failure_with_invalid_refresh_keeps_stage_and_per_slave_observations
             runtime.dispatch("request_state", {"position": 1, "state": 4})
         error = _structured_error(caught.value, request_id=1, method="request_state",
                                   spec=runtime.registry.require("request_state"), session_id=runtime.session_id)
-        expected = f"从站 1：SAFEOP 请求未完成；当前为未知状态({state_nibble})"
+        expected = f"从站 1：SAFEOP 请求未完成；当前为未知状态({state_nibble})" if al_code else "从站 1 状态未确认"
         if al_code:
             expected += "；AL 状态码 0x1600（未知状态码）"
         assert error["user_message"] == expected
@@ -1131,12 +1131,32 @@ def test_eeprom_auto_reset_lists_slaves_again(tmp_path, method):
         runtime.shutdown()
 
 
+def test_eeprom_write_and_reset_refresh_only_selected_station(tmp_path):
+    runtime = BridgeRuntime(RecordingWriter(), backend_factory=MockBackend, audit_path=tmp_path / "audit.jsonl")
+    try:
+        runtime.dispatch("auto_scan", {"preferred_adapter": "demo0"})
+        before = runtime.slaves[0]
+        source = tmp_path / "target.bin"
+        prefix = bytes.fromhex("8D 0E 03 44 88 13 00 00 00 00 00 00 00 00 E4 00")
+        source.write_bytes(prefix)
+        runtime.dispatch("eeprom_restore", {"position": 2, "path": str(source), "auto_reset": False})
+        assert runtime.slaves[1].eeprom_written and runtime.slaves[1].pdi_type != 0x8d
+        assert runtime.slaves[1].eeprom_prefix == prefix.hex(" ").upper()
+        runtime.dispatch("register_reset", {"position": 2})
+        assert not runtime.slaves[1].eeprom_written and runtime.slaves[1].pdi_type == 0x8d
+        assert runtime.slaves[0] == before
+        assert runtime.dispatch("sync_mapping", {"position": 2})["sms"][0]["expected"] == 128
+    finally:
+        runtime.shutdown()
+
+
 def test_register_reset_failure_refreshes_states_without_invalidating_topology(tmp_path, monkeypatch):
     runtime = BridgeRuntime(
         RecordingWriter(), backend_factory=MockBackend, audit_path=tmp_path / "audit.jsonl",
     )  # type: ignore[arg-type]
     try:
         runtime.dispatch("auto_scan", {"preferred_adapter": "demo0"})
+        runtime._update_eeprom_info(1, eeprom_written=True)
         session_before = runtime.session_id
         original_submit = runtime._submit
         calls = []
@@ -1153,6 +1173,7 @@ def test_register_reset_failure_refreshes_states_without_invalidating_topology(t
         with pytest.raises(RuntimeError, match="RES write failed"):
             runtime.dispatch("register_reset", {"position": 1})
         assert calls[-1] == "read_states"
+        assert runtime.slaves[0].eeprom_written
         snapshot = runtime.snapshot()
         assert snapshot["session_id"] == session_before
         assert snapshot["phase"] == "bus_scanned"
@@ -1318,7 +1339,7 @@ def test_rust_bridge_all_states_continues_and_reports_each_failed_station(monkey
             runtime.dispatch("request_state", {"position": 0, "state": 8})
         assert requested == [1, 2, 3]
         assert str(caught.value) == (
-            "从站 1：SAFEOP → OP 超时，从站未响应；从站 3：SAFEOP → OP 超时，从站未响应"
+            "从站 1 请求 OP 超时，仍为 SAFEOP；从站 3 请求 OP 超时，仍为 SAFEOP"
         )
         assert caught.value.details["positions"] == [1, 3]
         assert runtime.slaves[1].state is EtherCatState.OP
@@ -1507,13 +1528,16 @@ def test_rust_bridge_repairs_other_station_while_cycle_member_runs(monkeypatch) 
 
 
 @pytest.mark.parametrize(
-    ("error_type", "expected"),
+    ("error_type", "detail", "expected"),
     [
-        (RustLayoutError, "从站 1：无法确认输入和输出配置，未能切换到 SAFEOP"),
-        (RustUnsupportedLayoutError, "不支持从站 1 的过程数据配置"),
+        (RustLayoutError, None, "从站 1：无法确认输入和输出配置，未能切换到 SAFEOP"),
+        (RustLayoutError, "邮箱没有响应，读不到 PDO 分配（0x1C12:00）", "从站 1 的邮箱没有响应，读不到 PDO 分配（0x1C12）"),
+        (RustLayoutError, "SM2 配置回读不符", "从站 1：SM2 配置回读不符"),
+        (RustLayoutError, "FMMU1 配置回读不符", "从站 1：FMMU1 配置回读不符"),
+        (RustUnsupportedLayoutError, None, "不支持从站 1 的过程数据配置"),
     ],
 )
-def test_rust_bridge_state_failure_maps_runtime_layout_texts(monkeypatch, error_type, expected) -> None:
+def test_rust_bridge_state_failure_maps_runtime_layout_texts(monkeypatch, error_type, detail, expected) -> None:
     writer = RecordingWriter()
     runtime = _rust_test_runtime(monkeypatch, writer, _rust_test_slaves(1))
     runtime_slaves = list(runtime.slaves)
@@ -1524,6 +1548,7 @@ def test_rust_bridge_state_failure_maps_runtime_layout_texts(monkeypatch, error_
             request.observed = {1: (2, 0)}
             request.begin("transition", EtherCatState(args[1]), (1,))
             cause = error_type("native layout failure")
+            cause.detail = detail
             cause.position = 1
             cause.kind = "layout" if error_type is RustLayoutError else "unsupported_layout"
             raise StateRequestFailure(request, cause)

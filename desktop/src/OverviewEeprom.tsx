@@ -1,14 +1,7 @@
-import { Alert, Box, Card, CardContent, Collapse, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography } from "@mui/material";
-import { CardHeading, useDisclosure } from "./OverviewDisclosure";
-import { decodeEepromPrefix, decodeEepromStatus, type EepromFamily } from "./eepromDiagnostics";
-import { hardwareFamily } from "./escHardware";
+import { Box, Button, Card, CardContent, Collapse, Divider, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography } from "@mui/material";
+import { useDisclosure } from "./OverviewDisclosure";
+import { decodeEepromStatus, eepromDiagnostics } from "./eepromDiagnostics";
 import type { SlaveInfo } from "./types";
-
-/** The EEPROM prefix words share the ESC register numbering, so the profile picks them. */
-function eepromFamily(profile: string): EepromFamily {
-  const family = hardwareFamily(profile);
-  return family === "LAN9252" || family === "LAN9253" || family === "F28P65" ? family : "ET1100";
-}
 
 /** The bit position leads the decoded field; the description column owns the flexible width. */
 const BIT_TABLE_COLUMNS = ["位", "名称", "值", "说明"];
@@ -21,72 +14,57 @@ function HeadRow({ labels }: { labels: string[] }) {
   );
 }
 
-/**
- * EEPROM diagnostics. Collapsed it answers the two questions an operator actually has: what the
- * configuration bytes say (0x0140 / 0x0150) and what the control/status register reports right
- * now. Expanding adds the full sixteen-byte word decode and the control/status bit fields.
- */
-export function OverviewEeprom({ slave, profile }: { slave: SlaveInfo; profile: string }) {
-  const status = decodeEepromStatus(slave.eeprom_status);
-  const prefix = decodeEepromPrefix(slave.eeprom_prefix, eepromFamily(profile), { pdi: slave.pdi_type, pdiConfig: slave.pdi_config });
+export function EepromTag({ slave }: { slave: SlaveInfo }) {
+  const { tag } = eepromDiagnostics(slave);
+  return <span className="state-tag" data-tone={tag.tone}><span className="led" />EEPROM {tag.text}</span>;
+}
+
+export function OverviewEeprom({ slave, profile, disabled, onFlash, onReset }: {
+  slave: SlaveInfo; profile: string; disabled?: boolean; onFlash?: () => void; onReset?: () => void;
+}) {
+  const { family, prefix, type, read, crc, load, config, rows, tag, action } = eepromDiagnostics(slave, profile);
+  const status = decodeEepromStatus(slave.eeprom_status, family);
   const disclosure = useDisclosure("详情", "eeprom-details");
+  const checks = { "EEPROM 类型": type, "读取": read, "校验": crc, "加载": load, "配置": config };
 
   return (
     <Card variant="outlined" className="ov-diagnostic-card">
       <CardContent className="ov-card-body">
         <div className="ov-card-summary">
-        <CardHeading title="EEPROM 诊断" />
-        {slave.sii_status === "blank" ? <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>EEPROM 未烧录，可在“EEPROM”页读取或烧录</Typography>
-          : slave.sii_error && <Alert severity="warning" sx={{ mb: 1 }}>EEPROM 信息读取不完整，仍可在“EEPROM”页读取原始数据</Alert>}
-        <div className="ov-eeprom-pair">
-          <section>
-            <Typography className="ov-section-title">配置区 · 前 16 字节</Typography>
-            {!prefix ? <Alert severity={slave.eeprom_prefix_error ? "warning" : "info"} sx={{ mt: 0.75 }}>{slave.eeprom_prefix_error ? "无法读取 EEPROM 配置区" : "无可用 EEPROM 数据"}</Alert> : <>
-              <Box className="ov-raw-row" sx={{ mt: 0.75 }}>
-                <Typography variant="caption" color="text.secondary">0000:</Typography>
-                <Typography variant="body2" className="mono ov-hexline">{prefix.raw}</Typography>
-              </Box>
-              <TableContainer sx={{ mt: 0.75 }}>
-                <Table size="small" className="overview-data-table ov-pair-table">
-                  <TableBody>
-                    {prefix.rows.map((row) => (
-                      <TableRow key={row.register} hover>
-                        <TableCell><span className="ov-pdi-name">{row.name}</span><Typography component="span" variant="caption" color="text.secondary" className="mono">（{row.register}）</Typography></TableCell>
-                        <TableCell className="ov-col-text">
-                          <Typography component="span" variant="body2" className="mono ov-strong">{row.value}</Typography>
-                          {row.headline ? <Typography component="span" variant="body2" color="text.secondary"> · {row.headline}</Typography> : null}
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </TableContainer>
-            </>}
-          </section>
-          <section>
-            <Typography className="ov-section-title">控制 / 状态 · 0x0502–0x0503</Typography>
-            {!status ? <Alert severity={slave.eeprom_status_error ? "warning" : "info"} sx={{ mt: 0.75 }}>{slave.eeprom_status_error ? "无法读取 EEPROM 状态" : "无可用寄存器数据"}</Alert> : <>
-              <Box className="ov-raw-row" sx={{ mt: 0.75 }}>
-                <Typography variant="caption" color="text.secondary">值</Typography>
-                <Typography variant="body2" className="mono ov-strong">{status.raw}</Typography>
-                <Typography variant="caption" color="text.secondary">BIN</Typography>
-                <Typography variant="body2" className="mono ov-binary">{status.binary}</Typography>
-              </Box>
-              <TableContainer sx={{ mt: 0.75 }}>
-                <Table size="small" className="overview-data-table ov-pair-table">
-                  <TableBody>
-                    {status.summary.map((field) => (
-                      <TableRow key={field.bits} hover className={field.error ? "ov-row-error" : undefined}>
-                        <TableCell>{field.name}</TableCell>
-                        <TableCell className="ov-col-text">{field.description}</TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </TableContainer>
-            </>}
-          </section>
-        </div>
+          <Box className="panel-head ov-eeprom-head">
+            <Typography variant="h6" className="panel-head-title">EEPROM 诊断</Typography>
+            <span className="state-tag" data-tone={tag.tone}><span className="led" />{tag.text}</span>
+            {action && <Button size="small" variant="outlined" disabled={action === "复位 ESC" && disabled}
+              onClick={action === "复位 ESC" ? onReset : onFlash}>{action}</Button>}
+          </Box>
+          <Typography className="ov-section-title">加载检查</Typography>
+          <div>
+            {Object.entries(checks).map(([label, check]) => <div className="kv-identity ov-check" key={label}>
+              <span className="section-label">{label}</span>
+              <span className="ov-result" data-tone={check.tone}>
+                {check !== type && check.text !== "—" && <i className="led" data-tone={check.tone} />}{check.text}
+              </span>
+              <span className={check.note?.match(/^(CRC|0x)/) ? "mono" : undefined} data-tone={check.tone === "ok" ? undefined : check.tone}>{check.note}</span>
+            </div>)}
+          </div>
+          <Divider sx={{ my: 1.5 }} />
+          <Typography className="ov-section-title">配置对照</Typography>
+          <div>
+            <div className="kv-identity ov-config">{["配置", "EEPROM", "芯片当前值", "说明"].map(label => <span key={label}>{label}</span>)}</div>
+            {rows.map(row => <div className="kv-identity ov-config" key={row.address}>
+              <span className="section-label">{row.name} <small className="mono">{row.address}</small></span>
+              <span className="mono ov-strong">{row.value}</span>
+              <span className="mono ov-strong" data-tone={row.different ? "warn" : undefined}>{row.current}</span>
+              <span title={row.note}>{row.note}</span>
+            </div>)}
+          </div>
+          <Box className="ov-raw-row" sx={{ mt: 1.25 }}>
+            <Typography variant="caption" className="mono">0x0000–0x000F</Typography>
+            <Typography variant="body2" className="mono ov-strong ov-hexline">
+              {prefix ? prefix.raw.split(" ").map((byte, index) =>
+                <span key={index} data-tone={index === 14 && crc.text === "错误" ? "err" : undefined}>{index ? " " : ""}{byte}</span>) : "—"}
+            </Typography>
+          </Box>
         </div>
         <span className="ov-card-tail">{disclosure.button}</span>
         {/* Detail: the prefix word decode and the control/status bit fields. */}
@@ -110,7 +88,7 @@ export function OverviewEeprom({ slave, profile }: { slave: SlaveInfo; profile: 
               </TableContainer>
             </section>}
             {status && <section>
-              <Typography variant="caption" className="mono ov-group-title">控制 / 状态 · 0x0502–0x0503 · <b>{status.raw}</b></Typography>
+              <Typography variant="caption" className="mono ov-group-title">控制 / 状态 · 0x0502–0x0503 · <b>{status.raw}</b> · BIN {status.binary}</Typography>
               <TableContainer>
                 <Table size="small" className="overview-data-table">
                   <HeadRow labels={BIT_TABLE_COLUMNS} />

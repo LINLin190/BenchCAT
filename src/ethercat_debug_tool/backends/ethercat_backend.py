@@ -399,6 +399,9 @@ class EthercatBackend:
             identity_valid=item.identity_valid,
             scan_errors=item.scan_errors,
             pdi_config=item.pdi_config,
+            dl_status=item.dl_status,
+            esc_config=item.esc_config,
+            sync_latch_config=item.sync_latch_config,
         )
         read_errors = [error for error in item.scan_errors if "0x0130" in error or "0x0134" in error]
         raw = None if any("0x0130" in error for error in read_errors) else item.state
@@ -442,15 +445,7 @@ class EthercatBackend:
                     states.append(_state_observation(info, raw_state, al_code, read_error))
                 self._slaves = [self._sm_info(info, deadline=deadline) for info in states]
                 if refresh_eeprom:
-                    refreshed = []
-                    for info in self._slaves:
-                        try:
-                            status = self._read_passive_register(info.position, 0x0502, 2, traversal=True)
-                        except CommunicationError as exc:
-                            refreshed.append(replace(info, eeprom_status=None, eeprom_status_error=str(exc)))
-                        else:
-                            refreshed.append(replace(info, eeprom_status=status, eeprom_status_error=None))
-                    self._slaves = refreshed
+                    self._slaves = [self._refresh_eeprom_registers(info) for info in self._slaves]
                 self._sync_rust_slaves()
                 if any(info.state_error for info in self._slaves):
                     raise StateReadFailure(list(self._slaves))
@@ -460,6 +455,31 @@ class EthercatBackend:
             except Exception as exc:
                 raise CommunicationError(f"读取从站状态失败：{exc}") from exc
         raise CommunicationError("无法读取从站状态：网卡未打开")
+
+    def update_eeprom_info(self, position: int, **changes: Any) -> SlaveInfo:
+        info = replace(self._slaves[position - 1], **changes)
+        self._slaves[position - 1] = self._refresh_eeprom_registers(info)
+        self._sync_rust_slaves()
+        return self._slaves[position - 1]
+
+    def _refresh_eeprom_registers(self, info: SlaveInfo) -> SlaveInfo:
+        values = {}
+        errors = {}
+        for address in (0x0502, 0x0110, 0x0140, 0x0150):
+            try:
+                values[address] = self._read_passive_register(info.position, address, 2, traversal=True)
+            except CommunicationError as exc:
+                values[address] = None
+                errors[address] = str(exc)
+        pdi, config = values[0x0140], values[0x0150]
+        other_errors = tuple(error for error in info.scan_errors
+                             if not any(f"0x{address:04X}" in error for address in values))
+        return replace(info, eeprom_status=values[0x0502], eeprom_status_error=errors.get(0x0502),
+                       scan_errors=other_errors + tuple(errors.values()),
+                       dl_status=values[0x0110], pdi_type=None if pdi is None else pdi & 0xff,
+                       esc_config=None if pdi is None else pdi >> 8,
+                       pdi_config=None if config is None else config & 0xff,
+                       sync_latch_config=None if config is None else config >> 8)
 
     def probe_states(self) -> list[SlaveInfo]:
         self._require_connection()
@@ -821,7 +841,7 @@ class EthercatBackend:
             RustUnsupportedLayoutError, RustNotInCycle, RustOutputLength, RustNotConfigured,
         )):
             wrapped = type(exc)(str(exc))
-            for key in ("kind", "position", "from_state", "to_state", "al_status", "al_code"):
+            for key in ("kind", "position", "from_state", "to_state", "al_status", "al_code", "detail"):
                 if hasattr(exc, key):
                     setattr(wrapped, key, getattr(exc, key))
             return wrapped
@@ -889,6 +909,15 @@ class EthercatBackend:
             return channel.sdo_read_batch(position, items)
         except (PassiveDiscoveryError, ValueError) as exc:
             raise self._normalize_error(exc, "读取对象值") from exc
+
+    def sm_expectations(self, position: int, mailbox_ready: bool) -> list[list[int | None]]:
+        try:
+            return self._passive.sm_expectations(position, mailbox_ready)
+        except PassiveDiscoveryError as exc:
+            if getattr(exc, "kind", None) != "failed":
+                raise self._normalize_error(exc, "读取同步管理器配置") from exc
+            logger.warning("Slave %s SII unavailable: %s", position, exc)
+            return []
 
     def read_pdo_mapping(self, position: int, direction: PdoDirection) -> list[PdoEntry]:
         channel = self._passive
