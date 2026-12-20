@@ -1,15 +1,16 @@
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type Dispatch, type RefObject, type ReactNode, type SetStateAction } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { Button, Card, TextField } from "@mui/material";
-import { ExpandMore } from "@mui/icons-material";
+import { Button, Card, InputAdornment, Tab, Tabs, TextField } from "@mui/material";
+import { ExpandMore, SearchRounded } from "@mui/icons-material";
 import { BridgeRequestError, bridgeRequest } from "./api";
 import { cia402Index, isCia402 } from "./cia402";
 import { cycleStore } from "./cycleStore";
-import { EmptyState } from "./pageShared";
+import { EmptyState, RegisterDetailsPanel } from "./pageShared";
+import { matchesEntry, pdoId, useDataView, type DataNavigation } from "./dataView";
 import { isSlaveStateUnknown } from "./slaveState";
-import { hex, slaveInCycle, stateLabel, type PdoEntry, type PdoMapping, type SlaveInfo, type WorkbenchStatus } from "./types";
+import { hex, slaveInCycle, stateLabel, type CoeDictionary, type PdoEntry, type PdoMapping, type SlaveInfo, type WorkbenchStatus } from "./types";
 import { entryHex, formatEntryValue, formatSdoString, littleEndianHex, littleEndianValue, parseSdoString, type StringMode } from "./valueCodec";
-import { ValueEditor, type CellEdit, type EditorValue } from "./ValueEditor";
+import { ValueEditor, type EditorValue, type ValueEditorProps } from "./ValueEditor";
 
 type Run = <T>(operation: () => Promise<T>, success?: string) => Promise<T | undefined>;
 export type PdoMappingState = PdoMapping | "loading" | "failed" | "writing";
@@ -35,18 +36,47 @@ function stringMode(entry: PdoEntry): StringMode | undefined {
   return entry.data_type === "STRING" ? "ascii" : entry.data_type === "OCTET_STRING" || entry.data_type === "WSTRING" ? "octets" : undefined;
 }
 
-function ProcessImage({ raw, image }: { raw?: string; image?: Uint8Array }) {
-  const text = image && Array.from(image, (byte, i) => {
-    const separator = i === 0 ? "" : i % 4 === 0 ? "  " : " ";
-    return separator + byte.toString(16).toUpperCase().padStart(2, "0");
-  }).join("");
-  return <div className="process-image">
-    <span className="process-image-label">过程映像</span>
-    <span className={text ? "mono process-image-bytes" : "process-image-empty"}>{text || (raw ? "数据已失效" : "尚无周期数据")}</span>
-  </div>;
+export function pdoRows(entries: PdoEntry[], query: string) {
+  const rows: { entries: PdoEntry[]; channels: boolean }[] = [];
+  for (let i = 0; i < entries.length;) {
+    const first = entries[i++];
+    if (!first.index) continue;
+    const run = [first];
+    if (first.bit_length === 1) {
+      while (i < entries.length) {
+        const next = entries[i];
+        if (next.pdo_index !== first.pdo_index || next.index !== first.index || next.bit_length !== 1
+          || next.bit_offset !== first.bit_offset + run.length) break;
+        run.push(next);
+        i++;
+      }
+    }
+    // Group before filtering so a search hit keeps its channel controls.
+    const visible = run.filter(entry => matchesEntry(entry.index, entry.subindex, entry.name ?? "", entry.data_type ?? "", query));
+    const width = run.length >= 4 ? 4 : 1;
+    for (let j = 0; j < visible.length; j += width) rows.push({ entries: visible.slice(j, j + width), channels: width === 4 });
+  }
+  return rows;
 }
 
-export function ProcessDataPage({ slave, status, run, actionsHost, mappingKey, version, mappingState, readAttempts, onMapping }: {
+function ImagePosition({ entry, image }: { entry: PdoEntry; image?: Uint8Array }) {
+  const first = Math.floor(entry.bit_offset / 8);
+  const last = Math.floor((entry.bit_offset + entry.bit_length - 1) / 8);
+  const start = Math.max(0, Math.min(first, Math.floor((first + last - 15) / 2), (image?.length ?? 0) - 16));
+  return <>
+    <h4>在过程映像中的位置<small>字节 {first}{first !== last && `–${last}`}{entry.bit_length === 1 && ` · 位 ${entry.bit_offset % 8}`}</small></h4>
+    {image && <div className="image-window mono">{Array.from(image.slice(start, start + 16), (byte, i) =>
+      <span key={i} title={`字节 ${start + i}`} data-on={start + i >= first && start + i <= last}>{hex(byte, 2).slice(2)}</span>)}</div>}
+    {entry.bit_length === 1 && <div className="image-bits mono">{Array.from({ length: 8 }, (_, i) => 7 - i).map(bit =>
+      <div key={bit} data-on={bit === entry.bit_offset % 8}><small>{bit}</small>{image?.[first] === undefined ? "—" : (image[first] >> bit) & 1}</div>)}</div>}
+    <h4>所属 PDO</h4>
+    <div className="data-meta-grid"><span>PDO</span><div>{hex(entry.pdo_index)} {entry.pdo_name}</div>
+      <span>方向</span><div>{entry.direction === "rx" ? "主站 → 从站" : "从站 → 主站"}</div></div>
+  </>;
+}
+
+export function ProcessDataPage({ slave, status, run, actionsHost, mappingKey, version, mappingState, readAttempts, onMapping, memory, onJump, dictionary }: DataNavigation & {
+  dictionary?: CoeDictionary;
   slave?: SlaveInfo;
   status: WorkbenchStatus;
   run: Run;
@@ -58,7 +88,8 @@ export function ProcessDataPage({ slave, status, run, actionsHost, mappingKey, v
   onMapping: (key: string, version: number, state?: PdoMappingState) => void;
 }) {
   const [bytesWriting, setBytesWriting] = useState(false);
-  const [edit, setEdit] = useState<CellEdit>();
+  const navigation = useDataView(memory, `process:${mappingKey}`, typeof mappingState === "object");
+  const { edit, setEdit } = navigation;
   const position = slave?.position;
   const knownState = slave && !isSlaveStateUnknown(slave) ? slave.state : undefined;
   const canRead = knownState === 2 || knownState === 4 || knownState === 8;
@@ -103,15 +134,18 @@ export function ProcessDataPage({ slave, status, run, actionsHost, mappingKey, v
   return <>
     {actions}
     <ProcessDataPanels slave={slave} inCycle={slaveInCycle(status, slave.position)} knownState={knownState}
-      mappingState={mappingState} run={run} edit={edit} setEdit={setEdit} bytesWriting={bytesWriting} setBytesWriting={setBytesWriting} />
+      mappingState={mappingState} run={run} navigation={navigation} dictionary={dictionary} onJump={onJump}
+      running={status.cycle_running} bytesWriting={bytesWriting} setBytesWriting={setBytesWriting} />
   </>;
 }
 
-function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, edit, setEdit, bytesWriting, setBytesWriting }: {
+function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navigation, dictionary, onJump, running, bytesWriting, setBytesWriting }: {
   slave: SlaveInfo; inCycle: boolean; knownState?: number; mappingState?: PdoMappingState; run: Run;
-  edit?: CellEdit; setEdit: Dispatch<SetStateAction<CellEdit | undefined>>;
+  navigation: ReturnType<typeof useDataView>; dictionary?: CoeDictionary; onJump: DataNavigation["onJump"]; running: boolean;
   bytesWriting: boolean; setBytesWriting: (writing: boolean) => void;
 }) {
+  const { view, setView, edit, setEdit, select, list } = navigation;
+  const period = useSyncExternalStore(cycleStore.subscribe, () => cycleStore.snapshot()?.period_us);
   const mounted = useRef(false);
   useLayoutEffect(() => {
     mounted.current = true;
@@ -177,46 +211,53 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, edit
     : mappingState === "loading" ? "正在读取映射…"
     : mappingState === "failed" ? "未能读取映射" : !mapping ? "尚未读取映射" : undefined;
 
-  function rows(entries: PdoEntry[] | undefined, image: Uint8Array | undefined, outputSection: boolean) {
-    if (mappingMessage || !entries?.length) return <tr><td colSpan={6} className="pdo-empty">{mappingMessage ?? "没有映射条目"}</td></tr>;
-    return entries.map((entry, i) => {
-      const gap = entry.index === 0;
-      const raw = gap ? undefined : entryRaw(image, entry);
-      const ciaIndex = cia402Index(entry.index, entry.subindex, cia402);
-      const mode = stringMode(entry);
-      const data = raw !== undefined && mode ? littleEndianHex(raw, entry.bit_length) : undefined;
-      const text = data !== undefined && mode ? formatSdoString(data, mode) : undefined;
-      const name = entry.name || "—";
-      const address = entryIndex(entry);
-      const writable = outputSection && inCycle && !bytesWriting && entry.bit_length >= 1 && entry.bit_length <= 64;
-      const after = <>
-        <td>{gap ? "" : entry.data_type || "—"}</td><td className="mono pdo-index">{gap ? "" : address}</td>
-        <td className="mono data-number">{byteBits(entry.bit_offset)}</td><td className="mono data-number">{byteBits(entry.bit_length)}</td>
-      </>;
-      const id = `${outputSection ? "rx" : "tx"}:${i}`;
-      return <Fragment key={id}>
-        {(i === 0 || entries[i - 1].pdo_index !== entry.pdo_index) && <tr className="pdo-group">
-          <td colSpan={6}><span className="mono">{hex(entry.pdo_index)}</span>{entry.pdo_name && <span className="pdo-group-name">{entry.pdo_name}</span>}</td>
-        </tr>}
-        {gap ? <tr className="data-row pdo-gap"><td>（填充）</td><td />{after}</tr>
-          : <ValueEditor id={id} edit={edit} setEdit={setEdit} spec={entry} mode={mode} raw={mode ? undefined : raw} data={data} text={text}
-            label={`写入 ${entry.name || address}`} ciaIndex={ciaIndex}
-            currentMode={ciaIndex === undefined ? undefined : modes.get(entry.index - ciaIndex)}
-            toggle={outputSection} hint={outputSection && !inCycle ? "周期通信中可写入" : undefined}
-            write={writable ? value => writeEntry(entry, value) : undefined}
-            before={<td className="data-name" title={entry.name}>{name}</td>} after={after} />}
-      </Fragment>;
-    });
+  const query = view.search.trim().toLowerCase();
+  const inputs = view.category === 2 ? [] : pdoRows(mapping?.tx ?? [], query);
+  const outputs = view.category === 1 ? [] : pdoRows(mapping?.rx ?? [], query);
+  const visible = [...inputs, ...outputs].flatMap(row => row.entries);
+  const selected = visible.find(entry => pdoId(entry) === view.selected);
+  const columns = selected ? 3 : 6;
+  useEffect(() => {
+    if (mapping && view.selected && !selected) select();
+  }, [mapping, selected, view.selected]);
+
+  function editor(entry: PdoEntry): ValueEditorProps {
+    const outputSection = entry.direction === "rx";
+    const raw = entryRaw(outputSection ? outputImage : inputImage, entry);
+    const ciaIndex = cia402Index(entry.index, entry.subindex, cia402);
+    const mode = stringMode(entry);
+    const data = raw !== undefined && mode ? littleEndianHex(raw, entry.bit_length) : undefined;
+    const name = entry.name || entryIndex(entry);
+    const writable = outputSection && inCycle && !bytesWriting && entry.bit_length >= 1 && entry.bit_length <= 64;
+    const id = pdoId(entry);
+    return {
+      id, edit, setEdit, spec: entry, mode, raw: mode ? undefined : raw, data,
+      text: data !== undefined && mode ? formatSdoString(data, mode) : undefined,
+      selected: entry === selected, onSelect: () => select(id), label: `写入 ${name}`, ciaIndex,
+      currentMode: ciaIndex === undefined ? undefined : modes.get(entry.index - ciaIndex),
+      toggle: outputSection, hint: outputSection && !inCycle ? "周期通信中可写入" : undefined,
+      write: writable ? value => writeEntry(entry, value) : undefined,
+    };
   }
 
-  const section = (title: string, size: number | null | undefined, entries: PdoEntry[] | undefined,
-    image: Uint8Array | undefined, raw: string | undefined, extra?: ReactNode, outputSection = false) =>
-    <tbody>
-      <tr className="pdo-section"><td colSpan={6}><div className="pdo-section-head">
-        <strong>{title}</strong><span className="mono process-size">{byteSize(mapping && slave.pdo_size_source !== "unknown" ? size : undefined)}</span>{extra}
+  function section(outputSection: boolean, rows: ReturnType<typeof pdoRows>) {
+    if (view.category === (outputSection ? 1 : 2) || (query && !rows.length)) return null;
+    const size = outputSection ? slave.output_size : slave.input_size;
+    const image = outputSection ? outputImage : inputImage;
+    const imageText = image ? Array.from(image, byte => hex(byte, 2).slice(2)).join(" ")
+      : !outputSection && inputInvalid ? "数据已失效" : "尚无周期数据";
+    return <tbody>
+      <tr className="pdo-section"><td colSpan={columns}><div className="pdo-section-head">
+        <strong>{outputSection ? "输出 · RxPDO" : "输入 · TxPDO"}</strong>
+        <span className="mono process-size">{byteSize(mapping && slave.pdo_size_source !== "unknown" ? size : undefined)}</span>
+        <span className="mono process-image-bytes" title={imageText}>{imageText}</span>
+        {outputSection && inCycle && Boolean(slave.output_size) && <Button size="small" variant="text" className="process-byte-toggle"
+          aria-expanded={bytesExpanded} endIcon={<ExpandMore />} onClick={() => {
+            if (!bytesExpanded) setOutput(formatSdoString(rawOutput ?? "", "octets"));
+            setBytesExpanded(!bytesExpanded);
+          }}>按字节写入</Button>}
       </div></td></tr>
-      {rows(entries, image, outputSection)}
-      {outputSection && inCycle && Boolean(slave.output_size) && bytesExpanded && <tr><td className="process-byte-cell" colSpan={6}>
+      {outputSection && inCycle && Boolean(slave.output_size) && bytesExpanded && <tr><td className="process-byte-cell" colSpan={columns}>
         <div className="process-byte-editor">
           <TextField fullWidth size="small" placeholder="例如 0F 00 00 00 …" value={output} onChange={event => setOutput(event.target.value)}
             disabled={bytesWriting} error={Boolean(outputError)}
@@ -235,28 +276,73 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, edit
             }}>{bytesWriting ? "写入中…" : "写入"}</Button>
         </div>
       </td></tr>}
-      <tr><td className="process-image-cell" colSpan={6}><ProcessImage raw={raw} image={image} /></td></tr>
-    </tbody>;
 
-  return (
-    <div className="process-panels">
-      {notice && <div className="process-notice" data-warn={inCycle && inputInvalid}>{notice}</div>}
-      <Card className="process-card">
-        <table className="data-table pdo-table">
-          <colgroup><col /><col style={{ width: "38%" }} /><col style={{ width: 84 }} /><col style={{ width: 106 }} /><col style={{ width: 60 }} /><col style={{ width: 60 }} /></colgroup>
-          <thead><tr>
-            <th scope="col">名称</th><th scope="col">在线值</th><th scope="col">类型</th><th scope="col">索引</th>
-            <th scope="col" className="data-number">偏移</th><th scope="col" className="data-number">大小</th>
-          </tr></thead>
-          {section("输入 · TxPDO", slave.input_size, mapping?.tx, inputImage, rawInput)}
-          {section("输出 · RxPDO", slave.output_size, mapping?.rx, outputImage, rawOutput,
-            inCycle && Boolean(slave.output_size) && <Button size="small" variant="text" className="process-byte-toggle" aria-expanded={bytesExpanded} endIcon={<ExpandMore />}
-              onClick={() => {
-                if (!bytesExpanded) setOutput(formatSdoString(rawOutput ?? "", "octets"));
-                setBytesExpanded(!bytesExpanded);
-              }}>按字节写入</Button>, true)}
-        </table>
-      </Card>
+      {mappingMessage || !rows.length ? <tr><td colSpan={columns} className="pdo-empty">{mappingMessage ?? "没有映射条目"}</td></tr>
+        : rows.map(({ entries, channels }, i) => {
+          const entry = entries[0];
+          const last = entries[entries.length - 1];
+          return <Fragment key={pdoId(entry)}>
+            {(i === 0 || rows[i - 1].entries[0].pdo_index !== entry.pdo_index) && <tr className="pdo-group">
+              <td colSpan={columns}><span className="mono">{hex(entry.pdo_index)}</span><span className="pdo-group-name">{entry.pdo_name}</span></td>
+            </tr>}
+            {channels ? <tr className="data-row channel-row" data-value-row="">
+              <td className="mono pdo-index">{entryIndex(entry)}{last !== entry && `–${hex(last.subindex, 2).slice(2)}`}</td>
+              <td colSpan={columns - 1}><div className="pdo-channels">{entries.map(item =>
+                <ValueEditor key={pdoId(item)} {...editor(item)} tile={item.name || entryIndex(item)} />)}</div></td>
+            </tr> : <ValueEditor {...editor(entry)}
+              before={<><td className="mono pdo-index">{entryIndex(entry)}</td>
+                <td className="data-name" title={entry.name}>{entry.name || "—"}</td></>}
+              after={!selected && <><td title={entry.data_type}>{entry.data_type || "—"}</td>
+                <td className="mono data-number">{byteBits(entry.bit_offset)}</td>
+                <td className="data-number">{entry.bit_length} 位</td></>} />}
+          </Fragment>;
+        })}
+    </tbody>;
+  }
+
+  const coeTarget = selected && dictionary?.objects.find(object => object.index === selected.index)
+    ?.entries.some(entry => entry.subindex === selected.subindex);
+  const filter = (category: number, search: string) => {
+    if (edit?.writing) return;
+    setEdit(undefined);
+    setView({ ...view, category, search });
+  };
+  return <>
+    <div className="coe-toolbar pdo-toolbar">
+      <Tabs className="register-view-tabs" value={view.category} onChange={(_, category) => filter(category, view.search)} aria-label="过程数据方向">
+        {["全部", "输入", "输出"].map(label => <Tab key={label} label={label} />)}
+      </Tabs>
+      <TextField className="register-search" size="small" value={view.search} disabled={edit?.writing}
+        onChange={event => filter(view.category, event.target.value)} placeholder="搜索名称或索引，例如 6041"
+        inputProps={{ "aria-label": "搜索名称或索引" }}
+        InputProps={{ startAdornment: <InputAdornment position="start"><SearchRounded sx={{ fontSize: 16 }} /></InputAdornment> }} />
     </div>
-  );
+    {notice && <div className="process-notice coe-notice" data-warn={inCycle && inputInvalid}>{notice}</div>}
+    <div className="data-workspace">
+      <Card className="data-list" variant="outlined">
+        <div ref={list} className="data-scroll">
+          <table className="data-table pdo-table">
+            <colgroup><col style={{ width: 106 }} /><col /><col style={{ width: 276 }} />
+              {!selected && <><col style={{ width: 126 }} /><col style={{ width: 86 }} /><col style={{ width: 84 }} /></>}</colgroup>
+            <thead><tr><th scope="col">索引</th><th scope="col">名称</th><th scope="col">在线值</th>
+              {!selected && <><th scope="col">类型</th><th scope="col" className="data-number">偏移</th><th scope="col" className="data-number">大小</th></>}
+            </tr></thead>
+            {section(false, inputs)}{section(true, outputs)}
+            {query && !visible.length && <tbody><tr><td colSpan={columns} className="pdo-empty">{mappingMessage ?? "没有匹配的条目"}</td></tr></tbody>}
+          </table>
+        </div>
+        <footer className="data-footer"><span>{visible.length} 项</span>
+          <span>通信周期 {running ? period ? `${period / 1000} ms` : "—" : "未运行"}</span></footer>
+      </Card>
+      <RegisterDetailsPanel open={Boolean(selected)} animate>{selected && <ValueEditor key={pdoId(selected)} {...editor(selected)} details={{
+        name: selected.name || "—", address: entryIndex(selected), close: () => select(),
+        meta: `${selected.data_type || "—"} · ${selected.bit_length} 位 · ${selected.direction === "rx" ? "输出" : "输入"}`,
+        children: <>
+          <ImagePosition entry={selected} image={selected.direction === "rx" ? outputImage : inputImage} />
+          {coeTarget && <div className="data-links"><button disabled={edit?.writing}
+            onClick={() => onJump(`${selected.index}:${selected.subindex}`, selected.index)}>在 CoE 中查看</button></div>}
+        </>,
+      }} />}</RegisterDetailsPanel>
+    </div>
+  </>;
 }

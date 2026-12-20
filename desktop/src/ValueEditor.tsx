@@ -1,17 +1,13 @@
 import { useEffect, useRef, useState, type Dispatch, type KeyboardEvent, type ReactNode, type SetStateAction } from "react";
-import { Button, CircularProgress, Paper, Popper } from "@mui/material";
-import { Check, ExpandMore } from "@mui/icons-material";
+import { Button, Card, CircularProgress, IconButton, Paper, Popper } from "@mui/material";
+import { Check, CloseRounded, ContentCopyRounded, RefreshRounded } from "@mui/icons-material";
 import { cia402BitNames, cia402Description, cia402Modes } from "./cia402";
 import { entryHex, formatEntryValue, integerKind, parseDraft, parseSdoString, type StringMode, type ValueSpec } from "./valueCodec";
 
 export type EditorValue = { raw: bigint; data?: string } | { data: string };
 export type CellEdit = {
-  id: string; draft: string; error?: string; writing?: boolean; select?: boolean; height?: number;
+  id: string; draft: string; error?: string; writing?: boolean; select?: boolean; inline?: boolean;
   original?: { draft: string; value: EditorValue };
-};
-type EditState = {
-  edit: CellEdit | undefined;
-  setEdit: Dispatch<SetStateAction<CellEdit | undefined>>;
 };
 
 export function booleanWriteValue(current: boolean | undefined, key: string) {
@@ -20,56 +16,84 @@ export function booleanWriteValue(current: boolean | undefined, key: string) {
   return current ? "0" : "1";
 }
 
+export function bitDraft(current: bigint, bit: number, spec: ValueSpec, draft: string) {
+  const next = current ^ (1n << BigInt(bit));
+  if (/^0x/i.test(draft.trim())) return entryHex(next, spec.bit_length);
+  return (integerKind(spec) === "signed" ? BigInt.asIntN(spec.bit_length, next) : next).toString();
+}
+
+export type ValueEditorProps = {
+  id: string;
+  edit: CellEdit | undefined;
+  setEdit: Dispatch<SetStateAction<CellEdit | undefined>>;
+  spec?: ValueSpec;
+  mode?: StringMode;
+  raw?: bigint;
+  data?: string;
+  text?: string;
+  readError?: string;
+  readReason?: string;
+  hint?: string;
+  label: string;
+  ciaIndex?: number;
+  currentMode?: number;
+  description?: string;
+  encoded?: boolean;
+  toggle?: boolean;
+  changed?: boolean;
+  write?: (value: EditorValue) => Promise<string | undefined>;
+  before?: ReactNode;
+  after?: ReactNode;
+  tile?: string;
+  selected?: boolean;
+  onSelect?: () => void;
+  details?: {
+    name: string; address: string; meta: string; close: () => void;
+    refresh?: () => void; refreshDisabled?: boolean; children?: ReactNode;
+  };
+};
+
 export function ValueEditor({ id, edit, setEdit, spec, mode, raw, data, text, readError, readReason, hint, label, ciaIndex, currentMode,
-  toggle, changed, write, before, after, className = "" }: EditState & {
-    id: string;
-    spec?: ValueSpec;
-    mode?: StringMode;
-    raw?: bigint;
-    data?: string;
-    text?: string;
-    readError?: string;
-    readReason?: string;
-    hint?: string;
-    label: string;
-    ciaIndex?: number;
-    currentMode?: number;
-    toggle?: boolean;
-    changed?: boolean;
-    write?: (value: EditorValue) => Promise<string | undefined>;
-    before: ReactNode;
-    after?: ReactNode;
-    className?: string;
-  }) {
+  toggle, changed, write, before, after, tile, selected, onSelect, details, description, encoded }: ValueEditorProps) {
   const row = useRef<HTMLTableRowElement>(null);
-  const cell = useRef<HTMLTableCellElement>(null);
+  const channel = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const [success, setSuccess] = useState(false);
-  const successTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  useEffect(() => () => clearTimeout(successTimer.current), []);
+  const [copy, setCopy] = useState("");
+  useEffect(() => {
+    if (!success) return;
+    const timer = setTimeout(() => setSuccess(false), 1500);
+    return () => clearTimeout(timer);
+  }, [success]);
+  useEffect(() => {
+    if (!copy) return;
+    const timer = setTimeout(() => setCopy(""), 1500);
+    return () => clearTimeout(timer);
+  }, [copy]);
 
   const pending = edit?.id === id ? edit : undefined;
   const formatted = raw !== undefined && spec ? formatEntryValue(raw, spec) : undefined;
   const value = text ?? formatted?.decimal ?? formatted?.hex;
   const boolean = spec?.bit_length === 1 || spec?.data_type === "BOOL";
-  const modeList = ciaIndex === 0x6060 || ciaIndex === 0x6061;
-  const bitNames = cia402BitNames(ciaIndex, currentMode);
   const bits = spec?.bit_length ?? 0;
-  const kind = spec && integerKind(spec);
-  const writable = Boolean(write);
-  const blocked = !writable || Boolean(edit?.writing);
-  const parsed = pending && spec && !mode ? parseDraft(pending.draft, spec) : undefined;
-  const draftRaw = parsed && "raw" in parsed ? parsed.raw : undefined;
-  const showBits = !boolean && !modeList && (kind || bitNames) && [8, 16, 32].includes(bits);
+  const blocked = !write || Boolean(edit?.writing);
   const displayed = raw !== undefined && boolean && !readError ? raw !== 0n : undefined;
-  const chooseBit = boolean && pending && !pending.writing;
-  const action = !writable || !boolean ? undefined : (displayed === undefined
+  const action = !write || !boolean ? undefined : (displayed === undefined
     ? "当前值未知，点击开关或按空格选择写 0 或写 1" : `点击开关或按空格写入 ${displayed ? 0 : 1}`)
-    + "，F2 / Enter 选择，按 0 / 1 直接写入";
-  const focusRow = () => row.current?.focus({ preventScroll: true });
+    + (tile ? "，Enter 查看详情，F2 选择，按 0 / 1 直接写入" : "，F2 / Enter 选择，按 0 / 1 直接写入");
+  const meaning = description ?? (raw !== undefined ? cia402Description(ciaIndex, raw) : undefined);
+  const failure = readError && `读取失败：${readReason ?? readError}`;
+  const title = [pending?.error, readError || value, formatted?.decimal !== undefined && formatted.hex, meaning, hint, action].filter(Boolean).join(" · ");
+  const focusRow = () => (channel.current ?? row.current)?.focus({ preventScroll: true });
 
-  function change(draft: string) {
-    setEdit({ id, draft, height: pending?.height, original: pending?.original });
+  function start(): CellEdit {
+    const draft = raw !== undefined && spec ? formatEntryValue(raw, spec, true).decimal ?? value ?? "" : value ?? "";
+    const source = raw !== undefined ? { raw, data } : data !== undefined ? { data } : undefined;
+    return { id, draft, original: source && value !== undefined ? { draft, value: source } : undefined };
+  }
+
+  function change(draft: string, inline = false) {
+    setEdit({ ...(pending ?? start()), draft, inline, select: false, error: undefined });
   }
 
   function cancel() {
@@ -80,42 +104,37 @@ export function ValueEditor({ id, edit, setEdit, spec, mode, raw, data, text, re
 
   async function submit(draft: string) {
     if (!write || edit?.writing || !spec) return;
-    const original = pending?.original;
+    const current = pending ?? (boolean ? { id, draft } : start());
+    const original = current.original;
     const result = original?.draft === draft ? original.value : mode ? parseSdoString(draft, mode) : parseDraft(draft, spec);
     if ("error" in result) {
-      setEdit({ id, draft, error: result.error, height: pending?.height, original });
+      setEdit({ ...current, draft, error: result.error });
       return;
     }
     setSuccess(false);
-    clearTimeout(successTimer.current);
-    const writing = { id, draft, writing: true, height: pending?.height, original };
+    const writing = { ...current, draft, writing: true, error: undefined };
     setEdit(writing);
     const error = await write(result);
-    if (!row.current) return;
-    setEdit(current => current !== writing ? current : error ? { ...writing, writing: false, error } : undefined);
+    setEdit(active => active !== writing ? active : error ? { ...writing, writing: false, error } : undefined);
     if (!error) {
       setSuccess(true);
-      successTimer.current = setTimeout(() => setSuccess(false), 1500);
       focusRow();
     }
   }
 
   function open(initial?: string) {
-    if (blocked || pending) return;
+    if (blocked) return;
     if (boolean) {
       const next = booleanWriteValue(displayed, initial ?? "click");
       if (next === undefined) setEdit({ id, draft: "" });
       else void submit(next);
       return;
     }
-    const draft = raw !== undefined && spec ? formatEntryValue(raw, spec, true).decimal ?? value ?? "" : value ?? "";
-    const source = raw !== undefined ? { raw, data } : data !== undefined ? { data } : undefined;
-    setEdit({ id, draft: initial ?? draft, select: initial === undefined,
-      original: source && value !== undefined ? { draft, value: source } : undefined,
-      height: cell.current?.firstElementChild?.getBoundingClientRect().height });
+    const current = pending ?? start();
+    setEdit({ ...current, inline: true, draft: initial ?? current.draft, select: initial === undefined });
   }
 
-  function rowKey(event: KeyboardEvent<HTMLTableRowElement>) {
+  function rowKey(event: KeyboardEvent<HTMLElement>) {
     if (event.target !== event.currentTarget && !(event.target as HTMLElement).matches(".value-switch")) return;
     if (event.repeat && (boolean || event.key === "Enter" || event.key === "F2")) {
       event.preventDefault();
@@ -124,26 +143,34 @@ export function ValueEditor({ id, edit, setEdit, spec, mode, raw, data, text, re
     if (event.key === "Escape" && pending) {
       event.preventDefault();
       cancel();
-    } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+    } else if (event.key === "ArrowUp" || event.key === "ArrowDown" || (tile && ["ArrowLeft", "ArrowRight"].includes(event.key))) {
       if (edit?.writing) return;
       event.preventDefault();
-      const rows = Array.from(row.current?.closest("table")?.querySelectorAll<HTMLTableRowElement>("tr[data-value-row]") ?? []);
-      const target = rows[rows.indexOf(event.currentTarget) + (event.key === "ArrowUp" ? -1 : 1)];
+      const el = event.currentTarget;
+      const rows = Array.from(el.closest("table")?.querySelectorAll<HTMLElement>("tr[data-value-row]") ?? []);
+      const line = el.closest("tr")!;
+      const cells = Array.from(line.querySelectorAll<HTMLElement>(".pdo-channel"));
+      const column = cells.indexOf(el);
+      const step = event.key === "ArrowUp" || event.key === "ArrowLeft" ? -1 : 1;
+      const nextRow = rows[rows.indexOf(line) + step];
+      const targets = nextRow?.querySelectorAll<HTMLElement>(".pdo-channel");
+      const target = event.key === "ArrowLeft" || event.key === "ArrowRight" ? cells[column + step]
+        : targets?.length ? targets[Math.min(Math.max(column, 0), targets.length - 1)] : nextRow;
       if (target) {
-        setEdit(undefined);
-        target.focus();
+        target.click();
+        target.focus({ preventScroll: true });
+        target.scrollIntoView({ block: "nearest" });
       }
     } else if (event.key === "Enter" || event.key === "F2" || (boolean && event.key === " ")) {
-      if (blocked) return;
       event.preventDefault();
-      if (pending) input.current?.focus();
-      else if (boolean) open(event.key);
-      else open();
+      onSelect?.();
+      if (!boolean) open();
+      else if (!tile || event.key !== "Enter") open(event.key);
     } else if (!event.ctrlKey && !event.metaKey && !event.altKey && event.key.length === 1 && !blocked) {
       if (boolean && event.key !== "0" && event.key !== "1") return;
       event.preventDefault();
-      if (boolean && pending) void submit(event.key);
-      else open(event.key);
+      onSelect?.();
+      open(event.key);
     }
   }
 
@@ -153,119 +180,139 @@ export function ValueEditor({ id, edit, setEdit, spec, mode, raw, data, text, re
     } else if (boolean && !event.ctrlKey && !event.metaKey && !event.altKey && (event.key === "0" || event.key === "1")) {
       event.preventDefault();
       void submit(event.key);
-    } else if (event.key === "Escape") {
+    } else if (event.key === "Escape" && pending) {
       event.preventDefault();
       event.stopPropagation();
       cancel();
     } else if (event.key === "Enter" && event.target === input.current && !event.nativeEvent.isComposing) {
       event.preventDefault();
       event.stopPropagation();
-      if (pending) void submit(pending.draft);
+      void submit(input.current.value);
     }
   }
 
-  const description = raw !== undefined ? cia402Description(ciaIndex, raw) : undefined;
-  const draftDescription = draftRaw !== undefined ? cia402Description(ciaIndex, draftRaw) : undefined;
-  const showSuccess = success && !pending;
-  const failure = readError && `读取失败：${readReason ?? readError}`;
-  return <tr ref={row} className={`data-row value-row ${className}`} data-value-row="" data-active={Boolean(pending) || undefined}
-    tabIndex={0} onKeyDown={rowKey} onClick={event => {
-      if (!(event.target as HTMLElement).closest("button, input")) {
-        if (!edit?.writing && edit?.id !== id) setEdit(undefined);
-        focusRow();
-      }
+  const switchControl = toggle ? <button type="button" className="value-switch" role={displayed === undefined ? undefined : "switch"}
+    aria-label={[label, action ?? hint].filter(Boolean).join("，")} aria-checked={displayed} disabled={blocked}
+    data-on={displayed === true} data-missing={displayed === undefined}
+    onKeyDown={details ? rowKey : undefined}
+    onClick={event => { event.stopPropagation(); onSelect?.(); focusRow(); open("click"); }}><span /></button>
+    : <span className="value-lamp" data-on={displayed === true} data-missing={displayed === undefined} />;
+  const bitValue = <span className="mono">{displayed === undefined ? "—" : displayed ? "1" : "0"}</span>;
+  const feedback = <span className="value-feedback" aria-live="polite">
+    {pending?.writing ? <CircularProgress size={13} aria-label="写入中…" /> : pending?.error
+      ? <span className="coe-read-failed" title={pending.error}>!</span> : success && !pending ? <Check aria-label="已写入" /> : null}
+  </span>;
+  const chooser = boolean && pending && !pending.writing && <Popper open anchorEl={channel.current ?? row.current?.querySelector(".value-cell")} placement="bottom-start"
+    modifiers={[{ name: "offset", options: { offset: [0, 3] } }]} className="value-popper">
+    <Paper className="value-popup" elevation={4} onClick={event => event.stopPropagation()} onKeyDown={editorKey}>
+      {pending.error && <div className="value-editor-hint" data-error role="alert">{pending.error}</div>}
+      <div className="value-popup-actions">
+        <Button size="small" autoFocus disabled={blocked} onClick={() => void submit("0")}>写 0</Button>
+        <Button size="small" disabled={blocked} onClick={() => void submit("1")}>写 1</Button>
+      </div>
+    </Paper>
+  </Popper>;
+
+  if (details) {
+    const draft = pending?.draft ?? start().draft;
+    const parsed = spec && !mode && !boolean ? parseDraft(draft, spec) : undefined;
+    const draftRaw = parsed && "raw" in parsed ? parsed.raw : undefined;
+    const bitNames = spec && integerKind(spec) && [8, 16, 32].includes(bits) ? cia402BitNames(ciaIndex, currentMode) : undefined;
+    const current = encoded ? formatted?.hex : value;
+    const binary = raw?.toString(2).padStart(bits, "0").replace(/(.)(?=(.{4})+$)/g, "$1 ");
+    return <Card className="data-details" variant="outlined">
+      <IconButton className="details-close" size="small" aria-label="关闭详情" disabled={edit?.writing} onClick={details.close}><CloseRounded /></IconButton>
+      <h3>{details.name}</h3>
+      <div className="data-meta"><b className="mono">{details.address}</b>{details.meta && ` · ${details.meta}`}</div>
+      <div className="register-value-well">
+        <div className="data-value-actions">当前值{feedback}
+          {details.refresh && <IconButton size="small" title="刷新此项" aria-label="刷新此项" disabled={details.refreshDisabled} onClick={details.refresh}><RefreshRounded /></IconButton>}
+          <IconButton size="small" title="复制" aria-label="复制" disabled={current === undefined || Boolean(readError)}
+            onClick={async () => {
+              try { await navigator.clipboard.writeText(current!); setCopy("已复制"); }
+              catch { setCopy("复制失败"); }
+            }}>{copy === "已复制" ? <Check color="success" /> : <ContentCopyRounded />}</IconButton>
+        </div>
+        {copy === "复制失败" && <span className="coe-read-failed">{copy}</span>}
+        {failure ? <div className="coe-read-failed" title={readError}>{failure}</div> : <div className="data-current">
+          <span className="mono">{current ?? "—"}</span>
+          {!encoded && meaning && <span className="value-description">{meaning}</span>}
+          {boolean && toggle && switchControl}
+        </div>}
+        {!failure && !boolean && <div className="data-meta-grid">
+          {encoded && formatted?.decimal && <><span>DEC</span><div className="mono">{formatted.decimal}</div></>}
+          {!encoded && formatted?.hex && formatted.decimal !== undefined && <><span>HEX</span><div className="mono">{formatted.hex}</div></>}
+          {(encoded || mode) && data !== undefined ? <><span>字节</span><div className="mono">{data.match(/[^\s]{2}/g)?.join(" ").toUpperCase()}</div></>
+            : binary && <><span>BIN</span><div className="mono">{binary}</div></>}
+        </div>}
+        {failure && boolean && toggle && switchControl}
+      </div>
+      {write && !boolean && <div className="data-write">
+        <label><input ref={input} className="mono" aria-label={`详情${label}`} value={draft} readOnly={blocked}
+          onFocus={() => { if (!blocked) setEdit({ ...(pending ?? start()), inline: false }); }}
+          onChange={event => change(event.target.value)} onKeyDown={editorKey} />
+          {draftRaw !== undefined && <span className="mono">{entryHex(draftRaw, bits)}</span>}
+        </label>
+        <Button size="small" variant="contained" disabled={blocked} onClick={() => void submit(draft)}>{pending?.writing ? "写入中…" : "写入"}</Button>
+      </div>}
+      {pending?.error && <div className="coe-read-failed" role="alert">{pending.error}</div>}
+      {hint && <div className="data-meta">{hint}</div>}
+      {bitNames && spec && <>
+        <h4>位{write && <small>勾选后点写入</small>}</h4>
+        <table className="data-bits"><tbody>{bitNames.slice(0, bits).map((name, bit) => {
+          const source = write ? draftRaw : raw;
+          const on = source === undefined ? undefined : Boolean(source & (1n << BigInt(bit)));
+          return <tr key={bit} data-on={on}><td className="mono">{bit}</td><td>{name}</td><td>{write
+            ? <input type="checkbox" checked={Boolean(on)} aria-label={`第 ${bit} 位 ${name}`} disabled={blocked || draftRaw === undefined}
+                onChange={() => change(bitDraft(draftRaw!, bit, spec, draft))} />
+            : on === undefined ? "—" : Number(on)}</td></tr>;
+        })}</tbody></table>
+      </>}
+      {(ciaIndex === 0x6060 || ciaIndex === 0x6061) && <>
+        <h4>运行模式</h4><div className="value-mode-list">{cia402Modes.map(item => <button type="button" key={item.value}
+          aria-pressed={(write ? draftRaw : raw) === BigInt(item.value)} disabled={blocked}
+          onClick={() => change(String(item.value))}>{item.value} · {item.name}</button>)}</div>
+      </>}
+      {details.children}
+    </Card>;
+  }
+
+  function selectRow() {
+    if (edit?.writing) return;
+    onSelect?.();
+    focusRow();
+  }
+
+  if (tile) return <div ref={channel} className="pdo-channel" tabIndex={0} data-selected={selected}
+    data-error={Boolean(pending?.error)} title={[tile, title].join(" · ")} onKeyDown={rowKey} onClick={selectRow}>
+    {switchControl}{!toggle && bitValue}<span className="channel-name">{tile}</span>{feedback}{chooser}
+  </div>;
+
+  const wide = mode || bits > 32 || ["REAL", "REAL32", "LREAL", "REAL64"].includes(spec?.data_type ?? "");
+  return <tr ref={row} className="data-row value-row" data-value-row="" data-selected={selected}
+    tabIndex={0} onKeyDown={rowKey} onClick={selectRow} onDoubleClick={event => {
+      if (!boolean && !pending?.inline && !(event.target as HTMLElement).closest("input")) open();
     }}>
     {before}
-    <td ref={cell} className="value-cell" data-editable={writable || undefined} data-changed={changed || undefined}
-      data-feedback={Boolean(pending?.writing || showSuccess) || undefined}
-      data-error={Boolean(pending?.error) || undefined}
-      title={[readError, hint, action].filter(Boolean).join(" · ") || undefined} onClick={event => {
-        event.stopPropagation();
-        if (pending) return;
-        focusRow();
-        if (writable && !boolean) open();
-        else if (!edit?.writing) setEdit(undefined);
+    <td className="value-cell" data-editable={Boolean(write)} data-changed={changed}
+      data-error={Boolean(pending?.error)} title={title || undefined} onClick={event => {
+        if ((event.target as HTMLElement).closest("input")) { event.stopPropagation(); return; }
+        if (!boolean && write) { event.stopPropagation(); selectRow(); open(); }
       }}>
-      <div className="cell-value" style={{ minHeight: pending?.height }}>
-        {pending && !boolean ? <>
-          <input ref={input} autoFocus className={`value-input ${mode === "ascii" ? "" : "mono"}`}
-            aria-label={label} aria-invalid={Boolean(pending.error)} value={pending.draft}
-            readOnly={pending.writing || !writable} onKeyDown={editorKey}
-            onFocus={event => { if (pending.select) event.target.select(); }}
-            onChange={event => change(event.target.value)} />
-          {modeList && <ExpandMore className="value-mode-arrow" />}
-        </> : boolean ? <>
-          {toggle ? <button type="button" className="value-switch" role={displayed === undefined ? undefined : "switch"}
-            aria-label={[label, action ?? hint].filter(Boolean).join("，")} aria-checked={displayed} disabled={blocked || Boolean(pending)}
-            data-on={displayed === true} data-missing={displayed === undefined}
-            onClick={event => { event.stopPropagation(); focusRow(); open("click"); }}><span /></button>
-            : <span className="value-lamp" data-on={displayed === true} data-missing={displayed === undefined} />}
-          <span className="mono">{displayed === undefined ? "—" : displayed ? "1" : "0"}</span>
-          {failure && <span className="coe-read-failed">{failure}</span>}
-        </> : <>
-          <span className={readError ? "coe-read-failed" : mode === "ascii" ? "" : "mono"}
-            data-missing={value === undefined && !readError || undefined}>{failure ?? value ?? "—"}</span>
-          {formatted?.decimal !== undefined && formatted.hex && <span className="mono value-hex">{formatted.hex}</span>}
-          {description && <span className="value-description">{description}</span>}
-        </>}
-        <span className="value-feedback" aria-live="polite">
-          {pending?.writing ? <CircularProgress size={13} aria-label="写入中…" /> : showSuccess ? <Check aria-label="已写入" /> : null}
-        </span>
-      </div>
-      {pending && (!boolean || chooseBit || pending.error) && <Popper open anchorEl={cell.current} placement="bottom-start"
-        modifiers={[{ name: "offset", options: { offset: [0, 3] } }]} className="value-popper">
-        <Paper className="value-popup" elevation={4} onClick={event => event.stopPropagation()} onKeyDown={editorKey}>
-          {chooseBit ? <>
-            {pending.error && <div className="value-editor-hint" data-error role="alert">{pending.error}</div>}
-            <div className="value-popup-actions">
-              <Button size="small" autoFocus disabled={blocked} onClick={() => void submit("0")}>写 0</Button>
-              <Button size="small" disabled={blocked} onClick={() => void submit("1")}>写 1</Button>
-            </div>
-          </> : <>
-          {modeList && <div className="value-mode-list">
-            {cia402Modes.map(item => <button key={item.value} type="button" disabled={blocked}
-              aria-pressed={draftRaw === BigInt(item.value)} onClick={() => { change(String(item.value)); input.current?.focus(); }}>
-              {item.value} · {item.name}
-            </button>)}
-          </div>}
-          {draftRaw !== undefined && (kind || bitNames) && <div className="value-draft-preview">
-            <span className="mono">{boolean ? `写入 ${pending.draft}` : entryHex(draftRaw, bits)}</span>{draftDescription && <span>{draftDescription}</span>}
-          </div>}
-          {showBits && <div className="value-bit-groups">
-            <span className="mono value-bit-label">{bits - 1}</span>
-            {Array.from({ length: bits / 4 }, (_, group) => {
-              const highest = bits - 1 - group * 4;
-              return <div className="value-bits" key={highest}>{Array.from({ length: 4 }, (_, offset) => {
-                const bit = highest - offset;
-                const mask = 1n << BigInt(bit);
-                const on = draftRaw !== undefined && Boolean(draftRaw & mask);
-                const name = `第 ${bit} 位${bitNames?.[bit] ? ` · ${bitNames[bit]}` : ""}`;
-                return <button className="mono value-bit" type="button" key={bit} title={name} aria-label={name} aria-pressed={on}
-                  disabled={draftRaw === undefined || blocked} onClick={() => {
-                    if (draftRaw === undefined) return;
-                    const next = draftRaw ^ mask;
-                    change(/^0x/i.test(pending.draft.trim()) ? entryHex(next, bits)
-                      : (kind === "signed" ? BigInt.asIntN(bits, next) : next).toString());
-                  }}>{draftRaw === undefined ? "—" : on ? "1" : "0"}</button>;
-              })}</div>;
-            })}
-            <span className="mono value-bit-label">0</span>
-          </div>}
-          {bitNames && draftRaw !== undefined && <div className="value-set-bits">
-            已置位：{bitNames.flatMap((name, bit) => draftRaw & (1n << BigInt(bit)) ? [`${bit} ${name}`] : []).join(" · ") || "—"}
-          </div>}
-          <div className="value-editor-hint" data-error={Boolean(pending.error)} role={pending.error ? "alert" : undefined}>
-            {pending.error ?? `${mode === "octets" ? "十六进制字节" : mode === "ascii" ? "ASCII 文本"
-              : "十进制或 0x 十六进制"} · Enter 写入 · Esc 取消`}
-          </div>
-          <div className="value-popup-actions">
-            <Button size="small" variant="text" disabled={pending.writing} onClick={cancel}>取消</Button>
-            <Button size="small" variant="contained" disabled={blocked}
-              onClick={() => void submit(pending.draft)}>{pending.writing ? "写入中…" : "写入"}</Button>
-          </div>
+      <div className="cell-value" data-format={pending?.inline || boolean || failure || wide || formatted?.decimal === undefined ? "full" : encoded ? "encoded" : "number"}>
+        {pending?.inline && !boolean ? <input ref={input} autoFocus className={`value-input ${mode === "ascii" ? "" : "mono"}`}
+          aria-label={label} aria-invalid={Boolean(pending.error)} value={pending.draft} readOnly={blocked} onKeyDown={editorKey}
+          onFocus={event => { if (pending.select) event.target.select(); }}
+          onChange={event => change(event.target.value, true)} />
+          : boolean ? <>{switchControl}{bitValue}{failure && <span className="coe-read-failed">{failure}</span>}</>
+          : failure ? <span className="coe-read-failed">{failure}</span> : <>
+            {!encoded && <span className={mode === "ascii" ? "" : "mono value-decimal"} data-missing={value === undefined}>{value ?? "—"}</span>}
+            {(encoded || formatted?.decimal !== undefined) && formatted?.hex && <span className="mono value-hex">{formatted.hex}</span>}
+            {meaning && <span className="value-description">{meaning}</span>}
           </>}
-        </Paper>
-      </Popper>}
+        {feedback}
+      </div>
+      {chooser}
     </td>
     {after}
   </tr>;

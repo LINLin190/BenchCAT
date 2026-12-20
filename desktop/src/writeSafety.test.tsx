@@ -1,10 +1,69 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
-import { changedCoeValues, type CoeCache, isPdoMappingIndex, parseCoeAddress, planCoeRead, validCoeData } from "./CoePage";
-import type { CoeDictionary } from "./types";
-import { booleanWriteValue, ValueEditor } from "./ValueEditor";
+import { changedCoeValues, type CoeCache, decodeMapping, isPdoMappingIndex, parseCoeAddress, planCoeRead, validCoeData } from "./CoePage";
+import { matchesEntry } from "./dataView";
+import { pdoRows } from "./ProcessDataPage";
+import type { CoeDictionary, PdoEntry } from "./types";
+import { bitDraft, booleanWriteValue, ValueEditor } from "./ValueEditor";
 
 vi.mock("./api", () => ({}));
+
+it("groups continuous channels before filtering without crossing gaps, PDOs or indices", () => {
+  const entries: PdoEntry[] = Array.from({ length: 9 }, (_, bit_offset) => ({
+    direction: "rx", pdo_index: 0x1600, index: 0x7010, subindex: bit_offset + 1, name: `LED ${bit_offset + 1}`,
+    data_type: "BOOL", bit_offset, bit_length: 1,
+  }));
+  entries[2].subindex = 32;
+  expect(pdoRows(entries, "").map(row => row.entries.length)).toEqual([4, 4, 1]);
+  expect(pdoRows(entries, "led 3")).toEqual([{ channels: true, entries: [entries[2]] }]);
+  for (const split of [{ index: 0 }, { pdo_index: 0x1601 }, { index: 0x7020 }, { bit_length: 2 }, { bit_offset: 13 }]) {
+    const changed = entries.slice(0, 7);
+    changed[3] = { ...changed[3], ...split };
+    const rows = pdoRows(changed, "");
+    expect(rows.every(row => !row.channels)).toBe(true);
+    expect(rows).toHaveLength(split.index === 0 ? 6 : 7);
+  }
+});
+
+it("decodes the index, subindex and length including zero and padding", () => {
+  expect(decodeMapping(0x60400010n)).toEqual({ index: 0x6040, subindex: 0, bits: 16 });
+  expect(decodeMapping(0xFE018020n)).toEqual({ index: 0xFE01, subindex: 0x80, bits: 32 });
+  expect(decodeMapping(8n)).toEqual({ index: 0, subindex: 0, bits: 8 });
+  expect(decodeMapping(0n)).toEqual({ index: 0, subindex: 0, bits: 0 });
+});
+
+it("matches names, types and prefixed indices with optional subindices", () => {
+  for (const query of ["6041", "x6041", "0x6041", "6041:00", "x6041:0x00", "uint", "status"]) {
+    expect(matchesEntry(0x6041, 0, "Status Word", "UINT", query)).toBe(true);
+  }
+  expect(matchesEntry(0x6041, 0, "Status Word", "UINT", "6041:01")).toBe(false);
+});
+
+it("retains the bit draft while the online word changes", () => {
+  const spec = { data_type: "UINT", bit_length: 16 };
+  const edit = { id: "control", draft: bitDraft(15n, 7, spec, "15") };
+  const html = renderToStaticMarkup(<ValueEditor id="control" label="写入" spec={spec} raw={1n} ciaIndex={0x6040}
+    edit={edit} setEdit={vi.fn()} write={vi.fn()} details={{ name: "Control Word", address: "0x6040:00", meta: "", close: vi.fn() }} />);
+  expect(html).toContain('value="143"');
+  expect(html).toContain("0x0001");
+  expect(html).toContain("0x008F");
+});
+
+it("selects the channel on a name click without invoking its switch", () => {
+  const write = vi.fn(), onSelect = vi.fn();
+  let clickName: () => void;
+  function Channel() {
+    const channel = ValueEditor({ id: "led", label: "写入", tile: "LED 1", toggle: true, spec: { bit_length: 1 },
+      raw: 0n, edit: undefined, setEdit: vi.fn(), write, onSelect });
+    clickName = channel.props.onClick;
+    return channel;
+  }
+  const html = renderToStaticMarkup(<Channel />);
+  expect(html).toContain("LED 1");
+  clickName!();
+  expect(onSelect).toHaveBeenCalledOnce();
+  expect(write).not.toHaveBeenCalled();
+});
 
 it("parses both CoE fields as hex and requires complete bytes", () => {
   expect(parseCoeAddress("6040", "10")).toEqual({ index: 0x6040, subindex: 0x10 });

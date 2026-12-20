@@ -1,19 +1,20 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Button, Card, CircularProgress, InputAdornment, Tab, Tabs, TextField } from "@mui/material";
 import { ChevronRight, SearchRounded } from "@mui/icons-material";
 import { BridgeRequestError, bridgeRequest } from "./api";
 import { cia402Index, isCia402 } from "./cia402";
 import { isSlaveStateUnknown } from "./slaveState";
-import { EmptyState } from "./pageShared";
-import { hex, type CoeDictionary, type CoeEntry, type CoeObject, type SlaveInfo } from "./types";
-import { ValueEditor, type CellEdit, type EditorValue } from "./ValueEditor";
+import { EmptyState, RegisterDetailsPanel } from "./pageShared";
+import { jumpView, matchesEntry, matchesIndex, pdoId, useDataView, type DataNavigation } from "./dataView";
+import { hex, type CoeDictionary, type CoeEntry, type CoeObject, type PdoMapping, type SlaveInfo } from "./types";
+import { ValueEditor, type ValueEditorProps, type EditorValue } from "./ValueEditor";
 import {
   entryHex, formatEntryValue, formatSdoString, integerKind, littleEndianHex, littleEndianValue,
   type StringMode, type ValueSpec,
 } from "./valueCodec";
 
-type SdoValue = { data: string } | { error: string; reason?: string };
+type SdoValue = { data: string; readAt?: number } | { error: string; reason?: string };
 type SdoWrite = { verified: boolean; readback: string } | { verified: null; readback: null; read_error: string };
 type Run = <T>(operation: () => Promise<T>, success?: string | ((result: T) => string | undefined)) => Promise<T | undefined>;
 type Address = { index: number; subindex: number };
@@ -87,21 +88,29 @@ function accessInfo(access: number) {
   const read = states.filter((_, bit) => access & (1 << bit)).join(" · ");
   const write = states.filter((_, bit) => access & (1 << (bit + 3))).join(" · ");
   const flag = read && write ? "RW" : read ? "RO" : write ? "WO" : "—";
-  return { flag: flag + (access & 0xC0 ? " P" : ""), title: `读：${read || "—"} · 写：${write || "—"}${access & 0xC0 ? " · P：可映射到 PDO" : ""}`, write };
+  return { flag: flag + (access & 0xC0 ? " P" : ""), title: `读：${read || "—"} · 写：${write || "—"}${access & 0xC0 ? " · P：可映射到 PDO" : ""}`, read, write };
 }
 
-function matchesIndex(index: number, query: string) {
-  const prefix = query.replace(/^0x/, "");
-  return /^[0-9a-f]+$/.test(prefix) && index.toString(16).padStart(4, "0").startsWith(prefix);
+const addressText = ({ index, subindex }: Address) => `${hex(index)}:${hex(subindex, 2).slice(2)}`;
+const readTime = (time?: number) => time ? new Date(time).toLocaleTimeString("zh-CN", { hour12: false }) : "—";
+
+export function decodeMapping(raw: bigint) {
+  const value = Number(raw);
+  return { index: value >>> 16, subindex: (value >>> 8) & 255, bits: value & 255 };
 }
 
-function matchesChild(object: CoeObject, entry: CoeEntry, query: string) {
-  if (entry.name.toLowerCase().includes(query)) return true;
-  const [index, subindex, ...rest] = query.split(":");
-  if (!subindex || rest.length || !matchesIndex(object.index, index)) return false;
-  const sub = entry.subindex.toString(16);
-  const prefix = subindex.replace(/^0x/, "");
-  return prefix !== "" && (sub.startsWith(prefix) || sub.padStart(2, "0").startsWith(prefix));
+function interpretation({ index, subindex }: Address, raw: bigint) {
+  const value = Number(raw);
+  if (index === 0x1001 && subindex === 0) {
+    if (!value) return "无错误";
+    return "置位：" + Array.from({ length: 8 }, (_, bit) => bit).filter(bit => value & (1 << bit)).join("、");
+  }
+  if (index !== 0x1C32 && index !== 0x1C33) return;
+  if (subindex === 1) {
+    if (index === 0x1C33 && value === 0x22) return "SM2 同步";
+    return ["自由运行", "SM 同步", "DC SYNC0", "DC SYNC1"][value];
+  }
+  if (subindex === 2) return `${value / 1_000_000} ms`;
 }
 
 export function isPdoMappingIndex(index: number) {
@@ -120,11 +129,9 @@ export function validCoeData(data: string) {
   return /^(?:[\da-f]{2}\s*)+$/i.test(data.trim());
 }
 
-function AddressAccess({ position, run, blocked, write, storeValue }: {
-  position: number;
-  run: Run;
+function AddressAccess({ blocked, write, read }: {
   blocked: boolean;
-  storeValue: (address: Address, value: SdoValue) => void;
+  read: (address: Address) => Promise<{ data: string } | undefined>;
   write: (address: Address, data: string, name: string, displayed: string, showReadback: (value: string) => void) => Promise<string | undefined>;
 }) {
   const [index, setIndex] = useState("6060");
@@ -147,16 +154,7 @@ function AddressAccess({ position, run, blocked, write, storeValue }: {
     try {
       if (!writing) {
         setData("");
-        const result = await run(async () => {
-          try {
-            const value = await bridgeRequest<{ data: string }>("sdo_read", { position, ...address });
-            storeValue(address, value);
-            return value;
-          } catch (error) {
-            storeValue(address, { error: errorText(error) });
-            throw error;
-          }
-        });
+        const result = await read(address);
         if (indexInput.current && result) setData(result.data);
         return;
       }
@@ -184,7 +182,8 @@ function AddressAccess({ position, run, blocked, write, storeValue }: {
   </div>;
 }
 
-export function CoePage({ slave, busy, run, actionsHost, cacheKey, cache, readAttempts, onCache, onMappingChange }: {
+export function CoePage({ slave, busy, run, actionsHost, cacheKey, cache, readAttempts, onCache, onMappingChange, memory, mapping, onJump }: DataNavigation & {
+  mapping?: PdoMapping;
   slave?: SlaveInfo;
   busy: boolean;
   run: Run;
@@ -195,12 +194,9 @@ export function CoePage({ slave, busy, run, actionsHost, cacheKey, cache, readAt
   onMappingChange: (key: string, phase: "pending" | "changed" | "failed") => void;
   onCache: (key: string, change: (previous: CoeCache) => CoeCache) => void;
 }) {
-  const [category, setCategory] = useState(0);
-  const [search, setSearch] = useState("");
-  const [expanded, setExpanded] = useState<Set<number>>(() => new Set());
   const [addressOpen, setAddressOpen] = useState(false);
-  const [edit, setEdit] = useState<CellEdit>();
-  const [collapsedSearch, setCollapsedSearch] = useState<Set<number>>(() => new Set());
+  const { view, setView, select, list, edit, setEdit } = useDataView(memory, `coe:${cacheKey}`, Boolean(cache?.dictionary));
+  const { category, search, expanded, collapsed } = view;
   const position = slave?.position;
   const bit = slave && !isSlaveStateUnknown(slave) ? readingBit[slave.state] : undefined;
   const dictionary = cache?.dictionary;
@@ -256,7 +252,8 @@ export function CoePage({ slave, busy, run, actionsHost, cacheKey, cache, readAt
           fail("返回的对象数量不符");
           return;
         }
-        const returned = Object.fromEntries(batch.map((item, i) => [addressKey(item), values[i]]));
+        const readAt = Date.now();
+        const returned = Object.fromEntries(batch.map((item, i) => [addressKey(item), { ...values[i], readAt }]));
         update(previous => ({ ...previous, round: { ...round, ...returned } }));
       },
       error => {
@@ -293,13 +290,25 @@ export function CoePage({ slave, busy, run, actionsHost, cacheKey, cache, readAt
       .find(item => item.subindex === address.subindex);
     if (!entry) return;
     const id = addressKey(address);
+    const readAt = Date.now();
     update(previous => {
       const values = { ...previous.values };
       if ("error" in value && bit !== undefined && !(entry.access & (1 << bit))) delete values[id];
-      else values[id] = value;
+      else values[id] = "data" in value ? { ...value, readAt } : value;
       return { ...previous, values, changedValues: previous.changedValues?.filter(key => key !== id) };
     });
   };
+
+  const read = (address: Address) => run(async () => {
+    try {
+      const value = await bridgeRequest<{ data: string }>("sdo_read", { position, ...address });
+      storeValue(address, value);
+      return value;
+    } catch (error) {
+      storeValue(address, { error: errorText(error) });
+      throw error;
+    }
+  });
 
   const write = async (address: Address, data: string, name: string, displayed: string, showReadback?: (value: string) => void) => {
     const successText = `${name} 已写入 ${displayed}`;
@@ -358,6 +367,8 @@ export function CoePage({ slave, busy, run, actionsHost, cacheKey, cache, readAt
       index: object.index, subindex: entry.subindex, bit_length: entry.bit_length,
     }))));
   const changed = new Set(cache?.changedValues);
+  const objects = new Map(dictionary?.objects.map(object => [object.index, object]));
+  let details: ReactNode;
 
   const entryRow = (object: CoeObject, entry: CoeEntry | undefined, child: boolean) => {
     const name = (child ? entry?.name || object.name : object.name || entry?.name) || "—";
@@ -379,100 +390,139 @@ export function CoePage({ slave, busy, run, actionsHost, cacheKey, cache, readAt
     const ciaIndex = cia402Index(address.index, address.subindex, cia402);
     const actualMode = ciaIndex === undefined ? undefined : cachedRaw(address.index - ciaIndex + 0x6061, 8);
 
-    return <ValueEditor key={id} id={id} edit={edit} setEdit={setEdit} spec={domain ? undefined : spec}
-      mode={mode} raw={raw} data={data} text={text} label={`写入 ${name}`} readError={readError}
-      readReason={value && "error" in value ? value.reason : undefined} hint={blocked}
-      ciaIndex={ciaIndex} currentMode={actualMode === undefined ? undefined : Number(BigInt.asIntN(8, actualMode))}
-      toggle={Boolean(access.write)} changed={changed.has(id)}
-      write={editable && entry && !progress && !busy ? parsed => submit(address, entry, name, parsed) : undefined}
-      before={<>
-        <td className="mono coe-index">{child ? <><span>{hex(object.index)}</span>:{hex(address.subindex, 2).slice(2)}</> : hex(object.index)}</td>
-        <td className="data-name" title={name}><span className="coe-name" data-child={child}>{name}</span></td>
-        <td className="mono coe-access" title={access.title}>{entry ? access.flag : "—"}</td>
-        <td title={spec?.data_type}>{spec?.data_type ?? "—"}</td>
-      </>} />;
+    const encoded = Boolean(address.subindex && isPdoMappingIndex(address.index) && address.index < 0x1C00 && spec?.bit_length === 32);
+    const assigned = address.subindex && (address.index === 0x1C12 || address.index === 0x1C13);
+    const decoded = encoded && raw !== undefined ? decodeMapping(raw) : undefined;
+    const target = decoded ?? (assigned && raw !== undefined ? { index: Number(raw), subindex: 0 } : undefined);
+    const destination = target?.index ? objects.get(target.index) : undefined;
+    const targetEntry = destination?.entries.find(item => item.subindex === target?.subindex);
+    const targetName = targetEntry && (target!.subindex ? targetEntry.name : destination?.name || targetEntry.name);
+    const mapped = decoded && (!decoded.index && raw !== 0n ? `填充 · ${decoded.bits} 位`
+      : `${addressText(decoded)}${targetName ? ` ${targetName}` : ""}`);
+    const description = mapped ? (targetName ? `→ ${mapped}` : mapped)
+      : assigned ? destination?.name : raw !== undefined ? interpretation(address, raw) : undefined;
+    const props: ValueEditorProps = {
+      id, edit, setEdit, spec: domain ? undefined : spec, mode, raw, data, text, label: `写入 ${name}`, readError,
+      readReason: value && "error" in value ? value.reason : undefined, hint: blocked, description, encoded,
+      ciaIndex, currentMode: actualMode === undefined ? undefined : Number(BigInt.asIntN(8, actualMode)),
+      toggle: Boolean(access.write), changed: changed.has(id), selected: view.selected === id, onSelect: () => select(id),
+      write: editable && entry && !progress && !busy ? parsed => submit(address, entry, name, parsed) : undefined,
+    };
+    if (view.selected === id) {
+      const pdoEntry = mapping && [...mapping.tx, ...mapping.rx].find(item => item.index && addressKey(item) === id);
+      const readable = entry && bit !== undefined && !domain && Boolean(entry.access & (1 << bit));
+      details = <ValueEditor key={id} {...props} details={{
+        name, address: addressText(address), close: () => select(),
+        meta: [spec?.data_type, spec?.bit_length && `${spec.bit_length} 位`, access.flag !== "—" && access.flag].filter(Boolean).join(" · "),
+        refresh: () => void read(address),
+        refreshDisabled: !readable || busy || Boolean(progress || edit?.writing),
+        children: <>
+          {target && <>
+            <h4>{encoded ? "映射到" : "指定 PDO"}</h4>
+            <div className="data-meta-grid">
+              {decoded ? <><span>对象</span><div>{mapped}</div><span>长度</span><div>{decoded.bits} 位</div>
+                <span>所在 PDO</span><div>{hex(object.index)} {object.name}</div></>
+                : <><span>PDO</span><div>{hex(target.index)} {destination?.name}</div></>}
+            </div>
+            {targetEntry && <button className="data-link" disabled={edit?.writing} onClick={() => {
+              setEdit(undefined);
+              setView(jumpView(view, addressKey(target), target.index));
+            }}>打开 {encoded ? addressText(target) : hex(target.index)}</button>}
+          </>}
+          {(access.read || access.write) && <><h4>权限</h4><div className="data-meta-grid">
+            <span>读</span><div>{access.read || "—"}</div><span>写</span><div>{access.write || "—"}</div>
+          </div></>}
+          <div className="data-links">
+            <div className="data-meta">读取时间：{readTime(value && "data" in value ? value.readAt : undefined)}</div>
+            {pdoEntry && <button disabled={edit?.writing} onClick={() => onJump(pdoId(pdoEntry))}>在过程数据中查看</button>}
+          </div>
+        </>,
+      }} />;
+    }
+    return <ValueEditor key={id} {...props} before={<>
+      <td className="mono coe-index">{child ? <><span>{hex(object.index)}</span>:{hex(address.subindex, 2).slice(2)}</> : hex(object.index)}</td>
+      <td className="data-name" title={name}><span className="coe-name" data-child={child}>{name}</span></td>
+    </>} after={!view.selected && <><td className="mono coe-access" title={access.title}>{entry ? access.flag : "—"}</td>
+      <td title={spec?.data_type}>{spec?.data_type ?? "—"}</td></>} />;
   };
 
   const visibleObjects = dictionary?.objects.filter(object => object.index >= range.from && object.index <= range.to).flatMap(object => {
     const parentMatches = !query || object.name.toLowerCase().includes(query) || matchesIndex(object.index, query);
-    const hits = query ? object.entries.filter(entry => matchesChild(object, entry, query)) : [];
+    const hits = query ? object.entries.filter(entry => matchesEntry(object.index, entry.subindex, entry.name, typeName(entry), query)) : [];
     if (!parentMatches && !hits.length) return [];
     const group = object.entries.length > 0 && (object.object_code === 8 || object.object_code === 9 || object.entries.length > 1);
-    return [{ object, parentMatches, hits, group, open: expanded.has(object.index) || (hits.length > 0 && !collapsedSearch.has(object.index)) }];
+    return [{ object, parentMatches, hits, group, open: expanded.has(object.index) || (hits.length > 0 && !collapsed.has(object.index)) }];
   }) ?? [];
-  const groups = visibleObjects.filter(item => item.group);
-  const groupIndexes = groups.map(item => item.object.index);
-  const allExpanded = groups.length > 0 && groups.every(item => item.open);
+  const groupIndexes = visibleObjects.filter(item => item.group).map(item => item.object.index);
+  const allExpanded = groupIndexes.length > 0 && visibleObjects.every(item => !item.group || item.open);
   const toggleAll = () => {
     setEdit(undefined);
-    setExpanded(allExpanded ? new Set() : new Set(groupIndexes));
-    setCollapsedSearch(allExpanded ? new Set(groupIndexes) : new Set());
+    setView({ ...view, selected: allExpanded ? undefined : view.selected,
+      expanded: allExpanded ? new Set() : new Set(groupIndexes), collapsed: allExpanded ? new Set(groupIndexes) : new Set() });
   };
 
   const rows = visibleObjects.flatMap(({ object, parentMatches, hits, group, open }) => {
     if (!group) return [entryRow(object, object.entries[0], false)];
-
     const toggle = () => {
       setEdit(undefined);
-      setExpanded(previous => {
-        const next = new Set(previous);
-        if (open) next.delete(object.index);
-        else next.add(object.index);
-        return next;
-      });
-      setCollapsedSearch(previous => {
-        const next = new Set(previous);
-        if (open) next.add(object.index);
-        else next.delete(object.index);
-        return next;
-      });
+      const next = new Set(expanded), hidden = new Set(collapsed);
+      if (open) { next.delete(object.index); hidden.add(object.index); }
+      else { next.add(object.index); hidden.delete(object.index); }
+      setView({ ...view, expanded: next, collapsed: hidden,
+        selected: open && view.selected?.startsWith(`${object.index}:`) ? undefined : view.selected });
     };
     return [<tr key={object.index} className="data-row">
       <td className="mono coe-index">{hex(object.index)}</td>
       <td className="data-name"><button type="button" className="coe-expand" aria-expanded={open} onClick={toggle} title={object.name} disabled={edit?.writing}>
         <span className="coe-chevron"><ChevronRight /></span><span>{object.name || "—"}</span>
       </button></td>
-      <td /><td />
       <td className="coe-muted value-cell"><div className="cell-value">{object.max_subindex} 项</div></td>
+      {!view.selected && <><td /><td /></>}
     </tr>, ...(open ? (parentMatches ? object.entries : hits).map(entry => entryRow(object, entry, true)) : [])];
   });
-
   return <>
     {actions}
     <div className="coe-toolbar">
-      <Tabs className="register-view-tabs" value={category} onChange={(_, value: number) => { if (!edit?.writing) { setEdit(undefined); setCategory(value); } }} aria-label="CoE 对象分类">
+      <Tabs className="register-view-tabs" value={category} onChange={(_, category: number) => {
+        if (!edit?.writing) { setEdit(undefined); setView({ ...view, category, selected: undefined }); }
+      }} aria-label="CoE 对象分类">
         {categories.map((item, i) => <Tab key={item.label} value={i} label={item.label} title={`${hex(item.from)}–${hex(item.to)}`} />)}
       </Tabs>
-      <TextField className="register-search" size="small" value={search} onChange={event => { setEdit(undefined); setSearch(event.target.value); setCollapsedSearch(new Set()); }} disabled={edit?.writing}
-        placeholder="搜索名称或索引，例如 6041" inputProps={{ "aria-label": "搜索名称或索引" }}
-        InputProps={{ startAdornment: <SearchRounded sx={{ fontSize: 18, color: "text.secondary", mr: 0.75 }} /> }} />
-      <div className="coe-status" aria-live="polite">
-        {progress ? <><CircularProgress size={12} color="inherit" />正在读取值 {progress.done} / {progress.total}</>
-          : dictionary && <>
-            {dictionary.source === "esi" ? <>目录来自 ESI<span className="coe-source-warning">（值从从站读取）</span></>
-              : "来源：从站 SDO 信息"}
-            <span>· {values.length - failed} 项{failed > 0 && <span className="coe-read-failed"> · {failed} 项读取失败</span>}
-              {cache?.readAt ? ` · 读取于 ${new Date(cache.readAt).toLocaleTimeString("zh-CN", { hour12: false })}` : ""}</span>
-          </>}
-      </div>
+      <TextField className="register-search" size="small" value={search} onChange={event => {
+        setEdit(undefined); setView({ ...view, search: event.target.value, collapsed: new Set(), selected: undefined });
+      }} disabled={edit?.writing} placeholder="搜索名称、索引或类型" inputProps={{ "aria-label": "搜索名称或索引" }}
+        InputProps={{ startAdornment: <SearchRounded sx={{ fontSize: 16, color: "text.secondary", mr: 0.75 }} /> }} />
+      <div className="coe-status">{dictionary && (dictionary.source === "esi" ? "来源：ESI" : "来源：从站 SDO 信息")}</div>
     </div>
     {cache?.readError && <div className="process-notice coe-notice" data-warn role="alert">读取值失败 · {cache.readError}</div>}
-    {addressOpen && position !== undefined && bit !== undefined && <AddressAccess position={position} run={run} blocked={busy || Boolean(progress || edit?.writing)} write={write} storeValue={storeValue} />}
-    <Card className="coe-card">
-      {empty ? <div className="pdo-empty">{empty}
-        {bit !== undefined && cache?.dictionaryError && <div><Button size="small" variant="text" onClick={loadDictionary}>重试</Button></div>}
-      </div> : <table className="data-table coe-table">
-        <colgroup><col style={{ width: 106 }} /><col /><col style={{ width: 68 }} /><col style={{ width: 116 }} />
-          <col style={{ width: "40%" }} /></colgroup>
-        <thead><tr>
-          <th scope="col">索引</th><th scope="col"><div className="coe-name-head">
-            <button type="button" className="coe-chevron bus-chevron" title={allExpanded ? "收起全部" : "展开全部"}
-              aria-label={allExpanded ? "收起全部" : "展开全部"} aria-expanded={allExpanded} disabled={!groups.length || edit?.writing}
-              onClick={toggleAll}><ChevronRight /></button>名称
-          </div></th><th scope="col">标志</th><th scope="col">类型</th><th scope="col">值</th>
-        </tr></thead>
-        <tbody>{rows.length ? rows : <tr><td className="pdo-empty" colSpan={5}>没有匹配的对象</td></tr>}</tbody>
-      </table>}
-    </Card>
+    {addressOpen && position !== undefined && bit !== undefined && <AddressAccess read={read} blocked={busy || Boolean(progress || edit?.writing)} write={write} />}
+    <div className="data-workspace">
+      <Card className="data-list" variant="outlined">
+        <div className="data-scroll" ref={list}>
+          {empty ? <div className="pdo-empty">{empty}
+            {bit !== undefined && cache?.dictionaryError && <div><Button size="small" variant="text" onClick={loadDictionary}>重试</Button></div>}
+          </div> : <table className="data-table coe-table">
+            <colgroup><col style={{ width: 106 }} /><col /><col style={{ width: 276 }} />
+              {!view.selected && <><col style={{ width: 80 }} /><col style={{ width: 116 }} /></>}</colgroup>
+            <thead><tr>
+              <th scope="col">索引</th><th scope="col"><div className="coe-name-head">
+                <button type="button" className="coe-chevron bus-chevron" title={allExpanded ? "收起全部" : "展开全部"}
+                  aria-label={allExpanded ? "收起全部" : "展开全部"} aria-expanded={allExpanded} disabled={!groupIndexes.length || edit?.writing}
+                  onClick={toggleAll}><ChevronRight /></button>名称
+              </div></th><th scope="col">值</th>
+              {!view.selected && <><th scope="col">标志</th><th scope="col">类型</th></>}
+            </tr></thead>
+            <tbody>{rows.length ? rows : <tr><td className="pdo-empty" colSpan={view.selected ? 3 : 5}>没有匹配的对象</td></tr>}</tbody>
+          </table>}
+        </div>
+        <footer className="data-footer" aria-live="polite">
+          {progress ? <span><CircularProgress size={12} color="inherit" /> 正在读取值 {progress.done} / {progress.total}</span>
+            : <span>{values.length - failed} 项{failed > 0 && <span className="coe-read-failed"> · {failed} 项读取失败</span>}
+              {cache?.readError && <span className="coe-read-failed"> · 读取失败</span>}</span>}
+          <span>{readTime(cache?.readAt)}</span>
+        </footer>
+      </Card>
+      <RegisterDetailsPanel open={!empty && Boolean(details)} animate>{details}</RegisterDetailsPanel>
+    </div>
   </>;
 }

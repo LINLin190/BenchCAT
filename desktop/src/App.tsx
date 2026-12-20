@@ -68,6 +68,7 @@ import { SettingsDialog } from "./SettingsDialog";
 import { FeatureGuideDialog } from "./FeatureGuideDialog";
 import { EmptyState, EsiIcon, ScanEmptyState, slaveDisplayName, slaveIdentityKey } from "./pageShared";
 import { CoePage, type CoeCache } from "./CoePage";
+import { jumpView, type ViewMemory } from "./dataView";
 import { ProcessDataPage, type PdoMappingState } from "./ProcessDataPage";
 import { BusPage, SlavePortsCard } from "./BusPage";
 import { BUS_COUNTER_MAX, busPortConnections, calculateBranchLevels } from "./useBusCounters";
@@ -603,6 +604,7 @@ export default function App() {
     });
   }, []);
   const coeReadAttempts = useRef(new Set<string>());
+  const dataViews = useRef<ViewMemory>(new Map());
   const [coeCache, setCoeCache] = useState<Record<string, CoeCache>>({});
   const updateCoeCache = useCallback((key: string, change: (previous: CoeCache) => CoeCache) =>
     setCoeCache(current => ({ ...current, [key]: change(current[key] ?? {}) })), []);
@@ -848,6 +850,7 @@ export default function App() {
       pdoReadAttempts.current.clear();
       setPdoMappings({});
       coeReadAttempts.current.clear();
+      dataViews.current.clear();
       setCoeCache({});
     }
     for (const item of next.slaves) {
@@ -1377,12 +1380,25 @@ export default function App() {
       const entry = pdoMappings[mappingKey];
       const version = entry?.version ?? 0;
       return <ProcessDataPage key={`${mappingKey}:${version}`} {...props} status={status} actionsHost={actionsHost}
+        memory={dataViews.current} dictionary={coeCache[mappingKey]?.dictionary}
+        onJump={(id, parent) => {
+          const key = `coe:${mappingKey}`;
+          dataViews.current.set(key, jumpView(dataViews.current.get(key), id, parent));
+          navigate("coe");
+        }}
         mappingKey={mappingKey} version={version} mappingState={entry?.writing ? "writing" : entry?.value}
         readAttempts={pdoReadAttempts} onMapping={storePdoMapping} />;
     }
     if (page === "coe") {
       const cacheKey = `${status.host_generation}:${status.session_id}:${slave?.position}`;
+      const mapping = pdoMappings[cacheKey];
       return <CoePage key={cacheKey} {...props} busy={busy} actionsHost={actionsHost} cacheKey={cacheKey}
+        memory={dataViews.current} mapping={!mapping?.writing && typeof mapping?.value === "object" ? mapping.value : undefined}
+        onJump={id => {
+          const key = `process:${cacheKey}`;
+          dataViews.current.set(key, jumpView(dataViews.current.get(key), id));
+          navigate("process");
+        }}
         cache={coeCache[cacheKey]} readAttempts={coeReadAttempts.current} onCache={updateCoeCache} onMappingChange={mappingChange} />;
     }
     if (page === "registers") {
@@ -1405,7 +1421,7 @@ export default function App() {
     return (matches.find((entry) => entry.revision === item.identity.revision) ?? matches[0])?.icon;
   };
   const connectionTone = !bridgeAvailable ? bridgeStarting ? "busy" : "err" : status.connected ? "ok" : undefined;
-  const fillPage = (page === "eeprom" && hasSlaves) || page === "registers";
+  const fillPage = (page === "eeprom" && hasSlaves) || page === "registers" || page === "process" || page === "coe";
   const scanningNow = bridgeStarting || adaptersLoading || scanning || (connecting && !disconnecting);
   const showScanState = !hasSlaves && page !== "registers";
   const scanState = showScanState && (scanningNow || (bridgeAvailable && !adapterLoadError && displayedAdapter)) &&
