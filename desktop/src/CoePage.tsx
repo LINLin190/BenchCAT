@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Button, Card, CircularProgress, Tab, Tabs, TextField } from "@mui/material";
+import { Button, Card, CircularProgress, InputAdornment, Tab, Tabs, TextField } from "@mui/material";
 import { ChevronRight, SearchRounded } from "@mui/icons-material";
 import { BridgeRequestError, bridgeRequest } from "./api";
 import { cia402Index, isCia402 } from "./cia402";
@@ -78,9 +78,25 @@ function matchesChild(object: CoeObject, entry: CoeEntry, query: string) {
   return prefix !== "" && (sub.startsWith(prefix) || sub.padStart(2, "0").startsWith(prefix));
 }
 
-function AddressAccess({ position, run }: { position: number; run: Run }) {
-  const [index, setIndex] = useState("0x6060");
-  const [subindex, setSubindex] = useState("0");
+export function parseCoeAddress(index: string, subindex: string) {
+  return {
+    index: /^[\da-f]{1,4}$/i.test(index) ? parseInt(index, 16) : undefined,
+    subindex: /^[\da-f]{1,2}$/i.test(subindex) ? parseInt(subindex, 16) : undefined,
+  };
+}
+
+export function validCoeData(data: string) {
+  return /^(?:[\da-f]{2}\s*)+$/i.test(data.trim());
+}
+
+function AddressAccess({ position, run, blocked, write }: {
+  position: number;
+  run: Run;
+  blocked: boolean;
+  write: (address: Address, data: string, success: string) => Promise<string | undefined>;
+}) {
+  const [index, setIndex] = useState("6060");
+  const [subindex, setSubindex] = useState("00");
   const [data, setData] = useState("");
   const [busy, setBusy] = useState(false);
   const indexInput = useRef<HTMLInputElement>(null);
@@ -88,50 +104,48 @@ function AddressAccess({ position, run }: { position: number; run: Run }) {
     indexInput.current?.closest("main")?.scrollTo({ top: 0 });
     indexInput.current?.focus({ preventScroll: true });
   }, []);
-  const address = { position, index: Number(index), subindex: Number(subindex) };
+  const { index: idx, subindex: sub } = parseCoeAddress(index, subindex);
+  const disabled = blocked || busy || idx === undefined || sub === undefined;
+  const valid = validCoeData(data);
 
-  const request = async (write: boolean) => {
+  const request = async (writing: boolean) => {
+    if (disabled || (writing && !valid)) return;
+    const address = { index: idx, subindex: sub };
     setBusy(true);
     try {
-      if (!write) {
-        const result = await run(() => bridgeRequest<{ data: string }>("sdo_read", address));
-        if (result) setData(result.data);
+      if (!writing) {
+        setData("");
+        const result = await run(() => bridgeRequest<{ data: string }>("sdo_read", { position, ...address }));
+        if (indexInput.current && result) setData(result.data);
         return;
       }
-      const objectLabel = `${hex(address.index)}:${address.subindex.toString(16).toUpperCase().padStart(2, "0")}`;
-      const written = data.replace(/\s+/g, "").toUpperCase().match(/../g)?.join(" ") ?? "";
-      const successText = `${objectLabel} 已写入 ${written}`;
-      await run(async () => {
-        const result = await bridgeRequest<SdoWrite>("sdo_write", { ...address, data }, { successText });
-        if (!result.verified) {
-          const error = new BridgeRequestError({
-            code: "SDO_WRITE_MISMATCH", message: "SDO readback mismatch",
-            user_message: `从站 ${position}：SDO 写入后回读不一致`,
-          });
-          error.historyRecorded = true;
-          throw error;
-        }
-        return result;
-      }, successText);
+      const objectLabel = `${hex(idx)}:${hex(sub, 2).slice(2)}`;
+      const written = data.replace(/\s+/g, "").toUpperCase().match(/../g)!.join(" ");
+      await write(address, written, `${objectLabel} 已写入 ${written}`);
     } finally {
-      setBusy(false);
+      if (indexInput.current) setBusy(false);
     }
   };
 
+  const prefix = <InputAdornment position="start">0x</InputAdornment>;
   return <div className="process-byte-editor coe-address-bar">
-    <TextField label="索引" size="small" sx={{ width: 96, flexShrink: 0 }} value={index} inputRef={indexInput}
-      onChange={event => setIndex(event.target.value)} inputProps={{ className: "mono" }} />
-    <TextField label="子索引" size="small" sx={{ width: 64, flexShrink: 0 }} value={subindex}
-      onChange={event => setSubindex(event.target.value)} inputProps={{ className: "mono" }} />
-    <TextField label="数据（十六进制）" size="small" fullWidth value={data}
+    <TextField label="索引" size="small" sx={{ width: 106, flexShrink: 0 }} value={index} inputRef={indexInput}
+      disabled={busy} error={idx === undefined} InputProps={{ startAdornment: prefix }}
+      onChange={event => { setIndex(event.target.value.trim().replace(/^0x/i, "")); setData(""); }} inputProps={{ className: "mono" }} />
+    <TextField label="子索引" size="small" sx={{ width: 88, flexShrink: 0 }} value={subindex}
+      disabled={busy} error={sub === undefined} InputProps={{ startAdornment: prefix }}
+      onChange={event => { setSubindex(event.target.value.trim().replace(/^0x/i, "")); setData(""); }} inputProps={{ className: "mono" }} />
+    <TextField label="数据（十六进制）" size="small" fullWidth value={data} disabled={busy}
+      error={Boolean(data) && !valid} helperText={data && !valid ? "每个字节输入两位十六进制数" : undefined}
       onChange={event => setData(event.target.value)} inputProps={{ className: "mono" }} />
-    <Button size="small" variant="outlined" disabled={busy} onClick={() => request(false)}>读取</Button>
-    <Button size="small" variant="contained" disabled={busy || !data.trim()} onClick={() => request(true)}>写入</Button>
+    <Button size="small" variant="outlined" disabled={disabled} onClick={() => request(false)}>读取</Button>
+    <Button size="small" variant="contained" disabled={disabled || !valid} onClick={() => request(true)}>写入</Button>
   </div>;
 }
 
-export function CoePage({ slave, run, actionsHost, cacheKey, cache, readAttempts, onCache }: {
+export function CoePage({ slave, busy, run, actionsHost, cacheKey, cache, readAttempts, onCache }: {
   slave?: SlaveInfo;
+  busy: boolean;
   run: Run;
   actionsHost: HTMLElement | null;
   cacheKey: string;
@@ -221,7 +235,7 @@ export function CoePage({ slave, run, actionsHost, cacheKey, cache, readAttempts
   const range = categories[category];
 
   const actions = actionsHost && createPortal(<>
-    <Button size="small" variant="outlined" disabled={bit === undefined || !dictionary || Boolean(progress) || Boolean(edit?.writing)}
+    <Button size="small" variant="outlined" disabled={busy || bit === undefined || !dictionary || Boolean(progress) || Boolean(edit?.writing)}
       onClick={() => {
         setEdit(undefined);
         if (dictionary && bit !== undefined && position !== undefined) void readValues(dictionary, position, bit, cache?.values ?? {});
@@ -233,6 +247,29 @@ export function CoePage({ slave, run, actionsHost, cacheKey, cache, readAttempts
   const empty = bit === undefined ? (isSlaveStateUnknown(slave) || (slave.state !== 1 && slave.state !== 3) ? "从站状态未知，请刷新状态" : `当前为 ${slave.state === 1 ? "INIT" : "BOOT"}，切换到 PREOP 后自动读取`)
     : cache?.dictionaryError ?? (!dictionary ? "正在读取对象字典…" : undefined);
 
+  const write = async (address: Address, data: string, successText: string) => {
+    let reason = "未能写入对象";
+    const result = await run(async () => {
+      try {
+        const response = await bridgeRequest<SdoWrite>("sdo_write", { position, ...address, data }, { successText });
+        update(previous => ({ ...previous, values: { ...previous.values, [addressKey(address)]: { data: response.readback } } }));
+        if (!response.verified) {
+          const error = new BridgeRequestError({
+            code: "SDO_WRITE_MISMATCH", message: "SDO readback mismatch",
+            user_message: `从站 ${position} 写入后回读不一致（回读值 ${response.readback.toUpperCase()}）`,
+          });
+          error.historyRecorded = true;
+          throw error;
+        }
+        return response;
+      } catch (error) {
+        reason = errorText(error);
+        throw error;
+      }
+    }, successText);
+    return result ? undefined : reason;
+  };
+
   const submit = async (address: Address, entry: CoeEntry, name: string, parsed: EditorValue) => {
     if (position === undefined || bit === undefined || !(entry.access & (1 << (bit + 3)))) return "当前状态不可写";
     const mode = stringMode(entry);
@@ -241,21 +278,7 @@ export function CoePage({ slave, run, actionsHost, cacheKey, cache, readAttempts
     const displayed = "raw" in parsed
       ? `${formatEntryValue(parsed.raw, spec).decimal ?? parsed.raw}（${entryHex(parsed.raw, spec.bit_length)}）`
       : formatSdoString(data, mode!);
-    let reason = "未能写入对象";
-    const result = await run(async () => {
-      try {
-        return await bridgeRequest<SdoWrite>("sdo_write", { position, ...address, data },
-          { successText: `${name} 已写入 ${displayed}` });
-      } catch (error) {
-        reason = errorText(error);
-        throw error;
-      }
-    });
-    if (result?.verified) {
-      update(previous => ({ ...previous, values: { ...previous.values, [addressKey(address)]: { data: result.readback } } }));
-      return undefined;
-    }
-    return result ? `写入后回读不一致（回读：${result.readback.toUpperCase()}）` : reason;
+    return write(address, data, `${name} 已写入 ${displayed}`);
   };
 
   const cachedRaw = (index: number, bits: number) => {
@@ -283,7 +306,8 @@ export function CoePage({ slave, run, actionsHost, cacheKey, cache, readAttempts
     const blocked = !writableNow && access.write ? `当前状态不可写（可在 ${access.write} 写入）` : undefined;
     const data = value && "data" in value ? value.data : undefined;
     const readError = value && "error" in value ? value.error : undefined;
-    const raw = data !== undefined && spec && !mode && !domain ? littleEndianValue(data, spec.bit_length) : undefined;
+    const unreadableBit = entry && (spec?.bit_length === 1 || spec?.data_type === "BOOL") && (bit === undefined || !(entry.access & (1 << bit)));
+    const raw = !unreadableBit && data !== undefined && spec && !mode && !domain ? littleEndianValue(data, spec.bit_length) : undefined;
     const text = domain ? "域对象" : mode && data !== undefined ? formatSdoString(data, mode) : undefined;
     const ciaIndex = cia402Index(address.index, address.subindex, cia402);
     const actualMode = ciaIndex === undefined ? undefined : cachedRaw(address.index - ciaIndex + 0x6061, 8);
@@ -292,7 +316,7 @@ export function CoePage({ slave, run, actionsHost, cacheKey, cache, readAttempts
       mode={mode} raw={raw} text={text} label={`写入 ${name}`} readError={readError} hint={blocked}
       ciaIndex={ciaIndex} currentMode={actualMode === undefined ? undefined : Number(BigInt.asIntN(8, actualMode))}
       toggle={Boolean(access.write)} changed={changed.has(id)}
-      write={editable && entry && !progress ? parsed => submit(address, entry, name, parsed) : undefined}
+      write={editable && entry && !progress && !busy ? parsed => submit(address, entry, name, parsed) : undefined}
       before={<>
         <td className="mono coe-index">{child ? <><span>{hex(object.index)}</span>:{hex(address.subindex, 2).slice(2)}</> : hex(object.index)}</td>
         <td className="data-name" title={name}><span className="coe-name" data-child={child}>{name}</span></td>
@@ -364,7 +388,7 @@ export function CoePage({ slave, run, actionsHost, cacheKey, cache, readAttempts
         {cache?.readError && <span className="coe-read-failed" title={cache.readError}>读取值失败 · {cache.readError}</span>}
       </div>
     </div>
-    {addressOpen && position !== undefined && bit !== undefined && <AddressAccess position={position} run={run} />}
+    {addressOpen && position !== undefined && bit !== undefined && <AddressAccess position={position} run={run} blocked={busy || Boolean(progress || edit?.writing)} write={write} />}
     <Card className="coe-card">
       {empty ? <div className="pdo-empty">{empty}
         {bit !== undefined && cache?.dictionaryError && <div><Button size="small" variant="text" onClick={loadDictionary}>重试</Button></div>}

@@ -1318,7 +1318,7 @@ export default function App() {
     }
     if (page === "coe") {
       const cacheKey = `${status.host_generation}:${status.session_id}:${slave?.position}`;
-      return <CoePage key={cacheKey} {...props} actionsHost={actionsHost} cacheKey={cacheKey}
+      return <CoePage key={cacheKey} {...props} busy={busy} actionsHost={actionsHost} cacheKey={cacheKey}
         cache={coeCache[cacheKey]} readAttempts={coeReadAttempts.current} onCache={updateCoeCache} />;
     }
     if (page === "registers") {

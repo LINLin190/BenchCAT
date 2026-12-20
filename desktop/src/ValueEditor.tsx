@@ -11,6 +11,12 @@ type EditState = {
   setEdit: Dispatch<SetStateAction<CellEdit | undefined>>;
 };
 
+export function booleanWriteValue(current: boolean | undefined, key?: string) {
+  if (key === "0" || key === "1") return key;
+  if (current === undefined) return undefined;
+  return current ? "0" : "1";
+}
+
 export function ValueEditor({ id, edit, setEdit, spec, mode, raw, text, readError, hint, label, ciaIndex, currentMode,
   toggle, changed, write, before, after, className = "" }: EditState & {
     id: string;
@@ -50,7 +56,9 @@ export function ValueEditor({ id, edit, setEdit, spec, mode, raw, text, readErro
   const parsed = pending && spec && !mode ? parseDraft(pending.draft, spec) : undefined;
   const draftRaw = parsed && "raw" in parsed ? parsed.raw : undefined;
   const showBits = !boolean && !modeList && (kind || bitNames) && [8, 16, 32].includes(bits);
-  const displayed = raw !== undefined && boolean ? raw !== 0n : undefined;
+  const displayed = raw !== undefined && boolean && !readError ? raw !== 0n : undefined;
+  const chooseBit = boolean && pending && !pending.writing && (!pending.draft || displayed === undefined);
+  const action = !writable || !boolean ? undefined : displayed === undefined ? "当前值未知，点击选择写 0 或写 1" : `点击写入 ${displayed ? 0 : 1}`;
   const focusRow = () => row.current?.focus({ preventScroll: true });
 
   function change(draft: string) {
@@ -87,7 +95,9 @@ export function ValueEditor({ id, edit, setEdit, spec, mode, raw, text, readErro
   function open(initial?: string) {
     if (blocked || pending) return;
     if (boolean) {
-      void submit(initial === "0" || initial === "1" ? initial : displayed ? "0" : "1");
+      const next = booleanWriteValue(displayed, initial);
+      if (next === undefined) setEdit({ id, draft: "" });
+      else void submit(next);
       return;
     }
     setEdit({ id, draft: initial ?? value ?? "", select: initial === undefined,
@@ -95,7 +105,11 @@ export function ValueEditor({ id, edit, setEdit, spec, mode, raw, text, readErro
   }
 
   function rowKey(event: KeyboardEvent<HTMLTableRowElement>) {
-    if (event.target !== event.currentTarget) return;
+    if (event.target !== event.currentTarget && !(event.target as HTMLElement).matches(".value-switch")) return;
+    if (event.repeat && (boolean || event.key === "Enter" || event.key === "F2")) {
+      event.preventDefault();
+      return;
+    }
     if (event.key === "Escape" && pending) {
       event.preventDefault();
       cancel();
@@ -111,18 +125,24 @@ export function ValueEditor({ id, edit, setEdit, spec, mode, raw, text, readErro
     } else if (event.key === "Enter" || event.key === "F2" || (boolean && event.key === " ")) {
       if (blocked) return;
       event.preventDefault();
-      if (pending && boolean && pending.error) void submit(pending.draft);
+      if (pending && boolean && pending.error && !chooseBit) void submit(pending.draft);
       else if (pending) input.current?.focus();
       else open();
     } else if (!event.ctrlKey && !event.metaKey && !event.altKey && event.key.length === 1 && !blocked) {
       if (boolean && event.key !== "0" && event.key !== "1") return;
       event.preventDefault();
-      open(event.key);
+      if (boolean && pending) void submit(event.key);
+      else open(event.key);
     }
   }
 
   function editorKey(event: KeyboardEvent<HTMLElement>) {
-    if (event.key === "Escape") {
+    if (event.repeat && (boolean || event.key === "Enter")) {
+      event.preventDefault();
+    } else if (boolean && !event.ctrlKey && !event.metaKey && !event.altKey && (event.key === "0" || event.key === "1")) {
+      event.preventDefault();
+      void submit(event.key);
+    } else if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
       cancel();
@@ -147,7 +167,7 @@ export function ValueEditor({ id, edit, setEdit, spec, mode, raw, text, readErro
     <td ref={cell} className="value-cell" data-editable={writable || undefined} data-changed={changed || undefined}
       data-feedback={Boolean(pending?.writing || showSuccess) || undefined}
       data-error={Boolean(pending?.error) || undefined}
-      title={readError ?? hint ?? (boolean && writable && displayed === undefined ? "当前值未知，点击写入 1" : undefined)} onClick={event => {
+      title={[readError, hint, action].filter(Boolean).join(" · ") || undefined} onClick={event => {
         event.stopPropagation();
         if (pending) return;
         focusRow();
@@ -163,8 +183,8 @@ export function ValueEditor({ id, edit, setEdit, spec, mode, raw, text, readErro
             onChange={event => change(event.target.value)} />
           {modeList && <ExpandMore className="value-mode-arrow" />}
         </> : boolean ? <>
-          {toggle ? <button type="button" className="value-switch" role="switch"
-            aria-label={label} aria-checked={displayed === true} disabled={blocked || Boolean(pending)}
+          {toggle ? <button type="button" className="value-switch" role={displayed === undefined ? undefined : "switch"}
+            aria-label={[label, action ?? hint].filter(Boolean).join("，")} aria-checked={displayed} disabled={blocked || Boolean(pending)}
             data-on={displayed === true} data-missing={displayed === undefined}
             onClick={event => { event.stopPropagation(); focusRow(); open(); }}><span /></button>
             : <span className="value-lamp" data-on={displayed === true} data-missing={displayed === undefined} />}
@@ -180,9 +200,16 @@ export function ValueEditor({ id, edit, setEdit, spec, mode, raw, text, readErro
           {pending?.writing ? <CircularProgress size={13} aria-label="写入中…" /> : showSuccess ? <Check aria-label="已写入" /> : null}
         </span>
       </div>
-      {pending && (!boolean || pending.error) && <Popper open anchorEl={cell.current} placement="bottom-start"
+      {pending && (!boolean || chooseBit || pending.error) && <Popper open anchorEl={cell.current} placement="bottom-start"
         modifiers={[{ name: "offset", options: { offset: [0, 3] } }]} className="value-popper">
         <Paper className="value-popup" elevation={4} onClick={event => event.stopPropagation()} onKeyDown={editorKey}>
+          {chooseBit ? <>
+            {pending.error && <div className="value-editor-hint" data-error role="alert">{pending.error}</div>}
+            <div className="value-popup-actions">
+              <Button size="small" autoFocus disabled={blocked} onClick={() => void submit("0")}>写 0</Button>
+              <Button size="small" disabled={blocked} onClick={() => void submit("1")}>写 1</Button>
+            </div>
+          </> : <>
           {modeList && <div className="value-mode-list">
             {cia402Modes.map(item => <button key={item.value} type="button" disabled={blocked}
               aria-pressed={draftRaw === BigInt(item.value)} onClick={() => { change(String(item.value)); input.current?.focus(); }}>
@@ -224,6 +251,7 @@ export function ValueEditor({ id, edit, setEdit, spec, mode, raw, text, readErro
             <Button size="small" variant="contained" disabled={blocked}
               onClick={() => void submit(pending.draft)}>{pending.writing ? "写入中…" : "写入"}</Button>
           </div>
+          </>}
         </Paper>
       </Popper>}
     </td>
