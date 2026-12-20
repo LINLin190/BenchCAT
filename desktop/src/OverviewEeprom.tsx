@@ -28,7 +28,7 @@ function HeadRow({ labels }: { labels: string[] }) {
  */
 export function OverviewEeprom({ slave, profile }: { slave: SlaveInfo; profile: string }) {
   const status = decodeEepromStatus(slave.eeprom_status);
-  const prefix = decodeEepromPrefix(slave.eeprom_prefix, eepromFamily(profile));
+  const prefix = decodeEepromPrefix(slave.eeprom_prefix, eepromFamily(profile), { pdi: slave.pdi_type, pdiConfig: slave.pdi_config });
   const disclosure = useDisclosure("详情", "eeprom-details");
 
   return (

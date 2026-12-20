@@ -26,6 +26,7 @@ export interface SlaveInfo {
   register_family: string;
   raw_state?: number | null;
   pdi_type?: number | null;
+  pdi_config?: number | null;
   pdo_size_source?: "mapped" | "cache" | "sii" | "sm" | "unknown";
   esc_hardware?: string | null;
   esc_hardware_error?: string | null;

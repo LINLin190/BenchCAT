@@ -80,6 +80,7 @@ class SlaveInfo:
     last_confirmed_state: EtherCatState | None = None
     last_confirmed_raw_state: int | None = None
     last_confirmed_al_status: int | None = None
+    pdi_config: int | None = None
 
 
 @dataclass(frozen=True, slots=True)

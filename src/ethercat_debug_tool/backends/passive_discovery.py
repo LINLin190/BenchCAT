@@ -47,6 +47,7 @@ class PassiveSlave:
     eeprom_capacity: int | None = None
     identity_valid: bool | None = None
     scan_errors: tuple[str, ...] = ()
+    pdi_config: int | None = None
 
 
 def _u16(data: bytes, offset: int = 0) -> int:
@@ -158,6 +159,8 @@ def discover(*, transport: Any) -> list[PassiveSlave]:
         al_code = read(0x0134, 2)
         configured = read(0x0010, 2)
         pdi = read(0x0140, 1)
+        # F28P65 ignores the EEPROM PDI words, so its live 0x0150 is shown instead (SPRUIZ1B Table 26-15).
+        pdi_config = read(0x0150, 1) if esc_type[0] == 0x91 else b""
         chip_id = read(0x0E02, 2) if esc_type[0] not in (0x11, 0x91) else b""
         hardware = read(0x0E00, 8)
         sm_count = read(0x0005, 1)
@@ -216,6 +219,7 @@ def discover(*, transport: Any) -> list[PassiveSlave]:
                 capacity,
                 identity_valid,
                 tuple(errors),
+                pdi_config[0] if pdi_config else None,
             )
         )
     return result

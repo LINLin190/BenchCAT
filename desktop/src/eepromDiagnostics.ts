@@ -164,7 +164,8 @@ const flagText = (value: number, family: EepromFamily) => {
  * ESC-specific bit definitions of word 0x0141: ET1100 documentation stops at bit 4, while
  * F28P65 has ports 0 and 1, and LAN9252/LAN9253 also document port 2.
  */
-export function decodeEepromPrefix(raw: string | null | undefined, family: EepromFamily = "ET1100") {
+export function decodeEepromPrefix(raw: string | null | undefined, family: EepromFamily = "ET1100",
+  live: { pdi?: number | null; pdiConfig?: number | null } = {}) {
   const parts = raw?.trim().split(/\s+/);
   if (!parts || parts.length !== 16 || parts.some((part) => !/^[\da-f]{2}$/i.test(part))) return undefined;
   const bytes = parts.map((part) => parseInt(part, 16));
@@ -180,14 +181,21 @@ export function decodeEepromPrefix(raw: string | null | undefined, family: Eepro
 
   // Default summary: the two bytes the operator compares against the ESI file, shown with the
   // value of the byte itself rather than the enclosing 16-bit word.
-  const rows: EepromConfigRow[] = [
+  // F28P65 does not load these EEPROM bytes (0x0140 reads 0x08 whatever the EEPROM holds;
+  // SPRUIZ1B Table 26-15 fixes 0x0150), so the rows show the live registers instead.
+  const liveByte = (value?: number | null) => value == null ? "—" : `0x${value.toString(16).toUpperCase().padStart(2, "0")}`;
+  const rows: EepromConfigRow[] = fixedPdi ? [
+    { register: "0x0140", name: "PDI Control", value: liveByte(live.pdi),
+      headline: `${live.pdi == null ? "" : `${pdiMeaning(live.pdi)} · `}EEPROM 中为 ${byteText(0)}，芯片不加载` },
+    { register: "0x0150", name: "PDI Configuration", value: liveByte(live.pdiConfig), headline: `EEPROM 中为 ${byteText(2)}，芯片不加载` },
+  ] : [
     { register: "0x0140", name: "PDI Control", value: byteText(0), headline: pdiFields[0].meaning },
-    { register: "0x0150", name: "PDI Configuration", value: byteText(2), headline: fixedPdi ? "硬件固定为 0x00" : "" },
+    { register: "0x0150", name: "PDI Configuration", value: byteText(2), headline: "" },
   ];
 
   // Full decode of the prefix; word 0x0006 is fully reserved and is not listed.
   const words: EepromWordRow[] = [
-    { word: hexWord(0), value: wordValue(0), parse: `${byteText(0)}：PDI = ${pdiFields[0].meaning}；${byteText(1)}：${flagText(bytes[1], family)}` },
+    { word: hexWord(0), value: wordValue(0), parse: `${byteText(0)}：${fixedPdi ? "PDI（芯片不加载）" : `PDI = ${pdiFields[0].meaning}`}；${byteText(1)}：${flagText(bytes[1], family)}` },
     {
       word: hexWord(1),
       value: wordValue(1),

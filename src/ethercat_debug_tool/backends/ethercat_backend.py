@@ -370,6 +370,7 @@ class EthercatBackend:
             eeprom_capacity=item.eeprom_capacity,
             identity_valid=item.identity_valid,
             scan_errors=item.scan_errors,
+            pdi_config=item.pdi_config,
         )
         read_errors = [error for error in item.scan_errors if "0x0130" in error or "0x0134" in error]
         raw = None if any("0x0130" in error for error in read_errors) else item.state
