@@ -144,7 +144,7 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navi
   navigation: ReturnType<typeof useDataView>; dictionary?: CoeDictionary; onJump: DataNavigation["onJump"]; running: boolean;
   bytesWriting: boolean; setBytesWriting: (writing: boolean) => void;
 }) {
-  const { view, setView, edit, setEdit, select, list } = navigation;
+  const { view, setView, edit, setEdit, select, list, animate } = navigation;
   const period = useSyncExternalStore(cycleStore.subscribe, () => cycleStore.snapshot()?.period_us);
   const mounted = useRef(false);
   useLayoutEffect(() => {
@@ -300,8 +300,9 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navi
     </tbody>;
   }
 
-  const coeTarget = selected && dictionary?.objects.find(object => object.index === selected.index)
-    ?.entries.some(entry => entry.subindex === selected.subindex);
+  // Before the dictionary is loaded the CoE page resolves the target itself.
+  const coeTarget = selected && (!dictionary || dictionary.objects.find(object => object.index === selected.index)
+    ?.entries.some(entry => entry.subindex === selected.subindex));
   const filter = (category: number, search: string) => {
     if (edit?.writing) return;
     setEdit(undefined);
@@ -334,7 +335,7 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navi
         <footer className="data-footer"><span>{visible.length} 项</span>
           <span>通信周期 {running ? period ? `${period / 1000} ms` : "—" : "未运行"}</span></footer>
       </Card>
-      <RegisterDetailsPanel open={Boolean(selected)} animate>{selected && <ValueEditor key={pdoId(selected)} {...editor(selected)} details={{
+      <RegisterDetailsPanel open={Boolean(selected)} animate={animate}>{selected && <ValueEditor key={pdoId(selected)} {...editor(selected)} details={{
         name: selected.name || "—", address: entryIndex(selected), close: () => select(),
         meta: `${selected.data_type || "—"} · ${selected.bit_length} 位 · ${selected.direction === "rx" ? "输出" : "输入"}`,
         children: <>

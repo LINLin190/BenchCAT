@@ -40,6 +40,8 @@ export function useDataView(memory: ViewMemory, key: string, ready: boolean) {
     category: 0, search: "", expanded: new Set(), collapsed: new Set(), scrollTop: 0,
   });
   const [edit, setEdit] = useState<CellEdit>();
+  // Details restored from the last visit appear without replaying the slide.
+  const [animate, setAnimate] = useState(!view.selected);
   const list = useRef<HTMLDivElement>(null);
   const scrollTop = useRef(view.scrollTop);
   const restored = useRef(false);
@@ -66,6 +68,7 @@ export function useDataView(memory: ViewMemory, key: string, ready: boolean) {
   const select = (selected?: string) => {
     if (edit?.writing || selected === view.selected) return;
     setEdit(undefined);
+    setAnimate(true);
     setView(current => ({ ...current, selected }));
   };
   useEffect(() => {
@@ -78,5 +81,5 @@ export function useDataView(memory: ViewMemory, key: string, ready: boolean) {
     return () => document.removeEventListener("keydown", escape);
   }, [edit]);
 
-  return { view, setView, list, edit, setEdit, select };
+  return { view, setView, list, edit, setEdit, select, animate };
 }

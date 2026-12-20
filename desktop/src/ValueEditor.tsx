@@ -144,11 +144,11 @@ export function ValueEditor({ id, edit, setEdit, spec, mode, raw, data, text, re
       event.preventDefault();
       cancel();
     } else if (event.key === "ArrowUp" || event.key === "ArrowDown" || (tile && ["ArrowLeft", "ArrowRight"].includes(event.key))) {
-      if (edit?.writing) return;
-      event.preventDefault();
       const el = event.currentTarget;
+      const line = el.closest("tr");
+      if (edit?.writing || !line) return;
+      event.preventDefault();
       const rows = Array.from(el.closest("table")?.querySelectorAll<HTMLElement>("tr[data-value-row]") ?? []);
-      const line = el.closest("tr")!;
       const cells = Array.from(line.querySelectorAll<HTMLElement>(".pdo-channel"));
       const column = cells.indexOf(el);
       const step = event.key === "ArrowUp" || event.key === "ArrowLeft" ? -1 : 1;
@@ -218,6 +218,7 @@ export function ValueEditor({ id, edit, setEdit, spec, mode, raw, data, text, re
     const parsed = spec && !mode && !boolean ? parseDraft(draft, spec) : undefined;
     const draftRaw = parsed && "raw" in parsed ? parsed.raw : undefined;
     const bitNames = spec && integerKind(spec) && [8, 16, 32].includes(bits) ? cia402BitNames(ciaIndex, currentMode) : undefined;
+    const bitGrid = write && spec && !bitNames && !encoded && ciaIndex !== 0x6060 && integerKind(spec) && [8, 16, 32].includes(bits);
     const current = encoded ? formatted?.hex : value;
     const binary = raw?.toString(2).padStart(bits, "0").replace(/(.)(?=(.{4})+$)/g, "$1 ");
     return <Card className="data-details" variant="outlined">
@@ -267,6 +268,14 @@ export function ValueEditor({ id, edit, setEdit, spec, mode, raw, data, text, re
                 onChange={() => change(bitDraft(draftRaw!, bit, spec, draft))} />
             : on === undefined ? "—" : Number(on)}</td></tr>;
         })}</tbody></table>
+      </>}
+      {bitGrid && <>
+        <h4>位<small>点选后点写入</small></h4>
+        <div className="image-bits value-bit-grid mono">{Array.from({ length: bits }, (_, i) => bits - 1 - i).map(bit => {
+          const on = draftRaw === undefined ? undefined : Boolean(draftRaw & (1n << BigInt(bit)));
+          return <button type="button" key={bit} data-on={on} aria-pressed={on} aria-label={`第 ${bit} 位`} disabled={blocked || on === undefined}
+            onClick={() => change(bitDraft(draftRaw!, bit, spec, draft))}><small>{bit}</small>{on === undefined ? "—" : Number(on)}</button>;
+        })}</div>
       </>}
       {(ciaIndex === 0x6060 || ciaIndex === 0x6061) && <>
         <h4>运行模式</h4><div className="value-mode-list">{cia402Modes.map(item => <button type="button" key={item.value}

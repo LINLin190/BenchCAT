@@ -195,7 +195,7 @@ export function CoePage({ slave, busy, run, actionsHost, cacheKey, cache, readAt
   onCache: (key: string, change: (previous: CoeCache) => CoeCache) => void;
 }) {
   const [addressOpen, setAddressOpen] = useState(false);
-  const { view, setView, select, list, edit, setEdit } = useDataView(memory, `coe:${cacheKey}`, Boolean(cache?.dictionary));
+  const { view, setView, select, list, edit, setEdit, animate } = useDataView(memory, `coe:${cacheKey}`, Boolean(cache?.dictionary));
   const { category, search, expanded, collapsed } = view;
   const position = slave?.position;
   const bit = slave && !isSlaveStateUnknown(slave) ? readingBit[slave.state] : undefined;
@@ -265,6 +265,14 @@ export function CoePage({ slave, busy, run, actionsHost, cacheKey, cache, readAt
       },
     );
   }, [position, bit, readAttempts, cacheKey, dictionary, cache, loadDictionary, progress, round, update]);
+
+  // A jump can name an object that the dictionary turns out not to contain.
+  useEffect(() => {
+    if (!dictionary || !view.selected) return;
+    const [index, subindex] = view.selected.split(":").map(Number);
+    const object = dictionary.objects.find(item => item.index === index);
+    if (!object || (object.entries.length > 0 && !object.entries.some(entry => entry.subindex === subindex))) select();
+  }, [dictionary, view.selected]);
 
   const displayedValues = progress ? { ...cache?.values, ...progress.completed } : cache?.values;
   const values = Object.values(cache?.values ?? {});
@@ -492,7 +500,7 @@ export function CoePage({ slave, busy, run, actionsHost, cacheKey, cache, readAt
         setEdit(undefined); setView({ ...view, search: event.target.value, collapsed: new Set(), selected: undefined });
       }} disabled={edit?.writing} placeholder="搜索名称、索引或类型" inputProps={{ "aria-label": "搜索名称或索引" }}
         InputProps={{ startAdornment: <SearchRounded sx={{ fontSize: 16, color: "text.secondary", mr: 0.75 }} /> }} />
-      <div className="coe-status">{dictionary && (dictionary.source === "esi" ? "来源：ESI" : "来源：从站 SDO 信息")}</div>
+      <div className="coe-status">{dictionary && (dictionary.source === "esi" ? "目录来自 ESI，值从从站读取" : "来源：从站 SDO 信息")}</div>
     </div>
     {cache?.readError && <div className="process-notice coe-notice" data-warn role="alert">读取值失败 · {cache.readError}</div>}
     {addressOpen && position !== undefined && bit !== undefined && <AddressAccess read={read} blocked={busy || Boolean(progress || edit?.writing)} write={write} />}
@@ -522,7 +530,7 @@ export function CoePage({ slave, busy, run, actionsHost, cacheKey, cache, readAt
           <span>{readTime(cache?.readAt)}</span>
         </footer>
       </Card>
-      <RegisterDetailsPanel open={!empty && Boolean(details)} animate>{details}</RegisterDetailsPanel>
+      <RegisterDetailsPanel open={!empty && Boolean(details)} animate={animate}>{details}</RegisterDetailsPanel>
     </div>
   </>;
 }
