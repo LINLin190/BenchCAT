@@ -27,7 +27,7 @@ import {
 type Run = <T>(operation: () => Promise<T>, success?: string) => Promise<T | undefined>;
 type CatalogView = "common" | "all" | "favorites";
 interface Props { slave?: SlaveInfo; run: Run; onError: (text: string) => void; registerProfile: string; onOfflineProfileChange: (profile: string) => void; deviceOperationsBlocked: boolean; sessionContext: string }
-interface WriteContext { definition?: RegisterDefinition; address: number; width: number; access: string; name: string; current?: string }
+interface WriteContext { definition?: RegisterDefinition; address: number; width: number; access: string; name: string; current?: string; conflict?: boolean }
 interface ValueChange { previous: string; timestamp: number }
 interface ReadJob { definition: RegisterDefinition; automatic: boolean; context: string }
 interface RegisterSnapshot {
@@ -623,10 +623,15 @@ export const RegistersPage = memo(function RegistersPage({ slave, run, onError, 
   const writable = Boolean(selected?.direct_write_allowed && selected.access !== "RO");
   const editorVisible = Boolean(selected && (offline || writable) && !rawOpen);
   const fieldEditing = editorVisible && selected?.access !== "WAC" && Boolean(selected && registerWidth(selected) <= 8);
-  const targetData = writeBytes?.match(/../g)?.join(" ") ?? (!writeInput && writeContext ? Array(writeContext.width).fill("00").join(" ") : undefined);
+  const targetData = writeBytes?.match(/../g)?.join(" ") ?? (!writeInput && writeContext
+    ? !offline && writeContext.access === "RW" && writeContext.current ? writeContext.current : Array(writeContext.width).fill("00").join(" ")
+    : undefined);
   const fieldData = fieldEditing || offline ? targetData : selectedValue?.data;
   const selectedFields = parsedDefinition && fieldData && (!selected?.field_variants?.length || variantFields) ? decodeRegisterFields(parsedDefinition, fieldData) : [];
-  const editorBlocked = (!offline && controlsBlocked) || detailLoading || Boolean(detailError) || !writeContext;
+  const editorBlocked = (!offline && controlsBlocked) || detailLoading || Boolean(detailError) || !writeContext || writeContext.conflict === true;
+  const needsCurrent = !offline && fieldEditing && selected && canRead(selected) && !["W1C", "W1S"].includes(selected.access)
+    && (!writeContext?.current || selectedValue?.wkc !== 1 || Boolean(errors[selectedKey]));
+  const fieldsBlocked = editorBlocked || needsCurrent;
   const writeDisabledReason = deviceOperationsBlocked ? "当前不可操作从站" : writing ? "正在写入" : reading ? "正在读取" : detailError ? "寄存器详情加载失败" : detailLoading || !writeContext ? "正在加载寄存器" : writeError ? writeError : !writeInput ? "请输入写入值" : "";
 
   /** Replace catalogs only when capabilities change, invalidating stale detail requests. */
@@ -798,7 +803,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, run, onError, 
   useEffect(() => {
     if (!selected || !editorVisible || detailLoading || detailError || rawOpen || dirtyRef.current) return;
     initializeEditor({ definition: selected, address: selected.address, width: registerWidth(selected), access: selected.access, name: selected.name, current: selectedValue?.data });
-  }, [selected, selectedValue?.data, editorVisible, detailLoading, detailError, rawOpen]);
+  }, [selected, selectedValue, editorVisible, detailLoading, detailError, rawOpen]);
 
   /** Refresh all always targets the full safe catalog, regardless of list filters. */
   const refresh = () => {
@@ -932,7 +937,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, run, onError, 
             semantics: target.access, known_register: Boolean(target.definition), definition_id: target.definition?.definition_id, profile: registerProfile,
           });
           if (!mounted.current || contextRef.current !== requestedContext) throw new BridgeRequestError({ code: "SESSION_CHANGED", message: "目标从站已变化。", user_message: "目标从站已变化，请重新选择" });
-          if (target.access === "RW" && target.current && registerNumber(prepared.plan.current) !== registerNumber(target.current)) throw new BridgeRequestError({ code: "REGISTER_CHANGED", message: "当前值已变化。", user_message: "当前值已变化，请刷新此寄存器后再写入" });
+          if (target.access === "RW" && target.current && registerNumber(prepared.plan.current) !== registerNumber(target.current)) throw new BridgeRequestError({ code: "REGISTER_CHANGED", message: "当前值已变化。", user_message: "当前值已变化，请重新载入当前值后再编辑" });
           const result = await bridgeRequest<WriteResult>("register_execute_write", { plan_id: prepared.plan_id }, { position: slave.position, address: target.address, size: target.width, data: writeBytes,
             registerDirect: target.access === "DIRECT", successText: `${target.definition ? registerDisplayName(target.definition) : target.name} 已写入 ${formatRawValue(writeBytes.match(/../g)!.join(" "), "hex")}` });
           if (!mounted.current || contextRef.current !== requestedContext) return;
@@ -951,7 +956,10 @@ export const RegistersPage = memo(function RegistersPage({ slave, run, onError, 
           setWriteMessage(result.verified === true ? "已写入，回读一致" : directReadback ? "已写入并回读" : result.conclusion || (result.verified === false ? "写入值与回读值不一致" : "写入已返回，动作结果尚未确认"));
         } catch (error) {
           if (mounted.current && contextRef.current === requestedContext) {
-            if (error instanceof BridgeRequestError && error.severity === "warning") {
+            if (error instanceof BridgeRequestError && (error.code === "REGISTER_CHANGED" || error.failure.message.includes("寄存器当前值已变化"))) {
+              setWriteContext({ ...target, conflict: true });
+              setWriteError("当前值已变化，请重新载入当前值后再编辑");
+            } else if (error instanceof BridgeRequestError && error.severity === "warning") {
               setWriteTone("warning"); setWriteMessage(failureText(error));
             } else setWriteError(failureText(error));
           }
@@ -985,7 +993,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, run, onError, 
 
   /** Field edits modify only the documented field bits, preserving the other bits. */
   const editField = (shift: number, width: number, value: bigint) => {
-    if (!writeContext || !targetData || editorBlocked) return;
+    if (!writeContext || !targetData || fieldsBlocked) return;
     const updated = editRegisterField(targetData, shift, width, value, writeFormat);
     if (updated === undefined) return;
     dirtyRef.current = true; setWatching(false); setWriteMessage(""); setWriteError("");
@@ -1028,7 +1036,8 @@ export const RegistersPage = memo(function RegistersPage({ slave, run, onError, 
       </Select></FormControl>}
     </Stack>}
     {writeInput && !writeBytes && <Typography fontSize={11} color="error.main">数值格式不正确或超出寄存器范围</Typography>}
-    {!offline && writeContext && !writeContext.current && <Typography fontSize={11} color="text.secondary">{fieldEditing && selectedFields.some(field => !field.reserved && !/^R(?:O|$)/.test(field.access)) ? "未读取当前值，未改动的位按 0 写入" : "未读取当前值"}</Typography>}
+    {needsCurrent ? <Typography fontSize={11} color="text.secondary">先读取当前值，才能按位修改</Typography>
+      : !offline && writeContext && !writeContext.current && <Typography fontSize={11} color="text.secondary">{fieldEditing && selectedFields.some(field => !field.reserved && !/^R(?:O|$)/.test(field.access)) ? "未读取当前值，未改动的位按 0 写入" : "未读取当前值"}</Typography>}
     {offline && targetData && selected && registerMeaning(selected, targetData) && <Typography fontSize={12} color="text.secondary">{registerMeaning(selected, targetData)}</Typography>}
   </Stack>;
 
@@ -1036,6 +1045,11 @@ export const RegistersPage = memo(function RegistersPage({ slave, run, onError, 
     <Button fullWidth variant="contained" size="small" disabled={editorBlocked || !writeBytes || Boolean(writeError)} onClick={() => void executeWrite()}>
       {writing ? "写入中…" : writeContext?.access === "WAC" ? "清零" : "写入"}
     </Button>
+    {writeContext && (writeContext.conflict || (needsCurrent && writeInput)) && selected && <Button size="small" variant="outlined" disabled={controlsBlocked} onClick={() => {
+      setWatching(false);
+      initializeEditor({ ...writeContext, current: undefined, conflict: false });
+      enqueueReads([selected]);
+    }}>重新载入当前值</Button>}
     {writeDisabledReason && <Typography fontSize={11} color="text.secondary">{writeDisabledReason}</Typography>}
     {writeMessage && <Typography fontSize={12} color={`${writeTone}.main`}>{writeMessage}</Typography>}
     <Disclosure title="写入细节"><Stack spacing={0.75}>
@@ -1152,11 +1166,11 @@ export const RegistersPage = memo(function RegistersPage({ slave, run, onError, 
                 <TableCell sx={{ width: 48, whiteSpace: "nowrap" }} className="mono">{field.bits}</TableCell>
                 <TableCell><Typography fontSize={11} fontWeight={600}>{field.name}</Typography><Typography fontSize={11} color="text.secondary">{field.meaning}</Typography></TableCell>
                 <TableCell align="right" className="mono" sx={{ width: fieldEditing ? 94 : 72 }}>
-                  {!editable ? valueText : field.width === 1 ? <Checkbox size="small" sx={{ p: 0.25 }} checked={field.value === 1n} disabled={editorBlocked} inputProps={{ "aria-label": field.name }} onChange={(_, checked) => editField(field.shift, field.width, checked ? 1n : 0n)} /> : field.enumValues.length ?
-                    <Select size="small" fullWidth value={field.value.toString()} disabled={editorBlocked} inputProps={{ "aria-label": field.name }} renderValue={() => valueText} onChange={event => editField(field.shift, field.width, BigInt(event.target.value))} sx={{ fontSize: 11, "& .MuiSelect-select": { py: 0.5, pl: 0.75 } }}>
+                  {!editable ? valueText : field.width === 1 ? <Checkbox size="small" sx={{ p: 0.25 }} checked={field.value === 1n} disabled={fieldsBlocked} inputProps={{ "aria-label": field.name }} onChange={(_, checked) => editField(field.shift, field.width, checked ? 1n : 0n)} /> : field.enumValues.length ?
+                    <Select size="small" fullWidth value={field.value.toString()} disabled={fieldsBlocked} inputProps={{ "aria-label": field.name }} renderValue={() => valueText} onChange={event => editField(field.shift, field.width, BigInt(event.target.value))} sx={{ fontSize: 11, "& .MuiSelect-select": { py: 0.5, pl: 0.75 } }}>
                       {!field.enumValues.some(entry => entry.value === field.value) && <MenuItem value={field.value.toString()}>{valueText}</MenuItem>}
                       {field.enumValues.map(entry => <MenuItem key={entry.value.toString()} value={entry.value.toString()} sx={{ fontSize: 12, whiteSpace: "normal", maxWidth: 300 }}>{entry.value.toString(radix).toUpperCase()} · {entry.meaning}</MenuItem>)}
-                    </Select> : <TextField size="small" fullWidth value={valueText} disabled={editorBlocked} inputProps={{ "aria-label": field.name, className: "mono", style: { fontSize: 11, padding: "5px 6px", textAlign: "right" } }} onChange={event => {
+                    </Select> : <TextField size="small" fullWidth value={valueText} disabled={fieldsBlocked} inputProps={{ "aria-label": field.name, className: "mono", style: { fontSize: 11, padding: "5px 6px", textAlign: "right" } }} onChange={event => {
                       const input = event.target.value.trim();
                       if (!input) editField(field.shift, field.width, 0n);
                       else if ((radix === 16 ? /^(?:0x)?[\da-f]+$/i : /^\d+$/).test(input)) editField(field.shift, field.width, BigInt(radix === 16 ? `0x${input.replace(/^0x/i, "")}` : input));
