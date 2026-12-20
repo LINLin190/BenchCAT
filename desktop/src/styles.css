@@ -383,6 +383,9 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .value-cell[data-editable="true"] .cell-value:not(:has(.value-input)), .value-cell[data-feedback="true"] .cell-value { padding-right: 24px; }
 .value-cell[data-editable="true"]:hover .cell-value { box-shadow: inset 0 0 0 1px var(--bc-line-strong); }
 .value-cell[data-changed="true"] .cell-value { background: #FFF2D2; border-radius: 3px; }
+/* The value well hugs its content (min 200 px so rows line up) and fills the column only while editing. */
+.value-cell[data-editable="true"] .cell-value, .value-cell[data-changed="true"] .cell-value { width: fit-content; min-width: 200px; max-width: 100%; }
+.value-cell .cell-value:has(.value-input) { width: auto; }
 .value-cell[data-error="true"] .cell-value { background: var(--bc-err-soft); box-shadow: inset 0 0 0 1px var(--bc-err); }
 .value-hex { color: var(--bc-ink-4); font-size: 12px; }
 .value-description { color: var(--bc-accent); font-size: 12px; }
