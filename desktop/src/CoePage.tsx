@@ -244,12 +244,16 @@ export function CoePage({ slave, busy, run, actionsHost, cacheKey, cache, readAt
         changedValues: changedCoeValues(previous.values ?? {}, completed) }));
       return;
     }
+    // Keep what this round already read, so one unresponsive object does not blank the page.
+    const fail = (readError: string) => update(previous => ({
+      ...previous, values: { ...previous.values, ...completed }, round: undefined, readError,
+    }));
     readAttempts.add(cacheKey);
     void bridgeRequest<{ values: SdoValue[] }>("sdo_read_batch", { position, items: batch }, { history: false }).then(
       ({ values }) => {
         readAttempts.delete(cacheKey);
         if (values.length !== batch.length) {
-          update(previous => ({ ...previous, round: undefined, readError: "返回的对象数量不符" }));
+          fail("返回的对象数量不符");
           return;
         }
         const returned = Object.fromEntries(batch.map((item, i) => [addressKey(item), values[i]]));
@@ -260,7 +264,7 @@ export function CoePage({ slave, busy, run, actionsHost, cacheKey, cache, readAt
         if (error instanceof BridgeRequestError && error.code === "PAGE_CHANGED") {
           // A quick return may have mounted a new page before this request settled.
           update(previous => ({ ...previous, round: { ...round } }));
-        } else update(previous => ({ ...previous, round: undefined, readError: errorText(error) }));
+        } else fail(errorText(error));
       },
     );
   }, [position, bit, readAttempts, cacheKey, dictionary, cache, loadDictionary, progress, round, update]);
