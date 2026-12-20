@@ -111,6 +111,8 @@ def test_op_assign_writes_only_changed_direction_and_refreshes_mapping(runtime):
     app, backend = runtime
     options = app.dispatch("pdo_options", {"position": 1})
     assert options["rx"]["max_count"] == 2 and not options["exclusions_known"]
+    # Without an ESI, PDOs carrying the same variable are alternatives.
+    assert [pdo["excludes"] for pdo in options["rx"]["pdos"]] == [[0x1601], [0x1600]]
     result = app.dispatch("pdo_assign", {k: v for k, v in PARAMS.items() if k != "tx"})
     timing = {"cycle_period_ms": 10, "sync": PARAMS["sync"]}
     assert backend.events == [

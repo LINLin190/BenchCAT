@@ -81,6 +81,11 @@ def _direction(
             raise PdoError(f"无法读取已分配的 PDO 0x{index:04X}")
 
     conflicts = {i: set() for i in mappings}
+    if device is None:
+        # Some slaves accept alternatives of the same data together and then compute a wrong length.
+        contents = {i: {value >> 8 for value in mapping if value >> 16} for i, mapping in mappings.items()}
+        for index, content in contents.items():
+            conflicts[index].update(i for i, other in contents.items() if i != index and content & other)
     definitions = []
     for slot in slots:
         groups = [getattr(module, key) for module in slot]
