@@ -1,7 +1,10 @@
 import { useState, type ReactNode } from "react";
 import { Box, Button, CircularProgress, Stack, Typography } from "@mui/material";
-import { DeveloperBoardRounded } from "@mui/icons-material";
+import { DeveloperBoardRounded, SearchRounded } from "@mui/icons-material";
 import { hex, type AdapterInfo, type AutoScanAttempt, type EsiDevice, type SlaveInfo, type WorkbenchStatus } from "./types";
+
+/** The same leading icon for every search box. */
+export const searchIcon = <SearchRounded sx={{ fontSize: 16, color: "text.secondary", mr: 0.75 }} />;
 
 /** 列表宽度一步到位，只有面板自己淡入；逐帧改宽度会让表格各列来回跳。 */
 function DetailsPanel({ animate, children }: { animate: boolean; children: ReactNode }) {

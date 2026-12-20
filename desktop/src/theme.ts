@@ -156,6 +156,8 @@ export const theme = createTheme({
       styleOverrides: {
         root: {
           borderRadius: 4, background: t.surface,
+          // A leading icon or prefix brings its own gap, so the input adds none.
+          "&.MuiInputBase-adornedStart": { paddingLeft: 10 }, "&.MuiInputBase-adornedStart > input": { paddingLeft: 0 },
           "& .MuiOutlinedInput-notchedOutline": { borderColor: t.lineStrong },
           "&:hover:not(.Mui-disabled):not(.Mui-focused) .MuiOutlinedInput-notchedOutline": { borderColor: "#A9AFB7" },
           "&.Mui-focused .MuiOutlinedInput-notchedOutline": { borderWidth: 1, borderColor: t.accent, boxShadow: `0 0 0 1px ${t.accent}` },

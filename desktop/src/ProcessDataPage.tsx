@@ -1,11 +1,11 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { Button, Card, InputAdornment, Tab, Tabs, TextField } from "@mui/material";
-import { ExpandMore, SearchRounded } from "@mui/icons-material";
+import { Button, Card, Tab, Tabs, TextField } from "@mui/material";
+import { ExpandMore } from "@mui/icons-material";
 import { BridgeRequestError, bridgeRequest } from "./api";
 import { cia402Index, isCia402 } from "./cia402";
 import { cycleStore } from "./cycleStore";
-import { EmptyState, RegisterDetailsPanel } from "./pageShared";
+import { EmptyState, RegisterDetailsPanel, searchIcon } from "./pageShared";
 import { jumpView, matchesEntry, pdoId, useDataView, type DataNavigation } from "./dataView";
 import { blockedDrive, PdoAssignment, usePdoAssignment, type Assign } from "./PdoAssignment";
 import { isSlaveStateUnknown } from "./slaveState";
@@ -334,7 +334,7 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navi
       <TextField className="register-search" size="small" value={view.search} disabled={edit?.writing}
         onChange={event => filter(view.category, event.target.value)} placeholder="搜索名称或索引，例如 6041"
         inputProps={{ "aria-label": "搜索名称或索引" }}
-        InputProps={{ startAdornment: <InputAdornment position="start"><SearchRounded sx={{ fontSize: 16 }} /></InputAdornment> }} />
+        InputProps={{ startAdornment: searchIcon }} />
       <span className="assignment-open" title={assignmentHint}>
         <Button size="small" variant="outlined" aria-pressed={assigning} disabled={!!assignmentHint || edit?.writing || bytesWriting}
           onClick={() => { select(); assignment.setOpen(!assigning); }}>PDO 分配</Button>

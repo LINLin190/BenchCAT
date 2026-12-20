@@ -4,11 +4,11 @@ import {
   Button, Card, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, FormControl,
   IconButton, InputAdornment, Menu, MenuItem, Select, Tab, Tabs, TextField, ToggleButton, Typography,
 } from "@mui/material";
-import { ChevronRight, MoreHorizRounded, PlaylistAddRounded, PlaylistRemoveRounded, SearchRounded } from "@mui/icons-material";
+import { ChevronRight, MoreHorizRounded, PlaylistAddRounded, PlaylistRemoveRounded } from "@mui/icons-material";
 import { BridgeRequestError, bridgeRequest } from "./api";
 import { cia402Description, cia402Index, isCia402 } from "./cia402";
 import { isSlaveStateUnknown } from "./slaveState";
-import { EmptyState, RegisterDetailsPanel } from "./pageShared";
+import { EmptyState, RegisterDetailsPanel, searchIcon } from "./pageShared";
 import { jumpView, matchesEntry, matchesIndex, pdoId, useDataView, type DataNavigation } from "./dataView";
 import { hex, type CoeDictionary, type CoeEntry, type CoeObject, type PdoMapping, type SlaveInfo } from "./types";
 import { ValueEditor, type ValueEditorProps, type EditorValue } from "./ValueEditor";
@@ -632,7 +632,7 @@ export function CoePage({ slave, busy, scanning, notify, run, actionsHost, cache
       <td className="mono coe-index">{monitor ? addressText(address) : child ? <><span>{hex(object.index)}</span>:{hex(address.subindex, 2).slice(2)}</> : hex(object.index)}</td>
       <td className="data-name" title={name}><span className={monitor ? undefined : "coe-name"} data-child={child}>{name}</span></td>
     </>} after={!view.selected && (comparing ? <td className="mono" title={baseMeaning ? baseText : base?.hex}>{baseText}</td>
-      : <><td className="mono coe-access" title={access.title}>{entry ? access.flag : "—"}</td>
+      : <><td title={access.title}>{entry ? access.flag : "—"}</td>
         <td title={spec?.data_type}>{spec?.data_type ?? "—"}</td></>)} />;
   };
 
@@ -696,7 +696,7 @@ export function CoePage({ slave, busy, scanning, notify, run, actionsHost, cache
       <TextField className="register-search" size="small" value={search} onChange={event => {
         setEdit(undefined); setView({ ...view, search: event.target.value, collapsed: new Set(), selected: undefined });
       }} disabled={edit?.writing} placeholder="搜索名称、索引或类型" inputProps={{ "aria-label": "搜索名称或索引" }}
-        InputProps={{ startAdornment: <SearchRounded sx={{ fontSize: 16, color: "text.secondary", mr: 0.75 }} /> }} />
+        InputProps={{ startAdornment: searchIcon }} />
       <div className="coe-tools">
         {monitor && <>
           <Button size="small" variant={watching ? "outlined" : "contained"} disabled={!watching && (!canWatch || !watchBatch.length)}

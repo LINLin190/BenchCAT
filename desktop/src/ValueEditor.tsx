@@ -249,7 +249,7 @@ export function ValueEditor({ id, edit, setEdit, spec, mode, raw, data, text, re
           {encoded && formatted?.decimal && <><span>DEC</span><div className="mono">{formatted.decimal}</div></>}
           {!encoded && formatted?.hex && formatted.decimal !== undefined && <><span>HEX</span><div className="mono">{formatted.hex}</div></>}
           {(encoded || mode) && data !== undefined ? <><span>字节</span><div className="mono">{data.match(/[^\s]{2}/g)?.join(" ").toUpperCase()}</div></>
-            : binary && <><span>BIN</span><div className="mono">{binary}</div></>}
+            : binary && <><span>BIN</span><div className="mono value-binary">{binary}</div></>}
         </div>}
         {failure && boolean && toggle && switchControl}
         {details.baseline && <div className="data-meta-grid">
@@ -305,6 +305,8 @@ export function ValueEditor({ id, edit, setEdit, spec, mode, raw, data, text, re
     {switchControl}{!toggle && bitValue}<span className="channel-name">{tile}</span>{feedback}{chooser}
   </div>;
 
+  // A long byte string ends on a whole byte; half a byte would read as a value of its own.
+  const listValue = mode !== "ascii" && value && /^([\dA-F]{2} ){11}/i.test(value) ? `${value.slice(0, 29)} …` : value;
   const wide = mode || bits > 32 || ["REAL", "REAL32", "LREAL", "REAL64"].includes(spec?.data_type ?? "");
   return <tr ref={row} className="data-row value-row" data-value-row="" data-selected={selected}
     tabIndex={0} onKeyDown={rowKey} onClick={selectRow} onDoubleClick={event => {
@@ -323,7 +325,7 @@ export function ValueEditor({ id, edit, setEdit, spec, mode, raw, data, text, re
           onChange={event => change(event.target.value, true)} />
           : boolean ? <>{switchControl}{bitValue}{failure && <span className="coe-read-failed">{failure}</span>}</>
           : failure ? <span className="coe-read-failed">{failure}</span> : <>
-            {!encoded && <span className={`${mode === "ascii" ? "" : "mono value-decimal"}${mark}`} data-missing={value === undefined}>{value ?? "—"}</span>}
+            {!encoded && <span className={`${mode === "ascii" ? "" : "mono value-decimal"}${mark}`} data-missing={value === undefined}>{listValue ?? "—"}</span>}
             {(encoded || formatted?.decimal !== undefined) && formatted?.hex && <span className={`mono value-hex${encoded ? mark : ""}`}>{formatted.hex}</span>}
             {meaning && <span className="value-description">{meaning}</span>}
           </>}

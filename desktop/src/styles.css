@@ -283,6 +283,14 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .register-table th { background: var(--bc-surface); }
 .register-table .register-address { color: var(--bc-ink); white-space: pre-line; line-height: 14px; }
 .register-table td.register-row-action:last-child { padding: 0 2px; }
+/* Bit field names wrap under their own first letter; the outer cells meet the panel edges. */
+.register-bits > tbody > tr:last-of-type > td.MuiTableCell-root { border-bottom: 0; }
+.register-bits > tbody > tr > td.MuiTableCell-root:first-of-type { padding-left: 0; }
+.register-bits > tbody > tr > td.MuiTableCell-root:last-of-type { padding-right: 0; }
+.register-bit-name button { display: flex; align-items: flex-start; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; font-weight: 600; text-align: left; cursor: pointer; }
+.register-bit-name button .MuiSvgIcon-root { flex-shrink: 0; margin: 1px 2px 0 -2px; font-size: 14px; }
+.register-bit-name button[aria-expanded="true"] .MuiSvgIcon-root { transform: rotate(90deg); }
+.register-bit-name .MuiTypography-root { padding-left: 14px; }
 .register-value-well { background: var(--bc-well); border: 1px solid var(--bc-line-soft); border-radius: 4px; padding: 12px 14px; }
 
 .details-panel { flex: 0 0 352px; width: 352px; height: 100%; padding-left: 12px; box-sizing: border-box; }
@@ -399,14 +407,14 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .data-footer { height: 30px; flex: none; display: flex; align-items: center; justify-content: space-between; padding: 0 16px; border-top: 1px solid var(--bc-line); font-size: 11px; color: var(--bc-ink-3); }
 .data-footer .MuiCircularProgress-root { vertical-align: middle; margin-right: 4px; }
 .data-table .pdo-section td { background: #EEEFF2; }
-.pdo-section-head { display: flex; align-items: center; gap: 12px; height: 36px; color: var(--bc-ink); font-size: 13px; }
+.pdo-section-head { display: flex; align-items: center; gap: 12px; height: 36px; padding-right: 8px; color: var(--bc-ink); font-size: 13px; }
 .pdo-section-head strong { font-weight: 600; }
 .process-size { color: var(--bc-ink-3); font-size: 12px; }
 .process-notice { display: flex; align-items: center; padding: 10px 12px; color: var(--bc-ink-2); background: var(--bc-well); border: 1px solid var(--bc-line-soft); border-radius: 4px; font-size: 12.5px; }
 .process-notice[data-warn="true"] { background: var(--bc-warn-soft); border-color: #E6C690; color: var(--bc-warn); }
-.data-table .process-byte-cell { padding: 0; }
+.data-table td.process-byte-cell:first-child { padding: 0; }
 .process-image-bytes { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--bc-ink-2); font-size: 12px; }
-.process-byte-toggle.MuiButton-root { flex-shrink: 0; padding: 0 3px; color: var(--bc-ink); font-size: 12px; }
+.process-byte-toggle.MuiButton-root { flex-shrink: 0; min-width: 0; padding: 0; color: var(--bc-ink); font-size: 12px; }
 .process-byte-toggle[aria-expanded="true"] .MuiSvgIcon-root { transform: rotate(180deg); }
 .process-byte-editor { display: flex; align-items: flex-start; gap: 8px; padding: 0 16px 12px; }
 .process-byte-editor .MuiButton-root { height: 30px; flex-shrink: 0; }
@@ -424,7 +432,9 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .data-scroll th:nth-child(3) { padding-left: 14px; }
 .data-scroll .data-number { padding-right: 16px; }
 .data-table .pdo-group td { height: 28px; background: var(--bc-well); color: var(--bc-ink-2); font-weight: 600; font-size: 12px; }
-.pdo-group-name { margin-left: 12px; color: var(--bc-ink-3); font-weight: 400; }
+/* The index takes the width of the index column, so the PDO name starts with the variable names. */
+.pdo-group .mono { display: inline-block; width: 98px; }
+.pdo-group-name { color: var(--bc-ink-3); font-weight: 400; }
 .data-row td { height: 30px; border-bottom: 1px solid #F1F2F4; color: var(--bc-ink-3); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; }
 .data-row:hover, .pdo-channel:hover { background: var(--bc-hover); }
 .data-row:focus-visible { outline: 2px solid var(--bc-accent); outline-offset: -2px; }
@@ -432,10 +442,10 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .value-row:focus-visible, .pdo-channel:focus-visible { outline: 1px solid var(--bc-accent); outline-offset: -1px; }
 .data-row .data-name { color: var(--bc-ink); font-size: 13px; }
 .data-row .pdo-index { color: var(--bc-ink); }
-.data-table .channel-row td { height: 35px; padding-right: 0; }
+.data-table .channel-row td { padding-right: 0; }
 .data-table .channel-row td + td { padding-left: 2px; }
 .pdo-channels { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); padding-right: 10px; }
-.pdo-channel { position: relative; display: flex; align-items: center; gap: 7px; padding: 0 6px; height: 28px; border-radius: 3px; min-width: 0; font-size: 13px; color: var(--bc-ink); }
+.pdo-channel { position: relative; display: flex; align-items: center; gap: 7px; padding: 0 6px; height: 26px; border-radius: 3px; min-width: 0; font-size: 13px; color: var(--bc-ink); }
 .pdo-channel[data-selected="true"] { box-shadow: inset 0 0 0 1px #A7C9EF; }
 .channel-name, .cell-value > span:not(.value-feedback) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .value-row[data-selected="true"], .pdo-channel[data-selected="true"] { background: var(--bc-accent-soft); }
@@ -489,8 +499,10 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .data-current .value-description { font-size: 13px; }
 .data-meta-grid { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 5px 12px; margin-top: 6px; }
 .data-meta-grid > span { color: var(--bc-ink-3); }
-.register-value-well .data-meta-grid { grid-template-columns: 36px minmax(0, 1fr); gap: 3px 6px; }
+.register-value-well .data-meta-grid { grid-template-columns: 36px minmax(0, 1fr); gap: 3px 6px; font-size: 12px; }
 .register-value-well .data-meta-grid > span { font-size: 11px; }
+/* Four groups of four per line, so 32 bits read as two halves. */
+.value-binary { max-width: 20ch; }
 .data-write { display: flex; gap: 8px; height: 30px; margin-top: 12px; }
 .data-write label { flex: 1; min-width: 0; display: flex; align-items: center; border: 1px solid var(--bc-line-strong); border-radius: 4px; padding: 0 10px; gap: 6px; }
 .data-write label:focus-within { border-color: var(--bc-accent); }
@@ -501,13 +513,14 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .data-details h4 small { font-size: 12px; color: var(--bc-ink-3); font-weight: 400; }
 .data-bits { width: 100%; border-spacing: 0; }
 .data-bits td { height: 24px; color: var(--bc-ink-2); padding: 0 4px; font-size: 12px; border-bottom: 1px solid #F1F2F4; }
-.data-bits td:first-child { width: 26px; white-space: nowrap; color: var(--bc-ink-3); }
-.data-bits td:last-child { text-align: right; width: 24px; }
+.data-bits td:first-child { width: 22px; padding-left: 0; white-space: nowrap; color: var(--bc-ink-3); }
+.data-bits td:last-child { text-align: right; width: 24px; padding-right: 0; }
 .data-bits tr[data-on="true"] td { color: var(--bc-ink); font-weight: 600; }
-.data-bits input { accent-color: var(--bc-accent); cursor: pointer; margin: 0; vertical-align: middle; }
+.data-bits input, .register-bits input[type="checkbox"] { accent-color: var(--bc-accent); cursor: pointer; margin: 0; vertical-align: middle; }
 .data-value-actions > .value-feedback { position: static; transform: none; }
-.image-window { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; color: var(--bc-ink-2); }
-.image-window span { background: var(--bc-well); padding: 2px 5px; border-radius: 3px; }
+/* Eight bytes per line, centred on the eight columns of the bit grid above. */
+.image-window { display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px 0; margin-top: 6px; color: var(--bc-ink-2); text-align: center; }
+.image-window span { margin: 0 2px; background: var(--bc-well); padding: 2px 0; border-radius: 3px; }
 .image-window [data-on="true"] { box-shadow: inset 0 0 0 1px #A7C9EF; }
 .image-bits { display: grid; grid-template-columns: repeat(8, 1fr); margin-top: 8px; border: 1px solid var(--bc-line-soft); border-radius: 3px; text-align: center; font-size: 13px; }
 .image-bits div { padding: 3px 0 5px; }
@@ -582,7 +595,6 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .coe-table .coe-index { color: var(--bc-ink); }
 .coe-table .coe-index:has(span) { color: var(--bc-ink-2); }
 .coe-index span, .data-row .coe-muted { color: var(--bc-ink-4); }
-.coe-table .coe-access { font-size: 12px; }
 .coe-table[data-details="true"] .data-name { padding-right: 0; }
 .coe-name { display: block; min-width: 0; padding-left: 20px; overflow: hidden; text-overflow: ellipsis; }
 .coe-name[data-child="true"] { padding-left: 28px; }
