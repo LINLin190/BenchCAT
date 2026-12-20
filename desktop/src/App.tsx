@@ -85,6 +85,7 @@ import {
 } from "./api";
 import { minimumBusState } from "./busState";
 import { operationStore } from "./operationStore";
+import { cycleStore, type DcStatus, type ProcessDataSnapshot } from "./cycleStore";
 import { currentAlCode, isSlaveStateHealthy, isSlaveStateUnknown, slaveListStateLabel, slaveStateLabel } from "./slaveState";
 import { messageHistory } from "./messageHistory";
 import { MessageHistoryPanel } from "./MessageHistoryPanel";
@@ -99,7 +100,6 @@ import type {
   SlaveInfo,
   AutoScanResult,
   BusTopology,
-  CycleSnapshot,
   FrameStats,
   WorkbenchStatus,
 } from "./types";
@@ -336,8 +336,6 @@ function stateRequestParams(slaves: SlaveInfo[], state: number, periodMs: number
   return { cycle_period_ms: periodMs, sync: Object.fromEntries(slaves.map(slave => [slave.position, loadSyncSettings(slave)])) };
 }
 
-interface DcStatus { state: string; diff_ns?: number | null }
-type ProcessDataSnapshot = CycleSnapshot & { dc_state?: string[]; dc_diff_ns?: (number | null)[] };
 const dcStateLabel = (dc?: DcStatus) => {
   if (dc?.state === "synced") return dc.diff_ns == null ? "已同步" : `已同步 · ${dc.diff_ns} ns`;
   if (dc?.state === "syncing") return "同步中";
@@ -346,7 +344,12 @@ const dcStateLabel = (dc?: DcStatus) => {
 };
 const dcStateColor = (dc?: DcStatus) => dc?.state === "synced" ? "success" : dc?.state === "lost" ? "error" : "default";
 
-function SyncSettingsRow({ slave, periodMs, disabled, dc }: { slave: SlaveInfo; periodMs: number; disabled: boolean; dc?: DcStatus }) {
+function DcStatusChip({ position }: { position: number }) {
+  const dc = useSyncExternalStore(cycleStore.subscribe, () => cycleStore.dcStatus(position));
+  return <Chip className="ov-sync-state mono" size="small" variant="outlined" color={dcStateColor(dc)} label={dcStateLabel(dc)} />;
+}
+
+function SyncSettingsRow({ slave, periodMs, disabled }: { slave: SlaveInfo; periodMs: number; disabled: boolean }) {
   const [settings, setSettings] = useState(() => loadSyncSettings(slave));
   const [activateText, setActivateText] = useState(() => hex(settings.assign_activate, 4));
   // Sync settings take effect at PRE-OP -> SAFE-OP, so they are locked once the slave is past PRE-OP.
@@ -378,12 +381,12 @@ function SyncSettingsRow({ slave, periodMs, disabled, dc }: { slave: SlaveInfo; 
           if (/^(0x)?[0-9a-f]{1,4}$/i.test(event.target.value.trim())) update({ assign_activate: parseInt(event.target.value.trim().replace(/^0x/i, ""), 16) });
         }} slotProps={{ htmlInput: { "aria-label": "AssignActivate", className: "mono" } }} sx={{ width: 96 }} />
       </Box>
-      <Chip className="ov-sync-state mono" size="small" variant="outlined" color={dcStateColor(dc)} label={dcStateLabel(dc)} />
+      <DcStatusChip position={slave.position} />
     </>}
   </Box>;
 }
 
-const OverviewPage = memo(function OverviewPage({ slave, status, busy, stateRequestBusy, run, refresh, registerProfile, onRegisterProfileChange, alLanguage, opCyclePeriodMs, dc, portsCard }: { slave?: SlaveInfo; status: WorkbenchStatus; busy: boolean; stateRequestBusy: boolean; run: Run; refresh: () => Promise<void>; registerProfile: string; onRegisterProfileChange: (profile: string) => void; alLanguage: AlStatusLanguage; opCyclePeriodMs: number; dc?: DcStatus; portsCard?: ReactNode }) {
+const OverviewPage = memo(function OverviewPage({ slave, status, busy, stateRequestBusy, run, refresh, registerProfile, onRegisterProfileChange, alLanguage, opCyclePeriodMs, portsCard }: { slave?: SlaveInfo; status: WorkbenchStatus; busy: boolean; stateRequestBusy: boolean; run: Run; refresh: () => Promise<void>; registerProfile: string; onRegisterProfileChange: (profile: string) => void; alLanguage: AlStatusLanguage; opCyclePeriodMs: number; portsCard?: ReactNode }) {
   const [switchingProfile, setSwitchingProfile] = useState<string>();
   const requestState = (state: number) => run(
     () => bridgeRequest<SlaveInfo[]>("request_state", { position: slave?.position ?? 0, state, ...stateRequestParams(slave ? [slave] : [], state, opCyclePeriodMs) }),
@@ -437,7 +440,7 @@ const OverviewPage = memo(function OverviewPage({ slave, status, busy, stateRequ
                 </Stack>
                 </Tooltip>
               </Box>
-              <SyncSettingsRow key={`${status.session_id}:${slaveIdentityKey(slave)}:${slave.position}`} slave={slave} periodMs={opCyclePeriodMs} disabled={busy || stateRequestBusy} dc={dc} />
+              <SyncSettingsRow key={`${status.session_id}:${slaveIdentityKey(slave)}:${slave.position}`} slave={slave} periodMs={opCyclePeriodMs} disabled={busy || stateRequestBusy} />
             </CardContent></Card>
 
             {portsCard}
@@ -478,7 +481,8 @@ const OverviewPage = memo(function OverviewPage({ slave, status, busy, stateRequ
 });
 
 /** Bus-wide cycle health on every page; TwinCAT keeps the same counters on the master's Online tab. */
-function CycleStatusBar({ running, snapshot, slaves, busy, onStop, onOpenBus, children }: { running: boolean; snapshot?: CycleSnapshot; slaves: SlaveInfo[]; busy: boolean; onStop: () => void; onOpenBus: () => void; children: ReactNode }) {
+function CycleStatusBar({ running, slaves, busy, onStop, onOpenBus, children }: { running: boolean; slaves: SlaveInfo[]; busy: boolean; onStop: () => void; onOpenBus: () => void; children: ReactNode }) {
+  const snapshot = useSyncExternalStore(cycleStore.subscribe, cycleStore.snapshot);
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const runId = snapshot?.cycle_run_id;
   useEffect(() => setAnchor(null), [running, runId]);
@@ -533,13 +537,11 @@ export default function App() {
   const [adaptersLoading, setAdaptersLoading] = useState(true);
   const [adapterLoadError, setAdapterLoadError] = useState<string>();
   const [selectedPosition, setSelectedPosition] = useState<number | undefined>(() => startupEepromPath ? 1 : undefined);
-  const [snapshot, setSnapshot] = useState<CycleSnapshot>();
   const processDataRef = useRef<{ latest?: ProcessDataSnapshot; timer?: number; publishedAt: number }>({ publishedAt: -Infinity });
   const [confirmedBusSession, setConfirmedBusSession] = useState<string>();
   const [topologyRead, setTopologyRead] = useState<{ session: string; topology?: BusTopology; error?: string }>();
   const [disconnecting, setDisconnecting] = useState(false);
   // DC status arrives with every process-data event, including while DC slaves wait in SAFE-OP without a PDO cycle.
-  const [dcStatus, setDcStatus] = useState<DcStatus[]>([]);
   const [bridgeAvailable, setBridgeAvailable] = useState(false);
   const [bridgeStarting, setBridgeStarting] = useState(true);
   const [bridgeExit, setBridgeExit] = useState<BridgeExitInfo>();
@@ -612,10 +614,11 @@ export default function App() {
     pending.latest = undefined;
     pending.publishedAt = -Infinity;
   }, []);
-  const clearCycleSnapshot = useCallback(() => {
+  const clearCycleSnapshot = useCallback((sessionChanged = false) => {
     clearPendingProcessData();
-    setSnapshot(undefined);
+    cycleStore.clear(sessionChanged);
   }, [clearPendingProcessData]);
+  useEffect(() => () => cycleStore.clear(true), []);
   const queueProcessData = useCallback((data: ProcessDataSnapshot) => {
     const cycleRunId = appliedClockRef.current?.cycleRunId;
     if (cycleRunId != null && data.cycle_run_id !== cycleRunId) return;
@@ -629,9 +632,7 @@ export default function App() {
       pending.latest = undefined;
       if (!latest) return;
       pending.publishedAt = performance.now();
-      setDcStatus((latest.dc_state ?? []).map((state, index) => ({ state, diff_ns: latest.dc_diff_ns?.[index] })));
-      const cycleRunId = appliedClockRef.current?.cycleRunId;
-      if (cycleRunId != null && latest.cycle_run_id === cycleRunId) setSnapshot(latest);
+      cycleStore.publish(latest, appliedClockRef.current?.cycleRunId);
     };
     // Publish at most every 100 ms, including the last event after a burst.
     const delay = 100 - (performance.now() - pending.publishedAt);
@@ -733,9 +734,8 @@ export default function App() {
     setSelectedPosition((current) => current !== undefined && next.slaves.some((item) => item.position === current)
       ? current
       : next.slaves[0]?.position);
-    if (sessionChanged || previousClock?.cycleRunId !== cycleRunId) clearCycleSnapshot();
+    if (sessionChanged || previousClock?.cycleRunId !== cycleRunId) clearCycleSnapshot(sessionChanged);
     if (sessionChanged) {
-      setDcStatus([]);
       setRegisterProfileOverrides({});
       setEepromReadCache({});
       pdoReadAttempts.current.clear();
@@ -1192,15 +1192,15 @@ export default function App() {
     const props = { slave, run };
     const countersKey = busMonitoring ? busSession : undefined;
     if (page === "bus") return <BusPage key={countersKey} slaves={status.slaves} topology={topology} topologyError={topologyError} connections={portConnections} levels={branchLevels}
-      enabled={busMonitoring} adapterName={adapterName} running={status.cycle_running} snapshot={snapshot} selectedPosition={selectedPosition} alLanguage={alLanguage}
+      enabled={busMonitoring} adapterName={adapterName} running={status.cycle_running} selectedPosition={selectedPosition} alLanguage={alLanguage}
       onSelect={setSelectedPosition} onOpenOverview={openBusSlave} onClear={clearBusCounters} onClearFrameStats={clearFrameStats} onRefresh={refreshTopology}
       actionsHost={actionsHost} busy={busy || stateRequestBusy} />;
-    if (page === "overview") return <OverviewPage {...props} status={status} busy={busy} stateRequestBusy={stateRequestBusy} refresh={refreshStates} registerProfile={registerProfile} alLanguage={alLanguage} opCyclePeriodMs={opCyclePeriodMs} onRegisterProfileChange={changeRegisterProfile} dc={slave ? dcStatus[slave.position - 1] : undefined}
+    if (page === "overview") return <OverviewPage {...props} status={status} busy={busy} stateRequestBusy={stateRequestBusy} refresh={refreshStates} registerProfile={registerProfile} alLanguage={alLanguage} opCyclePeriodMs={opCyclePeriodMs} onRegisterProfileChange={changeRegisterProfile}
       portsCard={slave && <SlavePortsCard key={`${countersKey}:${slave.position}`} position={slave.position} node={topology?.slaves.find(node => node.position === slave.position)}
         topologyError={topologyError} connections={portConnections} enabled={busMonitoring} busy={busy || stateRequestBusy} onClear={clearBusCounters} />} />;
     if (page === "process") {
       const mappingKey = `${status.host_generation}:${status.session_id}:${slave?.position}`;
-      return <ProcessDataPage key={mappingKey} {...props} status={status} snapshot={snapshot} actionsHost={actionsHost}
+      return <ProcessDataPage key={mappingKey} {...props} status={status} actionsHost={actionsHost}
         mappingKey={mappingKey} mappingState={pdoMappings[mappingKey]} readAttempts={pdoReadAttempts} onMapping={storePdoMapping} />;
     }
     if (page === "coe") {
@@ -1213,7 +1213,7 @@ export default function App() {
       return <RegistersPage key={`${status.host_generation}:${status.session_id}:${selectedSlaveKey}:${profile}`} {...props} onError={reportRegisterError} registerProfile={profile} onOfflineProfileChange={value => { setOfflineRegisterProfile(value); localStorage.setItem("benchcat-registers:offline-profile", value); }} deviceOperationsBlocked={updating} sessionContext={`${status.host_generation}:${status.session_id}`} />;
     }
     return <EepromPage key={eepromReadCacheKey} {...props} status={status} progress={progress} setProgress={setProgress} readResult={eepromReadCache[eepromReadCacheKey]} setReadResult={setSelectedEepromReadResult} initialSelection={eepromDetailSelection} onInitialSelectionConsumed={consumeEepromDetailSelection} autoResetEsc={eepromAutoReset} onAutoResetChange={changeEepromAutoReset} fileDropEnabled={!quickFlashOpen} deviceOperationsBlocked={updating} />;
-  }, [page, actionsHost, snapshot, pdoMappings, storePdoMapping, coeCache, updateCoeCache, dcStatus, changeRegisterProfile, registerProfile, offlineRegisterProfile, selectedSlaveKey, selectedPosition, slave, hasSlaves, status, progress, refreshStates, run, reportRegisterError, busy, stateRequestBusy, updating, alLanguage, opCyclePeriodMs, eepromAutoReset, changeEepromAutoReset, quickFlashOpen, eepromReadCache, eepromReadCacheKey, eepromDetailSelection, setSelectedEepromReadResult, consumeEepromDetailSelection, busSession, busMonitoring, topology, topologyError, portConnections, branchLevels, adapterName, openBusSlave, clearBusCounters, clearFrameStats, refreshTopology]);
+  }, [page, actionsHost, pdoMappings, storePdoMapping, coeCache, updateCoeCache, changeRegisterProfile, registerProfile, offlineRegisterProfile, selectedSlaveKey, selectedPosition, slave, hasSlaves, status, progress, refreshStates, run, reportRegisterError, busy, stateRequestBusy, updating, alLanguage, opCyclePeriodMs, eepromAutoReset, changeEepromAutoReset, quickFlashOpen, eepromReadCache, eepromReadCacheKey, eepromDetailSelection, setSelectedEepromReadResult, consumeEepromDetailSelection, busSession, busMonitoring, topology, topologyError, portConnections, branchLevels, adapterName, openBusSlave, clearBusCounters, clearFrameStats, refreshTopology]);
 
   const railItem = (key: string, label: string, icon: ReactNode, onClick: () => void, options: { tooltip?: string; selected?: boolean; disabled?: boolean } = {}) => {
     const button = <ListItemButton key={key} className="app-rail-item" aria-label={options.tooltip ?? label} disabled={options.disabled} selected={options.selected} onClick={onClick}>
@@ -1314,7 +1314,7 @@ export default function App() {
         <Box component="main" sx={{ flex: 1, minWidth: 0, minHeight: 0, overflow: fillPage ? "hidden" : "auto", p: 2 }}><Box sx={{ width: "100%", maxWidth: 1840, mx: "auto", ...(fillPage ? { height: "100%", minHeight: 0, display: "flex", flexDirection: "column" } : {}) }}>{content}</Box></Box>
         </Box>
       </Box>
-      <CycleStatusBar running={status.cycle_running} snapshot={snapshot} slaves={status.slaves} busy={busy || stateRequestBusy} onStop={stopCycle} onOpenBus={() => navigate("bus")}>
+      <CycleStatusBar running={status.cycle_running} slaves={status.slaves} busy={busy || stateRequestBusy} onStop={stopCycle} onOpenBus={() => navigate("bus")}>
         <MessageHistoryPanel messages={messages} onMessagesConsumed={consumeMessages} progress={!updateDialogOpen && updating ? {
           key: "online-update", title: UPDATE_STAGE_LABELS[updateState], severity: "info", running: true,
           detail: updateState === "downloading" ? `${formatBytes(updateProgress.downloaded)}${updateProgress.total > 0 ? ` / ${formatBytes(updateProgress.total)}` : ""}`

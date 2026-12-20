@@ -1,12 +1,13 @@
-import { Fragment, useCallback, useEffect, useState, type RefObject, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useState, useSyncExternalStore, type Dispatch, type RefObject, type ReactNode, type SetStateAction } from "react";
 import { createPortal } from "react-dom";
 import { Button, Card, TextField } from "@mui/material";
 import { ExpandMore } from "@mui/icons-material";
 import { BridgeRequestError, bridgeRequest } from "./api";
 import { cia402Index, isCia402 } from "./cia402";
+import { cycleStore } from "./cycleStore";
 import { EmptyState } from "./pageShared";
 import { isSlaveStateUnknown } from "./slaveState";
-import { hex, slaveInCycle, type CycleSnapshot, type PdoEntry, type PdoMapping, type SlaveInfo, type WorkbenchStatus } from "./types";
+import { hex, slaveInCycle, type PdoEntry, type PdoMapping, type SlaveInfo, type WorkbenchStatus } from "./types";
 import { entryHex, formatEntryValue, formatSdoString, littleEndianHex, littleEndianValue, type StringMode } from "./valueCodec";
 import { ValueEditor, type CellEdit, type EditorValue } from "./ValueEditor";
 
@@ -45,10 +46,9 @@ function ProcessImage({ raw, image }: { raw?: string; image?: Uint8Array }) {
   </div>;
 }
 
-export function ProcessDataPage({ slave, status, snapshot, run, actionsHost, mappingKey, mappingState, readAttempts, onMapping }: {
+export function ProcessDataPage({ slave, status, run, actionsHost, mappingKey, mappingState, readAttempts, onMapping }: {
   slave?: SlaveInfo;
   status: WorkbenchStatus;
-  snapshot?: CycleSnapshot;
   run: Run;
   actionsHost: HTMLElement | null;
   mappingKey: string;
@@ -56,8 +56,6 @@ export function ProcessDataPage({ slave, status, snapshot, run, actionsHost, map
   readAttempts: RefObject<Set<string>>;
   onMapping: (key: string, state: PdoMappingState) => void;
 }) {
-  const [output, setOutput] = useState("");
-  const [bytesExpanded, setBytesExpanded] = useState(false);
   const [bytesWriting, setBytesWriting] = useState(false);
   const [edit, setEdit] = useState<CellEdit>();
   const position = slave?.position;
@@ -82,11 +80,24 @@ export function ProcessDataPage({ slave, status, snapshot, run, actionsHost, map
     }}>刷新映射</Button>, actionsHost);
   if (!slave) return <>{actions}<EmptyState text={status.slaves.length ? "在左侧选择从站后查看过程数据" : "连接网卡并扫描后查看过程数据"} /></>;
 
-  const inCycle = slaveInCycle(status, slave.position);
+  return <>
+    {actions}
+    <ProcessDataPanels slave={slave} inCycle={slaveInCycle(status, slave.position)} knownState={knownState}
+      mappingState={mappingState} run={run} edit={edit} setEdit={setEdit} bytesWriting={bytesWriting} setBytesWriting={setBytesWriting} />
+  </>;
+}
+
+function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, edit, setEdit, bytesWriting, setBytesWriting }: {
+  slave: SlaveInfo; inCycle: boolean; knownState?: number; mappingState?: PdoMappingState; run: Run;
+  edit?: CellEdit; setEdit: Dispatch<SetStateAction<CellEdit | undefined>>;
+  bytesWriting: boolean; setBytesWriting: (writing: boolean) => void;
+}) {
+  const [output, setOutput] = useState("");
+  const [bytesExpanded, setBytesExpanded] = useState(false);
   const index = slave.position - 1;
-  const inputInvalid = snapshot?.input_valid?.[index] === false;
-  const rawInput = snapshot?.inputs?.[index];
-  const rawOutput = snapshot?.outputs?.[index];
+  const inputInvalid = useSyncExternalStore(cycleStore.subscribe, () => cycleStore.snapshot()?.input_valid?.[index] === false);
+  const rawInput = useSyncExternalStore(cycleStore.subscribe, () => cycleStore.snapshot()?.inputs?.[index]);
+  const rawOutput = useSyncExternalStore(cycleStore.subscribe, () => cycleStore.snapshot()?.outputs?.[index]);
   const inputImage = inCycle && !inputInvalid ? imageBytes(rawInput) : undefined;
   const outputImage = inCycle ? imageBytes(rawOutput) : undefined;
   const notice = !inCycle ? "从站未在周期通信中，切换到 SAFEOP 或 OP 后显示在线值"
@@ -197,8 +208,7 @@ export function ProcessDataPage({ slave, status, snapshot, run, actionsHost, map
       <tr><td className="process-image-cell" colSpan={6}><ProcessImage raw={raw} image={image} /></td></tr>
     </tbody>;
 
-  return <>
-    {actions}
+  return (
     <div className="process-panels">
       {notice && <div className="process-notice" data-warn={inCycle && inputInvalid}>{notice}</div>}
       <Card className="process-card">
@@ -215,5 +225,5 @@ export function ProcessDataPage({ slave, status, snapshot, run, actionsHost, map
         </table>
       </Card>
     </div>
-  </>;
+  );
 }

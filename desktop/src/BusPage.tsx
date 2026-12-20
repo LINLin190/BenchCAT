@@ -1,14 +1,15 @@
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useMemo, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { Button, Card, Typography } from "@mui/material";
 import ChevronRightRounded from "@mui/icons-material/ChevronRightRounded";
 import { alStatusInfo, type AlStatusLanguage } from "./alStatus";
+import { cycleStore } from "./cycleStore";
 import { layoutTopology } from "./layoutTopology";
 import { EmptyState, slaveDisplayName } from "./pageShared";
 import { currentAlCode, slaveListStateLabel, slaveStateLabel } from "./slaveState";
 import { BUS_COUNTER_MAX, connectedPort, findSuspiciousLinks, isBranchPort, useBusCounters, type busPortConnections, type CounterIncrement } from "./useBusCounters";
 import { useFrameStats } from "./useFrameStats";
-import { hex, type BusCounterSlave, type BusPort, type BusPortCounters, type BusTopology, type BusTopologySlave, type CycleSnapshot, type FrameStats, type SlaveInfo } from "./types";
+import { hex, type BusCounterSlave, type BusPort, type BusPortCounters, type BusTopology, type BusTopologySlave, type FrameStats, type SlaveInfo } from "./types";
 
 type Connections = ReturnType<typeof busPortConnections>;
 type ClearCounters = (positions?: number[]) => Promise<{ cleared: number[] } | undefined>;
@@ -140,9 +141,14 @@ function stateTone(slave: SlaveInfo, shortState: string) {
   return ((slave.raw_state ?? slave.state) & 0x10) || slave.al_status ? "err" : shortState === "未知" ? "warn" : undefined;
 }
 
-function TopologyGraph({ topology, slaves, connections, links, readings, adapterName, running, periodUs, selectedPosition, onSelect, onOpenOverview }: {
+function TopologyCycleStatus({ running }: { running: boolean }) {
+  const periodUs = useSyncExternalStore(cycleStore.subscribe, () => cycleStore.snapshot()?.period_us);
+  return <span>{running ? periodUs ? `周期通信 · ${periodUs / 1000} ms` : "周期通信运行中" : "周期通信未运行"}</span>;
+}
+
+function TopologyGraph({ topology, slaves, connections, links, readings, adapterName, running, selectedPosition, onSelect, onOpenOverview }: {
   topology: BusTopology; slaves: SlaveInfo[]; connections: Connections; links: SuspiciousLinks;
-  readings: ReturnType<typeof useBusCounters>["readings"]; adapterName: string; running: boolean; periodUs?: number;
+  readings: ReturnType<typeof useBusCounters>["readings"]; adapterName: string; running: boolean;
   selectedPosition?: number; onSelect: (position: number) => void; onOpenOverview: (position: number) => void;
 }) {
   const graph = useMemo(() => {
@@ -226,7 +232,7 @@ function TopologyGraph({ topology, slaves, connections, links, readings, adapter
       </svg>
       <div className="bus-topology-node bus-topology-master" style={{ width: nodeWidth, height: nodeHeight }} title={adapterName}>
         <span>主站</span>
-        <span>{running ? periodUs ? `周期通信 · ${periodUs / 1000} ms` : "周期通信运行中" : "周期通信未运行"}</span>
+        <TopologyCycleStatus running={running} />
       </div>
       {graph.nodes.slice(1).map(({ position, column, row }) => {
         const slave = slavesByPosition.get(position);
@@ -252,8 +258,8 @@ function TopologyGraph({ topology, slaves, connections, links, readings, adapter
   </div>;
 }
 
-function MasterStatsCard({ enabled, busy, running, snapshot, onClear }: {
-  enabled: boolean; busy: boolean; running: boolean; snapshot?: CycleSnapshot;
+function MasterStatsCard({ enabled, busy, running, onClear }: {
+  enabled: boolean; busy: boolean; running: boolean;
   onClear: () => Promise<FrameStats | undefined>;
 }) {
   const { stats, rates, error, reset } = useFrameStats(enabled);
@@ -271,7 +277,7 @@ function MasterStatsCard({ enabled, busy, running, snapshot, onClear }: {
     // Late replies are frames already counted as lost that came back after the timeout; shown on hover only.
     { label: "丢失", cyclic: stats?.cyclic_lost, acyclic: stats?.acyclic_lost, kind: "err", titles: [lateTitle(stats?.cyclic_late), lateTitle(stats?.acyclic_late)] },
   ];
-  const cycle = running ? snapshot : undefined;
+  const cycle = useSyncExternalStore(cycleStore.subscribe, () => running ? cycleStore.snapshot() : undefined);
   const cycleRows: { label: string; value?: number | string; kind?: "err"; title?: string }[] = [
     { label: "周期计数", value: cycle?.cycle_count },
     { label: "WKC", value: cycle && `${cycle.actual_wkc} / ${cycle.expected_wkc}` },
@@ -322,10 +328,10 @@ function MasterStatsCard({ enabled, busy, running, snapshot, onClear }: {
   </Card>;
 }
 
-export function BusPage({ slaves, topology, topologyError, connections, levels, enabled, adapterName, running, snapshot, selectedPosition, alLanguage,
+export function BusPage({ slaves, topology, topologyError, connections, levels, enabled, adapterName, running, selectedPosition, alLanguage,
   onSelect, onOpenOverview, onClear, onClearFrameStats, onRefresh, actionsHost, busy }: {
   slaves: SlaveInfo[]; topology?: BusTopology; topologyError?: string; connections: Connections; levels: ReadonlyMap<number, number>;
-  enabled: boolean; adapterName: string; running: boolean; snapshot?: CycleSnapshot; selectedPosition?: number; alLanguage: AlStatusLanguage;
+  enabled: boolean; adapterName: string; running: boolean; selectedPosition?: number; alLanguage: AlStatusLanguage;
   onSelect: (position: number) => void; onOpenOverview: (position: number) => void; onClear: ClearCounters;
   onClearFrameStats: () => Promise<FrameStats | undefined>;
   onRefresh: () => void; actionsHost: HTMLElement | null; busy: boolean;
@@ -363,10 +369,10 @@ export function BusPage({ slaves, topology, topologyError, connections, levels, 
         {topologyError !== undefined || !topology
           ? <div className="bus-topology-empty">{topologyError !== undefined ? `读取拓扑失败：${topologyError}` : "正在读取拓扑…"}</div>
           : <TopologyGraph topology={topology} slaves={slaves} connections={connections} links={links} readings={readings}
-            adapterName={adapterName} running={running} periodUs={snapshot?.period_us} selectedPosition={selectedPosition}
+            adapterName={adapterName} running={running} selectedPosition={selectedPosition}
             onSelect={onSelect} onOpenOverview={onOpenOverview} />}
       </Card>
-      <MasterStatsCard enabled={enabled} busy={busy} running={running} snapshot={snapshot} onClear={onClearFrameStats} />
+      <MasterStatsCard enabled={enabled} busy={busy} running={running} onClear={onClearFrameStats} />
       <Card className="bus-card">
         <div className="panel-head"><Typography className="panel-head-title">从站</Typography>
           <div className="bus-slave-actions">
