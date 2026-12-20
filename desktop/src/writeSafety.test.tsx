@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
-import { changedCoeValues, type CoeCache, decodeMapping, isPdoMappingIndex, parseCoeAddress, planCoeRead, validCoeData } from "./CoePage";
+import { changedCoeValues, type CoeCache, coeWatchItems, decodeMapping, isPdoMappingIndex, parseCoeAddress, planCoeRead, validCoeData } from "./CoePage";
 import { matchesEntry } from "./dataView";
 import { pdoRows } from "./ProcessDataPage";
 import type { CoeDictionary, PdoEntry } from "./types";
@@ -99,6 +99,18 @@ it("resumes only unfinished readable addresses and compares both sides of a page
   expect(resumed.completed).not.toHaveProperty("123:0");
   const before = { "123:1": { data: "02" }, "123:2": { data: "02" }, "123:32": { data: "02" } };
   expect(changedCoeValues(before, { ...resumed.completed, "123:32": { data: "01" } })).toEqual(["123:1", "123:32"]);
+});
+
+it("keeps unavailable watch addresses stored but excludes missing, domain and write-only entries", () => {
+  const ids = ["123:1", "123:2", "123:3", "124:1"];
+  const dictionary: CoeDictionary = { source: "esi", objects: [{
+    index: 123, object_code: 9, name: "Parameters", max_subindex: 3,
+    entries: [7, 0x0F, 7].map((data_type, i) => ({
+      data_type, bit_length: 32, name: "", subindex: i + 1, access: i === 2 ? 56 : 7,
+    })),
+  }] };
+  expect(coeWatchItems(dictionary, ids).map(item => item.address)).toEqual([{ index: 123, subindex: 1 }]);
+  expect(ids).toEqual(["123:1", "123:2", "123:3", "124:1"]);
 });
 
 it("shows a short read failure and keeps the complete reason on hover", () => {

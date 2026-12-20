@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Button, Card, CircularProgress, InputAdornment, Tab, Tabs, TextField } from "@mui/material";
-import { ChevronRight, SearchRounded } from "@mui/icons-material";
+import { Button, Card, CircularProgress, FormControl, IconButton, InputAdornment, Menu, MenuItem, Select, Tab, Tabs, TextField } from "@mui/material";
+import { ChevronRight, MoreHorizRounded, PlaylistAddRounded, PlaylistRemoveRounded, SearchRounded } from "@mui/icons-material";
 import { BridgeRequestError, bridgeRequest } from "./api";
 import { cia402Index, isCia402 } from "./cia402";
 import { isSlaveStateUnknown } from "./slaveState";
@@ -44,6 +44,30 @@ const categories = [
   { label: "设备", from: 0x6000, to: 0x9FFF },
 ];
 const addressKey = ({ index, subindex }: Address) => `${index}:${subindex}`;
+const watchIntervals = [500, 1000, 2000, 5000];
+const batchSize = 32;
+
+function stored<T>(key: string): T | undefined {
+  try { return JSON.parse(localStorage.getItem(key) ?? "null") ?? undefined; }
+  catch { return undefined; }
+}
+
+export function coeWatchItems(dictionary: CoeDictionary | undefined, ids: string[]) {
+  const available = new Map<string, CoeEntry>();
+  for (const object of dictionary?.objects ?? []) {
+    for (const entry of object.entries) {
+      if (entry.data_type !== 0x0F && (entry.access & 7)) available.set(`${object.index}:${entry.subindex}`, entry);
+    }
+  }
+  return ids.filter(id => available.has(id)).slice(0, batchSize).map(id => {
+    const [index, subindex] = id.split(":").map(Number);
+    return { id, address: { index, subindex }, access: available.get(id)!.access };
+  });
+}
+
+function fullName(object: CoeObject, entry: CoeEntry | undefined, child: boolean) {
+  return (child && entry?.name && object.name ? `${object.name} · ${entry.name}` : object.name || entry?.name) || "—";
+}
 
 export function planCoeRead(dictionary: CoeDictionary, bit: number, round: Record<string, SdoValue>) {
   const completed: Record<string, SdoValue> = {};
@@ -56,7 +80,7 @@ export function planCoeRead(dictionary: CoeDictionary, bit: number, round: Recor
       const address = { index: object.index, subindex: entry.subindex };
       const key = addressKey(address);
       if (round[key]) completed[key] = round[key];
-      else if (batch.length < 32) batch.push(address);
+      else if (batch.length < batchSize) batch.push(address);
     }
   }
   return { completed, batch, total, done: Object.keys(completed).length };
@@ -182,10 +206,12 @@ function AddressAccess({ blocked, write, read }: {
   </div>;
 }
 
-export function CoePage({ slave, busy, run, actionsHost, cacheKey, cache, readAttempts, onCache, onMappingChange, memory, mapping, onJump }: DataNavigation & {
+export function CoePage({ slave, busy, scanning, notify, run, actionsHost, cacheKey, cache, readAttempts, onCache, onMappingChange, memory, mapping, onJump }: DataNavigation & {
   mapping?: PdoMapping;
   slave?: SlaveInfo;
   busy: boolean;
+  scanning: boolean;
+  notify: (message: { text: string; severity: "success" | "error"; record: false }) => void;
   run: Run;
   actionsHost: HTMLElement | null;
   cacheKey: string;
@@ -204,6 +230,69 @@ export function CoePage({ slave, busy, run, actionsHost, cacheKey, cache, readAt
   const progress = useMemo(() => dictionary && round && bit !== undefined
     ? planCoeRead(dictionary, bit, round) : undefined, [dictionary, bit, round]);
   const update = useCallback((change: (previous: CoeCache) => CoeCache) => onCache(cacheKey, change), [cacheKey, onCache]);
+  const [more, setMore] = useState<HTMLElement | null>(null);
+  const monitor = category === categories.length;
+  const identity = slave?.identity;
+  const model = `${identity?.vendor_id}:${identity?.product_code}`;
+  const watchKey = `benchcat-coe-watch:${model}`;
+  const [watch, setWatch] = useState(() => {
+    const saved = stored<{ ids: string[]; intervalMs: number }>(watchKey);
+    return { ids: Array.isArray(saved?.ids) ? saved.ids : [],
+      intervalMs: saved && watchIntervals.includes(saved.intervalMs) ? saved.intervalMs : 1000 };
+  });
+  const [watching, setWatching] = useState(false);
+  const [watchError, setWatchError] = useState("");
+  const watched = useMemo(() => coeWatchItems(dictionary, watch.ids), [dictionary, watch.ids]);
+  const watchIds = new Set(watched.map(item => item.id));
+  const watchBatch = bit === undefined ? [] : watched.filter(item => item.access & (1 << bit)).map(item => item.address);
+  const saveWatch = (next: typeof watch) => {
+    setWatch(next);
+    try { localStorage.setItem(watchKey, JSON.stringify(next)); }
+    catch { notify({ text: "监视设置保存失败", severity: "error", record: false }); }
+  };
+
+  // Read the latest controls without restarting the timer on every cache or busy update.
+  const pollItems = useEffectEvent(() => busy || round || edit?.writing ? [] : watchBatch);
+  const pollDelay = useEffectEvent(() => watch.intervalMs);
+  const canWatch = monitor && !scanning && bit !== undefined && watched.length > 0;
+  useEffect(() => {
+    if (!watching) return;
+    if (!canWatch) { setWatching(false); return; }
+    let active = true;
+    let timer: number | undefined;
+    const attempt = `watch:${cacheKey}`;
+    const poll = async () => {
+      const items = pollItems();
+      if (items.length && !readAttempts.has(attempt)) {
+        readAttempts.add(attempt);
+        try {
+          const { values } = await bridgeRequest<{ values: SdoValue[] }>("sdo_read_batch", { position, items }, { history: false });
+          if (!active) return;
+          if (values.length !== items.length) {
+            setWatchError("返回的对象数量不符");
+            setWatching(false);
+            return;
+          }
+          const readAt = Date.now();
+          const returned = Object.fromEntries(items.map((item, i) => [addressKey(item), { ...values[i], readAt }]));
+          update(previous => ({ ...previous, values: { ...previous.values, ...returned }, readAt,
+            changedValues: previous.changedValues?.filter(id => !(id in returned)) }));
+        } catch (error) {
+          if (!active) return;
+          if (!(error instanceof BridgeRequestError && error.code === "PAGE_CHANGED")) {
+            setWatchError(errorText(error));
+            setWatching(false);
+            return;
+          }
+        } finally {
+          readAttempts.delete(attempt);
+        }
+      }
+      if (active) timer = window.setTimeout(poll, pollDelay());
+    };
+    void poll();
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [watching, canWatch, position, cacheKey, readAttempts, update]);
 
   const loadDictionary = useCallback(async () => {
     if (position === undefined || bit === undefined || readAttempts.has(cacheKey)) return;
@@ -278,7 +367,7 @@ export function CoePage({ slave, busy, run, actionsHost, cacheKey, cache, readAt
   const values = Object.values(cache?.values ?? {});
   const failed = values.filter(value => "error" in value).length;
   const query = search.trim().toLowerCase();
-  const range = categories[category];
+  const range = categories[category] ?? categories[0];
 
   const actions = actionsHost && createPortal(<>
     <Button size="small" variant="outlined" disabled={busy || bit === undefined || !dictionary || Boolean(progress) || Boolean(edit?.writing)}
@@ -379,7 +468,7 @@ export function CoePage({ slave, busy, run, actionsHost, cacheKey, cache, readAt
   let details: ReactNode;
 
   const entryRow = (object: CoeObject, entry: CoeEntry | undefined, child: boolean) => {
-    const name = (child ? entry?.name || object.name : object.name || entry?.name) || "—";
+    const name = monitor ? fullName(object, entry, child) : (child ? entry?.name || object.name : object.name || entry?.name) || "—";
     const address = { index: object.index, subindex: entry?.subindex ?? 0 };
     const id = addressKey(address);
     const value = displayedValues?.[id];
@@ -414,16 +503,25 @@ export function CoePage({ slave, busy, run, actionsHost, cacheKey, cache, readAt
       readReason: value && "error" in value ? value.reason : undefined, hint: blocked, description, encoded,
       ciaIndex, currentMode: actualMode === undefined ? undefined : Number(BigInt.asIntN(8, actualMode)),
       toggle: Boolean(access.write), changed: changed.has(id), selected: view.selected === id, onSelect: () => select(id),
-      write: editable && entry && !progress && !busy ? parsed => submit(address, entry, name, parsed) : undefined,
+      write: editable && entry && !progress && (!busy || watching) ? parsed => submit(address, entry, name, parsed) : undefined,
+      writeDisabled: busy,
     };
     if (view.selected === id) {
       const pdoEntry = mapping && [...mapping.tx, ...mapping.rx].find(item => item.index && addressKey(item) === id);
       const readable = entry && bit !== undefined && !domain && Boolean(entry.access & (1 << bit));
+      const pinned = watchIds.has(id);
+      const full = !pinned && watched.length >= batchSize;
+      const watchLabel = pinned ? "移出监视" : full ? "最多监视 32 项" : "加入监视";
       details = <ValueEditor key={id} {...props} details={{
         name, address: addressText(address), close: () => select(),
         meta: [spec?.data_type, spec?.bit_length && `${spec.bit_length} 位`, access.flag !== "—" && access.flag].filter(Boolean).join(" · "),
         refresh: () => void read(address),
         refreshDisabled: !readable || busy || Boolean(progress || edit?.writing),
+        watch: <IconButton size="small" title={watchLabel} aria-label={watchLabel}
+          disabled={!access.read || domain || full || edit?.writing} onClick={() => {
+            saveWatch({ ...watch, ids: pinned ? watch.ids.filter(key => key !== id) : [...watch.ids, id] });
+            if (monitor) select();
+          }}>{pinned ? <PlaylistRemoveRounded color="primary" /> : <PlaylistAddRounded />}</IconButton>,
         children: <>
           {target && <>
             <h4>{encoded ? "映射到" : "指定 PDO"}</h4>
@@ -448,18 +546,20 @@ export function CoePage({ slave, busy, run, actionsHost, cacheKey, cache, readAt
       }} />;
     }
     return <ValueEditor key={id} {...props} before={<>
-      <td className="mono coe-index">{child ? <><span>{hex(object.index)}</span>:{hex(address.subindex, 2).slice(2)}</> : hex(object.index)}</td>
-      <td className="data-name" title={name}><span className="coe-name" data-child={child}>{name}</span></td>
+      <td className="mono coe-index">{monitor ? addressText(address) : child ? <><span>{hex(object.index)}</span>:{hex(address.subindex, 2).slice(2)}</> : hex(object.index)}</td>
+      <td className="data-name" title={name}><span className={monitor ? undefined : "coe-name"} data-child={child}>{name}</span></td>
     </>} after={!view.selected && <><td className="mono coe-access" title={access.title}>{entry ? access.flag : "—"}</td>
       <td title={spec?.data_type}>{spec?.data_type ?? "—"}</td></>} />;
   };
 
   const visibleObjects = dictionary?.objects.filter(object => object.index >= range.from && object.index <= range.to).flatMap(object => {
     const parentMatches = !query || object.name.toLowerCase().includes(query) || matchesIndex(object.index, query);
-    const hits = query ? object.entries.filter(entry => matchesEntry(object.index, entry.subindex, entry.name, typeName(entry), query)) : [];
-    if (!parentMatches && !hits.length) return [];
     const group = object.entries.length > 0 && (object.object_code === 8 || object.object_code === 9 || object.entries.length > 1);
-    return [{ object, parentMatches, hits, group, open: expanded.has(object.index) || (hits.length > 0 && !collapsed.has(object.index)) }];
+    const entries = object.entries.filter(entry => (!monitor || watchIds.has(`${object.index}:${entry.subindex}`))
+      && (parentMatches || matchesEntry(object.index, entry.subindex, entry.name, typeName(entry), query)));
+    if (!entries.length && (monitor || object.entries.length || !parentMatches)) return [];
+    const hits = Boolean(query) && entries.some(entry => matchesEntry(object.index, entry.subindex, entry.name, typeName(entry), query));
+    return [{ object, entries, group, open: expanded.has(object.index) || (hits && !collapsed.has(object.index)) }];
   }) ?? [];
   const groupIndexes = visibleObjects.filter(item => item.group).map(item => item.object.index);
   const allExpanded = groupIndexes.length > 0 && visibleObjects.every(item => !item.group || item.open);
@@ -469,8 +569,9 @@ export function CoePage({ slave, busy, run, actionsHost, cacheKey, cache, readAt
       expanded: allExpanded ? new Set() : new Set(groupIndexes), collapsed: allExpanded ? new Set(groupIndexes) : new Set() });
   };
 
-  const rows = visibleObjects.flatMap(({ object, parentMatches, hits, group, open }) => {
-    if (!group) return [entryRow(object, object.entries[0], false)];
+  const rows = visibleObjects.flatMap(({ object, entries, group, open }) => {
+    if (monitor) return entries.map(entry => entryRow(object, entry, group));
+    if (!group) return [entryRow(object, entries[0], false)];
     const toggle = () => {
       setEdit(undefined);
       const next = new Set(expanded), hidden = new Set(collapsed);
@@ -486,7 +587,7 @@ export function CoePage({ slave, busy, run, actionsHost, cacheKey, cache, readAt
       </button></td>
       <td className="coe-muted value-cell"><div className="cell-value">{object.max_subindex} 项</div></td>
       {!view.selected && <><td /><td /></>}
-    </tr>, ...(open ? (parentMatches ? object.entries : hits).map(entry => entryRow(object, entry, true)) : [])];
+    </tr>, ...(open ? entries.map(entry => entryRow(object, entry, true)) : [])];
   });
   return <>
     {actions}
@@ -495,13 +596,33 @@ export function CoePage({ slave, busy, run, actionsHost, cacheKey, cache, readAt
         if (!edit?.writing) { setEdit(undefined); setView({ ...view, category, selected: undefined }); }
       }} aria-label="CoE 对象分类">
         {categories.map((item, i) => <Tab key={item.label} value={i} label={item.label} title={`${hex(item.from)}–${hex(item.to)}`} />)}
+        <Tab label={watched.length ? `监视 ${watched.length}` : "监视"} />
       </Tabs>
       <TextField className="register-search" size="small" value={search} onChange={event => {
         setEdit(undefined); setView({ ...view, search: event.target.value, collapsed: new Set(), selected: undefined });
       }} disabled={edit?.writing} placeholder="搜索名称、索引或类型" inputProps={{ "aria-label": "搜索名称或索引" }}
         InputProps={{ startAdornment: <SearchRounded sx={{ fontSize: 16, color: "text.secondary", mr: 0.75 }} /> }} />
-      <div className="coe-status">{dictionary && (dictionary.source === "esi" ? "目录来自 ESI，值从从站读取" : "来源：从站 SDO 信息")}</div>
+      <div className="coe-tools">
+        {monitor && <>
+          <Button size="small" variant={watching ? "outlined" : "contained"} disabled={!watching && (!canWatch || !watchBatch.length)}
+            onClick={() => { setWatchError(""); setWatching(!watching); }}>{watching ? "暂停监视" : "开始监视"}</Button>
+          <FormControl size="small" sx={{ width: 102 }}><Select inputProps={{ "aria-label": "刷新周期" }}
+            value={watch.intervalMs} onChange={event => saveWatch({ ...watch, intervalMs: Number(event.target.value) })} sx={{ fontSize: 12 }}>
+            {watchIntervals.map(ms => <MenuItem key={ms} value={ms}>{ms / 1000} 秒</MenuItem>)}
+          </Select></FormControl>
+        </>}
+        {monitor && watched.length > 0 && <IconButton size="small" aria-label="更多操作" onClick={event => setMore(event.currentTarget)}>
+          <MoreHorizRounded sx={{ fontSize: 21 }} />
+        </IconButton>}
+      </div>
     </div>
+    <Menu anchorEl={more} open={Boolean(more)} onClose={() => setMore(null)}>
+      {monitor && watched.length > 0 && <MenuItem disabled={edit?.writing} onClick={() => {
+        setMore(null); setWatching(false); setWatchError(""); select();
+        saveWatch({ ...watch, ids: watch.ids.filter(id => !watchIds.has(id)) });
+      }}>清空监视</MenuItem>}
+    </Menu>
+    {monitor && watchError && <div className="process-notice coe-notice" data-warn role="alert">监视已暂停 · {watchError}</div>}
     {cache?.readError && <div className="process-notice coe-notice" data-warn role="alert">读取值失败 · {cache.readError}</div>}
     {addressOpen && position !== undefined && bit !== undefined && <AddressAccess read={read} blocked={busy || Boolean(progress || edit?.writing)} write={write} />}
     <div className="data-workspace">
@@ -514,20 +635,23 @@ export function CoePage({ slave, busy, run, actionsHost, cacheKey, cache, readAt
               {!view.selected && <><col style={{ width: 80 }} /><col style={{ width: 116 }} /></>}</colgroup>
             <thead><tr>
               <th scope="col">索引</th><th scope="col"><div className="coe-name-head">
-                <button type="button" className="coe-chevron bus-chevron" title={allExpanded ? "收起全部" : "展开全部"}
+                {!monitor && <button type="button" className="coe-chevron bus-chevron" title={allExpanded ? "收起全部" : "展开全部"}
                   aria-label={allExpanded ? "收起全部" : "展开全部"} aria-expanded={allExpanded} disabled={!groupIndexes.length || edit?.writing}
-                  onClick={toggleAll}><ChevronRight /></button>名称
+                  onClick={toggleAll}><ChevronRight /></button>}名称
               </div></th><th scope="col">值</th>
               {!view.selected && <><th scope="col">标志</th><th scope="col">类型</th></>}
             </tr></thead>
-            <tbody>{rows.length ? rows : <tr><td className="pdo-empty" colSpan={view.selected ? 3 : 5}>没有匹配的对象</td></tr>}</tbody>
+            <tbody>{rows.length ? rows : <tr><td className="pdo-empty" colSpan={view.selected ? 3 : 5}>
+              {monitor && !watched.length ? "在对象详情中加入监视" : "没有匹配的对象"}
+            </td></tr>}</tbody>
           </table>}
         </div>
         <footer className="data-footer" aria-live="polite">
           {progress ? <span><CircularProgress size={12} color="inherit" /> 正在读取值 {progress.done} / {progress.total}</span>
             : <span>{values.length - failed} 项{failed > 0 && <span className="coe-read-failed"> · {failed} 项读取失败</span>}
-              {cache?.readError && <span className="coe-read-failed"> · 读取失败</span>}</span>}
-          <span>{readTime(cache?.readAt)}</span>
+              {cache?.readError && <span className="coe-read-failed"> · 读取失败</span>}
+              {dictionary && (dictionary.source === "esi" ? " · 目录来自 ESI，值从从站读取" : " · 来自从站 SDO 信息")}</span>}
+          <span>{watching && "监视中 · "}{readTime(cache?.readAt)}</span>
         </footer>
       </Card>
       <RegisterDetailsPanel open={!empty && Boolean(details)} animate={animate}>{details}</RegisterDetailsPanel>

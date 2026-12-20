@@ -41,6 +41,7 @@ export type ValueEditorProps = {
   encoded?: boolean;
   toggle?: boolean;
   changed?: boolean;
+  writeDisabled?: boolean;
   write?: (value: EditorValue) => Promise<string | undefined>;
   before?: ReactNode;
   after?: ReactNode;
@@ -49,12 +50,12 @@ export type ValueEditorProps = {
   onSelect?: () => void;
   details?: {
     name: string; address: string; meta: string; close: () => void;
-    refresh?: () => void; refreshDisabled?: boolean; children?: ReactNode;
+    refresh?: () => void; refreshDisabled?: boolean; watch?: ReactNode; children?: ReactNode;
   };
 };
 
 export function ValueEditor({ id, edit, setEdit, spec, mode, raw, data, text, readError, readReason, hint, label, ciaIndex, currentMode,
-  toggle, changed, write, before, after, tile, selected, onSelect, details, description, encoded }: ValueEditorProps) {
+  toggle, changed, write, writeDisabled, before, after, tile, selected, onSelect, details, description, encoded }: ValueEditorProps) {
   const row = useRef<HTMLTableRowElement>(null);
   const channel = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -103,7 +104,7 @@ export function ValueEditor({ id, edit, setEdit, spec, mode, raw, data, text, re
   }
 
   async function submit(draft: string) {
-    if (!write || edit?.writing || !spec) return;
+    if (!write || writeDisabled || edit?.writing || !spec) return;
     const current = pending ?? (boolean ? { id, draft } : start());
     const original = current.original;
     const result = original?.draft === draft ? original.value : mode ? parseSdoString(draft, mode) : parseDraft(draft, spec);
@@ -192,7 +193,7 @@ export function ValueEditor({ id, edit, setEdit, spec, mode, raw, data, text, re
   }
 
   const switchControl = toggle ? <button type="button" className="value-switch" role={displayed === undefined ? undefined : "switch"}
-    aria-label={[label, action ?? hint].filter(Boolean).join("，")} aria-checked={displayed} disabled={blocked}
+    aria-label={[label, action ?? hint].filter(Boolean).join("，")} aria-checked={displayed} disabled={blocked || writeDisabled}
     data-on={displayed === true} data-missing={displayed === undefined}
     onKeyDown={details ? rowKey : undefined}
     onClick={event => { event.stopPropagation(); onSelect?.(); focusRow(); open("click"); }}><span /></button>
@@ -207,8 +208,8 @@ export function ValueEditor({ id, edit, setEdit, spec, mode, raw, data, text, re
     <Paper className="value-popup" elevation={4} onClick={event => event.stopPropagation()} onKeyDown={editorKey}>
       {pending.error && <div className="value-editor-hint" data-error role="alert">{pending.error}</div>}
       <div className="value-popup-actions">
-        <Button size="small" autoFocus disabled={blocked} onClick={() => void submit("0")}>写 0</Button>
-        <Button size="small" disabled={blocked} onClick={() => void submit("1")}>写 1</Button>
+        <Button size="small" autoFocus disabled={blocked || writeDisabled} onClick={() => void submit("0")}>写 0</Button>
+        <Button size="small" disabled={blocked || writeDisabled} onClick={() => void submit("1")}>写 1</Button>
       </div>
     </Paper>
   </Popper>;
@@ -227,6 +228,7 @@ export function ValueEditor({ id, edit, setEdit, spec, mode, raw, data, text, re
       <div className="data-meta"><b className="mono">{details.address}</b>{details.meta && ` · ${details.meta}`}</div>
       <div className="register-value-well">
         <div className="data-value-actions">当前值{feedback}
+          {details.watch}
           {details.refresh && <IconButton size="small" title="刷新此项" aria-label="刷新此项" disabled={details.refreshDisabled} onClick={details.refresh}><RefreshRounded /></IconButton>}
           <IconButton size="small" title="复制" aria-label="复制" disabled={current === undefined || Boolean(readError)}
             onClick={async () => {
@@ -254,7 +256,7 @@ export function ValueEditor({ id, edit, setEdit, spec, mode, raw, data, text, re
           onChange={event => change(event.target.value)} onKeyDown={editorKey} />
           {draftRaw !== undefined && <span className="mono">{entryHex(draftRaw, bits)}</span>}
         </label>
-        <Button size="small" variant="contained" disabled={blocked} onClick={() => void submit(draft)}>{pending?.writing ? "写入中…" : "写入"}</Button>
+        <Button size="small" variant="contained" disabled={blocked || writeDisabled} onClick={() => void submit(draft)}>{pending?.writing ? "写入中…" : "写入"}</Button>
       </div>}
       {pending?.error && <div className="coe-read-failed" role="alert">{pending.error}</div>}
       {hint && <div className="data-meta">{hint}</div>}
