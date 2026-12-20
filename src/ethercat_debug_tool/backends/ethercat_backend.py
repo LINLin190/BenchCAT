@@ -786,22 +786,6 @@ class EthercatBackend:
             self._apply_rust_state_result(position, result, None)
         return ReconfigResult(True, target, notice)
 
-    def recover(self, position: int, timeout_us: int) -> bool:
-        if not any(info.position == position for info in self._slaves) or self._passive is None:
-            raise CommunicationError(f"从站 {position} 不可用，请重新扫描")
-        self._invalidate_mapping()
-        channel = self._passive
-        assert isinstance(channel, RustBusTransport)
-        try:
-            channel.check_write_topology(position)
-        except (RustStationAddressError, TopologyChangedError):
-            return False
-        except RustNotSent:
-            raise
-        except PassiveDiscoveryError as exc:
-            raise self._normalize_error(exc, "故障恢复") from exc
-        return True
-
     @staticmethod
     def _normalize_error(exc: Exception, operation: str) -> Exception:
         if isinstance(exc, (

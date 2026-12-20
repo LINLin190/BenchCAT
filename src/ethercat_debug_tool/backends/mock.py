@@ -194,10 +194,6 @@ class MockBackend:
         self._check(position)
         return ReconfigResult(True, EtherCatState.SAFE_OP)
 
-    def recover(self, position: int, timeout_us: int) -> bool:
-        self._check(position)
-        return True
-
     def sdo_read(self, position: int, index: int, subindex: int, size: int = 0) -> bytes:
         self._check(position)
         try:

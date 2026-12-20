@@ -21,7 +21,7 @@ export interface HistoryOptions {
 }
 const operations: Record<string, string> = {
   auto_scan: "扫描从站", scan: "扫描从站", enumerate_adapters: "重新加载网卡", connect: "连接网卡", disconnect: "断开连接",
-  read_states: "刷新状态", request_state: "状态请求", clear_error: "清除错误", recover: "故障恢复", reconfig: "重新配置",
+  read_states: "刷新状态", request_state: "状态请求", clear_error: "清除错误", reconfig: "重新配置",
   esi_load: "打开 XML", eeprom_bin_load: "打开 BIN", esi_config_save: "保存 XML", sii_generate: "准备烧录目标",
   eeprom_flash: "烧录 EEPROM", eeprom_restore: "恢复 EEPROM", eeprom_read: "读取 EEPROM", eeprom_backup: "导出 BIN",
   sdo_read: "SDO 读取", sdo_write: "SDO 写入", coe_dictionary: "读取对象字典", pdo_mapping: "读取 PDO 映射",
@@ -145,7 +145,7 @@ export function createHistoryRequest(method: string, params: Data, before?: Work
           return;
         }
       } else if (error) {
-        const stateDetails = ["read_states", "clear_error", "recover", "reconfig"].includes(method)
+        const stateDetails = ["read_states", "clear_error", "reconfig"].includes(method)
           ? finalSlaves.filter(slave => (position === 0 || slave.position === position) && !isSlaveStateHealthy(slave)).flatMap(slave => [stateText(slave), ...alReadings(slave)]) : [];
         record({ result: error.failure?.operation_result === "unknown" ? "warning" : "error",
           text: `${operation}${error.failure?.operation_result === "unknown" ? "结果未确认" : "失败"}`, reason: error.message,
@@ -256,7 +256,7 @@ export function createHistoryRequest(method: string, params: Data, before?: Work
       } else if (method === "register_reset") {
         record({ result: "warning", text: "ESC 复位命令已发送", reason: "需要重新扫描总线" });
         return;
-      } else if (["recover", "reconfig", "clear_error"].includes(method)) {
+      } else if (["reconfig", "clear_error"].includes(method)) {
         if (!observed || !isSlaveStateHealthy(observed)) {
           record({ result: "warning", text: `${operation}后状态${!observed || isSlaveStateUnknown(observed) ? "未确认" : "异常"}`,
             reason: observed ? stateText(observed) : "无法读取从站状态", details: observed ? alReadings(observed) : [] });

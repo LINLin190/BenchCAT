@@ -73,7 +73,7 @@ The public workflow is `1. Automatic or manual scan -> 2. Select slave -> 3. Rea
 
 ### Implemented functionality
 
-- adapter detection and selection, manual connect/disconnect, scan, identities, AL status, direct state requests, reconfigure, and recovery;
+- adapter detection and selection, manual connect/disconnect, scan, identities, AL status, direct state requests, error acknowledgement, and reconfigure;
 - ESC register catalogs for ET1100, LAN9252, and LAN9253 with search, categories, bit fields, raw access, monitoring, change highlighting, and copy;
 - two-stage catalog register writes bound to slave identity, with semantic readback and `AUDIT` logging;
 - raw address access directly on the toolbar, with editable 1–256B length (default 1B) across ESC addresses `0x0000–0xFFFF`; catalog permissions and widths do not restrict raw access. One HEX/DEC selector controls read display and write input. Unsigned values are sent little-endian with zero padding and overflow rejection: 2B HEX `0x1234` and DEC `4660` both send `34 12`. Enter in the write field or the Write button sends one write followed by one read of the same range regardless of write WKC, inside one serial worker task. Both counters are displayed without requiring readback equality; raw writes are logged as `AUDIT`;
@@ -120,7 +120,7 @@ Supported: ConfigData/CRC-8, Identity, standard Mailbox, Strings, General, FMMU,
 - React pages handle presentation and interaction; Tauri Rust handles desktop lifecycle and bridging.
 - The Python bridge is the only hardware entry point; the WebView never accesses hardware directly, and benchcat-bus sends and receives EtherCAT frames.
 - EtherCatWorker is the sole Backend owner and serializes hardware requests for one Master.
-- EEPROM exclusivity, state checks, confirmations, and verification are enforced in the service/backend layers. A successful `recover()` is followed by actual-state and AL-status verification.
+- EEPROM exclusivity, state checks, confirmations, and verification are enforced in the service/backend layers.
 
 ### Build the Windows application
 

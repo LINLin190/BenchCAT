@@ -419,7 +419,6 @@ _OPERATION_LABELS = {
     "request_state": "状态请求",
     "clear_error": "清除错误",
     "reconfig": "重新配置",
-    "recover": "故障恢复",
     "register_reset": "复位 ESC",
     "stop_cycle": "停止周期通信",
     "set_output": "写入输出",
@@ -1772,17 +1771,12 @@ class BridgeRuntime:
             self._drain_rust_events()
             self._publish_snapshot()
             return slaves
-        if method in {"reconfig", "recover"}:
+        if method == "reconfig":
             position = int(params["position"])
             if position in self._cycle_positions:
-                message = (
-                    "请先将该从站切换到 SAFEOP，再执行故障恢复。"
-                    if method == "recover" else "请先将该从站切换到 SAFEOP，再切换 ESC 型号。"
-                )
-                raise RuntimeError(message)
+                raise RuntimeError("请先将该从站切换到 SAFEOP，再切换 ESC 型号。")
             try:
-                operation = "reconfig_with_result" if method == "reconfig" else method
-                result = self._submit(operation, position, 2_000_000, write_position=position)
+                result = self._submit("reconfig_with_result", position, 2_000_000, write_position=position)
                 succeeded = result.succeeded if isinstance(result, ReconfigResult) else bool(result)
                 if not succeeded:
                     raise RuntimeError(f"从站 {position} {_OPERATION_LABELS[method]}失败")
@@ -1791,12 +1785,9 @@ class BridgeRuntime:
                 if recovered is None:
                     raise RuntimeError(f"从站 {position} {_OPERATION_LABELS[method]}返回成功，但状态复核时未发现该从站")
                 raw = int(recovered.state) if recovered.raw_state is None else recovered.raw_state
-                expected = recovered.state
-                if method == "reconfig":
-                    expected = result.target if isinstance(result, ReconfigResult) else EtherCatState.SAFE_OP
-                unexplained_code = method == "recover" and recovered.al_status and not raw & 0x40
+                expected = result.target if isinstance(result, ReconfigResult) else EtherCatState.SAFE_OP
                 if (expected is EtherCatState.NONE or recovered.state_error
-                        or not al_state_reached(raw, expected) or unexplained_code):
+                        or not al_state_reached(raw, expected)):
                     raise RuntimeError(
                         f"从站 {position} {_OPERATION_LABELS[method]}返回成功，但状态复核未通过："
                         f"{recovered.state.label}，AL 状态码 0x{int(recovered.al_status):04X}"
@@ -1807,7 +1798,7 @@ class BridgeRuntime:
                 self.master_state.cycle_error(str(exc))
                 self._drain_rust_events()
                 self._publish_snapshot()
-                if method == "reconfig" and isinstance(exc, StateTransitionTimeoutError):
+                if isinstance(exc, StateTransitionTimeoutError):
                     raise StateRequestDisplayError(f"从站 {position}：重新配置超时，从站未响应") from exc
                 raise
             self.master_state.states_updated(slaves)

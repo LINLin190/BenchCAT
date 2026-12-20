@@ -388,10 +388,6 @@ const OverviewPage = memo(function OverviewPage({ slave, status, busy, stateRequ
     }),
     undefined, slave ? [slave.position] : [],
   );
-  const repair = (method: "recover", success: string) => slave && run(
-    () => bridgeRequest<{ slaves: SlaveInfo[] }>(method, { position: slave.position }, { successText: success }),
-    result => result.slaves.some(item => item.position === slave.position && isSlaveStateHealthy(item)) ? success : undefined,
-  );
   const changeEscModel = async (profile: string) => {
     if (!slave || profile === registerProfile || switchingProfile) return;
     setSwitchingProfile(profile);
@@ -428,12 +424,6 @@ const OverviewPage = memo(function OverviewPage({ slave, status, busy, stateRequ
                 <StateSelector key={`${status.session_id}:${slaveIdentityKey(slave)}`} state={isSlaveStateUnknown(slave) ? undefined : slave.state} disabled={busy || stateRequestBusy} onRequest={requestState} label="从站状态请求" className="overview-state-buttons" />
                 <Tooltip title={clearErrorBlocked ? "请先切换到 SAFEOP，再清除错误" : "清除当前从站的状态错误，保持当前状态"}>
                   <span><Button className="overview-clear-error" size="small" variant="outlined" disabled={busy || clearErrorBlocked} onClick={() => run(() => bridgeRequest<SlaveInfo[]>("clear_error", { position: slave.position }, { successText: "已清除状态错误" }), result => result.some(item => item.position === slave.position && isSlaveStateHealthy(item)) ? "已清除状态错误" : undefined)}>清除错误</Button></span>
-                </Tooltip>
-                <Box className="ov-action-divider" />
-                <Tooltip title={stationInCycle ? (status.cycle_positions ? "请先将该从站切换到 SAFEOP" : "请先切换到 SAFEOP（停止周期通信会影响整条总线）") : busy ? "操作进行中" : ""}>
-                <Stack direction="row" gap={0.75} className="ov-repair-actions">
-                  <Button disabled={busy || stationInCycle} size="small" color="warning" variant="outlined" onClick={() => repair("recover", "从站已恢复")}>故障恢复</Button>
-                </Stack>
                 </Tooltip>
               </Box>
               <SyncSettingsRow key={`${status.session_id}:${slaveIdentityKey(slave)}:${slave.position}`} slave={slave} periodMs={opCyclePeriodMs} disabled={busy || stateRequestBusy} />

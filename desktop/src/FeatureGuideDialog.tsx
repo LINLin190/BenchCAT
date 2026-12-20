@@ -427,9 +427,6 @@ function OverviewContent() {
     {["INIT", "PREOP", "SAFEOP", "OP"].map((s, i) => <text key={s} className="guide-mono" x={378 + 212 * (i + 0.5) / 4} y="200" textAnchor="middle" fontSize="10" fontWeight={i === 0 ? "600" : undefined} fill={i === 0 ? "var(--bc-ink)" : "var(--bc-ink-3)"}>{s}</text>)}
     <rect x="600" y="184" width="76" height="24" rx="4" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
     <text x="638" y="200" textAnchor="middle" fontSize="10.5">清除错误</text>
-    <path d="M686 187V205" stroke="var(--bc-line)" />
-    <rect x="696" y="184" width="64" height="24" rx="4" fill="var(--bc-surface)" stroke="var(--bc-warn)" />
-    <text x="728" y="200" textAnchor="middle" fontSize="10.5" fill="var(--bc-warn)">故障恢复</text>
 
     <text x="320" y="237" fontSize="11" fill="var(--bc-ink-3)">同步方式</text>
     <rect x="378" y="222" width="112" height="22" rx="4" fill="var(--bc-well)" stroke="var(--bc-line)" />

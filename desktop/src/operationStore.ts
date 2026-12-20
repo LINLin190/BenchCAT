@@ -98,7 +98,7 @@ export const operationStore = {
         op.id !== sourceOperationId
         && op.sessionId !== undefined
         && op.sessionId !== value
-        && !["connect", "disconnect", "scan", "auto_scan", "reconfig", "recover", "register_reset", "eeprom_flash", "eeprom_restore"].includes(op.method),
+        && !["connect", "disconnect", "scan", "auto_scan", "reconfig", "register_reset", "eeprom_flash", "eeprom_restore"].includes(op.method),
       );
     }
   },

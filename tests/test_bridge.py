@@ -589,27 +589,6 @@ def test_eeprom_exclusive_rejects_other_hardware_without_waiting(monkeypatch) ->
         runtime.shutdown()
 
 
-def test_recover_bool_success_requires_clean_actual_state(monkeypatch) -> None:
-    runtime = BridgeRuntime(RecordingWriter(), backend_factory=MockBackend)  # type: ignore[arg-type]
-    try:
-        runtime.dispatch("auto_scan", {"preferred_adapter": "demo0"})
-        broken = replace(runtime.slaves[0], state=EtherCatState.INIT, al_status=0x0050)
-        original_submit = runtime._submit
-
-        def controlled_submit(operation: Any, *args: Any, **kwargs: Any) -> Any:
-            if operation == "recover":
-                return True
-            if operation == "read_states":
-                return [broken, *runtime.slaves[1:]]
-            return original_submit(operation, *args, **kwargs)
-
-        monkeypatch.setattr(runtime, "_submit", controlled_submit)
-        with pytest.raises(RuntimeError, match="状态复核未通过.*0x0050"):
-            runtime.dispatch("recover", {"position": 1})
-    finally:
-        runtime.shutdown()
-
-
 def test_expired_hardware_request_never_reaches_worker() -> None:
     runtime = BridgeRuntime(RecordingWriter(), backend_factory=MockBackend)  # type: ignore[arg-type]
     try:
@@ -1442,7 +1421,6 @@ def test_rust_bridge_per_station_gates_and_rescan_gate(monkeypatch) -> None:
     try:
         assert runtime.cycle_running
         gates = [
-            ("recover", {"position": 2}, "请先将该从站切换到 SAFEOP，再执行故障恢复。"),
             ("reconfig", {"position": 2}, "请先将该从站切换到 SAFEOP，再切换 ESC 型号。"),
             ("eeprom_read", {"position": 2}, "请先将该从站切换到 SAFEOP"),
             ("eeprom_header", {"position": 2}, "请先将该从站切换到 SAFEOP"),
@@ -1493,13 +1471,9 @@ def test_rust_bridge_repairs_other_station_while_cycle_member_runs(monkeypatch) 
 
     monkeypatch.setattr(runtime, "_submit", fake_submit)
     try:
-        recovered = runtime.dispatch("recover", {"position": 1})
-        assert recovered["succeeded"] is True
         reconfigured = runtime.dispatch("reconfig", {"position": 1})
         assert reconfigured["succeeded"] is True
-        assert [call[0] for call in calls if call[0] != "read_states"] == [
-            "recover", "reconfig_with_result",
-        ]
+        assert [call[0] for call in calls if call[0] != "read_states"] == ["reconfig_with_result"]
         assert runtime._cycle_positions == {2}
         assert runtime.cycle_running
     finally:

@@ -1102,14 +1102,13 @@ def test_rust_pdo_layout_output_and_process_data_routes():
     assert (snapshot.actual_wkc, snapshot.expected_wkc, snapshot.cycle_count) == (3, 3, 8)
 
 
-def test_rust_reconfig_restores_safe_op_and_recover_checks_topology():
+def test_rust_reconfig_restores_safe_op():
     class FakeRust(FakeRustBus):
         def __init__(self):
             super().__init__("adapter")
             self.state = EtherCatState.SAFE_OP
             self.writes: list[tuple[int, bytes]] = []
             self.requests: list[tuple[int, int, int]] = []
-            self.topology_checks: list[int] = []
 
         def open(self):
             pass
@@ -1139,9 +1138,6 @@ def test_rust_reconfig_restores_safe_op_and_recover_checks_topology():
             self.state = EtherCatState(state)
             return {"al_status": state, "al_code": 0}
 
-        def check_write_topology(self, position):
-            self.topology_checks.append(position)
-
     channel = FakeRust()
     device = ethercat_backend.EthercatBackend()
     device._passive = channel
@@ -1155,8 +1151,6 @@ def test_rust_reconfig_restores_safe_op_and_recover_checks_topology():
     assert channel.requests == [(1, 4, 10)]
     assert (0x0120, b"\x01\x00") in channel.writes
     assert (0x0120, b"\x02\x00") in channel.writes
-    assert device.recover(1, 2_000_000) is True
-    assert channel.topology_checks == [1]
 
 
 def test_rust_request_state_maps_transition_and_al_errors():
