@@ -686,7 +686,8 @@ export default function App() {
   const isolationCountersCleared = useRef(false);
   useEffect(() => {
     if (!status.connected) { isolationCountersCleared.current = false; return; }
-    if (!status.isolated || !status.slaves.length || isolationCountersCleared.current) return;
+    // Slaves listed during a scan still belong to the session it is about to replace.
+    if (scanning || !status.isolated || !status.slaves.length || isolationCountersCleared.current) return;
     isolationCountersCleared.current = true;
     const context = `网卡：${adapters.find(item => item.name === status.adapter)?.description || status.adapter}`;
     void (async () => {
@@ -710,7 +711,7 @@ export default function App() {
           reason: error instanceof Error ? error.message : String(error), context });
       }
     })();
-  }, [status.connected, status.isolated, status.slaves.length, status.adapter, adapters]);
+  }, [scanning, status.connected, status.isolated, status.slaves.length, status.adapter, adapters]);
   useEffect(() => {
     if (status.cycle_running && cycleFaultRecorded.current) {
       messageHistory.append({ operation: "周期通信", result: "recovered", text: "周期通信已恢复" });
