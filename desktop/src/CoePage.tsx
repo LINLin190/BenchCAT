@@ -46,8 +46,8 @@ const addressKey = ({ index, subindex }: Address) => `${index}:${subindex}`;
 const errorText = (error: unknown) => error instanceof BridgeRequestError ? error.message : "操作未完成，请检查连接后重试";
 const typeName = (entry: CoeEntry) => entry.data_type >= 0x30 && entry.data_type <= 0x37 ? `BIT${entry.data_type - 0x2F}`
   : typeNames[entry.data_type] || entry.type_name || hex(entry.data_type);
-const stringMode = (entry: CoeEntry): StringMode | undefined => entry.data_type === 0x0A ? "octets"
-  : entry.data_type === 9 || entry.data_type === 0x0B ? "ascii" : undefined;
+const stringMode = (entry: CoeEntry): StringMode | undefined => entry.data_type === 0x0A || entry.data_type === 0x0B ? "octets"
+  : entry.data_type === 9 ? "ascii" : undefined;
 
 function valueSpec(entry: CoeEntry): ValueSpec {
   return {
@@ -314,7 +314,7 @@ export function CoePage({ slave, busy, run, actionsHost, cacheKey, cache, readAt
     if (position === undefined || bit === undefined || !(entry.access & (1 << (bit + 3)))) return "当前状态不可写";
     const mode = stringMode(entry);
     const spec = valueSpec(entry);
-    const data = "raw" in parsed ? littleEndianHex(parsed.raw, spec.bit_length) : parsed.data;
+    const data = "raw" in parsed ? parsed.data ?? littleEndianHex(parsed.raw, spec.bit_length) : parsed.data;
     const displayed = "raw" in parsed
       ? `${formatEntryValue(parsed.raw, spec).decimal ?? parsed.raw}（${entryHex(parsed.raw, spec.bit_length)}）`
       : formatSdoString(data, mode!);
@@ -353,7 +353,7 @@ export function CoePage({ slave, busy, run, actionsHost, cacheKey, cache, readAt
     const actualMode = ciaIndex === undefined ? undefined : cachedRaw(address.index - ciaIndex + 0x6061, 8);
 
     return <ValueEditor key={id} id={id} edit={edit} setEdit={setEdit} spec={domain ? undefined : spec}
-      mode={mode} raw={raw} text={text} label={`写入 ${name}`} readError={readError} hint={blocked}
+      mode={mode} raw={raw} data={data} text={text} label={`写入 ${name}`} readError={readError} hint={blocked}
       ciaIndex={ciaIndex} currentMode={actualMode === undefined ? undefined : Number(BigInt.asIntN(8, actualMode))}
       toggle={Boolean(access.write)} changed={changed.has(id)}
       write={editable && entry && !progress && !busy ? parsed => submit(address, entry, name, parsed) : undefined}

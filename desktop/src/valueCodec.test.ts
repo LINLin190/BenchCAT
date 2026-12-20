@@ -28,6 +28,15 @@ describe("value codec", () => {
     expect(littleEndianHex(0x3DCCCCCDn, 32)).toBe("CDCCCC3D");
   });
 
+  it.each([
+    [32, 0x3F800001n, "1.0000001"], [32, 0x3DCCCCCDn, "0.1"], [32, 1n, "1e-45"],
+    [64, 0x3FF0000000000001n, "1.0000000000000002"], [64, 0x8000000000000000n, "-0"],
+  ] as const)("round-trips %i-bit float %s in the editor", (bit_length, raw, draft) => {
+    const spec = { bit_length, data_type: bit_length === 32 ? "REAL" : "LREAL" };
+    expect(formatEntryValue(raw, spec, true).decimal).toBe(draft);
+    expect(parseDraft(draft, spec)).toEqual({ raw });
+  });
+
   it("handles ASCII terminators and validates OCTET_STRING byte pairs", () => {
     expect(formatSdoString("41420043", "ascii")).toBe("AB");
     expect(parseSdoString("AB", "ascii")).toEqual({ data: "4142" });
@@ -35,5 +44,7 @@ describe("value codec", () => {
     expect(formatSdoString("a100fF", "octets")).toBe("A1 00 FF");
     expect(parseSdoString("a1 00 FF", "octets")).toEqual({ data: "A100FF" });
     expect(parseSdoString("A 1", "octets")).toHaveProperty("error");
+    for (const text of ["FF F", "FF ZZ", "GG"]) expect(parseSdoString(text, "octets")).toHaveProperty("error");
+    expect(formatSdoString("41004200", "octets")).toBe("41 00 42 00");
   });
 });

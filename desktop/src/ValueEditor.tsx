@@ -4,25 +4,29 @@ import { Check, ExpandMore } from "@mui/icons-material";
 import { cia402BitNames, cia402Description, cia402Modes } from "./cia402";
 import { entryHex, formatEntryValue, integerKind, parseDraft, parseSdoString, type StringMode, type ValueSpec } from "./valueCodec";
 
-export type EditorValue = { raw: bigint } | { data: string };
-export type CellEdit = { id: string; draft: string; error?: string; writing?: boolean; select?: boolean; height?: number };
+export type EditorValue = { raw: bigint; data?: string } | { data: string };
+export type CellEdit = {
+  id: string; draft: string; error?: string; writing?: boolean; select?: boolean; height?: number;
+  original?: { draft: string; value: EditorValue };
+};
 type EditState = {
   edit: CellEdit | undefined;
   setEdit: Dispatch<SetStateAction<CellEdit | undefined>>;
 };
 
-export function booleanWriteValue(current: boolean | undefined, key?: string) {
+export function booleanWriteValue(current: boolean | undefined, key: string) {
   if (key === "0" || key === "1") return key;
-  if (current === undefined) return undefined;
+  if (current === undefined || (key !== " " && key !== "click")) return undefined;
   return current ? "0" : "1";
 }
 
-export function ValueEditor({ id, edit, setEdit, spec, mode, raw, text, readError, hint, label, ciaIndex, currentMode,
+export function ValueEditor({ id, edit, setEdit, spec, mode, raw, data, text, readError, hint, label, ciaIndex, currentMode,
   toggle, changed, write, before, after, className = "" }: EditState & {
     id: string;
     spec?: ValueSpec;
     mode?: StringMode;
     raw?: bigint;
+    data?: string;
     text?: string;
     readError?: string;
     hint?: string;
@@ -57,12 +61,14 @@ export function ValueEditor({ id, edit, setEdit, spec, mode, raw, text, readErro
   const draftRaw = parsed && "raw" in parsed ? parsed.raw : undefined;
   const showBits = !boolean && !modeList && (kind || bitNames) && [8, 16, 32].includes(bits);
   const displayed = raw !== undefined && boolean && !readError ? raw !== 0n : undefined;
-  const chooseBit = boolean && pending && !pending.writing && (!pending.draft || displayed === undefined);
-  const action = !writable || !boolean ? undefined : displayed === undefined ? "当前值未知，点击选择写 0 或写 1" : `点击写入 ${displayed ? 0 : 1}`;
+  const chooseBit = boolean && pending && !pending.writing;
+  const action = !writable || !boolean ? undefined : (displayed === undefined
+    ? "当前值未知，点击开关或按空格选择写 0 或写 1" : `点击开关或按空格写入 ${displayed ? 0 : 1}`)
+    + "，F2 / Enter 选择，按 0 / 1 直接写入";
   const focusRow = () => row.current?.focus({ preventScroll: true });
 
   function change(draft: string) {
-    setEdit({ id, draft, height: pending?.height });
+    setEdit({ id, draft, height: pending?.height, original: pending?.original });
   }
 
   function cancel() {
@@ -73,18 +79,19 @@ export function ValueEditor({ id, edit, setEdit, spec, mode, raw, text, readErro
 
   async function submit(draft: string) {
     if (!write || edit?.writing || !spec) return;
-    const result = mode ? parseSdoString(draft, mode) : parseDraft(draft, spec);
+    const original = pending?.original;
+    const result = original?.draft === draft ? original.value : mode ? parseSdoString(draft, mode) : parseDraft(draft, spec);
     if ("error" in result) {
-      setEdit({ id, draft, error: result.error, height: pending?.height });
+      setEdit({ id, draft, error: result.error, height: pending?.height, original });
       return;
     }
     setSuccess(false);
     clearTimeout(successTimer.current);
-    const writing = { id, draft, writing: true, height: pending?.height };
+    const writing = { id, draft, writing: true, height: pending?.height, original };
     setEdit(writing);
     const error = await write(result);
     if (!row.current) return;
-    setEdit(current => current !== writing ? current : error ? { id, draft, error, height: writing.height } : undefined);
+    setEdit(current => current !== writing ? current : error ? { ...writing, writing: false, error } : undefined);
     if (!error) {
       setSuccess(true);
       successTimer.current = setTimeout(() => setSuccess(false), 1500);
@@ -95,12 +102,15 @@ export function ValueEditor({ id, edit, setEdit, spec, mode, raw, text, readErro
   function open(initial?: string) {
     if (blocked || pending) return;
     if (boolean) {
-      const next = booleanWriteValue(displayed, initial);
+      const next = booleanWriteValue(displayed, initial ?? "click");
       if (next === undefined) setEdit({ id, draft: "" });
       else void submit(next);
       return;
     }
-    setEdit({ id, draft: initial ?? value ?? "", select: initial === undefined,
+    const draft = raw !== undefined && spec ? formatEntryValue(raw, spec, true).decimal ?? value ?? "" : value ?? "";
+    const source = raw !== undefined ? { raw, data } : data !== undefined ? { data } : undefined;
+    setEdit({ id, draft: initial ?? draft, select: initial === undefined,
+      original: source && value !== undefined ? { draft, value: source } : undefined,
       height: cell.current?.firstElementChild?.getBoundingClientRect().height });
   }
 
@@ -125,8 +135,8 @@ export function ValueEditor({ id, edit, setEdit, spec, mode, raw, text, readErro
     } else if (event.key === "Enter" || event.key === "F2" || (boolean && event.key === " ")) {
       if (blocked) return;
       event.preventDefault();
-      if (pending && boolean && pending.error && !chooseBit) void submit(pending.draft);
-      else if (pending) input.current?.focus();
+      if (pending) input.current?.focus();
+      else if (boolean) open(event.key);
       else open();
     } else if (!event.ctrlKey && !event.metaKey && !event.altKey && event.key.length === 1 && !blocked) {
       if (boolean && event.key !== "0" && event.key !== "1") return;
@@ -171,7 +181,7 @@ export function ValueEditor({ id, edit, setEdit, spec, mode, raw, text, readErro
         event.stopPropagation();
         if (pending) return;
         focusRow();
-        if (writable) open();
+        if (writable && !boolean) open();
         else if (!edit?.writing) setEdit(undefined);
       }}>
       <div className="cell-value" style={{ minHeight: pending?.height }}>
@@ -186,7 +196,7 @@ export function ValueEditor({ id, edit, setEdit, spec, mode, raw, text, readErro
           {toggle ? <button type="button" className="value-switch" role={displayed === undefined ? undefined : "switch"}
             aria-label={[label, action ?? hint].filter(Boolean).join("，")} aria-checked={displayed} disabled={blocked || Boolean(pending)}
             data-on={displayed === true} data-missing={displayed === undefined}
-            onClick={event => { event.stopPropagation(); focusRow(); open(); }}><span /></button>
+            onClick={event => { event.stopPropagation(); focusRow(); open("click"); }}><span /></button>
             : <span className="value-lamp" data-on={displayed === true} data-missing={displayed === undefined} />}
           <span className="mono">{displayed === undefined ? "—" : displayed ? "1" : "0"}</span>
           {readError && <span className="coe-read-failed">读取失败</span>}

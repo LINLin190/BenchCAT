@@ -8,7 +8,7 @@ import { cycleStore } from "./cycleStore";
 import { EmptyState } from "./pageShared";
 import { isSlaveStateUnknown } from "./slaveState";
 import { hex, slaveInCycle, stateLabel, type PdoEntry, type PdoMapping, type SlaveInfo, type WorkbenchStatus } from "./types";
-import { entryHex, formatEntryValue, formatSdoString, littleEndianHex, littleEndianValue, type StringMode } from "./valueCodec";
+import { entryHex, formatEntryValue, formatSdoString, littleEndianHex, littleEndianValue, parseSdoString, type StringMode } from "./valueCodec";
 import { ValueEditor, type CellEdit, type EditorValue } from "./ValueEditor";
 
 type Run = <T>(operation: () => Promise<T>, success?: string) => Promise<T | undefined>;
@@ -32,7 +32,7 @@ function entryRaw(image: Uint8Array | undefined, entry: PdoEntry) {
 }
 
 function stringMode(entry: PdoEntry): StringMode | undefined {
-  return entry.data_type === "STRING" ? "ascii" : entry.data_type === "OCTET_STRING" ? "octets" : undefined;
+  return entry.data_type === "STRING" ? "ascii" : entry.data_type === "OCTET_STRING" || entry.data_type === "WSTRING" ? "octets" : undefined;
 }
 
 function ProcessImage({ raw, image }: { raw?: string; image?: Uint8Array }) {
@@ -132,14 +132,14 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, edit
     : knownState === 4 && inputImage ? "当前为 SAFEOP，输入有效，输出可写入并在 OP 后生效"
     : knownState === 4 && !outputImage ? "切换到 OP 后显示在线值" : undefined;
 
-  const outputDigits = output.replace(/\s+/g, "");
-  const outputBytes = /^([0-9a-fA-F]{2})+$/.test(outputDigits) ? outputDigits.length / 2 : undefined;
-  const lengthMismatch = slave.output_size != null && outputBytes !== undefined && outputBytes !== slave.output_size;
+  const outputBytes = output.match(/[\da-f]{2}/gi)?.length ?? 0;
+  const parsedOutput = parseSdoString(output, "octets");
+  const outputError = "error" in parsedOutput ? parsedOutput.error : outputBytes !== slave.output_size ? "长度不符" : "";
 
   const writeEntry = async (entry: PdoEntry, value: EditorValue) => {
     let raw: bigint;
     let display: string;
-    if ("data" in value) {
+    if (!("raw" in value)) {
       if (value.data.length * 4 > entry.bit_length) return `超出 ${entry.bit_length} 位范围`;
       raw = littleEndianValue(value.data.padEnd(Math.ceil(entry.bit_length / 8) * 2, "0"), entry.bit_length) ?? 0n;
       display = formatSdoString(value.data, stringMode(entry)!);
@@ -184,7 +184,8 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, edit
       const raw = gap ? undefined : entryRaw(image, entry);
       const ciaIndex = cia402Index(entry.index, entry.subindex, cia402);
       const mode = stringMode(entry);
-      const text = raw !== undefined && mode ? formatSdoString(littleEndianHex(raw, entry.bit_length), mode) : undefined;
+      const data = raw !== undefined && mode ? littleEndianHex(raw, entry.bit_length) : undefined;
+      const text = data !== undefined && mode ? formatSdoString(data, mode) : undefined;
       const name = entry.name || "—";
       const address = entryIndex(entry);
       const writable = outputSection && inCycle && !bytesWriting && entry.bit_length >= 1 && entry.bit_length <= 64;
@@ -198,7 +199,7 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, edit
           <td colSpan={6}><span className="mono">{hex(entry.pdo_index)}</span>{entry.pdo_name && <span className="pdo-group-name">{entry.pdo_name}</span>}</td>
         </tr>}
         {gap ? <tr className="data-row pdo-gap"><td>（填充）</td><td />{after}</tr>
-          : <ValueEditor id={id} edit={edit} setEdit={setEdit} spec={entry} mode={mode} raw={mode ? undefined : raw} text={text}
+          : <ValueEditor id={id} edit={edit} setEdit={setEdit} spec={entry} mode={mode} raw={mode ? undefined : raw} data={data} text={text}
             label={`写入 ${entry.name || address}`} ciaIndex={ciaIndex}
             currentMode={ciaIndex === undefined ? undefined : modes.get(entry.index - ciaIndex)}
             toggle={outputSection} hint={outputSection && !inCycle ? "周期通信中可写入" : undefined}
@@ -215,18 +216,19 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, edit
         <strong>{title}</strong><span className="mono process-size">{byteSize(mapping && slave.pdo_size_source !== "unknown" ? size : undefined)}</span>{extra}
       </div></td></tr>
       {rows(entries, image, outputSection)}
-      {outputSection && inCycle && bytesExpanded && <tr><td className="process-byte-cell" colSpan={6}>
+      {outputSection && inCycle && Boolean(slave.output_size) && bytesExpanded && <tr><td className="process-byte-cell" colSpan={6}>
         <div className="process-byte-editor">
           <TextField fullWidth size="small" placeholder="例如 0F 00 00 00 …" value={output} onChange={event => setOutput(event.target.value)}
-            disabled={!inCycle || bytesWriting} error={lengthMismatch} helperText={lengthMismatch ? `长度不符：需要 ${slave.output_size} B，当前 ${outputBytes} B` : undefined}
+            disabled={bytesWriting} error={Boolean(outputError)}
+            helperText={`已输入 ${outputBytes} / ${slave.output_size} B${outputError ? ` · ${outputError}` : ""}`}
             inputProps={{ className: "mono", "aria-label": "按字节写入输出" }} />
-          <Button size="small" variant="contained" disabled={!inCycle || !slave.output_size || !output.trim() || lengthMismatch || Boolean(edit?.writing) || bytesWriting}
+          <Button size="small" variant="contained" disabled={Boolean(outputError || edit?.writing || bytesWriting)}
             onClick={async () => {
               setEdit(undefined);
               setBytesWriting(true);
               try {
                 const successText = `从站 ${slave.position} 输出已写入`;
-                await run(() => bridgeRequest("set_output", { position: slave.position, data: output }, { successText }), successText);
+                await run(() => bridgeRequest("set_output", { position: slave.position, data: output.replace(/\s+/g, "") }, { successText }), successText);
               } finally {
                 if (mounted.current) setBytesWriting(false);
               }
@@ -248,8 +250,11 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, edit
           </tr></thead>
           {section("输入 · TxPDO", slave.input_size, mapping?.tx, inputImage, rawInput)}
           {section("输出 · RxPDO", slave.output_size, mapping?.rx, outputImage, rawOutput,
-            inCycle && <Button size="small" variant="text" className="process-byte-toggle" aria-expanded={bytesExpanded} endIcon={<ExpandMore />}
-              onClick={() => setBytesExpanded(!bytesExpanded)}>按字节写入</Button>, true)}
+            inCycle && Boolean(slave.output_size) && <Button size="small" variant="text" className="process-byte-toggle" aria-expanded={bytesExpanded} endIcon={<ExpandMore />}
+              onClick={() => {
+                if (!bytesExpanded) setOutput(formatSdoString(rawOutput ?? "", "octets"));
+                setBytesExpanded(!bytesExpanded);
+              }}>按字节写入</Button>, true)}
         </table>
       </Card>
     </div>

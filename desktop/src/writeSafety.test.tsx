@@ -22,14 +22,17 @@ it("invalidates only PDO mapping and assignment indices", () => {
 });
 
 it("requires an explicit choice for unknown switches and toggles known values", () => {
-  expect(booleanWriteValue(undefined)).toBeUndefined();
+  expect(booleanWriteValue(undefined, "click")).toBeUndefined();
+  expect(booleanWriteValue(undefined, " ")).toBeUndefined();
+  for (const key of ["F2", "Enter", ""]) expect(booleanWriteValue(true, key)).toBeUndefined();
   expect(booleanWriteValue(undefined, "0")).toBe("0");
   expect(booleanWriteValue(undefined, "1")).toBe("1");
-  expect(booleanWriteValue(false)).toBe("1");
-  expect(booleanWriteValue(true)).toBe("0");
+  expect(booleanWriteValue(false, "click")).toBe("1");
+  expect(booleanWriteValue(true, " ")).toBe("0");
   const html = renderToStaticMarkup(<ValueEditor id="bit" label="写入开关" toggle before={null}
     spec={{ bit_length: 1, data_type: "BOOL" }} readError="读取失败" raw={0n}
     edit={undefined} setEdit={() => {}} write={async () => undefined} />);
-  expect(html).toContain("当前值未知，点击选择写 0 或写 1");
+  expect(html).toContain("当前值未知，点击开关或按空格选择写 0 或写 1");
+  expect(html).toContain("F2 / Enter 选择，按 0 / 1 直接写入");
   expect(html).not.toContain("aria-checked");
 });

@@ -11,7 +11,19 @@ const unsignedType = (type: string) => UNSIGNED.has(type) || /^BIT\d+$/.test(typ
 const entryType = (entry: ValueSpec) => (entry.data_type ?? "").trim().toUpperCase();
 export const entryHex = (raw: bigint, bits: number) => `0x${raw.toString(16).toUpperCase().padStart(Math.ceil(bits / 4), "0")}`;
 
-export function formatEntryValue(raw: bigint, entry: ValueSpec): { decimal?: string; hex?: string } {
+function floatDraft(value: number, bits: number) {
+  if (Object.is(value, -0)) return "-0";
+  if (bits === 32 && Number.isFinite(value)) {
+    // Find the fewest significant digits that round back to this float32.
+    for (let digits = 1; digits <= 9; digits++) {
+      const candidate = Number(value.toPrecision(digits));
+      if (Math.fround(candidate) === value) return String(candidate);
+    }
+  }
+  return String(value);
+}
+
+export function formatEntryValue(raw: bigint, entry: ValueSpec, editing = false): { decimal?: string; hex?: string } {
   const bits = entry.bit_length;
   if (bits === 1) return { decimal: raw.toString() };
   const type = entryType(entry);
@@ -19,12 +31,14 @@ export function formatEntryValue(raw: bigint, entry: ValueSpec): { decimal?: str
   if (FLOAT.has(type) && bits === 32) {
     const view = new DataView(new ArrayBuffer(4));
     view.setUint32(0, Number(raw), true);
-    return { decimal: String(Number(view.getFloat32(0, true).toPrecision(7))), hex: hexText };
+    const value = view.getFloat32(0, true);
+    return { decimal: editing ? floatDraft(value, bits) : String(Number(value.toPrecision(7))), hex: hexText };
   }
   if (FLOAT.has(type) && bits === 64) {
     const view = new DataView(new ArrayBuffer(8));
     view.setBigUint64(0, raw, true);
-    return { decimal: String(Number(view.getFloat64(0, true).toPrecision(15))), hex: hexText };
+    const value = view.getFloat64(0, true);
+    return { decimal: editing ? floatDraft(value, bits) : String(Number(value.toPrecision(15))), hex: hexText };
   }
   const kind = integerKind(entry);
   if (kind === "signed") return { decimal: BigInt.asIntN(bits, raw).toString(), hex: hexText };
