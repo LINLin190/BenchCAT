@@ -51,6 +51,7 @@ export type ValueEditorProps = {
   details?: {
     name: string; address: string; meta: string; close: () => void;
     refresh?: () => void; refreshDisabled?: boolean; watch?: ReactNode; children?: ReactNode;
+    baseline?: { value: string; hex: string };
   };
 };
 
@@ -249,6 +250,9 @@ export function ValueEditor({ id, edit, setEdit, spec, mode, raw, data, text, re
             : binary && <><span>BIN</span><div className="mono">{binary}</div></>}
         </div>}
         {failure && boolean && toggle && switchControl}
+        {details.baseline && <div className="data-meta-grid">
+          <span>基准</span><div className="mono" title={details.baseline.hex}>{details.baseline.value}</div>
+        </div>}
       </div>
       {write && !boolean && <div className="data-write">
         <label><input ref={input} className="mono" aria-label={`详情${label}`} value={draft} readOnly={blocked}
