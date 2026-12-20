@@ -772,7 +772,12 @@ fn spawn_log_reader<R: Read + Send + 'static>(
     generation_gate: Arc<AtomicU64>,
 ) {
     std::thread::spawn(move || {
-        for line in BufReader::new(source).lines().map_while(Result::ok) {
+        let mut reader = BufReader::new(source);
+        let mut bytes = Vec::new();
+        // A line that is not valid UTF-8 is logged lossily instead of ending the reader.
+        while reader.read_until(b'\n', &mut bytes).is_ok_and(|read| read > 0) {
+            let line = String::from_utf8_lossy(&bytes).trim_end_matches(['\r', '\n']).to_string();
+            bytes.clear();
             if label == "stderr" {
                 if let Ok(mut lines) = tail.lock() {
                     if lines.len() == 40 {
@@ -895,6 +900,8 @@ impl Bridge {
                 std::process::id()
             );
             let mut command = bridge_process_command(&app)?;
+            // The log reader expects UTF-8; the console code page would garble Chinese messages.
+            command.env("PYTHONIOENCODING", "utf-8");
             let request_handle = create_pipe(&request_pipe_name, PipeDirection::HostWrites)?;
             let response_handle = match create_pipe(&response_pipe_name, PipeDirection::HostReads) {
                 Ok(handle) => handle,
