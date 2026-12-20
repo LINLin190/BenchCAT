@@ -102,6 +102,8 @@ function publishHostFault(message: string, hostGeneration?: number) {
 
 export function subscribeBusSnapshot(handler: SnapshotHandler): () => void {
   snapshotHandlers.add(handler);
+  // A remounted view starts from the current state instead of its initial defaults.
+  if (latestSnapshot) handler(latestSnapshot);
   return () => snapshotHandlers.delete(handler);
 }
 
