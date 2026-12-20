@@ -1467,8 +1467,7 @@ export default function App() {
           <Box className="connection-status">
             <span className="led" data-tone={connectionTone} />
             <Typography className="connection-status-label">{!bridgeAvailable ? bridgeStarting ? "正在启动" : "通信服务不可用" : status.connected ? "网卡已连接" : scanning ? "正在扫描…" : "网卡未连接"}</Typography>
-            {!bridgeAvailable ? <Typography className="connection-status-detail">{bridgeStarting ? "正在启动通信服务…" : "请重启软件"}</Typography>
-              : status.connected && status.isolated && <Typography className="connection-status-detail">已隔离 Windows 协议</Typography>}
+            {!bridgeAvailable && <Typography className="connection-status-detail">{bridgeStarting ? "正在启动通信服务…" : "请重启软件"}</Typography>}
             {previewMode && <Chip size="small" variant="outlined" label="预览" />}
           </Box>
           {status.connected && status.slaves.length > 0 && status.slaves.length !== 1 && <>
