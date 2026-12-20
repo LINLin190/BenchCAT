@@ -5,7 +5,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
-from ..backends.base import CommunicationError, EtherCatBackend, TopologyChangedError
+from ..backends.base import CommunicationError, EtherCatBackend
 from ..backends.passive_discovery import REGISTER_FRAME_DATAGRAMS, REGISTER_FRAME_PAYLOAD
 from ..models import AccessSemantics, RegisterRead
 
@@ -237,15 +237,6 @@ class ResetService:
     def __init__(self, backend: EtherCatBackend) -> None:
         self.backend = backend
 
-    def reset_ecat(self, position: int, timeout_us: int = 2000) -> tuple[bool, bool, bool]:
-        for byte in b"RE":
-            self.backend.register_write(position, 0x0040, bytes([byte]), timeout_us)
-        # The ESC resets as soon as 'S' arrives, so the returning frame may be lost or
-        # corrupted. 'S' only has to be sent; rediscovery confirms the reset.
-        try:
-            self.backend.register_write_raw(position, 0x0040, b"S", timeout_us)
-        except TopologyChangedError:
-            raise
-        except CommunicationError:
-            pass
+    def reset_ecat(self, position: int) -> tuple[bool, bool, bool]:
+        self.backend.esc_reset(position)
         return (True, True, True)

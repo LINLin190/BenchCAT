@@ -315,7 +315,7 @@ const VirtualRegisterTable = memo(function VirtualRegisterTable({ definitions, v
     {/* Keep values beside register names as the detail panel opens. */}
     <Table stickyHeader size="small" aria-rowcount={definitions.length + 1} sx={{ tableLayout: "fixed", "& td, & th": { fontSize: 12, py: 0, borderColor: "var(--bc-line-soft)", boxSizing: "border-box", height: registerRowHeight }, "& th": { height: registerHeaderHeight } }}>
       <TableHead><TableRow aria-rowindex={1}>
-        <TableCell sx={{ width: 88 }}>地址</TableCell><TableCell>寄存器</TableCell>{!offline && <TableCell sx={{ width: detailsVisible ? 160 : "42%", transition: animateDetails ? `width ${detailsVisible ? 180 : 140}ms ease-out` : "none" }}>当前值</TableCell>}
+        <TableCell sx={{ width: 88 }}>地址</TableCell><TableCell>寄存器</TableCell>{!offline && <TableCell sx={{ width: detailsVisible ? 200 : "42%", transition: animateDetails ? `width ${detailsVisible ? 180 : 140}ms ease-out` : "none" }}>当前值</TableCell>}
         <TableCell sx={{ width: 80 }}>权限</TableCell>{!detailsVisible && <TableCell sx={{ width: 56 }}>宽度</TableCell>}<TableCell sx={{ width: 32 }} />
       </TableRow></TableHead>
       <TableBody>
@@ -1296,7 +1296,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, run, onError, 
       </Stack></DialogContent>
     </Dialog>
     <Dialog open={Boolean(watchConfirm)} onClose={() => setWatchConfirm(undefined)} fullWidth maxWidth="xs"><DialogTitle>加入监视</DialogTitle><DialogContent><Typography fontSize={13}>{watchConfirm && `${registerDisplayName(watchConfirm)}：${readDescription(watchConfirm)}`} 开始监视后会按所选周期重复读取。</Typography></DialogContent><DialogActions><Button onClick={() => setWatchConfirm(undefined)}>取消</Button><Button variant="contained" onClick={() => { if (watchConfirm && canRead(watchConfirm)) setPinned((current) => current.some((item) => definitionKey(item) === definitionKey(watchConfirm)) ? current : [...current, watchConfirm]); setWatchConfirm(undefined); }}>加入监视</Button></DialogActions></Dialog>
-    <Dialog open={resetConfirm} onClose={() => { if (!writing) setResetConfirm(false); }}><DialogTitle>复位 ESC</DialogTitle><DialogContent><Alert severity="error">复位会中断该从站通信</Alert></DialogContent><DialogActions><Button disabled={writing} onClick={() => setResetConfirm(false)}>取消</Button><Button color="error" variant="contained" disabled={controlsBlocked} onClick={async () => {
+    <Dialog open={resetConfirm} onClose={() => { if (!writing) setResetConfirm(false); }}><DialogTitle>复位 ESC</DialogTitle><DialogContent><Alert severity="warning">复位会中断该从站及其后从站的通信，完成后自动重新扫描。从站程序的 ESC 设置会被清除，之后进不了 OP 时请重启从站</Alert></DialogContent><DialogActions><Button disabled={writing} onClick={() => setResetConfirm(false)}>取消</Button><Button color="error" variant="contained" disabled={controlsBlocked} onClick={async () => {
       if (!slave) return;
       const requestedContext = context; setWriting(true); setWatching(false);
       try { const value = await run(() => bridgeRequest("register_reset", { position: slave.position, profile: registerProfile })); if (value && mounted.current && contextRef.current === requestedContext) setResetConfirm(false); }

@@ -25,7 +25,7 @@ class AlTransport(RustBusTransport):
         self.writes: list[int] = []
         self.mailbox_writes: list[int] = []
         self.eeprom_writes: list[tuple[int, bytes]] = []
-        self.reset_bytes: list[bytes] = []
+        self.resets: list[int] = []
 
     def aprd(self, position: int, address: int, size: int, timeout_us: int | None = None) -> tuple[bytes, int]:
         assert position == 1
@@ -38,11 +38,8 @@ class AlTransport(RustBusTransport):
         value = {0x0141: self.configuration, 0x0130: self.state, 0x0134: self.code, 0x0502: 0x00C0}[address]
         return value.to_bytes(size, "little"), 1
 
-    def write(self, command: int, adp: int, address: int, data: bytes, timeout_us: int | None = None) -> int:
-        # The final reset byte goes through the raw write path.
-        assert (command, adp, address) == (0x02, 0, 0x0040)
-        self.reset_bytes.append(data)
-        return 1
+    def esc_reset(self, position: int) -> None:
+        self.resets.append(position)
 
     def station_read(self, position: int, address: int, size: int, timeout_us: int | None = None) -> tuple[bytes, int]:
         return self.aprd(position, address, size, timeout_us)
@@ -55,9 +52,6 @@ class AlTransport(RustBusTransport):
         return bytes.fromhex("00108000260001008010800022000100")
 
     def apwr(self, position: int, address: int, data: bytes, timeout_us: int | None = None) -> None:
-        if (position, address) == (1, 0x0040):
-            self.reset_bytes.append(data)
-            return
         if address in (0x0806, 0x080E, 0x0800, 0x0500):
             self.mailbox_writes.append(address)
             if address == 0x0800:
@@ -246,7 +240,7 @@ def test_status_and_eeprom_io_use_rust_transport() -> None:
     device.eeprom_write(1, 1, b"\xAA\xBB")
     assert ResetService(device).reset_ecat(1) == (True, True, True)
     assert transport.eeprom_writes == [(1, b"\xAA\xBB")]
-    assert transport.reset_bytes == [b"R", b"E", b"S"]
+    assert transport.resets == [1]
 
 
 def test_invalid_al_status_does_not_replace_last_known_state_with_none() -> None:

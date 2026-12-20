@@ -1475,7 +1475,7 @@ def test_rust_bridge_per_station_gates_and_rescan_gate(monkeypatch) -> None:
             ("eeprom_backup", {"position": 2, "directory": "unused"}, "请先将该从站切换到 SAFEOP"),
             ("eeprom_flash", {"position": 2, "target_id": "unused"}, "请先将该从站切换到 SAFEOP"),
             ("eeprom_restore", {"position": 2, "path": "unused"}, "请先将该从站切换到 SAFEOP"),
-            ("register_reset", {"position": 2}, "请先将该从站切换到 SAFEOP"),
+            ("register_reset", {"position": 1}, "复位会中断总线通信，请先将处于 OP 的从站切换到 SAFEOP"),
         ]
         for method, params, message in gates:
             with pytest.raises(RuntimeError) as caught:

@@ -441,6 +441,9 @@ def test_rust_session_routes_allowed_write_commands_through_raw_channel(monkeypa
             calls.append("read_many")
             return [(self.value(address, length), 1) for address, length in requests]
 
+        def esc_reset(self, position):
+            calls.append(("esc_reset", position))
+
         def write(self, command, adp, ado, data, timeout_us=None):
             calls.append("write")
             write_calls.append((command, adp, ado, bytes(data), timeout_us))
@@ -610,8 +613,7 @@ def test_rust_session_routes_allowed_write_commands_through_raw_channel(monkeypa
         ]
 
         runtime.dispatch("register_reset", {"position": 1})
-        assert apwr_calls[-2:] == [(1, 0x0040, b"R", 2000), (1, 0x0040, b"E", 2000)]
-        assert write_calls[-1] == (0x02, 0, 0x0040, b"S", 2000)
+        assert ("esc_reset", 1) in calls
         assert runtime.dispatch("disconnect", {}) == {"connected": False}
     finally:
         runtime.shutdown()

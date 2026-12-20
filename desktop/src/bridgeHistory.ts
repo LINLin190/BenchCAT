@@ -275,7 +275,7 @@ export function createHistoryRequest(method: string, params: Data, before?: Work
       } else if (method === "register_read" || method === "register_raw_read") {
         if (value.wkc !== 1) { record({ result: "error", text: "寄存器读取失败", reason: typeof value.wkc === "number" ? undefined : "未返回 WKC", wkc: reading("读取 WKC", value.wkc) }); return; }
       } else if (method === "register_reset") {
-        record({ result: "warning", text: "ESC 复位命令已发送", reason: "需要重新扫描总线" });
+        record({ result: "warning", text: "ESC 已复位", reason: "从站程序的 ESC 设置已清除，进不了 OP 时请重启从站" });
         return;
       } else if (["reconfig", "clear_error"].includes(method)) {
         if (!observed || !isSlaveStateHealthy(observed)) {

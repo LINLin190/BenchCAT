@@ -266,7 +266,7 @@ export function eepromDiagnostics(slave: SlaveInfo, profile = slave.diagnostic_p
     const checked = compare && !constant && current != null && mask != null;
     const different = checked && Boolean((bytes![i] ^ current) & mask);
     const note = constant ? "芯片固定" : i === 0 && current != null ? pdiMeaning(current)
-      : mask == null || current == null ? "未对照" : different ? "不一致" : "";
+      : !compare ? "" : mask == null || current == null ? "未对照" : different ? "不一致" : "";
     return { name, address: ["0x0140", "0x0141", "0x0150", "0x0151"][i], note,
       value: byteHex(bytes?.[i]), current: byteHex(current), checked, different };
   });
@@ -290,9 +290,11 @@ export function eepromDiagnostics(slave: SlaveInfo, profile = slave.diagnostic_p
   }
   const reason = nack ? "EEPROM 无应答" : crc.text === "空白" ? "配置区空白"
     : crc.text === "错误" ? "配置区校验错误" : failed ? "EEPROM 读取失败" : "";
-  const warning = load.text === "未加载"
+  // The stored content is valid, so a reset is enough to load it.
+  const reload = load.text === "未加载" && crc.text === "正确";
+  const warning = reload ? "EEPROM 校验正确，复位 ESC 后重新加载" : load.text === "未加载"
     ? [reason, nack ? inspect : "请核对 EEPROM 内容后重新烧录"].filter(Boolean).join("，") : "";
-  const action = nack ? undefined : pending ? "复位 ESC"
+  const action = nack ? undefined : pending || reload ? "复位 ESC"
     : ["未加载", "配置区空白", "校验错误"].includes(tag.text) ? "去烧录" : undefined;
   return { family, prefix, type, read, crc, load, config, rows, tag, warning, action };
 }

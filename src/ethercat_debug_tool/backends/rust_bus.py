@@ -441,6 +441,10 @@ class RustBusTransport:
             "set_output_entry", position=position, bit_offset=bit_offset, bit_length=bit_length, value=value,
         )
 
+    def esc_reset(self, position: int) -> None:
+        self.open()
+        self._request("esc_reset", position=position)
+
     def sm_expectations(self, position: int, mailbox_ready: bool) -> list[list[int | None]]:
         self.open()
         return self._request("sm_expectations", position=position, mailbox_ready=mailbox_ready)

@@ -364,6 +364,23 @@ impl<T: FrameExchange> Transport<T> {
         Ok(())
     }
 
+    /// The ESC accepts R, E, S only in three consecutive frames, so the address is checked once before them.
+    pub fn esc_reset(&mut self, position: i64) -> Result<(), TransportError> {
+        let (cmd, adp) = self.write_address(position)?.write();
+        for byte in b"RE" {
+            let wkc = self.write(cmd, adp, 0x0040, &[*byte], None)?;
+            if wkc != 1 {
+                return Err(TransportError::failed(format!("写入 0x0040 失败（WKC={wkc}）")));
+            }
+        }
+        self.invalidate_topology();
+        // The ESC resets as soon as S arrives, so its returning frame may be lost.
+        match self.write(cmd, adp, 0x0040, b"S", None) {
+            Err(error) if error.kind == "not_sent" => Err(error),
+            _ => Ok(()),
+        }
+    }
+
     pub fn fp_rd(
         &mut self,
         position: i64,
@@ -1230,8 +1247,12 @@ mod tests {
         let mut channel = modeled();
         channel.exchange.io.script.extend(write_check(2, 2, 0x1002));
         channel.exchange.io.script.extend(fixed_check(0x1002, 2));
-        channel.exchange.io.script.extend([fp_write(0x1002, 0x0040, b"S"), read(0x0130, &[1, 0])]);
-        channel.station_write_raw(2, 0x0040, b"S", None).unwrap();
+        // No other frame may come between the three reset writes.
+        channel.exchange.io.script.extend([
+            fp_write(0x1002, 0x0040, b"R"), fp_write(0x1002, 0x0040, b"E"), fp_write(0x1002, 0x0040, b"S"),
+            read(0x0130, &[1, 0]),
+        ]);
+        channel.esc_reset(2).unwrap();
         channel.station_read(2, 0x0130, 2, None).unwrap();
         let mut channel = modeled();
         channel.exchange.io.traversed = 3;

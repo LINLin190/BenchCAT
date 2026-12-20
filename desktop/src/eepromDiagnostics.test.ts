@@ -160,6 +160,9 @@ describe("EEPROM diagnostics", () => {
     const changed = { ...station, pdi_config: 4 };
     expect(eepromDiagnostics(changed).tag.text).toBe("配置不一致");
     expect(eepromDiagnostics({ ...changed, eeprom_written: true }).action).toBe("复位 ESC");
+    const unloaded = { ...station, eeprom_status: 0x1880, dl_status: 0x5a30 };
+    expect(eepromDiagnostics(unloaded).action).toBe("复位 ESC");
+    expect(eepromDiagnostics({ ...unloaded, eeprom_prefix: PREFIX.replace("E4", "E5") }).action).toBe("去烧录");
     expect(eepromDiagnostics({ ...changed, esc_config: 0x0e }, "F28P65").config.note).toBe("1 项一致 · 3 项由芯片固定");
     const spi = { ...station, eeprom_prefix: "05 0E 03 44 10 27 00 00 00 00 00 00 00 00 3C 00", pdi_type: 5, pdi_config: 7 };
     expect(eepromDiagnostics(spi, "LAN9253").config.text).toBe("一致");

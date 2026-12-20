@@ -410,7 +410,7 @@ const OverviewPage = memo(function OverviewPage({ slave, status, busy, stateRequ
   };
   const alCode = slave ? currentAlCode(slave) : undefined;
   const stationInCycle = slaveInCycle(status, slave?.position);
-  const resetBlocked = busy || stateRequestBusy || stationInCycle || !status.connected;
+  const resetBlocked = busy || stateRequestBusy || status.cycle_running || !status.connected;
   const clearErrorBlocked = !status.cycle_positions && status.cycle_running;
   const alInfo = alStatusInfo(alCode ?? 0, alLanguage);
   const alAdvice = alStatusInfo(alCode ?? 0);
@@ -477,10 +477,10 @@ const OverviewPage = memo(function OverviewPage({ slave, status, busy, stateRequ
               disabled={resetBlocked} onFlash={openEeprom} onReset={() => setConfirmReset(true)} />
             </Box>
             {isSlaveStateUnknown(slave) || !status.connected ? <SyncMappingCard error="从站状态未确认" />
-              : <OverviewSync position={slave.position} revision={`${mappingRevision}:${slave.eeprom_written}`} />}
+              : <OverviewSync position={slave.position} revision={`${mappingRevision}:${slave.state}:${slave.eeprom_written}`} />}
             <Dialog open={confirmReset} onClose={() => setConfirmReset(false)}>
               <DialogTitle>复位 ESC</DialogTitle>
-              <DialogContent><Alert severity="error">复位会中断该从站通信</Alert></DialogContent>
+              <DialogContent><Alert severity="warning">复位会中断该从站及其后从站的通信，完成后自动重新扫描。从站程序的 ESC 设置会被清除，之后进不了 OP 时请重启从站</Alert></DialogContent>
               <DialogActions>
                 <Button onClick={() => setConfirmReset(false)}>取消</Button>
                 <Button color="error" variant="contained" disabled={resetBlocked} onClick={() => {
@@ -868,7 +868,6 @@ export default function App() {
   const run: Run = useCallback(async (operation, success, statePositions) => {
     try {
       const result = await operation();
-      if (statePositions) setMappingRevision(value => value + 1);
       backgroundErrorRecorded.current = false;
       const completion = typeof success === "function" ? success(result) : success;
       if (completion) setMessage({ text: completion, severity: "success", record: false });

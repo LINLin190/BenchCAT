@@ -1533,14 +1533,27 @@ class BridgeRuntime:
                                      eeprom_prefix=prefix.hex(" ").upper() if len(prefix) == 16 else None,
                                      eeprom_prefix_error=None)
             return
+        self._rescan_after_reset()
+
+    def _rescan_after_reset(self) -> None:
+        # The links behind the reset slave come back after about 2 s; the last slave answers when all are up.
+        last = len(self.slaves)
+        deadline = time.monotonic() + self.rediscovery_timeout_s
+        while True:
+            try:
+                self._submit("register_read", last, 0x0130, 2, 2000)
+                break
+            except CommunicationError:
+                if time.monotonic() >= deadline:
+                    break
+                time.sleep(self.rediscovery_poll_s)
         # Publish the new list once, so the page keeps its selected slave.
         slaves: list[Any] = []
-        if result.rediscovered:
-            try:
-                slaves = list(self._submit(lambda backend: backend.scan(), timeout=30))
-            except Exception as exc:
-                # The programming result stands; the page asks for a manual scan.
-                logger.warning("Scan after ESC reset failed: %s", exc)
+        try:
+            slaves = list(self._submit(lambda backend: backend.scan(), timeout=30))
+        except Exception as exc:
+            # The reset itself stands; the page asks for a manual scan.
+            logger.warning("Scan after ESC reset failed: %s", exc)
         self.master_state.topology_changed(slaves, None if slaves else "ESC 已复位，需要重新扫描总线")
         self._session_changed()
 
@@ -2145,8 +2158,9 @@ class BridgeRuntime:
             profile = registry.get(profile_name)
             if not profile.reset_supported:
                 raise RuntimeError(f"{profile_name} 不支持软件复位 ESC")
-            self._require_rust_station_out_of_cycle(position)
-            result = None
+            # A reset drops the links behind the slave, and the scan after it needs a stopped cycle.
+            if self._cycle_positions:
+                raise RuntimeError("复位会中断总线通信，请先将处于 OP 的从站切换到 SAFEOP")
             try:
                 result = self._audited(
                     "register_reset_ecat",
@@ -2155,15 +2169,17 @@ class BridgeRuntime:
                         lambda backend: ResetService(backend).reset_ecat(position), write_position=position,
                     ),
                 )
-            finally:
+            except BaseException:
                 try:
-                    if result is not None:
-                        self._submit("update_eeprom_info", position, eeprom_written=False)
                     slaves = list(self._submit("read_states"))
                 except BaseException as exc:
                     self._record_state_read_failure(exc)
                 else:
                     self.master_state.states_updated(slaves)
+                raise
+            else:
+                self._rescan_after_reset()
+            finally:
                 self.write_plans.clear()
                 self._drain_rust_events()
                 self._publish_snapshot()

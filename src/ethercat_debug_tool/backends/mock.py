@@ -383,13 +383,13 @@ class MockBackend:
         self._check(position)
         if not data or address < 0 or address + len(data) > 0x10000:
             raise ValueError("Register range is invalid")
-        if address == 0x0040 and data in (b"R", b"E", b"S"):
-            if data == b"S":
-                i = position - 1
-                self._registers[i][0x0140:0x0142] = self._eeprom[i][:2]
-                self._registers[i][0x0150:0x0152] = self._eeprom[i][2:4]
-            return
         self._registers[position - 1][address : address + len(data)] = data
+
+    def esc_reset(self, position: int) -> None:
+        self._check(position)
+        i = position - 1
+        self._registers[i][0x0140:0x0142] = self._eeprom[i][:2]
+        self._registers[i][0x0150:0x0152] = self._eeprom[i][2:4]
 
     def register_write_raw(self, position: int, address: int, data: bytes, timeout_us: int) -> int:
         """Expose the demo write counter through the raw access interface."""

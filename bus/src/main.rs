@@ -41,6 +41,7 @@ enum Request {
     SetOutputEntry { position: i64, bit_offset: i64, bit_length: i64, value: String },
     ProcessLayout { position: i64 },
     SmExpectations { position: i64, mailbox_ready: bool },
+    EscReset { position: i64 },
     CycleStop {},
     InvalidateTopology {},
     BuildTopology { fingerprints: Vec<Vec<(u16, String)>> },
@@ -372,7 +373,6 @@ fn dispatch(
                 return Err(TransportError::failed("Expected a positional register write"));
             }
             let position = i64::from(1u16.wrapping_sub(adp as u16));
-            if ado == 0x0040 { process.invalidate_sii(position); }
             channel.station_write_raw(position, ado as u16, &unhex(&data)?, timeout_us)
                 .map(|wkc| json!(wkc))
         }
@@ -381,10 +381,12 @@ fn dispatch(
             ado,
             data,
             timeout_us,
-        } => {
-            if ado == 0x0040 { process.invalidate_sii(position); }
-            channel.station_write(position, ado as u16, &unhex(&data)?, timeout_us)
-                .map(|()| Value::Null)
+        } => channel
+            .station_write(position, ado as u16, &unhex(&data)?, timeout_us)
+            .map(|()| Value::Null),
+        Request::EscReset { position } => {
+            process.invalidate_sii(position);
+            channel.esc_reset(position).map(|()| Value::Null)
         }
         Request::FpRd {
             position,

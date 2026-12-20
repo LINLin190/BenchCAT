@@ -1102,6 +1102,15 @@ class EthercatBackend:
         return [RegisterRead(position, address, data, wkc, elapsed, timestamp)
                 for (address, _size), (data, wkc) in zip(requests, replies, strict=True)]
 
+    def esc_reset(self, position: int) -> None:
+        self._require_connection()
+        if self._passive is None or not 1 <= position <= len(self._slaves):
+            raise CommunicationError(f"从站 {position} 不可用，请重新扫描")
+        try:
+            self._passive.esc_reset(position)
+        except PassiveDiscoveryError as exc:
+            raise self._normalize_error(exc, "写入 0x0040") from exc
+
     def register_write_raw(self, position: int, address: int, data: bytes, timeout_us: int) -> int:
         """Send one positional write and retain its WKC, including zero responses."""
         if not 1 <= len(data) <= 256 or not 0 <= address < address + len(data) <= 0x10000:
