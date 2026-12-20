@@ -8,7 +8,7 @@ use windows_sys::Win32::{
     Foundation::*, Security::{Authorization::*, *}, System::Threading::*,
 };
 
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 pub const OFFLINE: &str = "无法连接网卡助手，请重新授权";
 
 pub fn wide(value: &str) -> Vec<u16> {

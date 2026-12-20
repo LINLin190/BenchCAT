@@ -126,8 +126,9 @@ impl State {
 }
 
 fn pipe(sid: &str, first: bool) -> Result<File, String> {
-    // Specific read/write data rights omit FILE_CREATE_PIPE_INSTANCE.
-    let acl = Security::new(&format!("D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x00100003;;;{sid})"))?;
+    // Specific read/write data rights omit FILE_CREATE_PIPE_INSTANCE; CreateFileW always
+    // adds SYNCHRONIZE and FILE_READ_ATTRIBUTES to the requested access.
+    let acl = Security::new(&format!("D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x00100083;;;{sid})"))?;
     let flags = PIPE_ACCESS_DUPLEX | if first { FILE_FLAG_FIRST_PIPE_INSTANCE } else { 0 };
     unsafe {
         let handle = CreateNamedPipeW(ipc::pipe_name(sid).as_ptr(), flags,
