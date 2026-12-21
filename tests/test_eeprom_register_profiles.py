@@ -612,6 +612,21 @@ def test_register_write_semantics_and_concurrent_change_guard() -> None:
         backend.disconnect()
 
 
+def test_failed_register_verification_returns_the_value_that_was_read_back(monkeypatch) -> None:
+    backend = MockBackend()
+    backend.connect("demo0")
+    try:
+        service = RegisterService(backend)
+        monkeypatch.setattr(backend, "register_write", lambda *_args: None)
+        plan = service.prepare_write(1, 0x0120, b"\x04\x00", AccessSemantics.RW, True)
+        result = service.execute_write(plan)
+        assert result.verified is False and result.readback == plan.current
+        current = int.from_bytes(plan.current, "little")
+        assert result.conclusion == f"写入 0x0004，回读 0x{current:04X}，不一致"
+    finally:
+        backend.disconnect()
+
+
 def test_write_only_register_does_not_attempt_pre_read(monkeypatch) -> None:
     backend = MockBackend()
     backend.connect("demo0")

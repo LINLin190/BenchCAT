@@ -415,10 +415,6 @@ class CoeDictionaryUnavailable(CommunicationError):
     pass
 
 
-class RegisterWriteVerificationError(RuntimeError):
-    """Readback confirmed a failed write, rather than an uncertain outcome."""
-
-
 class StateRequestDisplayError(CommunicationError):
     """A state request failure phrased for the ordinary user notification."""
 
@@ -469,8 +465,6 @@ def _user_error_message(exc: BaseException, code: str, method: str, mutating: bo
     if code == "PRECONDITION":
         return str(exc)
     if isinstance(exc, (CoeDictionaryUnavailable, RustCoeUnsupported)):
-        return str(exc)
-    if isinstance(exc, RegisterWriteVerificationError):
         return str(exc)
     if isinstance(exc, EsiConfigSaveError):
         return str(exc)
@@ -544,8 +538,6 @@ def _structured_error(
         code = "ISOLATION_FAILED"
     elif isinstance(exc, BridgePreconditionError):
         code = "PRECONDITION"
-    elif isinstance(exc, RegisterWriteVerificationError):
-        code = "REGISTER_WRITE_MISMATCH"
     elif isinstance(exc, StateRequestDisplayError):
         code = "STATE_REQUEST_FAILED"
     elif isinstance(exc, StateReadFailure):
@@ -574,7 +566,6 @@ def _structured_error(
         "message": str(exc),
         "user_message": _user_error_message(exc, code, method, mutating),
         "category": (
-            "verification" if code == "REGISTER_WRITE_MISMATCH" else
             "configuration" if isinstance(exc, StateRequestDisplayError) and exc.details
             and exc.details.get("phase") in {"initialization", "pdo_mapping"} else
             "state" if code in {"STATE_REQUEST_FAILED", "STATE_READ_FAILED"} else
@@ -2286,10 +2277,10 @@ class BridgeRuntime:
             except BaseException as exc:
                 self.audit.record("register_write", details, outcome="failed", error=str(exc))
                 raise
-            if result.verified is False:
-                self.audit.record("register_write", details, outcome="failed", error=result.conclusion)
-                raise RegisterWriteVerificationError(result.conclusion)
-            self.audit.record("register_write", details, outcome="succeeded")
+            # A mismatch is returned, not raised: the page needs the value that was read back.
+            failed = result.verified is False
+            self.audit.record("register_write", details, outcome="failed" if failed else "succeeded",
+                              error=result.conclusion if failed else None)
             return result
         if method == "register_reset":
             position = int(params["position"])

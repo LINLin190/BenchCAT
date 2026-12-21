@@ -228,7 +228,18 @@ class RegisterService:
             return RegisterWriteResult(1, readback, None, "已写入，寄存器值会随硬件变化，请自行确认")
         else:
             valid = False
-        return RegisterWriteResult(1, readback, valid, "已写入，回读一致" if valid else "写入后校验失败")
+        return RegisterWriteResult(1, readback, valid, "已写入，回读一致" if valid else _mismatch_text(plan, readback))
+
+
+def _mismatch_text(plan: RegisterWritePlan, readback: bytes) -> str:
+    """Name the values the user has to compare, in the notation of the register page."""
+    def text(data: bytes) -> str:
+        return f"0x{int.from_bytes(data, 'little'):0{len(data) * 2}X}" if len(data) <= 8 else data.hex(" ").upper()
+
+    if plan.semantics is AccessSemantics.RW:
+        return f"写入 {text(plan.target)}，回读 {text(readback)}，不一致"
+    action = "置位" if plan.semantics is AccessSemantics.W1S else "清零"
+    return f"写入后未{action}，当前值 {text(readback)}"
 
 
 class ResetService:

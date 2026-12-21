@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatEntryValue, formatSdoString, littleEndianHex, littleEndianValue, parseDraft, parseSdoString } from "./valueCodec";
+import { followImage, formatEntryValue, formatSdoString, littleEndianHex, littleEndianValue, parseDraft, parseSdoString } from "./valueCodec";
 
 describe("value codec", () => {
   it("preserves signed values at the range boundary and on the wire", () => {
@@ -18,6 +18,13 @@ describe("value codec", () => {
     expect(parseDraft("0x8", bits)).toHaveProperty("error");
     expect(littleEndianValue("FF", 3)).toBe(7n);
     expect(littleEndianValue("00", 16)).toBeUndefined();
+  });
+
+  it("keeps edited output bytes and lets untouched ones follow the live image", () => {
+    // The first byte was edited; the target position (bytes 2-5) was written on its own afterwards.
+    expect(followImage("0700393000000800", "0F00393000000800", "0F00140000000800")).toBe("0700140000000800");
+    expect(followImage("0f00", "0F00", "0F01")).toBe("0F01");
+    expect(followImage("0F", "0F00", "0F01")).toBe("0F");
   });
 
   it("rounds REAL display while preserving float32 bits", () => {

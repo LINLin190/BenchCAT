@@ -640,7 +640,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
   const needsCurrent = !offline && fieldEditing && selected && canRead(selected) && !["W1C", "W1S"].includes(selected.access)
     && (!writeContext?.current || selectedValue?.wkc !== 1 || Boolean(errors[selectedKey]));
   const fieldsBlocked = editorBlocked || needsCurrent;
-  const writeDisabledReason = deviceOperationsBlocked ? "当前不可操作从站" : writing ? "正在写入" : reading ? "正在读取" : detailError ? "寄存器详情加载失败" : detailLoading || !writeContext ? "正在加载寄存器" : writeError ? writeError : !writeInput ? "请输入写入值" : "";
+  const writeDisabledReason = deviceOperationsBlocked ? "当前不可操作从站" : writing ? "正在写入" : reading ? "正在读取" : detailError ? "寄存器详情加载失败" : detailLoading || !writeContext ? "正在加载寄存器" : !writeInput ? "请输入写入值" : "";
 
   /** Replace catalogs only when capabilities change, invalidating stale detail requests. */
   const acceptCatalog = (definitions: RegisterDefinition[] | null | undefined, version?: string) => {
@@ -940,7 +940,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
 
   /** Writes retain declared semantics and reject a changed editing baseline. */
   const executeWrite = async () => {
-    if (!slave || !writeContext || !writeBytes || editorBlocked || writeError || busyRef.current || operationStore.activeHardware()) return;
+    if (!slave || !writeContext || !writeBytes || editorBlocked || busyRef.current || operationStore.activeHardware()) return;
     const target = writeContext, requestedContext = context;
     busyRef.current = true; setWriting(true); changeView("pause"); setWriteError(""); setWriteMessage("");
     try {
@@ -955,13 +955,15 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
           const result = await bridgeRequest<WriteResult>("register_execute_write", { plan_id: prepared.plan_id }, { position: slave.position, address: target.address, size: target.width, data: writeBytes,
             registerDirect: target.access === "DIRECT", successText: `${target.definition ? registerDisplayName(target.definition) : target.name} 已写入 ${formatRawValue(writeBytes.match(/../g)!.join(" "), "hex")}` });
           if (!mounted.current || contextRef.current !== requestedContext) return;
-          dirtyRef.current = false;
+          // Keep the input after a mismatch, so the same value can be written again.
+          const mismatch = result.verified === false;
+          dirtyRef.current = mismatch;
           if (result.readback) {
             const value: RegisterValue = { position: slave.position, address: target.address, data: result.readback, wkc: result.fpwr_wkc, duration_ms: 0, timestamp: Date.now() / 1000 };
             if (target.definition) acceptValues([target.definition], [value], requestedContext);
             if (target.definition) setReadbackKeys((current) => new Set(current).add(definitionKey(target.definition!)));
             setWriteContext({ ...target, current: value.data });
-            setWriteInput(["WAC", "W1C", "W1S"].includes(target.access) ? writeFormat === "bytes" ? "00".repeat(target.width) : "0" : formatRegisterValue(value.data, writeFormat));
+            if (!mismatch) setWriteInput(["WAC", "W1C", "W1S"].includes(target.access) ? writeFormat === "bytes" ? "00".repeat(target.width) : "0" : formatRegisterValue(value.data, writeFormat));
           } else if (target.access !== "DIRECT" && target.definition && canRead(target.definition)) {
             enqueueReads([target.definition]);
           }
@@ -1050,7 +1052,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
           <MenuItem value="hex">HEX</MenuItem><MenuItem value="decimal">DEC</MenuItem>
         </Select></FormControl>}
       </>}
-      {!offline && <Button variant="contained" size="small" sx={{ width: 64, height: 30, px: 0, flexShrink: 0 }} disabled={editorBlocked || !writeBytes || Boolean(writeError)} onClick={() => void executeWrite()}>
+      {!offline && <Button variant="contained" size="small" sx={{ width: 64, height: 30, px: 0, flexShrink: 0 }} disabled={editorBlocked || !writeBytes} onClick={() => void executeWrite()}>
         {writing ? "写入中…" : clearCounter ? "清零" : "写入"}
       </Button>}
     </Stack>
@@ -1065,7 +1067,8 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
         initializeEditor({ ...writeContext, current: undefined, conflict: false });
         enqueueReads([selected]);
       }}>重新载入当前值</Button>}
-      {writeDisabledReason && <Typography fontSize={11} color="text.secondary">{writeDisabledReason}</Typography>}
+      {writeError ? <Typography fontSize={12} color="error.main" role="alert">{writeError}</Typography>
+        : writeDisabledReason && <Typography fontSize={11} color="text.secondary">{writeDisabledReason}</Typography>}
       {writeMessage && <Typography fontSize={12} color={`${writeTone}.main`}>{writeMessage}</Typography>}
     </>}
   </Stack>;

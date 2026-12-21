@@ -31,7 +31,7 @@ const icon = { info: InfoOutlined, success: CheckCircleOutlineRounded, warning: 
 
 function fromHistory(entry: HistoryMessage): Notice {
   const diagnostics = entry.wkc?.map(value => `${value.label} ${value.actual} / ${value.expected}`).join(" · ");
-  return { key: `history:${entry.id}`, title: entry.text, detail: [entry.context, diagnostics || entry.reason].filter(Boolean).join(" · "),
+  return { key: `history:${entry.id}`, title: entry.text, detail: [entry.context, entry.reason || diagnostics].filter(Boolean).join(" · "),
     severity: entry.result === "error" ? "error" : entry.result === "recovered" || entry.result === "success" ? "success" : "warning", historyId: entry.id };
 }
 

@@ -10,7 +10,7 @@ import { jumpView, matchesEntry, pdoId, useDataView, type DataNavigation } from 
 import { blockedDrive, PdoAssignment, usePdoAssignment, type Assign } from "./PdoAssignment";
 import { isSlaveStateUnknown } from "./slaveState";
 import { hex, slaveInCycle, stateLabel, type CoeDictionary, type PdoEntry, type PdoMapping, type SlaveInfo, type WorkbenchStatus } from "./types";
-import { entryHex, formatEntryValue, formatSdoString, littleEndianHex, littleEndianValue, parseSdoString, type StringMode } from "./valueCodec";
+import { entryHex, followImage, formatEntryValue, formatSdoString, littleEndianHex, littleEndianValue, parseSdoString, type StringMode } from "./valueCodec";
 import { ValueEditor, type EditorValue, type ValueEditorProps } from "./ValueEditor";
 
 type Run = <T>(operation: () => Promise<T>, success?: string) => Promise<T | undefined>;
@@ -163,6 +163,7 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navi
     return () => { mounted.current = false; };
   }, []);
   const [output, setOutput] = useState("");
+  const [outputBase, setOutputBase] = useState("");
   const [bytesExpanded, setBytesExpanded] = useState(false);
   const index = slave.position - 1;
   const inputInvalid = useSyncExternalStore(cycleStore.subscribe, () => cycleStore.snapshot()?.input_valid?.[index] === false);
@@ -184,6 +185,12 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navi
   const outputBytes = output.match(/[\da-f]{2}/gi)?.length ?? 0;
   const parsedOutput = parseSdoString(output, "octets");
   const outputError = "error" in parsedOutput ? parsedOutput.error : outputBytes !== slave.output_size ? "长度不符" : "";
+  // Otherwise writing all bytes would undo a variable written on its own in the meantime.
+  useEffect(() => {
+    if (!bytesExpanded || !rawOutput || rawOutput === outputBase || !("data" in parsedOutput)) return;
+    setOutput(formatSdoString(followImage(parsedOutput.data, outputBase, rawOutput), "octets"));
+    setOutputBase(rawOutput);
+  }, [bytesExpanded, rawOutput, outputBase, output]);
 
   const writeEntry = async (entry: PdoEntry, value: EditorValue) => {
     let raw: bigint;
@@ -271,7 +278,10 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navi
         <span className="mono process-image-bytes" title={imageText}>{imageText}</span>
         {outputSection && inCycle && Boolean(slave.output_size) && <Button size="small" variant="text" className="process-byte-toggle" disabled={assignment.applying}
           aria-expanded={bytesExpanded} endIcon={<ExpandMore />} onClick={() => {
-            if (!bytesExpanded) setOutput(formatSdoString(rawOutput ?? "", "octets"));
+            if (!bytesExpanded) {
+              setOutput(formatSdoString(rawOutput ?? "", "octets"));
+              setOutputBase(rawOutput ?? "");
+            }
             setBytesExpanded(!bytesExpanded);
           }}>按字节写入</Button>}
       </div></td></tr>

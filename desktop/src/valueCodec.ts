@@ -123,6 +123,13 @@ export function formatSdoString(data: string, mode: StringMode): string {
   return (end < 0 ? bytes : bytes.slice(0, end)).map(byte => String.fromCharCode(parseInt(byte, 16))).join("");
 }
 
+/** Bytes the user has not changed since the draft was taken follow the live image. */
+export function followImage(draft: string, base: string, live: string): string {
+  const [edited, before, now] = [draft, base, live].map(text => text.match(/../g) ?? []);
+  if (edited.length !== now.length || before.length !== now.length) return draft;
+  return edited.map((byte, i) => byte.toUpperCase() === before[i].toUpperCase() ? now[i] : byte).join("");
+}
+
 export function parseSdoString(text: string, mode: StringMode): { data: string } | { error: string } {
   if (mode === "ascii") {
     if (/[^\x00-\x7F]/.test(text)) return { error: "请输入 ASCII 字符" };
