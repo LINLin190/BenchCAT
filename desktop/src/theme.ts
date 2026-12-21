@@ -21,7 +21,7 @@ export const tokens = {
   warn: "#905300",
   err: "#C42B1C",
   font: '"Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif',
-  mono: '"Cascadia Mono", Consolas, "Microsoft YaHei UI", monospace',
+  mono: '"BenchCAT Mono", "Cascadia Mono", Consolas, "Microsoft YaHei UI", monospace',
   shadowPop: "0 8px 24px rgba(16,18,22,.12), 0 1px 3px rgba(16,18,22,.06)",
   shadowDialog: "0 24px 64px rgba(16,18,22,.20), 0 2px 8px rgba(16,18,22,.08)",
 };
@@ -74,7 +74,7 @@ export const theme = createTheme({
       defaultProps: { disableElevation: true },
       styleOverrides: {
         root: {
-          minHeight: 30, padding: "4px 12px", borderRadius: 4, whiteSpace: "nowrap",
+          minHeight: 30, padding: "4px 12px", borderRadius: 4, whiteSpace: "nowrap", lineHeight: "20px",
           transition: "background-color 120ms ease-out, border-color 120ms ease-out, color 120ms ease-out",
           "& .MuiButton-startIcon > :nth-of-type(1), & .MuiButton-endIcon > :nth-of-type(1)": { fontSize: 17 },
         },
@@ -148,38 +148,41 @@ export const theme = createTheme({
         root: {
           minHeight: 38, padding: "6px 12px", fontSize: 13, fontWeight: 400, color: t.ink3,
           "&.Mui-selected": { color: t.ink, fontWeight: 600 }, "&:hover": { color: t.ink },
+          "& > .MuiTab-icon.MuiTab-icon": { marginRight: 6 },
         },
       },
     },
-    MuiInputBase: { styleOverrides: { root: { fontSize: 13 }, input: { "&::placeholder": { color: t.ink4, opacity: 1 } } } },
+    MuiInputBase: { styleOverrides: { root: { fontSize: 13, lineHeight: "20px" }, input: { height: 20, "&::placeholder": { color: t.ink4, opacity: 1 } } } },
     MuiOutlinedInput: {
       styleOverrides: {
         root: {
           borderRadius: 4, background: t.surface,
           // A leading icon or prefix brings its own gap, so the input adds none.
           "&.MuiInputBase-adornedStart": { paddingLeft: 10 }, "&.MuiInputBase-adornedStart > input": { paddingLeft: 0 },
-          "& .MuiOutlinedInput-notchedOutline": { borderColor: t.lineStrong },
+          "& .MuiOutlinedInput-notchedOutline": { borderColor: t.lineStrong, padding: "0 4px" },
           "&:hover:not(.Mui-disabled):not(.Mui-focused) .MuiOutlinedInput-notchedOutline": { borderColor: "#A9AFB7" },
           "&.Mui-focused .MuiOutlinedInput-notchedOutline": { borderWidth: 1, borderColor: t.accent, boxShadow: `0 0 0 1px ${t.accent}` },
           "&.Mui-disabled": { background: "#F6F7F8" },
           "&.Mui-disabled .MuiOutlinedInput-notchedOutline": { borderColor: t.lineSoft },
         },
         input: { padding: "8px 12px" },
-        inputSizeSmall: { padding: "5.5px 10px" },
+        sizeSmall: { height: 30 },
+        inputSizeSmall: { padding: "5px 10px" },
         // Multiline fields pad the root instead of the textarea, so one line is as tall as a single-line field.
-        multiline: { padding: "5.5px 10px" },
+        multiline: { height: "auto", padding: "5px 10px" },
         inputMultiline: { padding: 0 },
       },
     },
-    MuiInputLabel: { styleOverrides: { root: { fontSize: 13 }, sizeSmall: { fontSize: 12.5 } } },
-    MuiFormHelperText: { styleOverrides: { root: { fontSize: 11.5, marginLeft: 2, marginRight: 0 } } },
-    MuiSelect: { styleOverrides: { icon: { color: t.ink3 } } },
+    MuiInputAdornment: { styleOverrides: { root: { "& .MuiTypography-root": { fontSize: 12.5 } } } },
+    MuiInputLabel: { styleOverrides: { root: { fontSize: 13 }, sizeSmall: { fontSize: 12.5, lineHeight: "20px", "&.MuiInputLabel-outlined": { transform: "translate(10px, 5px) scale(1)" }, "&.MuiInputLabel-outlined.MuiInputLabel-shrink": { transform: "translate(10px, -9px) scale(0.75)" } } } },
+    MuiFormHelperText: { styleOverrides: { root: { fontSize: 11.5, marginLeft: 0, marginRight: 0 } } },
+    MuiSelect: { styleOverrides: { select: { minHeight: 20, lineHeight: "20px" }, icon: { color: t.ink3 } } },
     MuiAlert: {
       styleOverrides: {
-        root: { borderRadius: 4, padding: "4px 12px", fontSize: 12.5, alignItems: "center", border: "1px solid transparent" },
+        root: { borderRadius: 4, padding: "4px 14px", fontSize: 12.5, alignItems: "center", border: "1px solid transparent" },
         icon: { padding: "6px 0", marginRight: 10, "& svg": { fontSize: 18 } },
         message: { padding: "6px 0" },
-        action: { paddingTop: 0, marginRight: -4 },
+        action: { paddingTop: 0, marginRight: -8 },
         standardInfo: { background: "#EEF4FB", borderColor: "#CFE0F3", color: "#16324F", "& .MuiAlert-icon": { color: t.accent } },
         standardSuccess: { background: "#EEF7F1", borderColor: "#C8E5D3", color: "#123D24", "& .MuiAlert-icon": { color: t.ok } },
         standardWarning: { background: "#FFF7E8", borderColor: "#F0D9AE", color: "#4A3000", "& .MuiAlert-icon": { color: t.warn } },

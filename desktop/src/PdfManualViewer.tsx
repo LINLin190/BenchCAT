@@ -247,7 +247,7 @@ const PdfManualViewer = memo(function PdfManualViewer({ target, open, onClose }:
       <Stack direction="row" alignItems="center" spacing={2}>
         <Box sx={{ flex: 1 }}><Typography id="manual-viewer-title" fontWeight={600}>{target.manual.title}</Typography>
           <Typography fontSize={12} color="text.secondary">{target.name} · {target.address}{target.manual.section ? ` · 章节 ${target.manual.section}` : ""}</Typography></Box>
-        <IconButton aria-label="关闭手册" onClick={onClose}><CloseRounded /></IconButton>
+        <IconButton className="close-end" size="small" aria-label="关闭手册" onClick={onClose}><CloseRounded fontSize="small" /></IconButton>
       </Stack>
       <Stack direction="row" spacing={1} alignItems="center">
         <Button startIcon={<MenuBookRounded />} aria-expanded={outlineOpen} onClick={() => setOutlineOpen((value) => !value)}>目录</Button>

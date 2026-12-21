@@ -4,6 +4,9 @@ import { ArrowUpwardRounded, CheckCircleOutlineRounded, CloseRounded, ContentCop
 import { copyMessage, messageHistory, messageTime, resultLabels, type HistoryMessage } from "./messageHistory";
 import { MessageDock, type DockMessage, type DockProgress } from "./MessageDock";
 
+// Centred on the 20px title line; Stack resets margins, so the offset is positional.
+const statusIcon = { fontSize: 15, position: "relative", top: "2.5px" };
+
 export const MessageHistoryPanel = memo(function MessageHistoryPanel({ messages, onMessagesConsumed, progress }: { messages: readonly DockMessage[]; onMessagesConsumed?: (throughId: number) => void; progress?: DockProgress }) {
   const { entries, unread, unreadErrors } = useSyncExternalStore(messageHistory.subscribe, messageHistory.snapshot);
   const [open, setOpen] = useState(false);
@@ -148,7 +151,7 @@ export const MessageHistoryPanel = memo(function MessageHistoryPanel({ messages,
           {([['all', '全部'], ['error', '错误'], ['warning', '警告'], ['success', '成功']] as const).map(([key, label]) => <Button key={key} aria-pressed={result === key} onClick={() => setResult(key)} sx={{ minWidth: 58, height: 28, minHeight: 28, px: 1, py: 0, borderRadius: 0.75, fontSize: 11.5, lineHeight: "18px", fontWeight: result === key ? 600 : 400, color: result === key ? "text.primary" : "text.secondary", bgcolor: result === key ? "background.paper" : "transparent", "&:hover": { bgcolor: result === key ? "background.paper" : "var(--bc-hover)" } }}>{label}<Box component="span" sx={{ ml: 0.625, minWidth: 12, fontSize: 10.5, fontVariantNumeric: "tabular-nums", color: key === "error" && counts[key] ? "error.main" : key === "warning" && counts[key] ? "warning.main" : key === "success" && counts[key] ? "success.main" : "text.secondary" }}>{counts[key]}</Box></Button>)}
         </Stack>
         <Button aria-label="清空消息历史" disabled={!entries.length} onClick={() => { messageHistory.clear(); setCopyResult(undefined); showLatest(); }} startIcon={<DeleteOutlineRounded sx={{ fontSize: "14px !important" }} />} sx={{ height: 32, minHeight: 32, minWidth: 60, px: 1, py: 0, flexShrink: 0, fontSize: 11.5, lineHeight: "18px", borderRadius: 1, color: "text.secondary", bgcolor: "var(--bc-canvas)", "& .MuiButton-startIcon": { mr: 0.5, ml: 0 }, "&:hover": { color: "error.main", bgcolor: "var(--bc-err-soft)" } }}>清空</Button>
-        <Tooltip title="关闭"><IconButton aria-label="关闭消息历史" onClick={close} sx={{ width: 26, height: 26, flexShrink: 0 }}><CloseRounded sx={{ fontSize: 15 }} /></IconButton></Tooltip>
+        <Tooltip title="关闭"><IconButton aria-label="关闭消息历史" onClick={close} className="close-end" size="small" sx={{ flexShrink: 0 }}><CloseRounded fontSize="small" /></IconButton></Tooltip>
       </Stack>
       <Box sx={{ position: "relative", flex: 1, minHeight: 0 }}>
         {!atLatest && newestEvent > seenEvent && <Button size="small" variant="contained" startIcon={<ArrowUpwardRounded sx={{ fontSize: "13px !important" }} />} onClick={showLatest} sx={{ position: "absolute", top: 8, left: "50%", transform: "translateX(-50%)", height: 26, fontSize: 11, borderRadius: 1, boxShadow: 2, zIndex: 1 }}>有新消息</Button>}
@@ -165,7 +168,7 @@ export const MessageHistoryPanel = memo(function MessageHistoryPanel({ messages,
           </Stack>}
           {filtered.slice(0, visible).map(entry => <Box key={entry.id} data-message-id={entry.id} sx={{ py: isPlain(entry) ? 1.25 : 1.5, borderBottom: 1, borderColor: "var(--bc-line-soft)", bgcolor: highlighted === entry.id ? "var(--bc-accent-soft)" : "transparent", transition: "background-color 180ms", userSelect: "text", "& .message-copy": { opacity: 0, pointerEvents: "none" }, "&:hover .message-copy, &:focus-within .message-copy": { opacity: 1, pointerEvents: "auto" } }}>
             <Stack direction="row" spacing={1} alignItems="flex-start">
-              <Tooltip title={resultLabels[entry.result]}>{entry.result === "error" ? <ErrorOutlineRounded aria-label="错误" sx={{ color: "error.main", fontSize: 15, mt: 0.375 }} /> : entry.result === "recovered" || entry.result === "success" ? <CheckCircleOutlineRounded aria-label={resultLabels[entry.result]} sx={{ color: "success.main", fontSize: 15, mt: 0.375 }} /> : <WarningAmberRounded aria-label="警告" sx={{ color: "warning.main", fontSize: 15, mt: 0.375 }} />}</Tooltip>
+              <Tooltip title={resultLabels[entry.result]}>{entry.result === "error" ? <ErrorOutlineRounded aria-label="错误" sx={{ color: "error.main", ...statusIcon }} /> : entry.result === "recovered" || entry.result === "success" ? <CheckCircleOutlineRounded aria-label={resultLabels[entry.result]} sx={{ color: "success.main", ...statusIcon }} /> : <WarningAmberRounded aria-label="警告" sx={{ color: "warning.main", ...statusIcon }} />}</Tooltip>
               <Box sx={{ flex: 1, minWidth: 0 }}>
                 <Stack direction="row" alignItems="center" spacing={1}>
                   <Typography fontSize={12} fontWeight={600} sx={{ flex: 1, overflowWrap: "anywhere", lineHeight: 1.6 }}>{entry.text}</Typography>
@@ -174,8 +177,8 @@ export const MessageHistoryPanel = memo(function MessageHistoryPanel({ messages,
                   {isPlain(entry) && <Button className="message-details-toggle" aria-label="展开消息详情" aria-expanded={openDetails.has(entry.id)} disabled={!entry.details?.length} endIcon={<ExpandMoreRounded />} onClick={() => toggleDetails(entry.id)}>详情</Button>}
                 </Stack>
                 <Box sx={{ mt: 0.375, "&:empty": { display: "none" } }}>
-                  {isPlain(entry) ? openDetails.has(entry.id) && <Box sx={detailBox}>{detailLines(entry)}</Box> : entry.details?.length ? <Accordion disableGutters elevation={0} sx={{ minWidth: 0, bgcolor: "transparent", "&:before": { display: "none" } }}>
-                    <AccordionSummary aria-label="展开消息详情" expandIcon={<ExpandMoreRounded sx={{ fontSize: 13 }} />} sx={{ p: 0, minHeight: "24px !important", "& .MuiAccordionSummary-content, & .MuiAccordionSummary-content.Mui-expanded": { my: 0.25, minWidth: 0, gap: 1, alignItems: "center", mr: 0.375 } }}>
+                  {isPlain(entry) ? openDetails.has(entry.id) && <Box sx={{ mt: 0.75, ...detailBox }}>{detailLines(entry)}</Box> : entry.details?.length ? <Accordion disableGutters elevation={0} sx={{ minWidth: 0, bgcolor: "transparent", "&:before": { display: "none" } }}>
+                    <AccordionSummary aria-label="展开消息详情" expandIcon={<ExpandMoreRounded sx={{ fontSize: 13, mr: "-3px" }} />} sx={{ p: 0, minHeight: "24px !important", "& .MuiAccordionSummary-content, & .MuiAccordionSummary-content.Mui-expanded": { my: 0.25, minWidth: 0, gap: 1, alignItems: "center", mr: 0.375 } }}>
                       {summary(entry)}
                       <Typography fontSize={11} color="text.secondary" sx={{ flexShrink: 0 }}>详情</Typography>
                     </AccordionSummary>

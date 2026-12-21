@@ -97,6 +97,7 @@ const referenceGroups = ["phy", "lan925x_system_csr", "hbi_local"];
 const disclosureSx = {
   borderTop: 1, borderColor: "divider", "&:before": { display: "none" },
   "& .MuiAccordionSummary-root, & .MuiAccordionSummary-root.Mui-expanded": { px: 0, minHeight: 40 },
+  "& .MuiAccordionSummary-expandIconWrapper": { mr: "-4px" },
   "& .MuiAccordionDetails-root": { px: 0, pt: 0, pb: 1.5 },
 };
 
@@ -1295,7 +1296,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
           <ToggleButtonGroup size="small" exclusive value={rawFormat} disabled={controlsBlocked} onChange={(_, next: RawFormat | null) => changeRawFormat(next)} aria-label="原始读写数值格式" sx={{ "& .MuiToggleButton-root": { px: 1.5, py: 0.4, fontSize: 11, lineHeight: 1.8 } }}>
             <ToggleButton value="hex">HEX</ToggleButton><ToggleButton value="decimal">DEC</ToggleButton>
           </ToggleButtonGroup>
-          <IconButton size="small" aria-label="关闭原始地址访问" disabled={controlsBlocked} onClick={() => setRawOpen(false)}><CloseRounded sx={{ fontSize: 19 }} /></IconButton>
+          <IconButton className="close-end" size="small" aria-label="关闭原始地址访问" disabled={controlsBlocked} onClick={() => setRawOpen(false)}><CloseRounded fontSize="small" /></IconButton>
         </Stack>
       </Stack></DialogTitle>
       <DialogContent sx={{ px: 2.5, pb: 2.5 }}><Stack spacing={1.75} sx={{ pt: 1.25 }}>
@@ -1310,7 +1311,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
         </Stack>
         <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={1}>
           <Typography fontSize={11} color="text.secondary">{rawDefinition ? registerDisplayName(rawDefinition) : "ESC 直接读写"}</Typography>
-          {rawDefinition && <Button size="small" disabled={controlsBlocked} onClick={() => {
+          {rawDefinition && <Button className="text-action-end" size="small" disabled={controlsBlocked} onClick={() => {
             setRawOpen(false); changeView("all"); setGroup(referenceGroups.includes(functionGroup(rawDefinition)) ? functionGroup(rawDefinition) : ""); setQuery(hex(rawDefinition.address));
             if (rawDefinition.is_reserved) setShowReservedAddresses(true);
             setAnimateDetails(true); void selectDefinition(rawDefinition);

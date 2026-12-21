@@ -342,11 +342,11 @@ const dcStateLabel = (dc?: DcStatus) => {
   if (dc?.state === "lost") return "同步中断";
   return "未生效";
 };
-const dcStateColor = (dc?: DcStatus) => dc?.state === "synced" ? "success" : dc?.state === "lost" ? "error" : "default";
+const dcStateTone = (dc?: DcStatus) => dc?.state === "synced" ? "ok" : dc?.state === "lost" ? "err" : undefined;
 
 function DcStatusChip({ position }: { position: number }) {
   const dc = useSyncExternalStore(cycleStore.subscribe, () => cycleStore.dcStatus(position));
-  return <Chip className="ov-sync-state mono" size="small" variant="outlined" color={dcStateColor(dc)} label={dcStateLabel(dc)} />;
+  return <span className="status-text ov-sync-state" data-tone={dcStateTone(dc)}><span className="led" data-tone={dcStateTone(dc)} />{dcStateLabel(dc)}</span>;
 }
 
 function SyncSettingsRow({ slave, periodMs, disabled }: { slave: SlaveInfo; periodMs: number; disabled: boolean }) {

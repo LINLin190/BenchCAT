@@ -40,7 +40,7 @@ export function SettingsDialog({ onClose, onOpenGuide, alLanguage, onLanguageCha
   return <Dialog open onClose={onClose} fullWidth maxWidth="sm">
       {/* Changes apply at once, so there is nothing to confirm and no footer. */}
       <DialogTitle sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", pb: 1 }}>设置
-        <IconButton size="small" aria-label="关闭设置" onClick={onClose} sx={{ mr: "-5px" }}><CloseRounded fontSize="small" /></IconButton>
+        <IconButton size="small" className="close-end" aria-label="关闭设置" onClick={onClose}><CloseRounded fontSize="small" /></IconButton>
       </DialogTitle>
       <Tabs value={settingsTab} onChange={(_, value) => setSettingsTab(value)} sx={{ px: 2.5, minHeight: 42 }}>
         <Tab icon={<SettingsRounded fontSize="small" />} iconPosition="start" label="通用" sx={{ minHeight: 42 }} />
