@@ -1562,7 +1562,7 @@ export default function App() {
       slotProps={{ paper: { sx: { minWidth: 210 } } }}
     >
       <MenuItem onClick={openSlaveEeprom}>
-        <ListItemIcon><MemoryRounded fontSize="small" color="warning" /></ListItemIcon>
+        <ListItemIcon><MemoryRounded fontSize="small" /></ListItemIcon>
         <ListItemText primary="烧录 EEPROM" />
       </MenuItem>
     </Menu>

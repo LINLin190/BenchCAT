@@ -1,21 +1,22 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Alert, Box, Button, Card, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
-  Divider, IconButton, InputAdornment, LinearProgress, List, ListItemButton, Stack, Tab, Tabs,
+  Divider, IconButton, LinearProgress, List, ListItemButton, Stack, Tab, Tabs,
   MenuItem, TextField, Tooltip, Typography,
 } from "@mui/material";
 import {
-  DeleteOutlineRounded, FolderOpenRounded, HistoryRounded, Inventory2Rounded, MemoryRounded, SaveRounded,
-  RefreshRounded, SearchRounded, StarOutlineRounded, StarRounded,
+  DeleteOutlineRounded, FolderOpenRounded, HistoryRounded, MemoryRounded, SaveRounded,
+  RefreshRounded, StarOutlineRounded, StarRounded,
 } from "@mui/icons-material";
 import { BridgeRequestError, bridgeRequest, onFileDrop, pickFile, revealPath } from "./api";
 import {
-  addFixedEsiEntry, decodeConfigData, resetCycleBlocker, fixedEsiEntries, fixedEsiKey, hexByte, hexWord, loadFixedEsiState, loadFlashHistory,
+  addFixedEsiEntry, resetCycleBlocker, fixedEsiEntries, fixedEsiKey, hexByte, hexWord, loadFixedEsiState, loadFlashHistory,
   loadQuickFlashTab, loadRecentEsi, normalizeConfigData, removeFixedEsiEntry, removeFlashHistory, sameEepromSource, saveFixedEsiState, saveFlashHistory, saveQuickFlashTab, writeRecentEsi,
   FLASH_HISTORY_LIMIT, eepromSourceIndex, isBinFile, pdiMeaning, sourcePathKey,
   type EepromBinTarget, type FixedEsiEntry, type FixedEsiState, type FlashHistoryEntry,
 } from "./eepromConfig";
-import { EsiIcon, TargetIdentity, esiDeviceSelectionLabel } from "./pageShared";
+import { EepromFileText, EsiIcon, TargetIdentity, esiDeviceSelectionLabel, searchIcon } from "./pageShared";
+import { messageTime } from "./messageHistory";
 import type { EsiDevice, OperationProgress, SlaveInfo, WorkbenchStatus } from "./types";
 import { hex, slaveInCycle } from "./types";
 
@@ -556,13 +557,11 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
     const productCode = recent ? (item as FlashHistoryEntry).productCode : (item as LibraryEntry).product_code;
     const sourceConfig = recent ? (item as FlashHistoryEntry).effectiveConfigData : (item as LibraryEntry).config_data;
     const itemOrdinal = recent ? (item as FlashHistoryEntry).ordinal : (item as LibraryEntry).ordinal;
-    const hasDevice = itemOrdinal >= 0;
     const binary = isBinFile(path);
     const itemIcon = recent ? undefined : (item as LibraryEntry).icon;
     const loadedIcon = esi && sameEepromSource(esi, item) ? esi.devices[itemOrdinal]?.icon : undefined;
     const icon = binary ? undefined : itemIcon || loadedIcon || libraryIcons.get(fixedEsiKey(item));
     const byteSize = recent ? (item as FlashHistoryEntry).byteSize : (item as LibraryEntry).byte_size;
-    const decoded = decodeConfigData(sourceConfig);
     const selected = Boolean((bin || esi) && sameEepromSource({ path: bin?.path ?? esi!.path }, item));
     const inFixedList = fixedIndex.byPath.has(sourcePathKey(item));
     // Equal filenames at different locations remain distinct and display their paths.
@@ -579,18 +578,13 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
         sx={{ alignItems: "flex-start", gap: 1, borderRadius: 1, border: 1, borderColor: selected ? "primary.main" : "transparent", p: "7px 36px 7px 10px", "& > .esi-icon": { mt: "3px" } }}
       >
         <EsiIcon icon={icon} />
-        <div className="quick-flash-file">
-          <div>{fileName(path)}</div>
-          {showPath && <div title={path}>{path}</div>}
-          <div>{binary ? `BIN · ${byteSize} B · 原始数据` : hasDevice
-            ? <>{deviceName} · <span className="mono">{hex(productCode, 8)}</span></> : "XML · 加载后选择设备型号"}</div>
-          {!binary && hasDevice && <div>{decoded ? `${hexByte(decoded.pdiCode)} · ${decoded.pdiLabel}` : "ConfigData 未解析"}</div>}
-          {recent && <div>{new Date((item as FlashHistoryEntry).flashedAt).toLocaleString()}</div>}
-        </div>
+        <EepromFileText path={path} showPath={showPath} byteSize={byteSize} device={itemOrdinal >= 0 ? deviceName : undefined} productCode={productCode} configData={sourceConfig}>
+          {recent && <div>{messageTime(Date.parse((item as FlashHistoryEntry).flashedAt), Date.now(), true)}</div>}
+        </EepromFileText>
       </ListItemButton>
       <Stack sx={{ position: "absolute", top: 3, right: 4 }}>
-        {recent ? <Tooltip title={inFixedList ? "取消收藏" : "添加到收藏列表"}><span className={inFixedList ? undefined : "eeprom-hover-action"}><IconButton size="small" disabled={operationInProgress || configSaving} aria-label={inFixedList ? "取消收藏" : "添加到收藏列表"} onClick={() => inFixedList ? removeFixed(item) : favoriteHistory(item as FlashHistoryEntry)}>{inFixedList ? <StarRounded fontSize="small" color="warning" /> : <StarOutlineRounded fontSize="small" color="action" />}</IconButton></span></Tooltip> : <Tooltip title="取消收藏（不删除文件）"><span><IconButton size="small" disabled={operationInProgress || configSaving} aria-label="取消收藏" onClick={() => removeFixed(item)}><StarRounded fontSize="small" color="warning" /></IconButton></span></Tooltip>}
-        <Tooltip title="删除记录（不删除文件）"><span className="eeprom-hover-action"><IconButton size="small" disabled={operationInProgress || configSaving} aria-label={`删除记录 ${fileName(path)}`} onClick={() => recent ? setHistory(current => removeFlashHistory(item, current)) : removeFixed(item)}><DeleteOutlineRounded fontSize="small" /></IconButton></span></Tooltip>
+        {recent ? <Tooltip title={inFixedList ? "取消收藏" : "添加到收藏列表"}><span className={inFixedList ? undefined : "eeprom-hover-action"}><IconButton size="small" disabled={operationInProgress || configSaving} aria-label={inFixedList ? "取消收藏" : "添加到收藏列表"} onClick={() => inFixedList ? removeFixed(item) : favoriteHistory(item as FlashHistoryEntry)}>{inFixedList ? <StarRounded fontSize="small" /> : <StarOutlineRounded fontSize="small" />}</IconButton></span></Tooltip> : <Tooltip title="取消收藏（不删除文件）"><span className="eeprom-hover-action" data-keep><IconButton size="small" disabled={operationInProgress || configSaving} aria-label="取消收藏" onClick={() => removeFixed(item)}><StarRounded fontSize="small" /></IconButton></span></Tooltip>}
+        {recent && <Tooltip title="删除记录（不删除文件）"><span className="eeprom-hover-action"><IconButton size="small" disabled={operationInProgress || configSaving} aria-label={`删除记录 ${fileName(path)}`} onClick={() => setHistory(current => removeFlashHistory(item, current))}><DeleteOutlineRounded fontSize="small" /></IconButton></span></Tooltip>}
       </Stack>
     </Box>;
   }, [bin?.path, esi, fixedIndex, libraryIcons, displayedIndex, operationInProgress, configSaving, loadFile, openXmlLocation, favoriteHistory, removeFixed]);
@@ -627,14 +621,14 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
         <Box sx={{ borderRight: 1, borderColor: "divider", display: "flex", flexDirection: "column", minHeight: 0, bgcolor: "var(--bc-well)" }}>
           <Tabs value={tab} onChange={(_, value: 0 | 1) => { setTab(value); saveQuickFlashTab(value); }} variant="fullWidth" sx={{ minHeight: 40, bgcolor: "background.paper" }}>
             <Tab disableRipple={false} icon={<HistoryRounded sx={{ fontSize: 18 }} />} iconPosition="start" label={`最近烧录 ${history.length || ""}`} sx={{ minHeight: 40, py: 0.7, fontSize: 12.5 }} />
-            <Tab disableRipple={false} icon={<Inventory2Rounded sx={{ fontSize: 18 }} />} iconPosition="start" label={`收藏列表 ${fixedEntries.length || ""}`} sx={{ minHeight: 40, py: 0.7, fontSize: 12.5 }} />
+            <Tab disableRipple={false} icon={<StarRounded sx={{ fontSize: 18 }} />} iconPosition="start" label={`收藏列表 ${fixedEntries.length || ""}`} sx={{ minHeight: 40, py: 0.7, fontSize: 12.5 }} />
           </Tabs>
-          <Box sx={{ p: 1 }}><TextField fullWidth size="small" placeholder="搜索文件、设备型号、Product" value={query} onChange={(event) => setQuery(event.target.value)} InputProps={{ startAdornment: <InputAdornment position="start"><SearchRounded sx={{ fontSize: 18 }} /></InputAdornment> }} sx={{ "& .MuiInputBase-input": { py: 0.8, fontSize: 12.5 } }} /></Box>
+          <Box sx={{ p: 1 }}><TextField fullWidth size="small" placeholder="搜索文件、设备型号、Product" value={query} onChange={(event) => setQuery(event.target.value)} InputProps={{ startAdornment: searchIcon }} sx={{ "& .MuiInputBase-input": { py: 0.8, fontSize: 12.5 } }} /></Box>
           <List dense sx={{ px: 0.65, pb: 0.8, overflow: "auto", flex: 1 }}>
             {sourceRows}
             {tab === 1 && filteredLibrary.length > visibleCount && <Button fullWidth size="small" onClick={() => setVisibleCount(count => count + 50)}>显示更多（{visibleCount} / {filteredLibrary.length}）</Button>}
             {tab === 0 && filteredHistory.length === 0 && <Box sx={{ py: 7, px: 2, textAlign: "center", color: "text.secondary" }}><HistoryRounded sx={{ opacity: 0.3, fontSize: 38 }} /><Typography fontWeight={600}>暂无最近烧录</Typography><Typography variant="caption">成功烧录后保留最近 {FLASH_HISTORY_LIMIT} 个文件，同一路径只显示最新记录</Typography></Box>}
-            {tab === 1 && filteredLibrary.length === 0 && <Box sx={{ py: 7, px: 2, textAlign: "center", color: "text.secondary" }}><Inventory2Rounded sx={{ opacity: 0.3, fontSize: 38 }} /><Typography fontWeight={600}>收藏列表为空</Typography><Typography variant="caption">{library.directory || "未找到收藏目录"}</Typography></Box>}
+            {tab === 1 && filteredLibrary.length === 0 && <Box sx={{ py: 7, px: 2, textAlign: "center", color: "text.secondary" }}><StarRounded sx={{ opacity: 0.3, fontSize: 38 }} /><Typography fontWeight={600}>收藏列表为空</Typography><Typography variant="caption">{library.directory || "未找到收藏目录"}</Typography></Box>}
           </List>
           {library.errors.length > 0 && tab === 1 && <Alert severity="warning" sx={{ m: 1, mt: 0 }}>{library.errors.length} 个文件无法加载</Alert>}
           <Box sx={{ p: 1, borderTop: 1, borderColor: "divider", bgcolor: dragOver ? "var(--bc-accent-soft)" : "background.paper" }}>

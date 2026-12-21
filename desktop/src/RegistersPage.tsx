@@ -260,7 +260,7 @@ const RegisterTableRow = memo(function RegisterTableRow({ definition, index, val
       sx={{ p: 0.5, visibility: monitor || favorite ? "visible" : "hidden" }} onClick={(event) => {
         event.stopPropagation();
         onFavorite(definition, monitor, favorite);
-      }}>{monitor ? <CloseRounded sx={{ fontSize: 16 }} /> : favorite ? <StarRounded className={favoriteFeedback ? "register-star-selected" : undefined} sx={{ fontSize: 16 }} color="warning" /> : <StarBorderRounded sx={{ fontSize: 16 }} />}</IconButton>}</TableCell>
+      }}>{monitor ? <CloseRounded sx={{ fontSize: 16 }} /> : favorite ? <StarRounded className={favoriteFeedback ? "register-star-selected" : undefined} sx={{ fontSize: 16 }} /> : <StarBorderRounded sx={{ fontSize: 16 }} />}</IconButton>}</TableCell>
   </TableRow>;
 });
 

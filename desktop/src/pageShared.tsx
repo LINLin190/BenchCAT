@@ -1,10 +1,26 @@
 import { useState, type ReactNode } from "react";
 import { Box, Button, CircularProgress, Stack, Typography } from "@mui/material";
 import { DeveloperBoardRounded, SearchRounded } from "@mui/icons-material";
+import { decodeConfigData, hexByte, isBinFile } from "./eepromConfig";
 import { hex, type AdapterInfo, type AutoScanAttempt, type EsiDevice, type SlaveInfo, type WorkbenchStatus } from "./types";
 
 /** The same leading icon for every search box. */
 export const searchIcon = <SearchRounded sx={{ fontSize: 16, color: "text.secondary", mr: 0.75 }} />;
+
+/** File name, device and PDI type; shared by quick programming and the EEPROM page. */
+export function EepromFileText({ path, showPath, byteSize, device, productCode, configData, children }: {
+  path: string; showPath: boolean; byteSize: number; device?: string; productCode: number; configData: string; children?: ReactNode;
+}) {
+  const decoded = decodeConfigData(configData);
+  return <div className="eeprom-file-text">
+    <div>{path.split(/[\\/]/).at(-1)}</div>
+    {showPath && <div title={path}>{path}</div>}
+    <div>{isBinFile(path) ? `BIN${byteSize ? ` · ${byteSize} B` : ""} · 原始数据`
+      : device === undefined ? "XML · 加载后选择设备型号" : <>{device} · <span className="mono">{hex(productCode, 8)}</span></>}</div>
+    {!isBinFile(path) && device !== undefined && <div>{decoded ? `${hexByte(decoded.pdiCode)} · ${decoded.pdiLabel}` : "ConfigData 未解析"}</div>}
+    {children}
+  </div>;
+}
 
 /** 列表宽度一步到位，只有面板自己淡入；逐帧改宽度会让表格各列来回跳。 */
 function DetailsPanel({ animate, children }: { animate: boolean; children: ReactNode }) {

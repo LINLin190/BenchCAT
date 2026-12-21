@@ -1,9 +1,9 @@
 import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Alert, Box, Button, IconButton, InputAdornment, List, ListItemButton, Popover, Stack, Tab, Tabs, TextField, Tooltip, Typography } from "@mui/material";
-import { CloseRounded, DeleteOutlineRounded, ExpandMoreRounded, FolderOpenRounded, ListAltRounded, RefreshRounded, SearchRounded, StarOutlineRounded, StarRounded } from "@mui/icons-material";
+import { Alert, Box, Button, IconButton, List, ListItemButton, Popover, Stack, Tab, Tabs, TextField, Tooltip, Typography } from "@mui/material";
+import { CloseRounded, DeleteOutlineRounded, ExpandMoreRounded, FolderOpenRounded, ListAltRounded, RefreshRounded, StarOutlineRounded, StarRounded } from "@mui/icons-material";
 import { BridgeRequestError, bridgeRequest, revealPath } from "./api";
 import { addFixedEsiEntry, eepromSourceIndex, fixedEsiEntries, fixedEsiKey, isBinFile, loadFixedEsiState, removeFixedEsiEntry, sameEepromSource, saveFixedEsiState, sourcePathKey, type FixedEsiEntry } from "./eepromConfig";
-import { EsiIcon } from "./pageShared";
+import { EepromFileText, EsiIcon, searchIcon } from "./pageShared";
 import { hex } from "./types";
 
 interface LibraryResult { directory: string; entries: FixedEsiEntry[]; errors: { path: string; error: string }[] }
@@ -64,16 +64,13 @@ export const EepromSources = memo(function EepromSources({ recent, current, disa
     // Reveal paths when equal filenames belong to separate records.
     const showPath = (recentRow ? recentIndex : filteredIndex).duplicateNames.has(fileName(entry.path).toLowerCase());
     return <Box key={entry.path.toLowerCase()} className="eeprom-file-row" sx={{ position: "relative" }}>
-    <ListItemButton disableRipple={false} disabled={disabled} selected={Boolean(current && sameEepromSource(current, entry))} onClick={() => select(entry.path, recentRow ? undefined : entry.ordinal)} title={entry.path} sx={{ pr: 8, alignItems: "flex-start", gap: 1, "& > .esi-icon": { mt: "3px" } }}>
+    <ListItemButton disableRipple={false} disabled={disabled} selected={Boolean(current && sameEepromSource(current, entry))} onClick={() => select(entry.path, recentRow ? undefined : entry.ordinal)} title={entry.path} sx={{ alignItems: "flex-start", gap: 1, p: "7px 36px 7px 10px", "& > .esi-icon": { mt: "3px" } }}>
       <EsiIcon icon={binary ? undefined : icon || libraryIcons.get(fixedEsiKey(entry))} />
-      <Box minWidth={0} flex={1}>
-        <Typography variant="body2" fontWeight={600} noWrap>{fileName(entry.path)}</Typography><Typography variant="caption" color="text.secondary" noWrap display="block">{binary ? `BIN${entry.byte_size ? ` · ${entry.byte_size} B` : " · 原始数据"}` : entry.type_name || entry.device_name || "XML · 设备型号配置"}</Typography>{!recentRow && !binary && entry.ordinal >= 0 && <Typography variant="caption" className="mono">Product {hex(entry.product_code, 8)}</Typography>}
-        {showPath && <Typography variant="caption" color="text.secondary" noWrap sx={{ display: "block", width: "100%", fontSize: 11 }}>{entry.path}</Typography>}
-      </Box>
+      <EepromFileText path={entry.path} showPath={showPath} byteSize={entry.byte_size} device={entry.ordinal >= 0 ? entry.type_name || entry.device_name : undefined} productCode={entry.product_code} configData={entry.config_data} />
     </ListItemButton>
-    <Stack direction="row" sx={{ position: "absolute", right: 2, top: 6 }}>
-      <Tooltip title="删除记录（不删除文件）"><span className="eeprom-hover-action"><IconButton size="small" disabled={disabled} aria-label={`删除记录 ${fileName(entry.path)}`} onClick={() => recentRow ? onRemoveRecent(entry.path) : setFixed(state => saveFixedEsiState(removeFixedEsiEntry(state, entry, library.entries)))}><DeleteOutlineRounded fontSize="small" /></IconButton></span></Tooltip>
-      <Tooltip title={inFixedList ? "取消收藏（不删除文件）" : "添加到收藏列表"}><span className={inFixedList ? undefined : "eeprom-hover-action"}><IconButton size="small" disabled={disabled} aria-label={`${inFixedList ? "取消收藏" : "添加到收藏列表"} ${fileName(entry.path)}`} onClick={() => setFixed(state => saveFixedEsiState(inFixedList ? removeFixedEsiEntry(state, entry, library.entries) : addFixedEsiEntry(state, favorite)))}>{inFixedList ? <StarRounded fontSize="small" color="warning" /> : <StarOutlineRounded fontSize="small" color="action" />}</IconButton></span></Tooltip>
+    <Stack sx={{ position: "absolute", top: 3, right: 4 }}>
+      <Tooltip title={inFixedList ? "取消收藏（不删除文件）" : "添加到收藏列表"}><span className={recentRow && inFixedList ? undefined : "eeprom-hover-action"} data-keep={!recentRow || undefined}><IconButton size="small" disabled={disabled} aria-label={`${inFixedList ? "取消收藏" : "添加到收藏列表"} ${fileName(entry.path)}`} onClick={() => setFixed(state => saveFixedEsiState(inFixedList ? removeFixedEsiEntry(state, entry, library.entries) : addFixedEsiEntry(state, favorite)))}>{inFixedList ? <StarRounded fontSize="small" /> : <StarOutlineRounded fontSize="small" />}</IconButton></span></Tooltip>
+      {recentRow && <Tooltip title="删除记录（不删除文件）"><span className="eeprom-hover-action"><IconButton size="small" disabled={disabled} aria-label={`删除记录 ${fileName(entry.path)}`} onClick={() => onRemoveRecent(entry.path)}><DeleteOutlineRounded fontSize="small" /></IconButton></span></Tooltip>}
     </Stack>
   </Box>;
   };
@@ -97,7 +94,7 @@ export const EepromSources = memo(function EepromSources({ recent, current, disa
     <Popover open={Boolean(anchor) && active && !disabled} anchorEl={anchor} onClose={() => setAnchor(null)} anchorOrigin={{ vertical: "bottom", horizontal: "left" }} transformOrigin={{ vertical: "top", horizontal: "left" }} slotProps={{ paper: { className: "eeprom-source-panel", role: "dialog", "aria-label": "XML/BIN 列表" } }}>
     {/* The list opens directly on its tabs; closing stays beside the tab strip. */}
     <Stack direction="row" alignItems="center" sx={{ pr: 0.5 }}><Tabs value={tab} onChange={(_, value) => setTab(value)} variant="fullWidth" aria-label="EEPROM 文件列表" sx={{ flex: 1, minWidth: 0 }}><Tab disableRipple={false} label={`最近打开 ${recent.length}`} /><Tab disableRipple={false} label={`收藏列表 ${entries.length}`} /></Tabs><IconButton size="small" aria-label="关闭文件列表" onClick={() => setAnchor(null)}><CloseRounded fontSize="small" /></IconButton></Stack>
-    <Box sx={{ px: 1, pt: 1 }}><TextField fullWidth size="small" placeholder={tab === 0 ? "搜索文件名、路径" : "搜索文件、设备型号、Product"} value={query} onChange={event => setQuery(event.target.value)} inputProps={{ "aria-label": "搜索 EEPROM 文件" }} InputProps={{ startAdornment: <InputAdornment position="start"><SearchRounded sx={{ fontSize: 17 }} /></InputAdornment> }} /></Box>
+    <Box sx={{ px: 1, pt: 1 }}><TextField fullWidth size="small" placeholder={tab === 0 ? "搜索文件名、路径" : "搜索文件、设备型号、Product"} value={query} onChange={event => setQuery(event.target.value)} inputProps={{ "aria-label": "搜索 EEPROM 文件" }} InputProps={{ startAdornment: searchIcon }} /></Box>
     <List dense className="eeprom-source-list">
       {tab === 0 ? filteredRecent.map(path => renderEntry(recentEntry(path), true)) : filteredFixed.slice(0, visibleCount).map(entry => renderEntry(entry, false))}
       {tab === 1 && filteredFixed.length > visibleCount && <Button fullWidth size="small" onClick={() => setVisibleCount(count => count + 50)}>显示更多（{visibleCount} / {filteredFixed.length}）</Button>}
