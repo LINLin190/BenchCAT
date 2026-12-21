@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useState, useSyncExternalStore } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { Button, Card, Typography } from "@mui/material";
 import ChevronRightRounded from "@mui/icons-material/ChevronRightRounded";
@@ -315,8 +315,12 @@ function MasterStatsCard({ enabled, busy, running, onClear }: {
   </Card>;
 }
 
-export function BusPage({ slaves, topology, topologyError, connections, levels, enabled, adapterName, running, selectedPosition, alLanguage,
+/** Opened rows and scroll position, kept while another page is shown. */
+export interface BusView { session?: string; expanded: Set<number>; scrollTop: number }
+
+export function BusPage({ view, session, slaves, topology, topologyError, connections, levels, enabled, adapterName, running, selectedPosition, alLanguage,
   onSelect, onOpenOverview, onClear, onClearFrameStats, onRefresh, actionsHost, busy }: {
+  view: BusView; session?: string;
   slaves: SlaveInfo[]; topology?: BusTopology; topologyError?: string; connections: Connections; levels: ReadonlyMap<number, number>;
   enabled: boolean; adapterName: string; running: boolean; selectedPosition?: number; alLanguage: AlStatusLanguage;
   onSelect: (position: number) => void; onOpenOverview: (position: number) => void; onClear: ClearCounters;
@@ -324,7 +328,16 @@ export function BusPage({ slaves, topology, topologyError, connections, levels, 
   onRefresh: () => void; actionsHost: HTMLElement | null; busy: boolean;
 }) {
   const counters = useBusCounters("all", enabled);
-  const [expanded, setExpanded] = useState<Set<number>>(() => new Set());
+  if (view.session !== session) Object.assign(view, { session, expanded: new Set(), scrollTop: 0 });
+  const [expanded, setExpanded] = useState(view.expanded);
+  useEffect(() => { view.expanded = expanded; }, [expanded]);
+  useLayoutEffect(() => {
+    const page = document.querySelector("main")!;
+    page.scrollTop = view.scrollTop;
+    const remember = () => { view.scrollTop = page.scrollTop; };
+    page.addEventListener("scroll", remember);
+    return () => { page.removeEventListener("scroll", remember); page.scrollTop = 0; };
+  }, []);
   const topologyByPosition = useMemo(() => new Map(topology?.slaves.map(slave => [slave.position, slave])), [topology]);
   const expandablePositions = slaves.filter(slave => topologyByPosition.has(slave.position)).map(slave => slave.position);
   const allExpanded = expandablePositions.length > 0 && expandablePositions.every(position => expanded.has(position));
@@ -364,7 +377,7 @@ export function BusPage({ slaves, topology, topologyError, connections, levels, 
         <div className="panel-head"><Typography className="panel-head-title">从站</Typography>
           <div className="bus-slave-actions">
             {anySaturated && <span className="bus-saturated-hint">部分计数已满，请清零</span>}
-            <Button size="small" variant="outlined" disabled={actionsDisabled} onClick={clear}>清零错误计数</Button>
+            <Button size="small" variant="outlined" disabled={actionsDisabled} onClick={clear}>全部清零</Button>
           </div>
         </div>
         <table className="data-table bus-table" aria-label="从站在线状态">

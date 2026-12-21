@@ -230,7 +230,7 @@ export function ValueEditor({ id, edit, setEdit, spec, mode, raw, data, text, re
       <h3>{details.name}</h3>
       <div className="data-meta"><b className="mono">{details.address}</b>{details.meta && ` · ${details.meta}`}</div>
       <div className="register-value-well">
-        <div className="data-value-actions">当前值{feedback}
+        <div className="data-value-actions">当前值{!pending?.error && feedback}
           {details.watch}
           {details.refresh && <IconButton size="small" title="刷新此项" aria-label="刷新此项" disabled={details.refreshDisabled} onClick={details.refresh}><RefreshRounded /></IconButton>}
           <IconButton size="small" title="复制" aria-label="复制" disabled={current === undefined || Boolean(readError)}

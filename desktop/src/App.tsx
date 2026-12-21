@@ -70,7 +70,7 @@ import { EmptyState, EsiIcon, ScanEmptyState, slaveDisplayName, slaveIdentityKey
 import { CoePage, type CoeCache } from "./CoePage";
 import { jumpView, type ViewMemory } from "./dataView";
 import { ProcessDataPage, type PdoMappingState } from "./ProcessDataPage";
-import { BusPage, SlavePortsCard } from "./BusPage";
+import { BusPage, SlavePortsCard, type BusView } from "./BusPage";
 import { BUS_COUNTER_MAX, busPortConnections, calculateBranchLevels } from "./useBusCounters";
 import { CardHeading } from "./OverviewDisclosure";
 import { EscHardwareCard } from "./EscHardwareCard";
@@ -557,6 +557,7 @@ export default function App() {
   const [selectedPosition, setSelectedPosition] = useState<number | undefined>(() => startupEepromPath ? 1 : undefined);
   const processDataRef = useRef<{ latest?: ProcessDataSnapshot; timer?: number; publishedAt: number }>({ publishedAt: -Infinity });
   const [confirmedBusSession, setConfirmedBusSession] = useState<string>();
+  const busView = useRef<BusView>({ expanded: new Set(), scrollTop: 0 });
   const [topologyRead, setTopologyRead] = useState<{ session: string; topology?: BusTopology; error?: string }>();
   const [disconnecting, setDisconnecting] = useState(false);
   // DC status arrives with every process-data event, including while DC slaves wait in SAFE-OP without a PDO cycle.
@@ -1153,7 +1154,6 @@ export default function App() {
       if (!update) {
         setUpdateState("latest");
         setUpdateDialogOpen(false);
-        if (!automatic) setMessage({ text: `当前已是最新版本 v${packageInfo.version}`, severity: "info" });
         return true;
       }
       setAvailableUpdate(update);
@@ -1368,7 +1368,7 @@ export default function App() {
       run,
     };
     const countersKey = busMonitoring ? busSession : undefined;
-    if (page === "bus") return <BusPage key={countersKey} slaves={status.slaves} topology={topology} topologyError={topologyError} connections={portConnections} levels={branchLevels}
+    if (page === "bus") return <BusPage key={countersKey} view={busView.current} session={countersKey} slaves={status.slaves} topology={topology} topologyError={topologyError} connections={portConnections} levels={branchLevels}
       enabled={busMonitoring} adapterName={adapterName} running={status.cycle_running} selectedPosition={selectedPosition} alLanguage={alLanguage}
       onSelect={setSelectedPosition} onOpenOverview={openBusSlave} onClear={clearBusCounters} onClearFrameStats={clearFrameStats} onRefresh={refreshTopology}
       actionsHost={actionsHost} busy={busy || stateRequestBusy} />;

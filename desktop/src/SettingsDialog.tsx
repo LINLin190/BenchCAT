@@ -73,7 +73,7 @@ export function SettingsDialog({ onClose, onOpenGuide, alLanguage, onLanguageCha
           {updateState === "error" && updateError && <Alert severity="warning" action={<Stack direction="row"><Button color="inherit" size="small" onClick={() => visit(DOWNLOAD_URL)}>前往 GitHub 下载</Button><Button color="inherit" size="small" onClick={onShowUpdate}>查看详情</Button></Stack>} sx={{ overflowWrap: "anywhere" }}>{updateError}</Alert>}
           {availableVersion && updateState === "available" && <Alert severity="info" action={<Button color="inherit" size="small" onClick={onShowAvailableUpdate}>查看更新</Button>}>{ignoredUpdateVersion === availableVersion ? `已忽略 v${availableVersion} 的自动提醒，仍可手动更新` : `发现 v${availableVersion} 更新${pendingUpdateReminder ? "，当前操作结束后将显示更新弹窗" : ""}`}</Alert>}
           {updating && <Alert severity="info" action={<Button color="inherit" size="small" onClick={onShowUpdate}>查看进度</Button>}>{updateStageLabel}，请保持软件运行</Alert>}
-          <Typography variant="caption" color="text.secondary" sx={{ pt: 0, mt: "auto !important" }}>Copyright © BenchCAT contributors</Typography>
+          <Typography variant="caption" color="text.secondary" sx={{ pt: 2, mt: "auto !important" }}>Copyright © BenchCAT contributors</Typography>
         </Stack>}
       </DialogContent>
     </Dialog>;

@@ -273,7 +273,7 @@ const PdfManualViewer = memo(function PdfManualViewer({ target, open, onClose }:
           onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing && search.trim()) find(event.shiftKey); }} />
         <Typography fontSize={12} sx={{ minWidth: 70 }}>{matches}</Typography>
         <Button disabled={disabled || !search.trim()} onClick={() => find(true)}>上一个</Button>
-        <Button disabled={disabled || !search.trim()} onClick={() => find()}>下一个</Button>
+        <Button className="text-action-end" disabled={disabled || !search.trim()} onClick={() => find()}>下一个</Button>
       </Stack>
       {target.manual.pdf_page == null && <Alert severity="info">无对应页码，可搜索 {target.name} 或 {target.address}</Alert>}
       {error && <Alert severity="error">{error}</Alert>}

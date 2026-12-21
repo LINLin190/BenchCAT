@@ -64,15 +64,17 @@ function ImagePosition({ entry, image }: { entry: PdoEntry; image?: Uint8Array }
   const first = Math.floor(entry.bit_offset / 8);
   const last = Math.floor((entry.bit_offset + entry.bit_length - 1) / 8);
   const start = Math.max(0, Math.min(first, Math.floor((first + last - 15) / 2), (image?.length ?? 0) - 16));
+  const place = `字节 ${first}${first === last ? "" : `–${last}`}${entry.bit_length === 1 ? ` · 位 ${entry.bit_offset % 8}` : ""}`;
   return <>
-    <h4>在过程映像中的位置<small>字节 {first}{first !== last && `–${last}`}{entry.bit_length === 1 && ` · 位 ${entry.bit_offset % 8}`}</small></h4>
+    {image && <h4>在过程映像中的位置<small>{place}</small></h4>}
     {image && <div className="image-window mono">{Array.from(image.slice(start, start + 16), (byte, i) =>
       <span key={i} title={`字节 ${start + i}`} data-on={start + i >= first && start + i <= last}>{hex(byte, 2).slice(2)}</span>)}</div>}
-    {entry.bit_length === 1 && <div className="image-bits mono">{Array.from({ length: 8 }, (_, i) => 7 - i).map(bit =>
-      <div key={bit} data-on={bit === entry.bit_offset % 8}><small>{bit}</small>{image?.[first] === undefined ? "—" : (image[first] >> bit) & 1}</div>)}</div>}
+    {image && entry.bit_length === 1 && <div className="image-bits mono">{Array.from({ length: 8 }, (_, i) => 7 - i).map(bit =>
+      <div key={bit} data-on={bit === entry.bit_offset % 8}><small>{bit}</small>{image[first] === undefined ? "—" : (image[first] >> bit) & 1}</div>)}</div>}
     <h4>所属 PDO</h4>
     <div className="data-meta-grid"><span>PDO</span><div>{hex(entry.pdo_index)} {entry.pdo_name}</div>
-      <span>方向</span><div>{entry.direction === "rx" ? "主站 → 从站" : "从站 → 主站"}</div></div>
+      <span>方向</span><div>{entry.direction === "rx" ? "主站 → 从站" : "从站 → 主站"}</div>
+      {!image && <><span>过程映像</span><div>{place}</div></>}</div>
   </>;
 }
 
