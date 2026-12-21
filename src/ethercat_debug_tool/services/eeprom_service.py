@@ -21,6 +21,19 @@ class EepromOperationCancelled(RuntimeError):
     pass
 
 
+class EepromWriteError(CommunicationError):
+    def __init__(self, word: int, words_written: int, cause: Exception) -> None:
+        self.words_written = words_written
+        super().__init__(
+            f"烧录失败：word 0x{word:04X}（字节地址 0x{word * 2:04X}）写入失败；"
+            f"已写入 {words_written} Word：{cause}"
+        )
+
+
+class EepromReadbackError(CommunicationError):
+    pass
+
+
 @dataclass(frozen=True, slots=True)
 class EepromComparison:
     equal: bool
@@ -260,10 +273,7 @@ class EepromService:
             try:
                 self.backend.eeprom_write(position, word, data)
             except Exception as exc:
-                raise CommunicationError(
-                    f"烧录失败：word 0x{word:04X}（字节地址 0x{word * 2:04X}）写入失败；"
-                    f"已写入 {words_written} Word：{exc}"
-                ) from exc
+                raise EepromWriteError(word, words_written, exc) from exc
             words_written += 1
             progress(OperationProgress(
                 "eeprom-flash", "write-verify", words_written, word_count,
@@ -276,7 +286,7 @@ class EepromService:
                 progress_operation="eeprom-flash", progress_stage="full-verify", cancellable=False,
             )[:len(target)]
         except Exception as exc:
-            raise CommunicationError(f"烧录失败：完整回读失败：{exc}") from exc
+            raise EepromReadbackError(f"烧录失败：完整回读失败：{exc}") from exc
         comparison = compare_images(target, readback)
         try:
             parsed = self.parser.parse(readback)

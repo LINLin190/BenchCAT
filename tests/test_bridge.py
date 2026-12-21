@@ -1229,6 +1229,54 @@ def test_bin_library_accepts_raw_images_and_rejects_empty_files(tmp_path):
         runtime.shutdown()
 
 
+@pytest.mark.parametrize(("stage", "code", "user_message", "detail"), [
+    ("write", "EEPROM_WRITE_INTERRUPTED", "写入中断，请重新烧录",
+     "word 0x0001（字节地址 0x0002）写入失败；已写入 1 Word：WKC=0"),
+    ("readback", "EEPROM_READBACK_FAILED", "未能回读核对，请重新烧录", "完整回读失败：WKC=0"),
+    ("not_sent", "COMMUNICATION", "EEPROM 操作失败：从站不在线", "已写入 0 Word：从站不在线"),
+    ("offline", "VALIDATION", "EEPROM 操作失败，请检查输入参数", "Slave 4 is not available"),
+    ("oversize", "VALIDATION", "EEPROM 操作失败，请检查输入参数", "128 KB"),
+])
+def test_eeprom_flash_failure_message_depends_on_phase(tmp_path, stage, code, user_message, detail):
+    class FlashBackend(MockBackend):
+        def eeprom_write(self, position, word_address, data):
+            if stage == "write" and word_address == 1:
+                raise CommunicationError("WKC=0")
+            if stage == "not_sent":
+                raise RustNotSent("从站不在线")
+            super().eeprom_write(position, word_address, data)
+
+        def eeprom_read_block(self, position, word_address, size):
+            if stage == "readback":
+                raise CommunicationError("WKC=0")
+            return super().eeprom_read_block(position, word_address, size)
+
+    writer = RecordingWriter()
+    runtime = BridgeRuntime(writer, backend_factory=FlashBackend, audit_path=tmp_path / "audit.jsonl")
+    try:
+        runtime.dispatch("auto_scan", {"preferred_adapter": "demo0"})
+        path = tmp_path / "target.bin"
+        path.write_bytes(bytes(128 * 1024 + 2 if stage == "oversize" else 4))
+        method = "eeprom_bin_load" if stage == "oversize" else "eeprom_flash"
+        if method == "eeprom_flash":
+            target = runtime.dispatch("eeprom_bin_load", {"path": str(path)})
+            params = {"position": 4 if stage == "offline" else 1, "target_id": target["target_id"]}
+        else:
+            params = {"path": str(path)}
+        _handle_request(runtime, writer, {
+            "protocol": runtime.registry.protocol_version, "id": 1, "method": method,
+            "params": params, "session_id": runtime.session_id,
+        })
+        response = writer.messages[-1]
+        assert not response["ok"]
+        error = response["error"]
+        assert error["operation_result"] == "failed"
+        assert (error["code"], error["user_message"]) == (code, user_message)
+        assert detail in error["message"]
+    finally:
+        runtime.shutdown()
+
+
 def _rust_test_slaves(count: int = 2, state: EtherCatState = EtherCatState.PRE_OP) -> list[SlaveInfo]:
     return [
         SlaveInfo(

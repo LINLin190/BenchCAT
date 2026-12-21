@@ -66,7 +66,7 @@ from .infrastructure.frame_capture import trace_directory
 from .infrastructure.library_index import LibraryIndex, default_library_index_path
 from .master_state import MasterStateMachine, StaleMasterSession
 from .models import AccessSemantics, EtherCatState, OperationProgress, PdoDirection, PdoEntry, SlaveInfo
-from .services.eeprom_service import EepromService, compare_images
+from .services.eeprom_service import EepromReadbackError, EepromService, EepromWriteError, compare_images
 from .services.pdo_assignment import (
     ASSIGNMENT,
     INTERRUPT_ERRORS,
@@ -491,6 +491,10 @@ def _user_error_message(exc: BaseException, code: str, method: str, mutating: bo
         return "操作已取消"
     if code == "EEPROM_BUSY":
         return "EEPROM 操作正在进行，请等待完成后再操作"
+    if code == "EEPROM_WRITE_INTERRUPTED":
+        return "写入中断，请重新烧录"
+    if code == "EEPROM_READBACK_FAILED":
+        return "未能回读核对，请重新烧录"
     if code == "SESSION_CHANGED":
         return "从站列表已更新，请重新操作"
     if code == "QUEUE_FULL":
@@ -546,6 +550,12 @@ def _structured_error(
         code = "CANCELLED"
     elif isinstance(exc, EepromExclusiveError):
         code = "EEPROM_BUSY"
+    elif isinstance(exc, EepromWriteError) and (
+        exc.words_written or _find_exception(exc, (RustNotSent, TopologyChangedError)) is None
+    ):
+        code = "EEPROM_WRITE_INTERRUPTED"
+    elif isinstance(exc, EepromReadbackError):
+        code = "EEPROM_READBACK_FAILED"
     elif isinstance(exc, StaleMasterSession):
         code = "SESSION_CHANGED"
     elif isinstance(exc, TimeoutError):

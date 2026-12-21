@@ -74,6 +74,24 @@ export interface EepromLaunchSource {
   path: string;
 }
 
+export type RequestSlaveState = (state: number, onError: (message: string) => void) => void;
+
+export function useEepromSafeOp(status: WorkbenchStatus, position: number | undefined, requestState: RequestSlaveState, active = true) {
+  const [error, setError] = useState("");
+  const context = `${status.host_generation}:${status.session_id}:${position}:${active}`;
+  const contextRef = useRef(context);
+  contextRef.current = context;
+  useEffect(() => setError(""), [context]);
+  const inCycle = slaveInCycle(status, position);
+  return {
+    inCycle, error,
+    switchToSafeOp: inCycle && status.cycle_positions ? () => {
+      setError("");
+      requestState(4, message => { if (contextRef.current === context) setError(message); });
+    } : undefined,
+  };
+}
+
 interface Props {
   open: boolean;
   slave?: SlaveInfo;
@@ -86,6 +104,8 @@ interface Props {
   autoResetEsc: boolean;
   onFlashStart: () => void;
   setProgress: (value?: EepromProgressState) => void;
+  requestState: RequestSlaveState;
+  stateRequestBlocked: boolean;
   onClose: () => void;
   onOpenDetails: (selection?: EepromDetailSelection) => void;
 }
@@ -181,7 +201,7 @@ export function ConfigDataComparison({ current, xml, written = [], notice, unsav
   </Card>;
 }
 
-export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSource, onInitialSourceConsumed, onBusyChange, status, progress, autoResetEsc, onFlashStart, setProgress, onClose, onOpenDetails }: Props) {
+export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSource, onInitialSourceConsumed, onBusyChange, status, progress, autoResetEsc, onFlashStart, setProgress, requestState, stateRequestBlocked, onClose, onOpenDetails }: Props) {
   const [tab, setTab] = useState<0 | 1>(() => loadQuickFlashTab());
   const [query, setQuery] = useState("");
   const [visibleCount, setVisibleCount] = useState(50);
@@ -213,6 +233,8 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
   const targetContextRef = useRef("");
   const currentDevice = esi?.devices[ordinal];
   const flashTarget = bin ?? target;
+  const position = slave?.position;
+  const { inCycle, error: stateError, switchToSafeOp } = useEepromSafeOp(status, position, requestState, open);
   const parsedConfig = normalizeConfigData(configData);
   const operationInProgress = Boolean(progress?.operation?.startsWith("eeprom") && progress.percent < 100);
   useEffect(() => onBusyChange(operationInProgress || configSaving), [operationInProgress, configSaving, onBusyChange]);
@@ -334,13 +356,6 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
       setHistory(loadFlashHistory());
     }
     setResult(undefined);
-    const headerId = ++headerRequest.current;
-    setHeaderStale(false);
-    setHeader(undefined);
-    setHeaderError("");
-    if (slave) void bridgeRequest<EepromHeader>("eeprom_header", { position: slave.position })
-      .then((value) => { if (headerId === headerRequest.current && openedContextRef.current === contextKey) setHeader(value); })
-      .catch((error) => { if (headerId === headerRequest.current && openedContextRef.current === contextKey) setHeaderError(error instanceof BridgeRequestError ? error.message : "无法读取设备当前配置"); });
     requestRef.current += 1;
     loadRequestRef.current += 1;
     setLoading(false);
@@ -362,6 +377,17 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
     }
     // A slave switch keeps the XML draft; generation binds a fresh target to that slave.
   }, [contextKey, open, slave, status.host_generation, initialSource, bin, loading, loadFile]);
+
+  useEffect(() => {
+    const headerId = ++headerRequest.current;
+    setHeaderStale(false);
+    setHeader(undefined);
+    setHeaderError("");
+    if (!open || position === undefined || inCycle) return;
+    void bridgeRequest<EepromHeader>("eeprom_header", { position })
+      .then(value => { if (headerId === headerRequest.current) setHeader(value); })
+      .catch(error => { if (headerId === headerRequest.current) setHeaderError(error instanceof BridgeRequestError ? error.message : "无法读取从站当前配置"); });
+  }, [contextKey, open, position, inCycle]);
 
   const loadLibrary = useCallback(async (refresh = false) => {
     const request = ++libraryRequestRef.current;
@@ -453,7 +479,7 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
   const resetBlocker = autoResetEsc && resetCycleBlocker(status.cycle_positions, slave?.position, "烧录后自动复位 ESC");
   const blocker = operationInProgress ? "EEPROM 操作正在执行"
     : configSaving ? "正在修改 XML 文件"
-    : slaveInCycle(status, slave?.position) ? (status.cycle_positions ? "请先将该从站切换到 SAFEOP" : "周期通信运行中，请先停止")
+    : inCycle ? (switchToSafeOp ? `从站 ${position} ${slave?.state === 8 ? "处于 OP" : "正在周期通信"}，不能烧录` : "周期通信运行中，请先停止")
       : resetBlocker || (!slave ? "请选择从站"
         : loading ? "正在加载 XML/BIN"
           : generationError ? generationError
@@ -607,7 +633,7 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
 
   const identity = slave?.identity_valid === false ? undefined : slave?.identity;
   const path = bin?.path ?? esi?.path;
-  const headerNotice = !slave ? "等待从站连接…" : headerError ? "无法读取从站当前配置，仍可烧录"
+  const headerNotice = !slave ? "等待从站连接…" : inCycle ? undefined : headerError ? "无法读取从站当前配置，仍可烧录"
     : headerStale ? "待重新读取" : !header ? "读取中…"
       : header.sii_status === "blank" ? "EEPROM 未烧录，可直接烧录"
         : header.sii_error ? "EEPROM 信息读取不完整，仍可烧录" : undefined;
@@ -699,7 +725,7 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
               <SummaryRow label="SHA-256">{bin.sha256}</SummaryRow>
               <Typography variant="body2" color="text.secondary" sx={{ py: 1 }}>按原始字节从地址 0 写入，不修改内容和校验</Typography>
             </Box>
-          </Card> : <ConfigDataComparison current={normalizeConfigData(header?.config_data ?? "")} notice={headerNotice}
+          </Card> : <ConfigDataComparison current={normalizeConfigData(header?.config_data ?? (inCycle ? slave?.eeprom_prefix?.trim().split(/\s+/, 14).join(" ") : "") ?? "")} notice={headerNotice}
             xml={currentDevice ? parsedConfig : undefined}
             written={currentDevice && parsedConfig.bytes ? writtenConfigData(parsedConfig.bytes, normalizeConfigData(originalConfigData).bytes ?? []) : undefined}
             unsaved={Boolean(currentDevice && (parsedConfig.formatted ?? configData) !== originalConfigData)}>
@@ -718,7 +744,11 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
     <Divider />
     <DialogActions sx={{ px: 2, py: 1, justifyContent: "space-between" }}>
       <Button className="text-action-start" disabled={(!bin && (!esi || ordinal < 0 || (Boolean(parsedConfig.error) && configData !== originalConfigData))) || operationInProgress || loading || configSaving} onClick={() => onOpenDetails({ path: bin?.path ?? esi!.path, ordinal: bin ? -1 : ordinal, configData: bin ? "" : configData })}>进入 EEPROM 详情</Button>
-      <Stack direction="row" gap={1} alignItems="center"><Typography variant="caption" color="text.secondary" sx={{ maxWidth: 420, textAlign: "right" }}>{blocker || (autoResetEsc ? "烧录后自动复位 ESC" : "烧录后不复位 ESC")}</Typography><Button disabled={operationInProgress || configSaving} onClick={() => handleClose()}>取消</Button><Button variant="contained" disableRipple={false} startIcon={operationInProgress ? <CircularProgress size={16} color="inherit" /> : <MemoryRounded />} disabled={Boolean(blocker)} onClick={flash}>烧录</Button></Stack>
+      <Stack direction="row" gap={1} alignItems="center">
+        <Typography variant="caption" color={stateError ? "error" : "text.secondary"} role={stateError ? "alert" : undefined} sx={{ maxWidth: 420, textAlign: "right" }}>{stateError || blocker || (autoResetEsc ? "烧录后自动复位 ESC" : "烧录后不复位 ESC")}</Typography>
+        {switchToSafeOp && <Button size="small" variant="outlined" className="quick-flash-safeop" disabled={stateRequestBlocked || operationInProgress || configSaving} onClick={switchToSafeOp}>切换到 SAFEOP</Button>}
+        <Button disabled={operationInProgress || configSaving} onClick={() => handleClose()}>取消</Button><Button variant="contained" disableRipple={false} startIcon={operationInProgress ? <CircularProgress size={16} color="inherit" /> : <MemoryRounded />} disabled={Boolean(blocker)} onClick={flash}>烧录</Button>
+      </Stack>
     </DialogActions>
   </Dialog>;
 }

@@ -46,9 +46,9 @@ import {
   type EepromBinTarget,
   type FixedEsiEntry,
 } from "./eepromConfig";
-import type { EepromDetailSelection, EepromProgressState } from "./QuickEepromFlashDialog";
+import { useEepromSafeOp, type EepromDetailSelection, type EepromProgressState, type RequestSlaveState } from "./QuickEepromFlashDialog";
 import type { EsiDevice, SlaveInfo, WorkbenchStatus } from "./types";
-import { hex, slaveInCycle } from "./types";
+import { hex } from "./types";
 import { EmptyState, EsiIcon, TargetIdentity, esiDeviceDisplayName, esiDeviceSelectionLabel, slaveDisplayName, slaveIdentityKey } from "./pageShared";
 type Run = <T>(operation: () => Promise<T>, success?: string) => Promise<T | undefined>;
 const isEepromOperation = (operation?: string) => Boolean(operation?.startsWith("eeprom"));
@@ -63,7 +63,7 @@ interface EepromFlashPayload { success: boolean; result: EepromFlashDetails; sla
 export interface EepromOperationResult { title: string; severity: "success" | "warning" | "error" | "info"; payload?: EepromFlashPayload; error?: string }
 interface EepromSourceState {
   esi?: EsiResult; bin?: EepromBinTarget; ordinal: number; target?: TargetResult;
-  configData: string; configEditing: boolean; generatedConfig: string; targetContext: string; generationError: string;
+  configData: string; configDraft?: string; generatedConfig: string; targetContext: string; generationError: string;
 }
 const sourceCache = new Map<string, EepromSourceState>();
 let sourceSession = "";
@@ -78,10 +78,10 @@ function deviceConfigData(device?: EsiDevice): string {
 }
 
 /** Align current and target facts, and mark only known differing configuration bytes. */
-function EepromSummaryColumn({ title, tag, rows, config, configLabel, configTag, compareConfig, placeholder, configInput, configAction, emptyState, headerActions, warning, footer, dragOver }: {
+function EepromSummaryColumn({ title, tag, rows, config, configLabel, configTag, compareConfig, placeholder, configInput, configAction, configNotice, configError, emptyState, headerActions, warning, footer, dragOver }: {
   title: string; tag?: ReactNode; rows: { label: string; value: ReactNode }[];
   config: string; configLabel?: string; configTag?: ReactNode; compareConfig?: string; placeholder: string;
-  configInput?: ReactNode; configAction?: ReactNode; emptyState?: ReactNode;
+  configInput?: ReactNode; configAction?: ReactNode; configNotice?: string; configError?: string; emptyState?: ReactNode;
   headerActions?: ReactNode; warning?: ReactNode; footer?: ReactNode; dragOver?: boolean;
 }) {
   const parsed = normalizeConfigData(config);
@@ -103,7 +103,9 @@ function EepromSummaryColumn({ title, tag, rows, config, configLabel, configTag,
         <Box sx={{ flex: 1, minWidth: 0 }}>{configInput ?? <Box className="mono eeprom-config-bytes">{parsed.bytes ? parsed.bytes.map((byte, index) => <span key={index} className={comparison.bytes?.[index] !== undefined && comparison.bytes[index] !== byte ? "value-different" : undefined}>{byte.toString(16).toUpperCase().padStart(2, "0")}</span>) : <Typography variant="body2" color="text.secondary">{placeholder}</Typography>}</Box>}</Box>
         {configAction}
       </Stack>
-      <Typography variant="caption" color="text.secondary" fontWeight={400} sx={{ display: "block", mt: 0.5, minHeight: 20 }}>{decoded ? `PDI ${hex(decoded.pdiCode, 2)} · ${decoded.pdiLabel}` : "PDI —"}</Typography>
+      <Typography variant="caption" color={configError ? "error" : "text.secondary"} role={configError ? "alert" : undefined} sx={{ display: "flex", gap: 2, mt: 0.5, minHeight: 20 }}>
+        {configError || <><span>{decoded ? `PDI ${hex(decoded.pdiCode, 2)} · ${decoded.pdiLabel}` : "PDI —"}</span>{configNotice && <span>{configNotice}</span>}</>}
+      </Typography>
     </Box></>}
     {footer && <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ px: 2, py: 1.25, borderTop: "1px solid var(--bc-line-soft)", "& .MuiButton-root": { height: 28, minHeight: 28, py: 0 } }}>{footer}</Stack>}
   </Card>;
@@ -126,10 +128,12 @@ interface EepromPageProps {
   onAutoResetChange: (value: boolean) => void;
   fileDropEnabled: boolean;
   deviceOperationsBlocked: boolean;
+  requestState: RequestSlaveState;
+  stateRequestBlocked: boolean;
 }
 
 // ConfigData drafts are written to the selected XML only after an explicit save.
-export const EepromPage = memo(function EepromPage({ slave, status, progress, setProgress, run, readResult, configurationChanged, setReadResult, operationResult, onOperationResult, initialSelection, onInitialSelectionConsumed, autoResetEsc, onAutoResetChange, fileDropEnabled, deviceOperationsBlocked }: EepromPageProps) {
+export const EepromPage = memo(function EepromPage({ slave, status, progress, setProgress, run, readResult, configurationChanged, setReadResult, operationResult, onOperationResult, initialSelection, onInitialSelectionConsumed, autoResetEsc, onAutoResetChange, fileDropEnabled, deviceOperationsBlocked, requestState, stateRequestBlocked }: EepromPageProps) {
   const sessionKey = `${status.host_generation}:${status.session_id}`;
   const contextKey = `${sessionKey}:${slaveIdentityKey(slave)}`;
   const savedSource = useRef(sourceSession === sessionKey ? sourceCache.get(contextKey) : undefined);
@@ -143,7 +147,8 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
   const [backupPath, setBackupPath] = useState("");
   const [readLength, setReadLength] = useState("");
   const [readRange, setReadRange] = useState<"device" | "target" | "custom">();
-  const [configEditing, setConfigEditing] = useState(savedSource.current?.configEditing ?? false);
+  const [configDraft, setConfigDraft] = useState(savedSource.current?.configDraft);
+  const configEditing = configDraft !== undefined;
   const [configSaving, setConfigSaving] = useState(false);
   const [configSaveError, setConfigSaveError] = useState("");
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -170,11 +175,24 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
   const contextRef = useRef(contextKey);
   contextRef.current = contextKey;
   const currentDevice = esi?.devices[ordinal];
-  const configDataResult = normalizeConfigData(configData);
+  const configDataResult = normalizeConfigData(configDraft ?? configData);
+  const { inCycle, error: stateError, switchToSafeOp } = useEepromSafeOp(status, slave?.position, requestState);
   const operationInProgress = isEepromOperation(progress?.operation) && progress!.percent < 100;
   const resetBlocker = autoResetEsc && resetCycleBlocker(status.cycle_positions, slave?.position, "写入后复位 ESC");
-  const canFlash = Boolean(!resetBlocker && slave && flashTarget && !configEditing && !configSaving && (!esi || !configDataResult.error) && !generationError && targetContextRef.current === contextKey && !slaveInCycle(status, slave?.position) && !operationInProgress && !deviceOperationsBlocked);
-  const blockers = [resetBlocker, deviceOperationsBlocked && "软件正在更新", operationInProgress && "EEPROM 操作进行中", slaveInCycle(status, slave?.position) && (status.cycle_positions ? "需要将该从站切换到 SAFEOP" : "需要停止周期通信"), configEditing && "请先保存 ConfigData 到 XML", configSaving && "正在保存 XML", !slave && "请选择从站", esi && ordinal < 0 && "请选择设备型号", esi && ordinal >= 0 && configDataResult.error, generationError, !flashTarget && "需要准备 XML/BIN 目标", flashTarget && targetContextRef.current !== contextKey && "目标从站或连接已变化"].filter(Boolean) as string[];
+  const canFlash = Boolean(!resetBlocker && slave && flashTarget && !configEditing && !configSaving && (!esi || !configDataResult.error) && !generationError && targetContextRef.current === contextKey && !inCycle && !operationInProgress && !deviceOperationsBlocked);
+  const blockers = [resetBlocker, deviceOperationsBlocked && "软件正在更新", operationInProgress && "EEPROM 操作进行中", inCycle && (switchToSafeOp ? "需要将该从站切换到 SAFEOP" : "需要停止周期通信"), configEditing && "请先保存或取消 ConfigData 编辑", configSaving && "正在保存 XML", !slave && "请选择从站", esi && ordinal < 0 && "请选择设备型号", esi && ordinal >= 0 && configDataResult.error, generationError, !flashTarget && "需要准备 XML/BIN 目标", flashTarget && targetContextRef.current !== contextKey && "目标从站或连接已变化"].filter(Boolean) as string[];
+  const cancelConfigEdit = useCallback(() => {
+    setConfigDraft(undefined);
+    setConfigSaveError("");
+  }, []);
+  useEffect(() => {
+    if (!configEditing || configSaving || detailsOpen || !fileDropEnabled) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.defaultPrevented) cancelConfigEdit();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [cancelConfigEdit, configEditing, configSaving, detailsOpen, fileDropEnabled]);
   useEffect(() => {
     if (sourceSession !== sessionKey) { sourceCache.clear(); sourceSession = sessionKey; }
     generationRequestRef.current += 1;
@@ -183,9 +201,9 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
   }, [contextKey]);
   // Source documents and drafts survive page navigation, scoped to the same slave and connection.
   useEffect(() => {
-    sourceCache.set(contextKey, { esi, bin, ordinal, target, configData, configEditing,
+    sourceCache.set(contextKey, { esi, bin, ordinal, target, configData, configDraft,
       generatedConfig: generatedConfigRef.current, targetContext: targetContextRef.current, generationError });
-  }, [contextKey, esi, bin, ordinal, target, configData, configEditing, generationError]);
+  }, [contextKey, esi, bin, ordinal, target, configData, configDraft, generationError]);
 
   // Generate a new XML target whenever its selected Device or ConfigData changes.
   const generate = useCallback(async (document: EsiResult, selectedOrdinal: number, effectiveConfig?: string, automatic = false) => {
@@ -211,7 +229,7 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
     if (restoredTargetAttempted.current) return;
     restoredTargetAttempted.current = true;
     const saved = savedSource.current;
-    if (!initialSelection && saved?.esi && saved.ordinal >= 0 && !saved.target && !saved.configEditing && !saved.generationError) {
+    if (!initialSelection && saved?.esi && saved.ordinal >= 0 && !saved.target && !saved.generationError) {
       void generate(saved.esi, saved.ordinal, saved.configData, true);
     }
   }, [generate]);
@@ -222,7 +240,7 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
     generationRequestRef.current += 1;
     generatedConfigRef.current = "";
     setTarget(undefined); setEsi(undefined); setBin(undefined); setGenerationError("");
-    setConfigEditing(false); setConfigSaveError(""); setOperationResult(undefined);
+    cancelConfigEdit(); setOperationResult(undefined);
     const document = await run(() => bridgeRequest<EsiResult>("esi_load", { path }, { history: record, position: slave?.position }));
     if (document && loadRequestRef.current === loadId && contextRef.current === context) {
       setRecentEsi(writeRecentEsi([document.path, ...loadRecentEsi()]));
@@ -235,7 +253,7 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
       setEsi(document); setOrdinal(selectedOrdinal); setConfigData(effective);
       if (selectedOrdinal >= 0) await generate(document, selectedOrdinal, effective, !record);
     }
-  }, [contextKey, generate, run, slaveIdentityKey(slave)]);
+  }, [cancelConfigEdit, contextKey, generate, run, slaveIdentityKey(slave)]);
   // Load BIN bytes into a frozen target; XML follows the existing Device workflow.
   const loadFile = useCallback(async (path: string, preferredOrdinal?: number, overrideConfig?: string, record = true) => {
     if (!isBinFile(path)) return loadXml(path, preferredOrdinal, overrideConfig, record);
@@ -245,7 +263,7 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
     generatedConfigRef.current = "";
     setEsi(undefined); setBin(undefined); setTarget(undefined); setOrdinal(-1);
     setConfigData(""); setGenerationError(""); setOperationResult(undefined);
-    setConfigEditing(false); setConfigSaveError("");
+    cancelConfigEdit();
     const value = await run(async () => {
       try { return await bridgeRequest<EepromBinTarget>("eeprom_bin_load", { path, position: slave?.position }, { history: record }); }
       catch (error) {
@@ -258,7 +276,7 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
       setBin(value);
       setRecentEsi(writeRecentEsi([value.path, ...loadRecentEsi()]));
     }
-  }, [contextKey, loadXml, run, slave?.position]);
+  }, [cancelConfigEdit, contextKey, loadXml, run, slave?.position]);
 
   useEffect(() => {
     if (!initialSelection) return;
@@ -293,7 +311,7 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
   }, [configData, configDataResult.formatted, configEditing, configSaving, esi, generate, ordinal]);
   // Selecting another Device starts from its original XML configuration.
   const changeDevice = async (value: number) => {
-    setConfigEditing(false); setConfigSaveError("");
+    cancelConfigEdit();
     setOrdinal(value);
     if (esi) {
       const nextConfig = deviceConfigData(esi.devices[value]);
@@ -321,7 +339,7 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
       if (saved && contextRef.current === context && loadRequestRef.current === requestId) {
         const savedConfig = deviceConfigData(saved.devices[selectedOrdinal]);
         setRecentEsi(writeRecentEsi([saved.path, ...loadRecentEsi()]));
-        setEsi(saved); setConfigData(savedConfig); setConfigEditing(false); setTarget(undefined);
+        setEsi(saved); setConfigData(savedConfig); cancelConfigEdit(); setTarget(undefined);
         await generate(saved, selectedOrdinal, savedConfig);
       }
     } finally {
@@ -409,7 +427,7 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
     : slave?.eeprom_prefix?.trim().split(/\s+/, 14).join(" ") ?? "", [configurationChanged, readResult, slave?.eeprom_prefix]);
   // A draft carried over from quick programming is flashed as shown but not yet in the XML.
   const configUnsaved = Boolean(currentDevice && configDataResult.formatted) && configDataResult.formatted !== normalizeConfigData(deviceConfigData(currentDevice)).formatted;
-  const effectiveConfig = bin ? "" : configEditing ? configData : target?.effective_config_data ?? configData;
+  const effectiveConfig = bin ? "" : configDraft ?? target?.effective_config_data ?? configData;
   const currentIdentity = readResult?.identity ?? slave?.identity;
   const identityKnown = Boolean(readResult?.identity || slave?.identity_valid !== false);
   const sourcePath = bin?.path ?? esi?.path;
@@ -423,7 +441,7 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
     byte_size: flashTarget?.size ?? currentDevice?.byte_size ?? 0, config_data: currentDevice ? deviceConfigData(currentDevice) : "",
   } : undefined, [sourcePath, bin, esi, ordinal, currentDevice, flashTarget?.size]);
   const readBlocker = deviceOperationsBlocked ? "软件正在更新" : operationInProgress ? "EEPROM 操作进行中"
-    : slaveInCycle(status, slave?.position) ? (status.cycle_positions ? "请先将该从站切换到 SAFEOP" : "请先停止周期通信") : !slave ? "请选择从站" : readLengthHint;
+    : inCycle ? (switchToSafeOp ? (slave?.state === 8 ? "该从站处于 OP，不能读取和烧录" : "该从站正在周期通信，不能读取和烧录") : "请先停止周期通信") : !slave ? "请选择从站" : readLengthHint;
   const readDisabled = Boolean(readBlocker);
   const activeProgress = progress && isEepromOperation(progress.operation) && operationInProgress;
   const sourceDisabled = operationInProgress || configSaving || deviceOperationsBlocked;
@@ -440,10 +458,10 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
             rows={[
               { label: "从站", value: <Typography variant="body2" fontWeight={600} noWrap title={slaveDisplayName(slave)}>从站 {slave.position} · {slaveDisplayName(slave)}</Typography> },
               { label: "类型", value: slave.product_type || "—" },
-              { label: "Vendor ID", value: identityKnown && currentIdentity ? hex(currentIdentity.vendor_id, 8) : "未知" },
-              { label: "Product Code", value: identityKnown && currentIdentity ? hex(currentIdentity.product_code, 8) : "未知" },
-              { label: "Revision", value: identityKnown && currentIdentity ? hex(currentIdentity.revision, 8) : "未知" },
-              { label: "声明容量", value: slave.eeprom_capacity == null ? "未知" : `${slave.eeprom_capacity} B` },
+              { label: "Vendor ID", value: identityKnown && currentIdentity ? hex(currentIdentity.vendor_id, 8) : "—" },
+              { label: "Product Code", value: identityKnown && currentIdentity ? hex(currentIdentity.product_code, 8) : "—" },
+              { label: "Revision", value: identityKnown && currentIdentity ? hex(currentIdentity.revision, 8) : "—" },
+              { label: "声明容量", value: slave.eeprom_capacity == null ? "—" : `${slave.eeprom_capacity} B` },
             ]}
             footer={<>
               <Stack direction="row" alignItems="center" gap={1}>
@@ -464,8 +482,16 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
                 <Tooltip title={blockers.join("；")}><span><Button size="small" variant="contained" disableRipple={false} disabled={!canFlash} startIcon={<MemoryRounded />} onClick={() => void flash()}>烧录 EEPROM</Button></span></Tooltip>
               </>}
               emptyState={!esi && !bin ? <Stack spacing={0.75} alignItems="center" justifyContent="center" sx={{ flex: 1, minHeight: 100, p: 3, textAlign: "center" }}><Button size="small" variant="outlined" disableRipple={false} startIcon={<FolderOpenRounded />} disabled={sourceDisabled} onClick={() => void selectFile()}>选择 XML/BIN</Button>{!dragOver && <Typography variant="body2" color="text.secondary">选择或拖入 XML/BIN 文件</Typography>}</Stack> : undefined}
-              configInput={configEditing ? <TextField fullWidth size="small" value={configData} disabled={configSaving || operationInProgress || deviceOperationsBlocked} error={Boolean(configDataResult.error || configSaveError)} helperText={configSaveError || configDataResult.error || "保存会修改当前设备型号的 ConfigData"} onChange={(event) => { setConfigData(event.target.value.toUpperCase()); setConfigSaveError(""); }} onBlur={() => configDataResult.formatted && setConfigData(configDataResult.formatted)} inputProps={{ "aria-label": "XML ConfigData", className: "mono", spellCheck: false }} /> : undefined}
-              configAction={esi && ordinal >= 0 ? <Button size="small" variant={configEditing ? "contained" : "text"} className={configEditing ? undefined : "text-action-end"} sx={{ flexShrink: 0 }} startIcon={configSaving ? <CircularProgress size={14} color="inherit" /> : configEditing ? undefined : <EditRounded />} disabled={configSaving || operationInProgress || deviceOperationsBlocked || (configEditing && Boolean(configDataResult.error))} onClick={() => { if (configEditing) void saveConfig(); else { generationRequestRef.current += 1; setConfigSaveError(""); setConfigEditing(true); } }}>{configEditing ? "保存到 XML" : "编辑"}</Button> : undefined}
+              configInput={configEditing ? <TextField fullWidth autoFocus size="small" value={configDraft} disabled={configSaving || operationInProgress || deviceOperationsBlocked} error={Boolean(configDataResult.error || configSaveError)}
+                onChange={(event) => { setConfigDraft(event.target.value.toUpperCase()); setConfigSaveError(""); }}
+                onBlur={() => setConfigDraft(draft => draft === undefined ? undefined : normalizeConfigData(draft).formatted ?? draft)}
+                inputProps={{ "aria-label": "XML ConfigData", className: "mono", spellCheck: false }} /> : undefined}
+              configAction={configEditing ? <>
+                <Button size="small" sx={{ minWidth: 48 }} disabled={configSaving} onClick={cancelConfigEdit}>取消</Button>
+                <Button size="small" variant="contained" startIcon={configSaving ? <CircularProgress size={14} color="inherit" /> : undefined} disabled={configSaving || operationInProgress || deviceOperationsBlocked || Boolean(configDataResult.error)} onClick={() => void saveConfig()}>保存到 XML</Button>
+              </> : esi && ordinal >= 0 ? <Button size="small" className="text-action-end" startIcon={<EditRounded />} disabled={operationInProgress || deviceOperationsBlocked} onClick={() => setConfigDraft(configData)}>编辑</Button> : undefined}
+              configNotice={configEditing ? "保存会修改当前设备型号的 ConfigData" : undefined}
+              configError={configEditing ? configSaveError || configDataResult.error : undefined}
               config={effectiveConfig} configTag={configUnsaved && <span className="state-tag eeprom-unsaved" data-tone="warn">未保存</span>} compareConfig={actualConfig} placeholder={bin ? "BIN 按原始字节写入，不编辑 ConfigData" : ordinal < 0 && esi ? "请选择设备型号" : "选择 XML 后显示配置"}
               rows={[
                 { label: "文件", value: <Stack direction="row" alignItems="center" justifyContent="space-between" gap={1}><Typography variant="body2" fontWeight={600} noWrap title={sourcePath}>{sourcePath?.split(/[\\/]/).at(-1)}</Typography>{revealButton}</Stack> },
@@ -490,7 +516,8 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
         {!operationInProgress && backupPath && <Button size="small" sx={{ alignSelf: "flex-start" }} title={backupPath} onClick={() => void run(() => revealPath(backupPath))}>打开导出位置</Button>}
         {!operationInProgress && operationResult && <Alert severity={operationResult.severity} sx={{ py: 0 }} action={<Button size="small" color="inherit" onClick={() => setDetailsOpen(true)}>详情</Button>}>{operationResult.title}{operationResult.error ? `：${operationResult.error}` : ""}</Alert>}
       </Stack>}
-      <EepromDataView read={readResult} targetId={flashTarget?.target_id} fullRead={fullSiiRead} readBlocker={readBlocker} />
+      <EepromDataView read={readResult} targetId={flashTarget?.target_id} fullRead={fullSiiRead} readBlocker={readBlocker}
+        switchToSafeOp={switchToSafeOp} stateError={stateError} stateRequestBlocked={stateRequestBlocked || operationInProgress || configSaving} />
       </Box>
     </>}
     <Dialog open={detailsOpen} onClose={() => setDetailsOpen(false)} maxWidth="md" fullWidth>

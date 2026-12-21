@@ -1,4 +1,4 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Box, Button, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography } from "@mui/material";
 import { hex } from "./types";
 import { imageBytes } from "./eepromViewModel";
@@ -6,7 +6,7 @@ import { imageBytes } from "./eepromViewModel";
 const PAGE_BYTES = 512;
 
 /** Keep large EEPROM images readable without mounting thousands of table rows. */
-export const EepromHexView = memo(function EepromHexView({ data, comparisonData, readBlocker }: { data?: string; comparisonData?: string; readBlocker: string }) {
+export const EepromHexView = memo(function EepromHexView({ data, comparisonData, readBlocker, readNotice }: { data?: string; comparisonData?: string; readBlocker: string; readNotice?: ReactNode }) {
   const bytes = useMemo(() => imageBytes(data), [data]);
   const comparison = useMemo(() => imageBytes(comparisonData), [comparisonData]);
   const [page, setPage] = useState(0);
@@ -53,7 +53,7 @@ export const EepromHexView = memo(function EepromHexView({ data, comparisonData,
     catch { setCopyMessage("复制失败，请手动选中复制"); }
   };
 
-  if (!bytes.length) return <Box className="eeprom-hex-empty"><Typography fontWeight={600}>尚未读取 EEPROM 数据</Typography><Typography variant="body2" color="text.secondary">{readBlocker || "选择上方读取范围，点“读取”查看数据"}</Typography></Box>;
+  if (!bytes.length) return <Box className="eeprom-hex-empty"><Typography fontWeight={600}>尚未读取 EEPROM 数据</Typography>{readNotice || <Typography variant="body2" color="text.secondary">{readBlocker || "选择上方读取范围，点“读取”查看数据"}</Typography>}</Box>;
 
   return <Box className="eeprom-hex-view">
     <Stack direction="row" alignItems="center" gap={1} className="eeprom-hex-tools">
