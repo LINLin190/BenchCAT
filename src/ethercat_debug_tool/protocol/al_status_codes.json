@@ -29,7 +29,7 @@
     "0x0025": { "name": "输出映射无效", "detail": "配置的 RxPDO/输出映射无效。", "action": "核对对象索引、子索引、位长度、映射总长度和 ESI 修订版本。" },
     "0x0026": { "name": "配置不一致", "detail": "多个相关配置项之间存在矛盾。", "action": "同时检查 PDO、SyncManager、DC、看门狗和 ESI/SII 配置。" },
     "0x0027": { "name": "不支持 Free Run", "detail": "从站不支持当前 Free Run 运行方式。", "action": "选择从站支持的同步模式。" },
-    "0x0028": { "name": "不支持当前同步模式", "detail": "从站不支持所请求的同步模式。", "action": "根据 ESI 的同步模式声明选择 Free Run、SM-Synchronous 或 DC。" },
+    "0x0028": { "name": "不支持当前同步模式", "detail": "从站不支持所请求的同步模式。", "action": "切换到 PREOP，改用从站支持的同步方式（SM 同步或 DC 同步）。" },
     "0x0029": { "name": "Free Run 需要 3-Buffer", "detail": "Free Run 模式要求过程数据 SyncManager 使用 3-Buffer。", "action": "修正 SyncManager 缓冲模式或改用受支持的同步模式。" },
     "0x002A": { "name": "后台看门狗超时", "detail": "从站后台任务未在要求时间内完成。", "action": "检查从站固件主循环、PDI 通信和任务负载。" },
     "0x002B": { "name": "无有效输入和输出", "detail": "输入与输出过程数据配置均无效或为空。", "action": "重新检查完整 PDO 分配和输入/输出 SyncManager。" },

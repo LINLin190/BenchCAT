@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { appendBusCounterSample, busPortConnections, calculateBranchLevels, counterIncrements, findSuspiciousLinks, type CounterIncrement } from "./useBusCounters";
+import { appendBusCounterSample, busPortConnections, calculateBranchLevels, counterIncrements, findSuspiciousLinks, isLinkSaturated, type CounterIncrement } from "./useBusCounters";
 import type { BusCounterSlave, BusPortCounters, BusTopologySlave } from "./types";
 
 vi.mock("./api", () => ({ bridgeRequest: vi.fn() }));
@@ -34,13 +34,13 @@ describe("calculateBranchLevels", () => {
 });
 
 describe("findSuspiciousLinks", () => {
-  it("combines invalid-frame and receive-error growth and ignores forwarded, processing unit and PDI errors", () => {
+  it("reports port growth with its totals and ignores links that only forwarded errors", () => {
     const topology = [slave(1, null, null), slave(2, 1, 3, 1)];
     const readings = [reading(1, counters(3, { forwarded: 255 }), 255, 255), reading(2, counters(1, { invalid_frame: 30, rx_error: 7 }))];
     const changes = new Map([[1, increment(counters(3, { forwarded: 5 }), 2, 3)], [2, increment(counters(1, { invalid_frame: 2, rx_error: 3 }))]]);
     expect(findLinks(topology, readings, changes)).toEqual([{
       from: { position: 2, port: 1 }, to: { position: 1, port: 3 },
-      errors: [{ port: { position: 2, port: 1 }, receive: 5, totalReceive: 37, lostLink: 0, receiveSaturated: false, lostLinkSaturated: false }],
+      errors: [{ port: { position: 2, port: 1 }, increase: changes.get(2)!.ports[1], total: (readings[1] as { ports: BusPortCounters[] }).ports[1] }],
     }]);
   });
 
@@ -50,7 +50,7 @@ describe("findSuspiciousLinks", () => {
     masterChanges[2].lost_link = 2;
     const changes = new Map([[1, increment(masterChanges)], [2, increment(counters(0, { lost_link: 3 }))]]);
     const links = findLinks(topology, [reading(1, masterChanges), reading(2, changes.get(2)!.ports)], changes);
-    expect(links.map(link => ({ to: link.to, lostLink: link.errors.map(error => error.lostLink) }))).toEqual([
+    expect(links.map(link => ({ to: link.to, lostLink: link.errors.map(error => error.increase?.lost_link) }))).toEqual([
       { to: { position: 2, port: 0 }, lostLink: [1, 3] }, { to: "master", lostLink: [2] },
     ]);
   });
@@ -67,7 +67,7 @@ describe("findSuspiciousLinks", () => {
     const changes = new Map([[1, increment(counters(0, { rx_error: 1 }))]]);
     const links = findLinks(topology, readings, changes);
     expect(links.map(link => link.to)).toEqual([{ position: 1, port: 1 }, "master"]);
-    expect(links[0].errors[0]).toMatchObject({ receive: 0, lostLink: 0, receiveSaturated: field !== "lost_link", lostLinkSaturated: field === "lost_link" });
+    expect(links.map(link => isLinkSaturated(link.errors))).toEqual([true, false]);
   });
 
   it("skips nonexistent and unconfigured ports even with saturation or growth", () => {
@@ -99,7 +99,7 @@ describe("counter samples", () => {
     const fresh = reading(1, counters(0, { invalid_frame: 1, rx_error: 2 }), 4, 6);
     const freshDelta = counterIncrements(appendBusCounterSample(samples, sample(3000, fresh)));
     expect(freshDelta.get(1)).toEqual(increment(counters(0, { invalid_frame: 1, rx_error: 2 }), 4, 6));
-    expect(findLinks(topology, [fresh], freshDelta)[0]?.errors[0].receive).toBe(3);
+    expect(findLinks(topology, [fresh], freshDelta)[0]?.errors[0].increase).toMatchObject({ invalid_frame: 1, rx_error: 2 });
   });
 
   it("keeps the 10-second boundary and drops samples older than it", () => {

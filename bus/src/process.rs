@@ -386,7 +386,10 @@ impl ProcessDataSession {
         let period = Duration::from_millis(period_ms);
         let phase = (period_ms as i128) * 700 + i128::from(shift_us);
         if !(1_000..=i128::from(period_ms) * 1_000 - 1_000).contains(&phase) {
-            return Err(TransportError::failed(format!("从站 {position}：移相必须为输入和输出各保留至少 1 ms")));
+            // Inputs and outputs each need at least 1 ms, which bounds the shift around 70 % of the period.
+            let period_ms = period_ms as i64;
+            return Err(TransportError::new("dc_sync", format!("从站 {position} 移相超出范围，请设为 {} 到 {} µs",
+                1_000 - period_ms * 700, period_ms * 300 - 1_000)));
         }
         if assign_activate & 0x0701 != 0x0300 || assign_activate & 0x8800 != 0 {
             return Err(TransportError::failed(format!("从站 {position}：AssignActivate 的 SYNC0 配置不受支持")));

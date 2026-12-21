@@ -43,10 +43,11 @@ export function connectedPort(connections: ReturnType<typeof busPortConnections>
 export type CounterIncrement = { ports: BusPortCounters[]; processing_unit: number; pdi: number };
 type CounterIncrements = ReadonlyMap<number, CounterIncrement>;
 export const BUS_COUNTER_MAX = 0xff;
-type PortErrors = {
-  port: SlavePort; receive: number; totalReceive: number; lostLink: number;
-  receiveSaturated: boolean; lostLinkSaturated: boolean;
-};
+/** Counters that point to the cable itself; forwarded errors come from further upstream. */
+export const linkCounters = ["invalid_frame", "rx_error", "lost_link"] as const;
+type PortErrors = { port: SlavePort; increase?: BusPortCounters; total: BusPortCounters };
+export const isLinkSaturated = (errors: PortErrors[]) =>
+  errors.some(({ total }) => linkCounters.some(field => total[field] === BUS_COUNTER_MAX));
 
 export function findSuspiciousLinks(
   topology: ReadonlyMap<number, BusTopologySlave>,
@@ -62,24 +63,19 @@ export function findSuspiciousLinks(
     slave.ports.forEach((current, port) => {
       const type = node?.ports[port]?.type;
       if (!type || type === "none" || type === "unconfigured") return;
-      const delta = stationIncrements?.ports[port];
-      const receive = delta ? delta.invalid_frame + delta.rx_error : 0;
-      const lostLink = delta?.lost_link ?? 0;
-      const receiveSaturated = current.invalid_frame === BUS_COUNTER_MAX || current.rx_error === BUS_COUNTER_MAX;
-      const lostLinkSaturated = current.lost_link === BUS_COUNTER_MAX;
-      if (!receive && !lostLink && !receiveSaturated && !lostLinkSaturated) return;
+      const increase = stationIncrements?.ports[port];
+      if (!linkCounters.some(field => increase?.[field] || current[field] === BUS_COUNTER_MAX)) return;
       const from = { position: slave.position, port };
       const to = connectedPort(connections, slave.position, port);
       const fromKey = portKey(slave.position, port);
       const toKey = typeof to === "object" ? portKey(to.position, to.port) : to ?? "";
       const key = [fromKey, toKey].sort().join("/");
       const errors = links.get(key)?.errors ?? [];
-      errors.push({ port: from, receive, totalReceive: current.invalid_frame + current.rx_error, lostLink, receiveSaturated, lostLinkSaturated });
+      errors.push({ port: from, increase, total: current });
       if (!links.has(key)) links.set(key, { from, to, errors });
     });
   }
-  const saturated = (errors: PortErrors[]) => errors.some(error => error.receiveSaturated || error.lostLinkSaturated);
-  return [...links.values()].sort((a, b) => Number(saturated(b.errors)) - Number(saturated(a.errors)));
+  return [...links.values()].sort((a, b) => Number(isLinkSaturated(b.errors)) - Number(isLinkSaturated(a.errors)));
 }
 
 type CounterReading = Exclude<BusCounterSlave, { error: string }>;

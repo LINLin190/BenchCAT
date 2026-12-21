@@ -243,7 +243,7 @@ export const PdoAssignment = memo(function PdoAssignment({ assignment, state, bu
           <span>{labels[key]}</span><span><Difference direction={options[key]} selected={selected[key]} /></span>
         </Fragment>)}</div>}
         <div className="assignment-actions">
-          <span>{state === 8 ? "应用时退出 OP，输出清零" : state === 4 ? "应用时先退到 PREOP" : ""}</span>
+          <span>{state === 8 ? "会短暂退出 OP，输出清零" : state === 4 ? "应用时先退到 PREOP" : ""}</span>
           <Button size="small" variant="outlined" disabled={locked || !changed} onClick={() => choose()}>还原</Button>
           <Button size="small" variant="contained" disabled={busy || locked || !changed || !!invalid || !!driveState}
             onClick={() => void apply(selected)}>{applying ? "应用中…" : "应用"}</Button>

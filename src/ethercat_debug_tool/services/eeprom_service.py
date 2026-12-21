@@ -8,9 +8,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..backends.base import CommunicationError, EtherCatBackend
-from ..esi.parser import EsiDevice
 from ..models import EepromBackup, OperationProgress, SlaveInfo
-from ..sii.parser import MAX_EEPROM_BYTES, SiiImage, SiiParser, inspect_sii_header, validate_eeprom_range
+from ..sii.parser import MAX_EEPROM_BYTES, SiiParser, inspect_sii_header, validate_eeprom_range
 from .register_service import ResetService
 
 ProgressCallback = Callable[[OperationProgress], None]
@@ -49,7 +48,6 @@ class EepromFlashResult:
     words_written: int
     comparison: EepromComparison
     sii_valid: bool
-    semantic_valid: bool | None
     image_verification: str
     reset_sequence: tuple[bool, bool, bool] | None
     rediscovered: bool | None
@@ -210,28 +208,10 @@ class EepromService:
             output.write(raw)
         return EepromBackup(binary_path, sha256, len(raw))
 
-    @staticmethod
-    def semantic_matches(image: SiiImage, device: EsiDevice) -> bool:
-        if (image.vendor_id, image.product_code, image.revision, image.serial_number) != (
-            device.vendor_id,
-            device.product_code,
-            device.revision,
-            device.serial_number,
-        ):
-            return False
-        if not device.name and not device.type_name:
-            return True
-        kinds = {category.kind for category in image.categories}
-        expected_names = {device.name, device.type_name}
-        return {0x000A, 0x001E} <= kinds and all(
-            not name or name in image.strings for name in expected_names
-        )
-
     def flash(
         self,
         position: int,
         target: bytes,
-        device: EsiDevice | None = None,
         *,
         auto_reset: bool = False,
         progress: ProgressCallback = lambda _: None,
@@ -289,14 +269,10 @@ class EepromService:
             raise EepromReadbackError(f"烧录失败：完整回读失败：{exc}") from exc
         comparison = compare_images(target, readback)
         try:
-            parsed = self.parser.parse(readback)
+            self.parser.parse(readback)
+            sii_valid = True
         except ValueError:
-            parsed = None
-        sii_valid = parsed is not None
-        semantic_valid = (
-            parsed is not None and self.semantic_matches(parsed, device)
-            if device is not None else None
-        )
+            sii_valid = False
         verification = "烧录完成，完整回读与目标一致"
         if not comparison.equal and comparison.first_difference is not None:
             offset = comparison.first_difference
@@ -341,7 +317,7 @@ class EepromService:
                 reload_verified = False
                 reload_error = "镜像已写入，复位后未发现该从站，部分配置需断电重启生效"
         return EepromFlashResult(
-            len(readback), words_written, comparison, sii_valid, semantic_valid,
+            len(readback), words_written, comparison, sii_valid,
             verification, reset, rediscovered, reload_verified, reload_error=reload_error,
             readback_prefix=readback[:16],
         )

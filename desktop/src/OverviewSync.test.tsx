@@ -18,6 +18,9 @@ describe("sync mapping", () => {
     expect(neutral).toContain("未配置");
     expect(neutral).toContain("尚未对照");
     expect(neutral).not.toContain("长度一致");
+    const partial = renderToStaticMarkup(<SyncMappingCard data={{ ...data, sms: [{ ...sm, expected: sm.length }, { ...sm, index: 3, expected: null }] }} />);
+    expect(partial).toContain("一致");
+    expect(partial).not.toContain("长度一致");
   });
   it("decodes DC activation and the owner of each output", () => {
     const html = renderToStaticMarkup(<SyncMappingCard data={{ ...data, sms: [{ ...sm, expected: 6 }], dc_control: 3, dc_activation: 7 }} />);

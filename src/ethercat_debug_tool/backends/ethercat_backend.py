@@ -1,11 +1,12 @@
 from __future__ import annotations
 
-import ctypes.util
 import logging
+import os
 import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
+from pathlib import Path
 from typing import Any
 
 from ..models import (
@@ -234,7 +235,7 @@ class EthercatBackend:
             channel.set_slaves(self._slaves)
 
     def enumerate_adapters(self) -> list[AdapterInfo]:
-        hint = "无法获取网卡列表，请确认已安装 Npcap 并启用 WinPcap API-compatible Mode"
+        hint = "无法获取网卡列表，请确认已安装 Npcap"
         try:
             return RustBusTransport.list_adapters()
         except PassiveDiscoveryError as exc:
@@ -264,10 +265,10 @@ class EthercatBackend:
             passive.close()
             if isinstance(exc, RustIsolationError):
                 raise
-            hint = "请检查网卡状态、管理员权限以及 Npcap 的 WinPcap API-compatible Mode"
-            if ctypes.util.find_library("wpcap") is None:
-                hint = "未检测到 Npcap，请安装 Npcap 并启用 WinPcap API-compatible Mode"
-            raise EnvironmentError(f"无法打开 EtherCAT 网卡。{hint}") from exc
+            # The bus process loads this copy of Npcap, with or without WinPcap compatibility.
+            installed = Path(os.environ["SystemRoot"], "System32", "Npcap", "wpcap.dll").exists()
+            hint = "请检查网卡是否已启用，以及是否有管理员权限" if installed else "请先安装 Npcap"
+            raise EnvironmentError(f"无法打开网卡，{hint}") from exc
         self._passive = passive
         self._adapter_name = adapter_name
         self._connected = True

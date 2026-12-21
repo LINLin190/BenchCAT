@@ -1,4 +1,5 @@
 import { alStatusInfo } from "./alStatus";
+import { flashProblem } from "./eepromConfig";
 import { messageHistory, type MessageInput } from "./messageHistory";
 import type { BridgeFailure } from "./operationStore";
 import { currentAlCode, isSlaveStateHealthy, isSlaveStateUnknown } from "./slaveState";
@@ -10,6 +11,7 @@ export interface HistoryOptions {
   watch?: boolean;
   successText?: string;
   noReadbackText?: string;
+  mismatchText?: (readback: string) => string;
   automatic?: boolean;
   file?: string;
   device?: string;
@@ -47,6 +49,8 @@ const reading = (label: string, actual: unknown, expected = 1): NonNullable<Mess
 export function observedStateLabel(slave: SlaveInfo): string {
   return isSlaveStateUnknown(slave) ? `未知状态${slave.raw_state == null ? "" : `（${hex(slave.raw_state & 0x0F, 2)}）`}` : stateLabel(slave.state);
 }
+const slaveNumbers = (slaves: SlaveInfo[]) => `从站 ${slaves.map(slave => slave.position).join("、")}`;
+
 function stateText(slave: SlaveInfo): string {
   const code = currentAlCode(slave);
   const state = isSlaveStateUnknown(slave) && slave.raw_state == null ? "无法读取状态" : `当前 ${observedStateLabel(slave)}`;
@@ -134,7 +138,7 @@ export function createHistoryRequest(method: string, params: Data, before?: Work
         const name = options.adapterLabel || adapter;
         const reason = textOf(value.restore_error);
         messageHistory.append({ operation: "网卡隔离", result: reason ? "error" : "recovered",
-          text: reason ? "恢复网卡失败" : "已恢复网卡", reason: reason || undefined, context: name ? `网卡：${name}` : undefined });
+          text: reason ? "网卡已断开，但 Windows 网络可能没有恢复" : "已恢复网卡", reason: reason || undefined, context: name ? `网卡：${name}` : undefined });
       }
       const finalSlaves = Array.isArray(result) && ["request_state", "read_states", "clear_error", "scan"].includes(method)
         ? result as SlaveInfo[] : after?.slaves ?? [];
@@ -197,11 +201,14 @@ export function createHistoryRequest(method: string, params: Data, before?: Work
         const attempts = array(value.attempts).map(object);
         const failed = attempts.filter(attempt => !attempt.probe_only && (attempt.error || attempt.disconnect_error));
         const abnormal = slaves.filter(slave => !isSlaveStateHealthy(slave) || slave.scan_errors?.length);
+        const unhealthy = abnormal.filter(slave => !isSlaveStateHealthy(slave));
+        const incomplete = abnormal.filter(slave => slave.scan_errors?.length);
         if (failed.length || abnormal.length) {
           const adapters = array(value.adapters).map(object);
           const label = (name: unknown) => textOf(adapters.find(item => item.name === name)?.description) || textOf(name);
           record({ result: attempts.length > 0 && failed.length === attempts.length && !slaves.length ? "error" : "warning", text: "扫描发现异常",
-            reason: [failed.length ? `${failed.length} 张网卡扫描异常` : "", abnormal.length ? `${abnormal.length} 个从站异常` : ""].filter(Boolean).join(" · "),
+            reason: [failed.length ? `${failed.length} 张网卡扫描异常` : "", unhealthy.length ? `${slaveNumbers(unhealthy)} 状态异常` : "",
+              incomplete.length ? `${slaveNumbers(incomplete)} 的信息没有读全，可重新扫描` : ""].filter(Boolean).join("；"),
             details: [...failed.map(attempt => `网卡 ${label(attempt.adapter)}：${textOf(attempt.error)}${attempt.disconnect_error ? `；${attempt.disconnect_error}` : ""}`),
               ...abnormal.flatMap(slave => [stateText(slave), ...(slave.scan_errors ?? []).map(error => `从站 ${slave.position}：${error}`)])],
           }, method === "auto_scan" ? label(value.selected_adapter) || undefined : context);
@@ -218,25 +225,25 @@ export function createHistoryRequest(method: string, params: Data, before?: Work
       } else if (method === "read_states") {
         const abnormal = finalSlaves.filter(slave => !isSlaveStateHealthy(slave));
         if (abnormal.length) {
-          record({ result: "warning", text: "从站状态异常", reason: `${abnormal.length} 个从站状态异常`, details: abnormal.flatMap(slave => [stateText(slave), ...alReadings(slave)]) });
+          record({ result: "warning", text: `${slaveNumbers(abnormal)} 状态异常`, details: abnormal.flatMap(slave => [stateText(slave), ...alReadings(slave)]) });
           return;
         }
       } else if (["eeprom_flash", "eeprom_restore"].includes(method)) {
         const flash = object(value.result), comparison = object(flash.comparison);
-        const reasons = [value.success === false ? textOf(flash.image_verification) || "回读与目标镜像不一致" : "",
-          flash.reload_verified === false ? "复位后重新加载未确认" : "", flash.sii_valid === false ? "镜像 SII 解析异常" : "",
-          flash.semantic_valid === false ? "镜像设备信息与所选设备型号不一致" : "",
-          params.auto_reset === false ? "未复位 ESC，未确认新内容已加载" : ""].filter(Boolean);
-        if (reasons.length) {
-          record({ result: value.success === false ? "error" : "warning", text: value.success === false ? `${operation}失败` : "EEPROM 写入后存在异常", reason: reasons.join("；"),
-            details: [textOf(flash.reload_error), comparison.equal === false ? `差异 ${comparison.differing_bytes} B；首个差异地址 ${comparison.first_difference == null ? "—" : hex(Number(comparison.first_difference), 5)}` : ""].filter(Boolean) });
+        const problem = value.success === false ? "回读不一致，请重新烧录" : flashProblem(flash);
+        if (problem || params.auto_reset === false) {
+          record({ result: value.success === false ? "error" : "warning", text: value.success === false ? `${operation}失败` : problem || "烧录完成（未复位 ESC）",
+            reason: value.success === false ? problem : undefined,
+            details: [value.success === false ? textOf(flash.image_verification) : "", textOf(flash.reload_error), comparison.equal === false ? `差异 ${comparison.differing_bytes} B；首个差异地址 ${comparison.first_difference == null ? "—" : hex(Number(comparison.first_difference), 5)}` : ""].filter(Boolean) });
           return;
         }
       } else if (method === "eeprom_read") {
         const comparison = object(value.comparison);
-        if (value.sii_valid === false) {
+        // A deliberately short read cannot be parsed as SII; that is not a fault.
+        const capacity = finalSlaves.find(slave => slave.position === position)?.eeprom_capacity;
+        if (value.sii_valid === false && value.size === capacity) {
           record({ result: "warning", text: "EEPROM 数据异常", reason: "SII 数据无法解析",
-            details: [textOf(value.sii_error), comparison.equal === false ? `与目标镜像差异 ${comparison.differing_bytes} B` : ""].filter(Boolean) });
+            details: [textOf(value.sii_error), comparison.differing_bytes ? `与目标镜像差异 ${comparison.differing_bytes} B` : ""].filter(Boolean) });
           return;
         }
       } else if (method === "register_snapshot") {
@@ -270,6 +277,10 @@ export function createHistoryRequest(method: string, params: Data, before?: Work
         }
         if (method === "register_execute_write" && options.registerDirect && options.successText && value.verified == null && value.fpwr_wkc === 1 && typeof value.readback === "string") {
           record({ result: "success", text: options.successText, wkc: reading("写入 WKC", value.fpwr_wkc), details: [`回读值：${value.readback}`] });
+          return;
+        }
+        if (method === "sdo_write" && value.verified === false && options.mismatchText) {
+          record({ result: "error", text: options.mismatchText(textOf(value.readback)), details: [`写入值：${params.data}`, `回读值：${value.readback}`] });
           return;
         }
         if (value.verified !== true) {
@@ -326,6 +337,6 @@ export function createHistoryRequest(method: string, params: Data, before?: Work
 export function cycleFaultHistory(data: unknown): MessageInput {
   const value = object(data);
   const wkc = typeof value.expected_wkc === "number" ? reading("WKC", value.actual_wkc, value.expected_wkc) : [];
-  const reason = typeof value.consecutive_errors === "number" ? `连续异常 ${value.consecutive_errors} 次` : textOf(data) || textOf(value.message);
-  return { operation: "周期通信", result: "error", text: "周期通信中断", reason: reason || undefined, wkc, details: reason.length > 60 ? [reason] : [] };
+  const reason = typeof value.consecutive_errors === "number" ? `连续异常 ${value.consecutive_errors} 次` : undefined;
+  return { operation: "周期通信", result: "error", text: textOf(data) || textOf(value.message) || "周期通信中断", reason, wkc };
 }

@@ -10,7 +10,7 @@ import {
 } from "@mui/icons-material";
 import { BridgeRequestError, bridgeRequest, onFileDrop, pickFile, revealPath } from "./api";
 import {
-  addFixedEsiEntry, resetCycleBlocker, fixedEsiEntries, fixedEsiKey, hexByte, hexWord, loadFixedEsiState, loadFlashHistory,
+  addFixedEsiEntry, flashProblem, resetCycleBlocker, fixedEsiEntries, fixedEsiKey, hexByte, hexWord, loadFixedEsiState, loadFlashHistory,
   loadQuickFlashTab, loadRecentEsi, normalizeConfigData, removeFixedEsiEntry, removeFlashHistory, sameEepromSource, saveFixedEsiState, saveFlashHistory, saveQuickFlashTab, writeRecentEsi,
   FLASH_HISTORY_LIMIT, eepromSourceIndex, isBinFile, pdiMeaning, sourcePathKey,
   type EepromBinTarget, type FixedEsiEntry, type FixedEsiState, type FlashHistoryEntry,
@@ -46,6 +46,7 @@ interface TargetResult {
 
 interface EepromHeader {
   config_data: string;
+  crc_valid: boolean;
   size: number | null;
   sii_status?: string;
   sii_error?: string | null;
@@ -61,7 +62,7 @@ interface LibraryResult {
 
 interface FlashPayload {
   success: boolean;
-  result: { image_verification: string; reload_verified?: boolean; reload_error?: string; words_written: number; sii_valid?: boolean; semantic_valid?: boolean | null };
+  result: { image_verification: string; reload_verified?: boolean; reload_error?: string; words_written: number; sii_valid?: boolean; rediscovered?: boolean | null };
 }
 
 export interface EepromDetailSelection {
@@ -476,11 +477,12 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
   const displayedIndex = useMemo(() => eepromSourceIndex<{ path: string }>(tab === 0 ? filteredHistory : filteredLibrary), [tab, filteredHistory, filteredLibrary]);
   useEffect(() => { setVisibleCount(50); }, [search, tab, fixedEntries, history, open]);
 
-  const resetBlocker = autoResetEsc && resetCycleBlocker(status.cycle_positions, slave?.position, "烧录后自动复位 ESC");
+  // The reset switch is only on the EEPROM page.
+  const resetBlocker = autoResetEsc && resetCycleBlocker(status.cycle_positions, slave?.position) && "请先停止周期通信，或到 EEPROM 页关闭“写入后复位 ESC”";
   const blocker = operationInProgress ? "EEPROM 操作正在执行"
     : configSaving ? "正在修改 XML 文件"
     : inCycle ? (switchToSafeOp ? `从站 ${position} ${slave?.state === 8 ? "处于 OP" : "正在周期通信"}，不能烧录` : "周期通信运行中，请先停止")
-      : resetBlocker || (!slave ? "请选择从站"
+      : resetBlocker || (!slave ? status.slaves.length ? "请选择从站" : "没有从站，请先扫描"
         : loading ? "正在加载 XML/BIN"
           : generationError ? generationError
             : !esi && !bin ? "请选择 XML/BIN"
@@ -502,7 +504,7 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
       setHeaderStale(true);
       const payload = await bridgeRequest<FlashPayload>("eeprom_flash", { position: slave.position, target_id: flashTarget.target_id, auto_reset: autoResetEsc }, { file: bin?.path ?? esi?.path, device: bin ? "原始 BIN" : deviceDisplayName(currentDevice), size: flashTarget.size, successText: "EEPROM 烧录完成" });
       if (!payload.success) {
-        const text = payload.result.image_verification;
+        const text = "烧录失败：回读不一致，请重新烧录";
         setResult({ severity: "error", text });
         setProgress({ operation: "eeprom-flash", stage: "烧录失败", completed: 100, total: 100, percent: 100, detail: text, tone: "error" });
         return;
@@ -528,13 +530,11 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
           .then((value) => { if (headerId === headerRequest.current && contextRef.current === contextKey) { setHeader(value); setHeaderStale(false); setHeaderError(""); } })
           .catch(() => { if (headerId === headerRequest.current && contextRef.current === contextKey) setHeaderError("无法读取设备当前配置"); });
       }
-      const reloadFailed = payload.result.reload_verified === false;
-      const hasWarning = reloadFailed || !autoResetEsc || payload.result.sii_valid === false || payload.result.semantic_valid === false;
-      const text = reloadFailed
-        ? payload.result.reload_error || "镜像校验通过，但复位后未确认生效，请重新读取"
-        : autoResetEsc ? "烧录完成" : "烧录完成（未复位 ESC）";
-      setResult({ severity: hasWarning ? "warning" : "success", text });
-      setProgress({ operation: "eeprom-flash", stage: reloadFailed ? "烧录完成，复位后未确认重载" : "烧录完成", completed: 100, total: 100, percent: 100, detail: text, tone: hasWarning ? "warning" : "success", cancellable: false });
+      const problem = flashProblem(payload.result);
+      const text = problem || (autoResetEsc ? "烧录完成" : "烧录完成（未复位 ESC）");
+      const severity = problem || !autoResetEsc ? "warning" : "success";
+      setResult({ severity, text });
+      setProgress({ operation: "eeprom-flash", stage: "烧录完成", completed: 100, total: 100, percent: 100, detail: text, tone: severity, cancellable: false });
     } catch (error) {
       const text = error instanceof BridgeRequestError ? error.message : "烧录未完成，请重新读取从站确认";
       const cancelled = error instanceof BridgeRequestError && error.code === "CANCELLED";
@@ -636,7 +636,7 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
   const headerNotice = !slave ? "等待从站连接…" : inCycle ? undefined : headerError ? "无法读取从站当前配置，仍可烧录"
     : headerStale ? "待重新读取" : !header ? "读取中…"
       : header.sii_status === "blank" ? "EEPROM 未烧录，可直接烧录"
-        : header.sii_error ? "EEPROM 信息读取不完整，仍可烧录" : undefined;
+        : header.sii_error ? `EEPROM 内容${header.crc_valid ? "无效" : "校验错误"}，可重新烧录` : undefined;
 
   return <Dialog open={open} onClose={handleClose} fullWidth maxWidth="lg" transitionDuration={0} disableEscapeKeyDown={operationInProgress || configSaving}
     PaperProps={{ sx: { m: "28px", width: 1080, maxWidth: "calc(100vw - 56px)", height: 780, maxHeight: "calc(100vh - 56px)", borderRadius: 2, overflow: "hidden", outline: dragOver ? "2px solid var(--bc-accent)" : undefined } }}>
@@ -653,8 +653,8 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
           <List dense sx={{ px: 1, pb: 1, overflow: "auto", flex: 1 }}>
             {sourceRows}
             {tab === 1 && filteredLibrary.length > visibleCount && <Button fullWidth size="small" onClick={() => setVisibleCount(count => count + 50)}>显示更多（{visibleCount} / {filteredLibrary.length}）</Button>}
-            {tab === 0 && filteredHistory.length === 0 && <Box sx={{ py: 7, px: 2, textAlign: "center", color: "text.secondary" }}><HistoryRounded sx={{ opacity: 0.3, fontSize: 38 }} /><Typography fontWeight={600}>暂无最近烧录</Typography><Typography variant="caption">成功烧录后保留最近 {FLASH_HISTORY_LIMIT} 个文件，同一路径只显示最新记录</Typography></Box>}
-            {tab === 1 && filteredLibrary.length === 0 && <Box sx={{ py: 7, px: 2, textAlign: "center", color: "text.secondary" }}><StarRounded sx={{ opacity: 0.3, fontSize: 38 }} /><Typography fontWeight={600}>收藏列表为空</Typography><Typography variant="caption">{library.directory || "未找到收藏目录"}</Typography></Box>}
+            {tab === 0 && filteredHistory.length === 0 && <Box sx={{ py: 7, px: 2, textAlign: "center", color: "text.secondary" }}><HistoryRounded sx={{ opacity: 0.3, fontSize: 38 }} /><Typography fontWeight={600}>{search && history.length ? "没有匹配的文件" : "暂无最近烧录"}</Typography><Typography variant="caption">成功烧录后保留最近 {FLASH_HISTORY_LIMIT} 个文件，同一路径只显示最新记录</Typography></Box>}
+            {tab === 1 && filteredLibrary.length === 0 && <Box sx={{ py: 7, px: 2, textAlign: "center", color: "text.secondary" }}><StarRounded sx={{ opacity: 0.3, fontSize: 38 }} /><Typography fontWeight={600}>{search && fixedEntries.length ? "没有匹配的文件" : "收藏列表为空"}</Typography><Typography variant="caption">{library.directory || "未找到收藏目录"}</Typography></Box>}
           </List>
           {library.errors.length > 0 && tab === 1 && <Alert severity="warning" sx={{ m: 1, mt: 0 }}>{library.errors.length} 个文件无法加载</Alert>}
           <Box sx={{ p: 1, borderTop: 1, borderColor: "divider", bgcolor: dragOver ? "var(--bc-accent-soft)" : "background.paper" }}>

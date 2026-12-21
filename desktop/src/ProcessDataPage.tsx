@@ -174,9 +174,13 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navi
   const inputImage = inCycle && !inputInvalid ? imageBytes(rawInput) : undefined;
   const outputImage = inCycle ? imageBytes(rawOutput) : undefined;
   const mapping = typeof mappingState === "object" ? mappingState : undefined;
+  const mappingMessage = mappingState === "writing" ? "正在写入 PDO 映射…"
+    : mappingState === "loading" ? "正在读取映射…"
+    : mappingState === "failed" ? "映射读取失败，请点“刷新映射”" : !mapping ? "尚未读取映射" : undefined;
   const assigning = assignment.open && (canRead || assignment.applying);
   const assignmentHint = !canRead ? `${knownState ? "当前为 " + stateLabel(knownState) : "从站状态未确认"}，切换到 PREOP 后才能读取 PDO 分配`
-    : !mapping || !(mapping.rx.length || mapping.tx.length) ? "没有 PDO 映射，无法读取分配" : undefined;
+    : !mapping ? mappingMessage
+    : !(mapping.rx.length || mapping.tx.length) ? "没有 PDO 映射，无法读取分配" : undefined;
   const notice = !mapping && (knownState === 1 || knownState === 3) ? `当前为 ${stateLabel(knownState)}，切换到 PREOP 后自动读取映射，切换到 OP 后显示在线值`
     : !inCycle && (knownState === 2 || knownState === 4) ? (mapping && "切换到 OP 后显示在线值")
     : !inCycle ? (knownState === 1 || knownState === 3 ? `当前为 ${stateLabel(knownState)}，切换到 OP 后显示在线值` : "从站未在周期通信中")
@@ -233,9 +237,6 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navi
       }
     }
   }
-  const mappingMessage = mappingState === "writing" ? "正在写入 PDO 映射…"
-    : mappingState === "loading" ? "正在读取映射…"
-    : mappingState === "failed" ? "未能读取映射" : !mapping ? "尚未读取映射" : undefined;
 
   const query = view.search.trim().toLowerCase();
   const inputs = view.category === 2 ? [] : pdoRows(mapping?.tx ?? [], query);

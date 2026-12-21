@@ -216,7 +216,7 @@ export function validCoeData(data: string) {
 function AddressAccess({ blocked, write, read }: {
   blocked: boolean;
   read: (address: Address) => Promise<{ data: string } | undefined>;
-  write: (address: Address, data: string, name: string, displayed: string, showReadback: (value: string) => void) => Promise<string | undefined>;
+  write: (address: Address, data: string, name: string, format: undefined, showReadback: (value: string) => void) => Promise<string | undefined>;
 }) {
   const [index, setIndex] = useState("6060");
   const [subindex, setSubindex] = useState("00");
@@ -244,7 +244,7 @@ function AddressAccess({ blocked, write, read }: {
       }
       const objectLabel = `${hex(idx)}:${hex(sub, 2).slice(2)}`;
       const written = data.replace(/\s+/g, "").toUpperCase().match(/../g)!.join(" ");
-      await write(address, written, objectLabel, written, setData);
+      await write(address, written, objectLabel, undefined, setData);
     } finally {
       if (indexInput.current) setBusy(false);
     }
@@ -424,6 +424,9 @@ export function CoePage({ slave, busy, scanning, notify, run, actionsHost, cache
 
   const displayedValues = progress ? { ...cache?.values, ...progress.completed } : cache?.values;
   const differences = coeDifferences(baseline?.values ?? {}, displayedValues ?? {});
+  const baselineIds = Object.keys(baseline?.values ?? {});
+  const unread = baselineIds.filter(id => !displayedValues?.[id]).length;
+  const noDifference = !unread ? "与基准一致" : unread === baselineIds.length ? "还没读到基准里的对象" : `没有不同，还有 ${unread} 个对象没读到`;
   const filteredOut = view.selected && (comparing && !differences.has(view.selected) || monitor && !watchIds.has(view.selected));
   // A jump can name an object that the dictionary turns out not to contain.
   useEffect(() => {
@@ -495,7 +498,9 @@ export function CoePage({ slave, busy, scanning, notify, run, actionsHost, cache
     }
   });
 
-  const write = async (address: Address, data: string, name: string, displayed: string, showReadback?: (value: string) => void) => {
+  const write = async (address: Address, data: string, name: string, format = (value: string) => value.toUpperCase(), showReadback?: (value: string) => void) => {
+    const displayed = format(data);
+    const mismatchText = (readback: string) => `${name} 写入 ${displayed}，回读 ${format(readback)}，不一致`;
     const successText = `${name} 已写入 ${displayed}`;
     const noReadbackText = `${name} 已写入，无法回读`;
     let reason = "未能写入对象";
@@ -504,7 +509,7 @@ export function CoePage({ slave, busy, scanning, notify, run, actionsHost, cache
     if (affectsMapping) onMappingChange(cacheKey, "pending");
     const result = await run(async () => {
       try {
-        const response = await bridgeRequest<SdoWrite>("sdo_write", { position, ...address, data }, { successText, noReadbackText });
+        const response = await bridgeRequest<SdoWrite>("sdo_write", { position, ...address, data }, { successText, noReadbackText, mismatchText });
         showReadback?.(response.readback ?? "");
         if (response.verified === null) {
           storeValue(address, { error: response.read_error });
@@ -514,7 +519,7 @@ export function CoePage({ slave, busy, scanning, notify, run, actionsHost, cache
         if (!response.verified) {
           const error = new BridgeRequestError({
             code: "SDO_WRITE_MISMATCH", message: "SDO readback mismatch",
-            user_message: `从站 ${position} 写入后回读不一致（回读值 ${response.readback.toUpperCase()}）`,
+            user_message: mismatchText(response.readback),
           });
           error.historyRecorded = true;
           throw error;
@@ -536,10 +541,11 @@ export function CoePage({ slave, busy, scanning, notify, run, actionsHost, cache
     const mode = stringMode(entry);
     const spec = valueSpec(entry);
     const data = "raw" in parsed ? parsed.data ?? littleEndianHex(parsed.raw, spec.bit_length) : parsed.data;
-    const displayed = "raw" in parsed
-      ? `${formatEntryValue(parsed.raw, spec).decimal ?? parsed.raw}（${entryHex(parsed.raw, spec.bit_length)}）`
-      : formatSdoString(data, mode!);
-    return write(address, data, name, displayed);
+    return write(address, data, name, value => {
+      if (mode) return formatSdoString(value, mode);
+      const raw = littleEndianValue(value, spec.bit_length);
+      return raw === undefined ? value.toUpperCase() : `${formatEntryValue(raw, spec).decimal ?? raw}（${entryHex(raw, spec.bit_length)}）`;
+    });
   };
 
   const cachedRaw = (index: number, bits: number) => {
@@ -740,8 +746,8 @@ export function CoePage({ slave, busy, scanning, notify, run, actionsHost, cache
           onClick={() => changeBaseline(confirm === "清除基准")}>{confirm}</Button>
       </DialogActions>
     </Dialog>
-    {monitor && watchError && <div className="process-notice coe-notice" data-warn role="alert">监视已暂停 · {watchError}</div>}
-    {cache?.readError && <div className="process-notice coe-notice" data-warn role="alert">读取值失败 · {cache.readError}</div>}
+    {monitor && watchError && <div className="process-notice coe-notice" data-warn role="alert" title={watchError}>监视已暂停，请点“开始监视”</div>}
+    {cache?.readError && <div className="process-notice coe-notice" data-warn role="alert" title={cache.readError}>读取未完成，请点“刷新值”</div>}
     {addressOpen && position !== undefined && bit !== undefined && <AddressAccess read={read} blocked={busy || Boolean(progress || edit?.writing)} write={write} />}
     <div className="data-workspace">
       <Card className="data-list" variant="outlined">
@@ -760,7 +766,7 @@ export function CoePage({ slave, busy, scanning, notify, run, actionsHost, cache
               {!view.selected && (comparing ? <th scope="col">基准</th> : <><th scope="col">权限</th><th scope="col">类型</th></>)}
             </tr></thead>
             <tbody>{rows.length ? rows : <tr><td className="pdo-empty" colSpan={view.selected ? 3 : comparing ? 4 : 5}>
-              {monitor && !watched.length ? "在对象详情中加入监视" : comparing && !differences.size ? "与基准一致" : "没有匹配的对象"}
+              {monitor && !watched.length ? "在对象详情中加入监视" : comparing && !differences.size ? noDifference : "没有匹配的对象"}
             </td></tr>}</tbody>
           </table>}
         </div>

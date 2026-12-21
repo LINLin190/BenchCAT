@@ -102,14 +102,14 @@ describe("operation faults", () => {
     expect(messageHistory.snapshot().entries[0]).toMatchObject({ text: "扫描发现异常" });
   });
   it("warns when EEPROM bytes are written but the new configuration has not been loaded", () => {
-    createHistoryRequest("eeprom_flash", { position: 1, auto_reset: false })?.finish({ success: true, result: { sii_valid: true, semantic_valid: true, reload_verified: null } });
-    expect(messageHistory.snapshot().entries[0]).toMatchObject({ result: "warning", text: "EEPROM 写入后存在异常", reason: "未复位 ESC，未确认新内容已加载" });
+    createHistoryRequest("eeprom_flash", { position: 1, auto_reset: false })?.finish({ success: true, result: { sii_valid: true, reload_verified: null } });
+    expect(messageHistory.snapshot().entries[0]).toMatchObject({ result: "warning", text: "烧录完成（未复位 ESC）" });
   });
   it("does not record normal scans, unchanged profiles, or confirmed EEPROM writes as warnings", () => {
     createHistoryRequest("scan", {})?.finish([slave(1)]);
     createHistoryRequest("reconfig", { position: 1 }, status([slave(1)]), { profileChange: { from: "LAN9252", to: "LAN9252" } })
       ?.finish({ succeeded: true }, undefined, status([slave(1)]));
-    createHistoryRequest("eeprom_flash", { position: 1, auto_reset: true })?.finish({ success: true, result: { sii_valid: true, semantic_valid: true, reload_verified: true } });
+    createHistoryRequest("eeprom_flash", { position: 1, auto_reset: true })?.finish({ success: true, result: { sii_valid: true, reload_verified: true } });
     expect(messageHistory.snapshot().entries).toEqual([]);
   });
   it("ignores successful operations, polling, and intentional cancellation", () => {
@@ -129,7 +129,7 @@ describe("operation faults", () => {
     request?.finish({ success: false, result: { image_verification: "回读不一致" } });
     request?.finish({ success: false });
     expect(messageHistory.snapshot().entries).toHaveLength(1);
-    expect(messageHistory.snapshot().entries[0]).toMatchObject({ result: "error", text: "烧录 XML失败", context: "从站 1 · device.xml", reason: "回读不一致" });
+    expect(messageHistory.snapshot().entries[0]).toMatchObject({ result: "error", text: "烧录 XML失败", context: "从站 1 · device.xml", reason: "回读不一致，请重新烧录" });
     expect(messageHistory.snapshot().entries[0].details).toContain("从站：PDM");
   });
   it("reports only failed batch members and preserves fresh invalid AL readings", () => {
@@ -251,12 +251,12 @@ describe("operation faults", () => {
   });
   it("records successful EEPROM flashing only when reset and verification succeed", () => {
     createHistoryRequest("eeprom_flash", { position: 1, auto_reset: true }, status([slave(1, { name: "PDM" })]), { file: "D:\\device.xml", device: "PDM", size: 256, successText: "EEPROM 烧录完成" })
-      ?.finish({ success: true, result: { sii_valid: true, semantic_valid: true, reload_verified: true } });
+      ?.finish({ success: true, result: { sii_valid: true, reload_verified: true } });
     expect(messageHistory.snapshot().entries[0]).toMatchObject({ result: "success", text: "EEPROM 烧录完成", context: "从站 1 · device.xml" });
 
     createHistoryRequest("eeprom_flash", { position: 1, auto_reset: false }, undefined, { successText: "EEPROM 烧录完成" })
-      ?.finish({ success: true, result: { sii_valid: true, semantic_valid: true, reload_verified: null } });
-    expect(messageHistory.snapshot().entries[0]).toMatchObject({ result: "warning", text: "EEPROM 写入后存在异常" });
+      ?.finish({ success: true, result: { sii_valid: true, reload_verified: null } });
+    expect(messageHistory.snapshot().entries[0]).toMatchObject({ result: "warning", text: "烧录完成（未复位 ESC）" });
   });
   it("warns about unreadable EEPROM data but not about a difference from the target", () => {
     createHistoryRequest("eeprom_read", { position: 1 })?.finish({ sii_valid: true, comparison: { equal: false, differing_bytes: 2 } });
@@ -279,7 +279,7 @@ describe("operation faults", () => {
   it("takes cycle WKC from the fault event rather than an older I/O snapshot", () => {
     const message = cycleFaultHistory({ actual_wkc: 0, expected_wkc: 6, consecutive_errors: 10 });
     expect(message).toMatchObject({ text: "周期通信中断", reason: "连续异常 10 次", wkc: [{ label: "WKC", actual: 0, expected: 6 }] });
-    expect(cycleFaultHistory("从站 1 已退出 OP")).toMatchObject({ reason: "从站 1 已退出 OP", wkc: [] });
+    expect(cycleFaultHistory("从站 1 已退出 OP")).toMatchObject({ text: "从站 1 已退出 OP", wkc: [] });
     expect(cycleFaultHistory({ actual_wkc: 0 }).wkc).toEqual([]);
   });
 });

@@ -60,7 +60,7 @@ def test_mock_flash_does_not_create_backup_and_fully_verifies(sample_esi) -> Non
         backend._eeprom[0][0] ^= 0xFF
         progress = []
         result = EepromService(backend, rediscovery_timeout_s=0).flash(
-            1, target, device, auto_reset=True, progress=progress.append
+            1, target, auto_reset=True, progress=progress.append
         )
         assert result.bytes_read_back == 2048
         assert result.image_success
@@ -90,7 +90,7 @@ def test_flash_uses_xml_length_when_current_capacity_declaration_is_corrupt(samp
         with pytest.raises(ValueError, match="容量未知"):
             service.read_capacity(1)
 
-        result = service.flash(1, target, device, auto_reset=False)
+        result = service.flash(1, target, auto_reset=False)
 
         assert result.image_success
         assert result.bytes_read_back == len(target) == 2048
@@ -109,7 +109,7 @@ def test_flash_uses_xml_length_when_current_header_is_valid(sample_esi) -> None:
         service = EepromService(backend)
         assert service.read_capacity(1) == 2048
 
-        result = service.flash(1, target, device, auto_reset=False)
+        result = service.flash(1, target, auto_reset=False)
 
         assert result.image_success
         assert result.bytes_read_back == 4096
@@ -143,7 +143,7 @@ def test_flash_writes_all_words_before_any_read_and_defaults_to_no_reset(sample_
         monkeypatch.setattr(backend, "eeprom_write", tracked_write)
         monkeypatch.setattr(backend, "eeprom_read_block", tracked_read)
         monkeypatch.setattr(backend, "register_write", lambda *_: pytest.fail("Reset must be opt-in"))
-        result = EepromService(backend, sleep=sleeps.append).flash(1, target, sample_esi.devices[0])
+        result = EepromService(backend, sleep=sleeps.append).flash(1, target)
         assert result.image_success and result.words_written == len(target) // 2
         assert events[:len(target) // 2] == [
             ("write", word) for word in range(len(target) // 2)
@@ -171,7 +171,7 @@ def test_flash_has_no_fixed_wait_after_completed_controller_commands(sample_esi)
         backend._eeprom[0][0] ^= 0xFF
         sleeps = []
         result = EepromService(backend, sleep=sleeps.append).flash(
-            1, target, device, auto_reset=False
+            1, target, auto_reset=False
         )
         assert result.image_success and result.words_written == len(target) // 2
         assert sleeps == []
@@ -209,9 +209,9 @@ def test_flash_reports_errors_without_rewriting(sample_esi, monkeypatch, first_w
         service = EepromService(backend, sleep=sleeps.append)
         if first_write == "wkc_error":
             with pytest.raises(CommunicationError, match="word 0x0000.*WKC"):
-                service.flash(1, target, device, auto_reset=False)
+                service.flash(1, target, auto_reset=False)
         else:
-            result = service.flash(1, target, device, auto_reset=False)
+            result = service.flash(1, target, auto_reset=False)
             assert not result.image_success and result.comparison.first_difference == 0
             assert result.attempts == 1
         assert calls == 1
@@ -239,7 +239,7 @@ def test_flash_persistent_mismatch_finishes_writes_then_reports_diagnostics(samp
 
         monkeypatch.setattr(backend, "eeprom_write", failed_first_write)
         result = EepromService(backend, sleep=lambda _: None).flash(
-            1, target, device, auto_reset=False
+            1, target, auto_reset=False
         )
         assert writes[:2] == [0, 1]
         assert len(writes) > 2
@@ -315,7 +315,6 @@ def test_flash_ignores_cancel_after_programming_begins(sample_esi, monkeypatch) 
         result = EepromService(backend).flash(
             1,
             target,
-            device,
             auto_reset=False,
             progress=progress.append,
             cancel=lambda: writes > 0,
@@ -371,7 +370,7 @@ def test_blank_eeprom_supports_explicit_raw_read_and_reflash(sample_esi, fill):
         assert service.read_full(1, capacity=2048) == bytes([fill]) * 2048
         device = sample_esi.devices[0]
         target = SiiGenerator().generate(device).image
-        assert service.flash(1, target, device, auto_reset=False).image_success
+        assert service.flash(1, target, auto_reset=False).image_success
     finally:
         backend.disconnect()
 
@@ -396,7 +395,7 @@ def test_old_eeprom_is_not_read_before_reprogramming(sample_esi, monkeypatch):
 
         monkeypatch.setattr(backend, "eeprom_write", tracked_write)
         monkeypatch.setattr(backend, "eeprom_read_block", unreadable_before_write)
-        result = EepromService(backend).flash(1, target, device)
+        result = EepromService(backend).flash(1, target)
         assert result.image_success and result.words_written == len(target) // 2
         assert result.bytes_read_back == len(target)
     finally:
@@ -421,7 +420,7 @@ def test_partial_write_failure_stops_at_the_failed_word(sample_esi, monkeypatch)
 
         monkeypatch.setattr(backend, "eeprom_write", dropped_write)
         with pytest.raises(CommunicationError, match="word 0x0004.*已写入 4 Word.*write failed halfway"):
-            EepromService(backend).flash(1, target, device, auto_reset=False)
+            EepromService(backend).flash(1, target, auto_reset=False)
         assert calls == [0, 1, 2, 3, 4]
         assert bytes(backend._eeprom[0][:8]) == target[:8]
     finally:
@@ -443,7 +442,7 @@ def test_permanent_full_read_failure_is_programming_failure(sample_esi, monkeypa
         device = sample_esi.devices[0]
         with pytest.raises(CommunicationError, match="烧录失败.*完整回读失败"):
             EepromService(backend, sleep=lambda _: None).flash(
-                1, SiiGenerator().generate(device).image, device, auto_reset=False,
+                1, SiiGenerator().generate(device).image, auto_reset=False,
             )
     finally:
         backend.disconnect()
@@ -459,7 +458,7 @@ def test_reset_failure_is_separate_from_completed_image(sample_esi, monkeypatch)
         monkeypatch.setattr(backend, "esc_reset", failed_reset)
         device = sample_esi.devices[0]
         result = EepromService(backend, rediscovery_timeout_s=0).flash(
-            1, SiiGenerator().generate(device).image, device, auto_reset=True,
+            1, SiiGenerator().generate(device).image, auto_reset=True,
         )
         assert result.image_success and result.reload_verified is False
         assert "RES write failed" in result.reload_error
@@ -524,22 +523,10 @@ def test_raw_bin_programming_preserves_bytes_and_neighbours(tmp_path, raw):
         assert result.image_success and result.comparison.equal
         assert result.bytes_read_back == len(raw)
         assert result.words_written == (len(raw) + 1) // 2
-        assert result.semantic_valid is None and not result.sii_valid
+        assert not result.sii_valid
         assert bytes(backend._eeprom[0][:len(raw)]) == raw
         assert bytes(backend._eeprom[0][len(raw):]) == b"\x5a" * (2048 - len(raw))
         assert result.reset_sequence is None
-    finally:
-        backend.disconnect()
-
-
-def test_sii_semantics_do_not_override_exact_programming_result(sample_esi):
-    backend = MockBackend()
-    backend.connect("demo0")
-    try:
-        target = SiiGenerator().generate(sample_esi.devices[0]).image
-        different = replace(sample_esi.devices[0], product_code=0x12345678)
-        result = EepromService(backend).flash(1, target, different)
-        assert result.image_success and result.sii_valid and not result.semantic_valid
     finally:
         backend.disconnect()
 

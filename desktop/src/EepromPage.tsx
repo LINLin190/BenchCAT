@@ -37,7 +37,7 @@ import type { ImageSnapshot } from "./eepromViewModel";
 import { BridgeRequestError, bridgeRequest, onFileDrop, pickDirectory, pickFile, revealPath } from "./api";
 import {
   decodeConfigData,
-  resetCycleBlocker,
+  resetCycleBlocker, flashProblem,
   isBinFile,
   loadRecentEsi,
   normalizeConfigData,
@@ -58,7 +58,7 @@ interface TargetResult { target_id: string; size: number; sha256: string; suppor
 type ProgressState = EepromProgressState;
 interface EepromComparisonResult { equal: boolean; differing_bytes: number; first_difference?: number | null; target_sha256: string; readback_sha256: string }
 export interface EepromReadResult extends ImageSnapshot { data: string; size: number; sha256: string; read_at: string; sii_valid: boolean; sii_error?: string; identity?: { vendor_id: number; product_code: number; revision: number; serial_number: number }; category_count?: number; categories?: number[]; end_offset?: number; comparison?: EepromComparisonResult }
-interface EepromFlashDetails { bytes_read_back: number; words_written: number; comparison: EepromComparisonResult; sii_valid: boolean; semantic_valid: boolean | null; image_verification: string; reset_sequence?: boolean[] | null; rediscovered?: boolean | null; reload_verified?: boolean | null; reload_error?: string | null }
+interface EepromFlashDetails { bytes_read_back: number; words_written: number; comparison: EepromComparisonResult; sii_valid: boolean; image_verification: string; reset_sequence?: boolean[] | null; rediscovered?: boolean | null; reload_verified?: boolean | null; reload_error?: string | null }
 interface EepromFlashPayload { success: boolean; result: EepromFlashDetails; slaves: SlaveInfo[] }
 export interface EepromOperationResult { title: string; severity: "success" | "warning" | "error" | "info"; payload?: EepromFlashPayload; error?: string }
 interface EepromSourceState {
@@ -178,7 +178,7 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
   const configDataResult = normalizeConfigData(configDraft ?? configData);
   const { inCycle, error: stateError, switchToSafeOp } = useEepromSafeOp(status, slave?.position, requestState);
   const operationInProgress = isEepromOperation(progress?.operation) && progress!.percent < 100;
-  const resetBlocker = autoResetEsc && resetCycleBlocker(status.cycle_positions, slave?.position, "写入后复位 ESC");
+  const resetBlocker = autoResetEsc && resetCycleBlocker(status.cycle_positions, slave?.position);
   const canFlash = Boolean(!resetBlocker && slave && flashTarget && !configEditing && !configSaving && (!esi || !configDataResult.error) && !generationError && targetContextRef.current === contextKey && !inCycle && !operationInProgress && !deviceOperationsBlocked);
   const blockers = [resetBlocker, deviceOperationsBlocked && "软件正在更新", operationInProgress && "EEPROM 操作进行中", inCycle && (switchToSafeOp ? "需要将该从站切换到 SAFEOP" : "需要停止周期通信"), configEditing && "请先保存或取消 ConfigData 编辑", configSaving && "正在保存 XML", !slave && "请选择从站", esi && ordinal < 0 && "请选择设备型号", esi && ordinal >= 0 && configDataResult.error, generationError, !flashTarget && "需要准备 XML/BIN 目标", flashTarget && targetContextRef.current !== contextKey && "目标从站或连接已变化"].filter(Boolean) as string[];
   const cancelConfigEdit = useCallback(() => {
@@ -356,23 +356,25 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
       if (flashPayload && typeof flashPayload === "object" && "success" in flashPayload) {
         if (!flashPayload.success) {
           const title = "烧录失败";
-          setProgress({ operation: "eeprom", stage: title, completed: 100, total: 100, percent: 100, detail: flashPayload.result.image_verification, tone: "error" });
-          setOperationResult({ title, severity: "error", payload: flashPayload, error: flashPayload.result.image_verification });
+          const error = "回读不一致，请重新烧录";
+          setProgress({ operation: "eeprom", stage: title, completed: 100, total: 100, percent: 100, detail: error, tone: "error" });
+          setOperationResult({ title, severity: "error", payload: flashPayload, error });
           return value;
         }
-        const reloadFailed = flashPayload.result.reload_verified === false;
-        const hasWarning = reloadFailed || !resetRequested || flashPayload.result.sii_valid === false || flashPayload.result.semantic_valid === false;
-        const title = reloadFailed ? "烧录完成，复位后未确认重载" : success;
-        setProgress({ operation: "eeprom", stage: title, completed: 100, total: 100, percent: 100, detail: reloadFailed ? "镜像校验通过，但复位后未确认生效，请重新读取" : success, tone: hasWarning ? "warning" : "success" });
-        setOperationResult({ title, severity: hasWarning ? "warning" : "success", payload: flashPayload, error: reloadFailed ? "镜像校验通过，但复位后未确认生效，请重新读取" : undefined });
-      } else if (value && typeof value === "object" && (value as Partial<EepromReadResult>).sii_valid === false) {
+        const problem = flashProblem(flashPayload.result);
+        const title = problem || success;
+        const tone = problem || !resetRequested ? "warning" : "success";
+        setProgress({ operation: "eeprom", stage: title, completed: 100, total: 100, percent: 100, detail: title, tone });
+        setOperationResult({ title, severity: tone, payload: flashPayload });
+      } else if ((value as Partial<EepromReadResult> | undefined)?.sii_valid === false && (value as EepromReadResult).size === slave?.eeprom_capacity) {
         const text = "SII 数据无法解析";
         setProgress({ operation: "eeprom", stage: "读取完成，数据存在异常", completed: 100, total: 100, percent: 100, detail: text, tone: "warning" });
         setOperationResult({ title: "读取完成，数据存在异常", severity: "warning", error: text });
       } else {
         // Before programming, a difference from the target is expected, not a fault.
         const comparison = (value as Partial<EepromReadResult> | undefined)?.comparison;
-        const title = comparison?.equal === false ? `${success}，与目标镜像有 ${comparison.differing_bytes} B 不同` : success;
+        const partial = flashTarget && (value as EepromReadResult).size < flashTarget.size;
+        const title = comparison?.differing_bytes ? `${success}，${partial ? "已读部分" : "与目标镜像"}有 ${comparison.differing_bytes} B 不同` : success;
         setProgress({ operation: "eeprom", stage: title, completed: 100, total: 100, percent: 100, detail: title, tone: "success" });
         setOperationResult({ title, severity: "success" });
       }
@@ -525,15 +527,14 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
       <DialogContent dividers><Stack spacing={2}>
         {flashTarget && <Box><Typography fontWeight={600}>待烧录目标 · {flashTarget.size} B</Typography><Typography variant="caption" color="text.secondary">SHA-256</Typography><Typography className="mono" variant="body2" sx={{ overflowWrap: "anywhere" }}>{flashTarget.sha256}</Typography></Box>}
         {readResult && <Box><Typography fontWeight={600}>最近读取 · {readResult.size} B</Typography><Typography variant="body2">{messageTime(Date.parse(readResult.read_at), Date.now(), true)}</Typography><Typography variant="caption" color="text.secondary">SHA-256</Typography><Typography className="mono" variant="body2" sx={{ overflowWrap: "anywhere" }}>{readResult.sha256}</Typography>{readResult.sii_error && <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>{readResult.sii_error}</Typography>}</Box>}
-        {readResult?.comparison && <Box><Typography fontWeight={600}>读取时的目标对比</Typography><Typography variant="body2">差异 {readResult.comparison.differing_bytes} B · 首个差异地址 {readResult.comparison.first_difference == null ? "无" : hex(readResult.comparison.first_difference, 5)}</Typography><Typography variant="caption" color="text.secondary">当时的目标 SHA-256</Typography><Typography variant="body2" className="mono" sx={{ overflowWrap: "anywhere" }}>{readResult.comparison.target_sha256}</Typography></Box>}
+        {readResult?.comparison && <Box><Typography fontWeight={600}>读取时的目标对比（已读部分）</Typography><Typography variant="body2">差异 {readResult.comparison.differing_bytes} B · 首个差异地址 {readResult.comparison.first_difference == null ? "无" : hex(readResult.comparison.first_difference, 5)}</Typography><Typography variant="caption" color="text.secondary">当时的目标 SHA-256</Typography><Typography variant="body2" className="mono" sx={{ overflowWrap: "anywhere" }}>{readResult.comparison.target_sha256}</Typography></Box>}
         {backupPath && <Box><Typography fontWeight={600}>BIN 导出位置</Typography><Typography className="mono" variant="body2" sx={{ overflowWrap: "anywhere" }}>{backupPath}</Typography></Box>}
         {operationResult && <Alert severity={operationResult.severity}>{operationResult.title}{operationResult.error ? `：${operationResult.error}` : ""}</Alert>}
         {operationResult?.payload && <Box sx={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 1.5 }}>{[
           ["写入字数", operationResult.payload.result.words_written], ["完整回读", `${operationResult.payload.result.bytes_read_back} B`],
           ["差异字节", operationResult.payload.result.comparison.differing_bytes], ["首个差异字节地址", operationResult.payload.result.comparison.first_difference == null ? "无" : hex(operationResult.payload.result.comparison.first_difference, 5)],
           ["目标 SHA-256", operationResult.payload.result.comparison.target_sha256], ["回读 SHA-256", operationResult.payload.result.comparison.readback_sha256],
-          ["SII 结构", operationResult.payload.result.sii_valid ? "可解析" : "未解析"], ["XML 语义", operationResult.payload.result.semantic_valid == null ? "不适用" : operationResult.payload.result.semantic_valid ? "可解析" : "与 XML 描述不同"],
-          ["ESC 复位", operationResult.payload.result.reset_sequence == null ? "未执行" : operationResult.payload.result.reset_sequence.every(Boolean) ? "已完成" : "未完成"],
+          ["SII 结构", operationResult.payload.result.sii_valid ? "可解析" : "未解析"], ["ESC 复位", operationResult.payload.result.reset_sequence == null ? "未执行" : operationResult.payload.result.reset_sequence.every(Boolean) ? "已完成" : "未完成"],
           ["重新发现", operationResult.payload.result.rediscovered == null ? "未执行" : operationResult.payload.result.rediscovered ? "成功" : "失败"],
           ["重新加载复核", operationResult.payload.result.reload_verified == null ? "未执行" : operationResult.payload.result.reload_verified ? "成功" : "失败"],
         ].map(([label, value]) => <Box key={String(label)} minWidth={0}><Typography variant="caption" color="text.secondary">{label}</Typography><Typography variant="body2" className={String(label).includes("SHA") ? "mono" : ""} sx={{ overflowWrap: "anywhere" }}>{String(value)}</Typography></Box>)}</Box>}

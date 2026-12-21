@@ -647,7 +647,7 @@ def test_esi_full_flash_flow_uses_scan_init_and_config_override(tmp_path, worksp
         )
         assert result["success"] is True
         flash = result["result"]
-        assert flash.comparison.equal and flash.sii_valid and flash.semantic_valid
+        assert flash.comparison.equal and flash.sii_valid
         assert flash.reset_sequence == (True, True, True)
         assert flash.rediscovered is True and flash.reload_verified is True
 
@@ -1104,6 +1104,20 @@ def test_pdo_failure_with_invalid_refresh_keeps_stage_and_per_slave_observations
 
 
 
+@pytest.mark.parametrize(("kind", "text", "expected"), [
+    ("no_response", "读取从站状态无应答（AL 状态 WKC=0，AL 状态码 WKC=0）", "从站 2 无应答（WKC=0），请检查连接"),
+    ("no_response", "未收到返回帧", "从站 2 无应答，请检查连接"),
+    ("invalid_state", "AL 状态值无效：0x0005", "从站 2 状态读取失败，请检查连接"),
+    ("link_disconnected", "网卡没有链路", "网卡没有链路，请检查网线和从站电源"),
+])
+def test_state_refresh_failure_names_the_slave_and_the_cause(kind, text, expected):
+    slaves = _rust_test_slaves(2, state=EtherCatState.OP)
+    failure = StateReadFailure([slaves[0], replace(slaves[1], state_error=text, state_error_kind=kind)])
+    error = _structured_error(failure, request_id=1, method="read_states",
+                              spec=load_command_registry().require("read_states"), session_id=1)
+    assert error["user_message"] == expected
+
+
 @pytest.mark.parametrize("method", ["eeprom_flash", "eeprom_restore"])
 def test_eeprom_auto_reset_lists_slaves_again(tmp_path, method):
     runtime = BridgeRuntime(
@@ -1196,7 +1210,7 @@ def test_bin_target_is_frozen_and_writes_over_changed_old_sii(tmp_path):
         # Contents changed since scanning must not prevent repairing the selected ESC.
         runtime._submit(lambda backend: backend._eeprom[0].__setitem__(slice(None), b"\xff" * 2048))
         result = runtime.dispatch("eeprom_flash", {"position": 1, "target_id": target["target_id"]})
-        assert result["success"] and result["result"].semantic_valid is None
+        assert result["success"]
         assert result["result"].reset_sequence is None
         assert result["result"].bytes_read_back == 3
         actual = runtime._submit(lambda backend: bytes(backend._eeprom[0][:4]))
@@ -1204,7 +1218,7 @@ def test_bin_target_is_frozen_and_writes_over_changed_old_sii(tmp_path):
         read = runtime.dispatch("eeprom_read", {"position": 1, "target_id": target["target_id"], "capacity": 4})
         assert read["data"] == actual and read["comparison"].equal
         short = runtime.dispatch("eeprom_read", {"position": 1, "target_id": target["target_id"], "capacity": 2})
-        assert not short["comparison"].equal
+        assert not short["comparison"].equal and short["comparison"].differing_bytes == 0
         with pytest.raises(RuntimeError, match="已变化"):
             runtime.dispatch("eeprom_flash", {"position": 2, "target_id": target["target_id"]})
         runtime.dispatch("scan", {})
@@ -1511,7 +1525,7 @@ def test_rust_bridge_per_station_gates_and_rescan_gate(monkeypatch) -> None:
             ("eeprom_backup", {"position": 2, "directory": "unused"}, "请先将该从站切换到 SAFEOP"),
             ("eeprom_flash", {"position": 2, "target_id": "unused"}, "请先将该从站切换到 SAFEOP"),
             ("eeprom_restore", {"position": 2, "path": "unused"}, "请先将该从站切换到 SAFEOP"),
-            ("register_reset", {"position": 1}, "复位会中断总线通信，请先将处于 OP 的从站切换到 SAFEOP"),
+            ("register_reset", {"position": 1}, "请先停止周期通信，再复位 ESC"),
         ]
         for method, params, message in gates:
             with pytest.raises(RuntimeError) as caught:
@@ -1616,7 +1630,7 @@ def test_rust_bridge_cycle_fault_uses_approved_single_and_whole_link_texts(monke
     runtime._apply_worker_events([
         WorkerEvent("cycle_members", {"period_ms": 10, "positions": [1, 2]}, runtime.session_id),
     ])
-    single = "从站 2 周期通信已中断，其他从站仍在运行，请刷新状态"
+    single = "从站 2 已退出周期通信：没有收到返回帧，请检查连接"
     whole = "周期通信已中断，请刷新状态"
     try:
         writer.events.clear()
@@ -1634,6 +1648,11 @@ def test_rust_bridge_cycle_fault_uses_approved_single_and_whole_link_texts(monke
         assert writer.events[-1] == ("cycle_fault", whole)
         assert runtime.master_state.snapshot().last_error == whole
         assert not runtime.cycle_running
+
+        runtime._apply_worker_events([
+            WorkerEvent("cycle_fault", {"reason": "media_disconnected", "positions": []}, runtime.session_id),
+        ])
+        assert writer.events[-1] == ("cycle_fault", "周期通信中断：网线断开，请检查网线和从站电源")
     finally:
         runtime.shutdown()
 
@@ -1701,4 +1720,4 @@ def test_not_sent_is_known_failure_and_unconfirmed_stays_unknown() -> None:
         request_id=3, method="sdo_write", spec=spec, session_id=1,
     )
     assert unconfirmed["operation_result"] == "unknown"
-    assert "无法确认" in unconfirmed["user_message"]
+    assert unconfirmed["user_message"] == "没有收到应答，请重新读取，确认是否写入"

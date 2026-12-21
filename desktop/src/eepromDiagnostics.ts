@@ -289,12 +289,13 @@ export function eepromDiagnostics(slave: SlaveInfo, profile = slave.diagnostic_p
     else if (differences) tag = { text: pending ? "待复位" : "配置不一致", tone: "warn" };
   }
   const reason = nack ? "EEPROM 无应答" : crc.text === "空白" ? "配置区空白"
-    : crc.text === "错误" ? "配置区校验错误" : failed ? "EEPROM 读取失败" : "";
+    : crc.text === "错误" ? "配置区校验错误" : "";
   // The stored content is valid, so a reset is enough to load it.
   const reload = load.text === "未加载" && crc.text === "正确";
   const warning = reload ? "EEPROM 校验正确，复位 ESC 后重新加载" : load.text === "未加载"
-    ? [reason, nack ? inspect : "请核对 EEPROM 内容后重新烧录"].filter(Boolean).join("，") : "";
-  const action = nack ? undefined : pending || reload ? "复位 ESC"
+    ? !bytes && !nack ? "未读到 EEPROM 内容，请到 EEPROM 页重新读取"
+      : [reason, nack ? inspect : "请核对 EEPROM 内容后重新烧录"].filter(Boolean).join("，") : "";
+  const action = !bytes ? undefined : pending || reload ? "复位 ESC"
     : ["未加载", "配置区空白", "校验错误"].includes(tag.text) ? "去烧录" : undefined;
   return { family, prefix, type, read, crc, load, config, rows, tag, warning, action };
 }

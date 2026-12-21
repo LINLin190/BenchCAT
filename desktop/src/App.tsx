@@ -503,7 +503,7 @@ function CycleStatusBar({ running, slaves, busy, onStop, onOpenBus, children }: 
       <span className="status-bar-state">
         <span className="led" data-tone={!running ? undefined : wkcMismatch ? "warn" : "ok"} />
         <span>{running ? `周期通信${snapshot?.period_us ? ` · ${snapshot.period_us / 1000} ms` : "运行中"}` : "周期通信未运行"}</span>
-        {running && <Tooltip title="停止全部从站的周期通信">
+        {running && <Tooltip title="停止周期通信，全部从站退到 SAFEOP">
           <span><Button className="status-bar-stop" size="small" variant="text" disabled={busy} onClick={onStop}><StopRounded />停止</Button></span>
         </Tooltip>}
       </span>
@@ -989,7 +989,7 @@ export default function App() {
         if (stationText || !cycleFaultRecorded.current) {
           if (!stationText) cycleFaultRecorded.current = true;
           const fault = messageHistory.append(cycleFaultHistory(event.data));
-          setMessage({ text: stationText ?? "周期通信已中断，请刷新状态", severity: "error", record: false, historyId: fault?.id });
+          setMessage({ text: fault?.text ?? "周期通信已中断，请刷新状态", severity: "error", record: false, historyId: fault?.id });
         }
       }
       // Background observations update the snapshot without replacing operation notifications.
@@ -1035,12 +1035,12 @@ export default function App() {
         const range = ranges[next.stage];
         const calculated = Math.round(range ? range[0] + (range[1] - range[0]) * fraction : fraction * 100);
         const labels: Record<string, string> = {
-          read: "完整读取", "backup-read": "读取并保存 BIN", "write-verify": "写入 EEPROM",
-          "full-verify": "完整回读校验", reset: "复位并重新发现", "reload-verify": "复位后重新加载复核",
+          read: "正在读取…", "backup-read": "正在导出 BIN…", "write-verify": "正在写入…",
+          "full-verify": "正在回读校验…", reset: "正在复位 ESC…", "reload-verify": "正在核对复位后的内容…",
         };
         setProgress((previous) => {
           if (previous?.percent === 100 && previous.tone !== "info") return previous;
-          return { ...next, stage: labels[next.stage] ?? next.stage, percent: Math.max(previous?.percent ?? 0, calculated), tone: "info" };
+          return { ...next, detail: "", stage: labels[next.stage] ?? next.stage, percent: Math.max(previous?.percent ?? 0, calculated), tone: "info" };
         });
       }
       if (event.kind === "error" && !operationStore.active() && !backgroundErrorRecorded.current) {
@@ -1097,7 +1097,7 @@ export default function App() {
       try {
         const result = await run(() => bridgeRequest<{ restore_error?: string }>("disconnect", {}, { successText: "已断开网卡" }));
         if (result) setMessage(result.restore_error
-          ? { text: `恢复网卡失败（${result.restore_error}）`, severity: "error", record: false }
+          ? { text: `网卡已断开，但 Windows 网络可能没有恢复（${result.restore_error}）`, severity: "error", record: false }
           : { text: "已断开网卡", severity: "success", record: false });
       } finally {
         setDisconnecting(false);
@@ -1507,7 +1507,7 @@ export default function App() {
             <Button color="inherit" size="small" disabled={busy || disconnectBusy || eepromExclusive || status.cycle_running} onClick={() => void autoIsolate()}>{isolationBusy ? "隔离中…" : "自动隔离"}</Button>
           </span></Tooltip>
           <IconButton color="inherit" size="small" aria-label="关闭" onClick={() => setIsolationDismissed(true)}><CloseRounded fontSize="small" /></IconButton>
-        </Stack>}>这张网卡开着 Windows 协议，它们发出的帧会让从站记转发错误</Alert>}
+        </Stack>}>Windows 协议会干扰 EtherCAT，可自动隔离，会重新连接一次</Alert>}
       {!bridgeStarting && !bridgeAvailable && <Alert severity="error" sx={{ borderRadius: 0, flexShrink: 0 }}>{bridgeExit ? "通信服务已停止" : "通信服务不可用"}，请重启软件</Alert>}
       <Box sx={{ display: "flex", minHeight: 0, flex: 1 }}>
         {status.slaves.length > 0 && <Box component="aside" className="slave-list">

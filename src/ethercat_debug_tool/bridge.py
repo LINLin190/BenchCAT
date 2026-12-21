@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from .al_status import al_status_info
-from .backends.base import DEFAULT_STATE_TRANSITION_TIMEOUT_US, CommunicationError
+from .backends.base import DEFAULT_STATE_TRANSITION_TIMEOUT_US, CommunicationError, EnvironmentError
 from .backends.ethercat_backend import (
     AlControlWriteError,
     EthercatBackend,
@@ -96,6 +96,16 @@ EEPROM_PROGRESS_UI_INTERVAL_S = 0.1
 MANUAL_STATE_REQUEST_TIMEOUT_US = 2_000_000
 RUST_STOP_FOR_SAFE_OP = "请先将该从站切换到 SAFEOP"
 RUST_WHOLE_CYCLE_FAULT = "周期通信已中断，请刷新状态"
+_WHOLE_CYCLE_FAULTS = {
+    "media_disconnected": "周期通信中断：网线断开，请检查网线和从站电源",
+    "timeout": "周期通信中断：从站没有返回数据，请刷新状态",
+}
+_STATION_FAULTS = {
+    "al_state": "AL 状态异常，请看概览",
+    "wkc_mismatch": "WKC 错误，请刷新状态",
+    "station_address": "站地址无应答，请检查从站后重新扫描",
+    "timeout": "没有收到返回帧，请检查连接",
+}
 logger = logging.getLogger(__name__)
 
 
@@ -150,11 +160,9 @@ def _rust_cycle_fault_message(payload: Any) -> str:
         if payload.get("reason") == "dc_lost":
             return "；".join(f"从站 {int(position)} 时钟同步已中断，请刷新状态" for position in positions)
         if positions:
-            return "；".join(
-                f"从站 {int(position)} 周期通信已中断，其他从站仍在运行，请刷新状态"
-                for position in positions
-            )
-        return RUST_WHOLE_CYCLE_FAULT
+            stations = "、".join(str(int(position)) for position in positions)
+            return f"从站 {stations} 已退出周期通信：{_STATION_FAULTS.get(payload.get('reason'), '请刷新状态')}"
+        return _WHOLE_CYCLE_FAULTS.get(payload.get("reason"), RUST_WHOLE_CYCLE_FAULT)
     if isinstance(payload, str):
         return payload
     return RUST_WHOLE_CYCLE_FAULT
@@ -451,6 +459,32 @@ _OPERATION_LABELS = {
 }
 
 
+# These automatic reads leave no history entry, so the message itself says what to do.
+_UNRECORDED_READ_FAILURES = {
+    "bus_topology": "拓扑读取失败，请在总线页点“刷新拓扑”",
+    "sync_mapping": "同步与映射读取失败，请刷新状态",
+    "sdo_read_batch": "对象值读取失败，请检查连接",
+    "bus_counters": "错误计数读取失败，请检查连接",
+    "frame_stats": "主站帧统计读取失败，请检查网卡连接",
+}
+
+
+def _state_read_message(slaves: list[SlaveInfo]) -> str:
+    failed = [slave for slave in slaves if slave.state_error]
+    if any(slave.state_error_kind == "link_disconnected" for slave in failed):
+        return "网卡没有链路，请检查网线和从站电源"
+    silent = [slave for slave in failed if slave.state_error_kind == "no_response"]
+    others = [slave for slave in failed if slave not in silent]
+    parts = []
+    if silent:
+        # Without a returned frame there is no WKC to report.
+        wkc = "（WKC=0）" if all("WKC=0" in slave.state_error for slave in silent) else ""
+        parts.append(f"从站 {'、'.join(str(slave.position) for slave in silent)} 无应答{wkc}")
+    if others:
+        parts.append(f"从站 {'、'.join(str(slave.position) for slave in others)} 状态读取失败")
+    return "；".join(parts) + "，请检查连接"
+
+
 # Describe missing XML sources explicitly while preserving other operation errors.
 def _user_error_message(exc: BaseException, code: str, method: str, mutating: bool) -> str:
     if isinstance(exc, PdoError):
@@ -486,7 +520,9 @@ def _user_error_message(exc: BaseException, code: str, method: str, mutating: bo
     if output_length_error is not None:
         return str(output_length_error)
     if isinstance(exc, StateReadFailure):
-        return "刷新状态失败，请查看各从站状态"
+        return _state_read_message(exc.slaves)
+    if isinstance(exc, EnvironmentError):
+        return str(exc)
     if code == "CANCELLED":
         return "操作已取消"
     if code == "EEPROM_BUSY":
@@ -522,11 +558,13 @@ def _user_error_message(exc: BaseException, code: str, method: str, mutating: bo
     )
     if rust_reason is not None:
         return f"{action}失败：{rust_reason}"
+    if method == "sdo_write" and code == "COMMUNICATION":
+        return "没有收到应答，请重新读取，确认是否写入"
     if mutating and code == "COMMUNICATION":
         return f"无法确认{action}结果，请先刷新状态"
     if code == "VALIDATION":
         return f"{action}失败，请检查输入参数"
-    return f"{action}失败，详情见消息历史"
+    return _UNRECORDED_READ_FAILURES.get(method, f"{action}失败，详情见消息历史")
 
 
 def _structured_error(
@@ -569,7 +607,7 @@ def _structured_error(
     mutating = bool(spec and spec.mutating)
     definite = _find_exception(exc, (
         TopologyChangedError, RustLayoutError, RustUnsupportedLayoutError, RustNotInCycle,
-        RustOutputLength, RustAlError, RustNotSent, RustSdoAbort, StateRequestDisplayError,
+        RustOutputLength, RustAlError, RustNotSent, RustSdoAbort, StateRequestDisplayError, EnvironmentError,
     )) is not None
     error = {
         "code": code,
@@ -2301,7 +2339,7 @@ class BridgeRuntime:
                 raise RuntimeError(f"{profile_name} 不支持软件复位 ESC")
             # A reset drops the links behind the slave, and the scan after it needs a stopped cycle.
             if self._cycle_positions:
-                raise RuntimeError("复位会中断总线通信，请先将处于 OP 的从站切换到 SAFEOP")
+                raise BridgePreconditionError("请先停止周期通信，再复位 ESC")
             try:
                 result = self._audited(
                     "register_reset_ecat",
@@ -2375,8 +2413,12 @@ class BridgeRuntime:
                 except KeyError:
                     pass
                 else:
-                    # Compare only the target range, excluding an odd BIN's adjacent byte.
-                    response["comparison"] = compare_images(target, raw[:len(target)])
+                    # Count only the bytes both sides have; a short read never counts as equal.
+                    compared = compare_images(target[:len(raw)], raw[:len(target)])
+                    response["comparison"] = dataclasses.replace(
+                        compared, equal=compared.equal and len(raw) >= len(target),
+                        target_sha256=hashlib.sha256(target).hexdigest(),
+                    )
             return response
         if method == "eeprom_capacity":
             position = int(params["position"])
@@ -2578,7 +2620,6 @@ class BridgeRuntime:
                     ).flash(
                         position,
                         target,
-                        device,
                         auto_reset=bool(params.get("auto_reset", False)),
                         progress=self._progress,
                         cancel=self.cancel.is_set,

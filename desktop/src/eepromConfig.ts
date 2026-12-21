@@ -1,6 +1,13 @@
-export function resetCycleBlocker(positions: number[] | null | undefined, position: number | undefined, label: string) {
+export function resetCycleBlocker(positions: number[] | null | undefined, position: number | undefined) {
   const others = positions?.filter(item => item !== position);
-  return others?.length ? `从站 ${others.join("、")} 正在周期通信，请先停止周期通信，或关闭“${label}”` : "";
+  return others?.length ? `从站 ${others.join("、")} 正在周期通信，请先停止周期通信，或关闭“写入后复位 ESC”` : "";
+}
+
+/** What still needs attention after the written bytes were read back correctly. */
+export function flashProblem(result: { rediscovered?: boolean | null; reload_verified?: boolean | null; sii_valid?: boolean }) {
+  return result.rediscovered === false ? "烧录完成，但复位后没有找到从站，请给从站断电重启"
+    : result.reload_verified === false ? "烧录完成，但复位后未确认生效，请重新读取"
+    : result.sii_valid === false ? "烧录完成，但这个 BIN 不是有效的 EEPROM 内容，请检查是否选错文件" : "";
 }
 
 /** PDI_SELECT values are decoded as the common mode names from PDI.md. */

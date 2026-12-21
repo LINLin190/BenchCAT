@@ -144,11 +144,9 @@ class RegisterService:
     def read_bus_counters(self, position: int) -> dict[str, Any]:
         requests = [(0x0110, 2), (0x0300, 20)]
         status, counters = self.backend.register_read_many(position, requests, 2000)
-        for (address, size), result in zip(requests, (status, counters), strict=True):
+        for (_, size), result in zip(requests, (status, counters), strict=True):
             if result.wkc != 1 or len(result.data) != size:
-                raise CommunicationError(
-                    f"读取错误计数失败（0x{address:04X}，WKC={result.wkc}）"
-                )
+                raise CommunicationError(f"错误计数读取失败（WKC={result.wkc}），请检查连接")
         data = counters.data
         return {
             "position": position,

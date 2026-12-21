@@ -9,7 +9,7 @@ use windows_sys::Win32::{
 };
 
 pub const VERSION: u32 = 2;
-pub const OFFLINE: &str = "无法连接网卡助手，请重新授权";
+pub const OFFLINE: &str = "网卡助手没有响应，请重启 Windows 服务“BenchCAT 网卡助手”";
 
 pub fn wide(value: &str) -> Vec<u16> {
     value.encode_utf16().chain([0]).collect()

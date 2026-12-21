@@ -7,7 +7,7 @@ import { cycleStore } from "./cycleStore";
 import { layoutTopology } from "./layoutTopology";
 import { slaveDisplayName } from "./pageShared";
 import { currentAlCode, slaveListStateLabel, slaveStateLabel } from "./slaveState";
-import { BUS_COUNTER_MAX, connectedPort, findSuspiciousLinks, isBranchPort, useBusCounters, type busPortConnections, type CounterIncrement } from "./useBusCounters";
+import { BUS_COUNTER_MAX, connectedPort, findSuspiciousLinks, isBranchPort, isLinkSaturated, linkCounters, useBusCounters, type busPortConnections, type CounterIncrement } from "./useBusCounters";
 import { useFrameStats } from "./useFrameStats";
 import { hex, type BusCounterSlave, type BusPort, type BusPortCounters, type BusTopology, type BusTopologySlave, type FrameStats, type SlaveInfo } from "./types";
 
@@ -90,10 +90,12 @@ const chipTone = (value?: number, increase?: number) =>
   value === undefined || value === 0 ? "muted" : increase ? "err" : value === BUS_COUNTER_MAX ? "warn" : undefined;
 
 function linkErrorSummary(errors: SuspiciousLinks[number]["errors"]) {
-  return errors.map(({ port, receive, totalReceive, lostLink, receiveSaturated, lostLinkSaturated }) => {
-    const receiveText = receiveSaturated ? "接收错误已满 255，请清零" : receive ? `接收错误 +${receive}（累计 ${totalReceive}）` : "";
-    const lostLinkText = lostLinkSaturated ? "链路丢失已满 255，请清零" : lostLink ? `链路丢失 +${lostLink}` : "";
-    const changes = [receiveText, lostLinkText].filter(Boolean).join(" · ");
+  return errors.map(({ port, increase, total }) => {
+    const changes = linkCounters.map(field => {
+      const label = counterLabels[counterFields.indexOf(field)];
+      return total[field] === BUS_COUNTER_MAX ? `${label}已满 255，请清零`
+        : increase?.[field] ? `${label} +${increase[field]}（累计 ${total[field]}）` : "";
+    }).filter(Boolean).join(" · ");
     return errors.length > 1 ? `${portLabel(port)} ${changes}` : changes;
   }).join(" · ");
 }
@@ -108,7 +110,7 @@ function BusLinkStatus({ topology, topologyError, counters, links, slaveCount }:
   </span>;
   if (topology?.warning) return status(`无法确定完整拓扑：${topology.warning}`, "warn");
   if (topologyError !== undefined) return null;
-  if (error !== undefined) return status(`读取错误计数失败：${error}`, "err");
+  if (error !== undefined) return status(error, "err");
   if (links.length) {
     const segments = links.slice(0, 3).map(({ from, to }, index) => {
       if (to === "master") return `主站–${from.position}`;
@@ -130,7 +132,10 @@ function BusLinkStatus({ topology, topologyError, counters, links, slaveCount }:
       .map(port => portLabel({ position: slave.position, port }));
   });
   if (inactive.length) return status(`有链路，未通信：${inactive[0]}${inactive.length > 1 ? ` 等 ${inactive.length} 处` : ""}`, "warn", inactive.join("\n"));
-  if ([...(readings?.values() ?? [])].some(slave => "error" in slave)) return status("部分从站读取失败", "warn");
+  const failed = [...(readings?.values() ?? [])].flatMap(slave => "error" in slave ? [slave] : []);
+  if (failed.length) return status(failed.length === 1 ? `从站 ${failed[0].position} ${failed[0].error}`
+    : `从站 ${failed.map(slave => slave.position).join("、")} 错误计数读取失败，请检查连接`, "warn",
+    failed.map(slave => `从站 ${slave.position} ${slave.error}`).join("\n"));
   if (increments.size < slaveCount) return status("正在检查链路…");
   return status("链路正常", "ok");
 }
@@ -214,8 +219,8 @@ function TopologyGraph({ topology, slaves, connections, links, readings, adapter
           const errors = (entryPort === null ? undefined : suspiciousPorts.get(`${node.position}:${entryPort}`))
             ?? (parentPort === null ? undefined : suspiciousPorts.get(`${parent.position}:${parentPort}`));
           const tone = errors ? "err" : toneAt(node.position, entryPort) === "warn" || toneAt(parent.position, parentPort) === "warn" ? "warn" : undefined;
-          const label = errors && (errors.some(error => error.receiveSaturated || error.lostLinkSaturated)
-            ? "255+" : `+${errors.reduce((sum, error) => sum + error.receive + error.lostLink, 0)}`);
+          const label = errors && (isLinkSaturated(errors)
+            ? "255+" : `+${errors.reduce((sum, { increase }) => sum + linkCounters.reduce((total, field) => total + (increase?.[field] ?? 0), 0), 0)}`);
           const labelX = below ? startX : x - side * gap / 2;
           const labelY = below ? startY + (rowHeight - nodeHeight) / 2 : y;
           const portLabelOffset = label ? 13 : 4;
@@ -414,7 +419,7 @@ export function BusPage({ view, session, slaves, topology, topologyError, connec
           <BusLinkStatus topology={topology} topologyError={topologyError} counters={counters} links={links} slaveCount={slaves.length} />
         </div>
         {topologyError !== undefined || !topology
-          ? <div className="bus-topology-empty">{topologyError !== undefined ? `读取拓扑失败：${topologyError}` : "正在读取拓扑…"}</div>
+          ? <div className="bus-topology-empty">{topologyError ?? "正在读取拓扑…"}</div>
           : <TopologyGraph topology={topology} slaves={slaves} connections={connections} links={links} readings={readings}
             adapterName={adapterName} running={running} selectedPosition={selectedPosition}
             onSelect={onSelect} onOpenOverview={onOpenOverview} />}
@@ -495,7 +500,7 @@ export function BusPage({ view, session, slaves, topology, topologyError, connec
                 {node && isExpanded && existingPortIndexes(node).map((index, row, shown) => {
                   const tone = portTone(node.ports[index], index, counts?.dl_status);
                   const peer = connectedPort(connections, slave.position, index);
-                  const label = `端口 ${index} ${peer === undefined ? "未连接" : `→ ${portLabel(peer)}`}`;
+                  const label = `端口 ${index} ${peer !== undefined ? `→ ${portLabel(peer)}` : tone ? "对端未知" : "未连接"}`;
                   // Only the last port row draws a line, so a slave and its ports read as one group.
                   return <tr className="data-row bus-port-row" key={index} data-open={row < shown.length - 1}>
                     <td /><td /><td />
