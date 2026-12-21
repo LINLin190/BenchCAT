@@ -575,7 +575,7 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
         onClick={() => void loadFile(path, itemOrdinal)}
         onDoubleClick={() => void openXmlLocation(path)}
         title={`${path}\n双击打开文件位置`}
-        sx={{ alignItems: "flex-start", gap: 1, borderRadius: 1, border: 1, borderColor: selected ? "primary.main" : "transparent", p: "7px 36px 7px 10px", "& > .esi-icon": { mt: "3px" } }}
+        sx={{ alignItems: "flex-start", gap: 1, borderRadius: 1, border: 1, borderColor: selected ? "primary.main" : "transparent", p: "7px 32px 7px 10px", "& > .esi-icon": { mt: "3px" } }}
       >
         <EsiIcon icon={icon} />
         <EepromFileText path={path} showPath={showPath} byteSize={byteSize} device={itemOrdinal >= 0 ? deviceName : undefined} productCode={productCode} configData={sourceConfig}>

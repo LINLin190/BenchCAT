@@ -64,7 +64,7 @@ export const EepromSources = memo(function EepromSources({ recent, current, disa
     // Reveal paths when equal filenames belong to separate records.
     const showPath = (recentRow ? recentIndex : filteredIndex).duplicateNames.has(fileName(entry.path).toLowerCase());
     return <Box key={entry.path.toLowerCase()} className="eeprom-file-row" sx={{ position: "relative" }}>
-    <ListItemButton disableRipple={false} disabled={disabled} selected={Boolean(current && sameEepromSource(current, entry))} onClick={() => select(entry.path, recentRow ? undefined : entry.ordinal)} title={entry.path} sx={{ alignItems: "flex-start", gap: 1, p: "7px 36px 7px 10px", "& > .esi-icon": { mt: "3px" } }}>
+    <ListItemButton disableRipple={false} disabled={disabled} selected={Boolean(current && sameEepromSource(current, entry))} onClick={() => select(entry.path, recentRow ? undefined : entry.ordinal)} title={entry.path} sx={{ alignItems: "flex-start", gap: 1, p: "7px 32px 7px 10px", "& > .esi-icon": { mt: "3px" } }}>
       <EsiIcon icon={binary ? undefined : icon || libraryIcons.get(fixedEsiKey(entry))} />
       <EepromFileText path={entry.path} showPath={showPath} byteSize={entry.byte_size} device={entry.ordinal >= 0 ? entry.type_name || entry.device_name : undefined} productCode={entry.product_code} configData={entry.config_data} />
     </ListItemButton>
