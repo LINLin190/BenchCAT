@@ -32,7 +32,7 @@ export function SyncMappingCard({ data, error }: { data?: SyncMapping; error?: s
   const verdict = mismatches.length ? `${mismatches.map(sm => "SM" + sm.index).join("、")} 长度不一致`
     : rows.some(row => row.result === "一致") ? "SM 长度一致" : "";
   return <Card variant="outlined" className="ov-mapping"><CardContent>
-    <CardHeading title="同步与映射" action={verdict && <span className="ov-result" data-tone={mismatches.length ? "err" : "ok"}>
+    <CardHeading title="同步与映射" action={verdict && <span className="status-text" data-tone={mismatches.length ? "err" : "ok"}>
       <i className="led" data-tone={mismatches.length ? "err" : "ok"} />{verdict}</span>} />
     {!data ? <Typography variant="body2" color="text.secondary">{error || "读取中…"}</Typography> :
       <div className="ov-mapping-grid">

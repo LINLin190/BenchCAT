@@ -236,9 +236,9 @@ function TopologyGraph({ topology, slaves, connections, links, readings, adapter
             if (event.key === "Enter") { event.preventDefault(); onOpenOverview(position); }
           }}>
           <span className="bus-topology-name"><span className="mono">{position}</span> <span>{name}</span></span>
-          <span className="mono bus-topology-state">
-            <span className="slave-item-state" data-tone={stateTone(slave, shortState)}>{shortState}</span>
-            {!!alCode && <span className="bus-topology-al"> · {hex(alCode)}</span>}
+          <span className="bus-topology-state">
+            <span className={shortState === "未知" ? "slave-item-state" : "mono slave-item-state"} data-tone={stateTone(slave, shortState)}>{shortState}</span>
+            {!!alCode && <span className="bus-al"> · <span className="mono">{hex(alCode)}</span></span>}
           </span>
         </button>;
       })}
@@ -369,7 +369,7 @@ export function BusPage({ slaves, topology, topologyError, connections, levels, 
         </div>
         <table className="data-table bus-table" aria-label="从站在线状态">
           {/* Columns size to their content; the last column takes the spare width, so nothing is clipped at narrow windows. */}
-          <colgroup><col style={{ width: 24 }} />{Array.from({ length: 11 }, (_, index) => <col key={index} />)}<col style={{ width: "100%" }} /></colgroup>
+          <colgroup><col style={{ width: 40 }} />{Array.from({ length: 11 }, (_, index) => <col key={index} />)}<col style={{ width: "100%" }} /></colgroup>
           <thead><tr>
             {/* The header arrow expands or collapses every slave, like a tree table. */}
             <th>{expandablePositions.length > 0 && <button className="coe-chevron bus-chevron" type="button" title={allExpanded ? "收起全部" : "展开全部"}

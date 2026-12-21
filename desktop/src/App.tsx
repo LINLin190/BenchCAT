@@ -427,8 +427,8 @@ const OverviewPage = memo(function OverviewPage({ slave, status, busy, stateRequ
                 <Typography className="section-label">当前状态</Typography>
                 {isSlaveStateUnknown(slave) ? <UnknownStateChip /> : <StateChip state={slave.state} error={Boolean((slave.raw_state ?? slave.state) & 0x10)} />}
                 <Typography className="section-label">AL 状态码</Typography>
-                <Typography className="mono ov-strong">{alCode === undefined ? "—" : `${hex(alCode)} · ${alInfo.name}`}</Typography>
-                <Typography className="ov-pdo-label">过程数据 输入 <b className="mono">{slave.input_size == null ? "—" : `${slave.input_size} B`}</b> · 输出 <b className="mono">{slave.output_size == null ? "—" : `${slave.output_size} B`}</b></Typography>
+                <Typography className="ov-strong">{alCode === undefined ? "—" : <><span className="mono">{hex(alCode)}</span> · {alInfo.name}</>}</Typography>
+                <Typography className="ov-pdo-label"><span>过程数据</span>输入<b className="mono">{slave.input_size == null ? "—" : `${slave.input_size} B`}</b><i>·</i>输出<b className="mono">{slave.output_size == null ? "—" : `${slave.output_size} B`}</b></Typography>
               </Box>
               {warning && <div className="ov-fault"><ErrorRounded fontSize="small" />
                 <div><b>EEPROM 未加载，从站程序不能访问过程数据</b><div>{warning}</div></div>
@@ -1478,7 +1478,7 @@ export default function App() {
                 <StateSelector key={status.session_id} state={busState} disabled={Boolean(busStateBlockedReason)} onRequest={requestBusState} label="全部从站状态控制" />
               </span>
             </Tooltip>
-            {mixedStates && <span className="toolbar-states mono">{mixedStates}</span>}
+            {mixedStates && <span className="toolbar-states">{mixedStates}</span>}
           </>}
           <Box sx={{ display: "flex", alignItems: "center", justifyContent: "flex-end", flex: "0 1 auto", minWidth: 0, ml: "auto", gap: 1 }}>
             {/* While connected the adapter cannot change, so its name replaces the select in the same place. */}
@@ -1526,9 +1526,7 @@ export default function App() {
           {/* One header for every page: page name, selected slave, and page-level actions. */}
           <Box className="page-header">
             <Typography component="h1" className="page-header-title">{pageTitles[page]}</Typography>
-            {page === "bus" && hasSlaves ? <Typography noWrap className="page-header-slave">
-              {status.slaves.length} 个从站
-            </Typography> : slave && <>
+            {page !== "bus" && slave && <>
               <Typography noWrap className="page-header-slave" onContextMenu={(event) => openSlaveContextMenu(event, slave.position)} title={slaveDisplayName(slave)}><EsiIcon icon={slaveIcon(slave)} />从站 {slave.position} · {slaveDisplayName(slave)}</Typography>
               {page !== "overview" && (isSlaveStateUnknown(slave) ? <UnknownStateChip /> : page === "registers" && slave.state === 1 ? null : <StateChip state={slave.state} error={Boolean((slave.raw_state ?? slave.state) & 0x10)} />)}
             </>}

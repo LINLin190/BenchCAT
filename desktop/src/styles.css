@@ -58,7 +58,7 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .workbench-toolbar .MuiSelect-select { padding-top: 5px; padding-bottom: 5px; }
 /* States which slaves the selector beside it acts on; the overview card names its own slave. */
 .toolbar-scope.MuiTypography-root { flex-shrink: 0; font-size: 12px; font-weight: 600; white-space: nowrap; }
-.toolbar-states { white-space: nowrap; color: var(--bc-ink-3); font-size: 11.5px; flex-shrink: 0; }
+.toolbar-states { white-space: nowrap; color: var(--bc-ink-3); font-size: 12px; flex-shrink: 0; }
 .toolbar-divider { width: 1px; height: 20px; background: var(--bc-line); flex-shrink: 0; margin: 0 6px; }
 .connection-status { display: flex; align-items: center; gap: 8px; min-width: 0; flex-shrink: 1; }
 .connection-status-label { font-size: 13px; font-weight: 600; white-space: nowrap; }
@@ -175,22 +175,25 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .overview-cards .MuiCardContent-root { padding: 16px; min-width: 0; }
 .overview-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 12px; align-items: stretch; }
 .overview-grid > .MuiCard-root { min-width: 0; }
-/* Hardware details span both columns; the two summary cards share one bottom edge with their disclosure buttons. */
+/* Details open below and span both columns; the raw bytes and disclosure buttons of the two cards share one line. */
 .overview-diagnostics { grid-column: 1 / -1; display: grid; grid-template-columns: inherit; gap: 12px; }
 .overview-diagnostics > .ov-diagnostic-card { grid-row: 1; min-width: 0; display: flex; flex-direction: column; }
 .overview-diagnostics > .ov-diagnostic-card > .ov-card-body { flex: 1; }
-.overview-diagnostics .ov-card-tail { margin-top: auto; }
+.overview-diagnostics .ov-card-tail { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; margin-top: auto; padding-top: 10px; }
+.ov-card-tail .ov-raw-row { width: 100%; }
 .overview-diagnostics > .ov-diagnostic-card:first-child { grid-column: 1; }
-.overview-diagnostics > .ov-diagnostic-card:last-child { grid-column: 2; }
-.ov-hardware-details { grid-column: 1 / -1; grid-row: 2; min-width: 0; }
+.overview-diagnostics > .ov-diagnostic-card ~ .ov-diagnostic-card { grid-column: 2; }
+.ov-details { grid-column: 1 / -1; min-width: 0; }
 .ov-card-summary { min-width: 0; display: flex; flex-direction: column; }
 .ov-runtime { grid-column: 1 / -1; }
 .ov-runtime-facts { display: grid; grid-template-columns: max-content max-content max-content minmax(0, 1fr) max-content; align-items: center; gap: 8px 14px; min-height: 30px; }
 .ov-runtime-facts > :nth-child(3), .ov-runtime-facts > :nth-child(5) { border-left: 1px solid var(--bc-line-soft); padding-left: 18px; }
-.ov-runtime-facts .mono.ov-strong { font-size: 13.5px; }
+.ov-runtime-facts .ov-strong { font-size: 13px; }
+.ov-runtime-facts .ov-strong .mono { font-size: 13.5px; }
 .ov-pdo-label { font-size: 12px !important; font-weight: 400 !important; color: var(--bc-ink-3); white-space: nowrap; }
-.ov-pdo-label b { margin: 0 12px 0 6px; font-size: 13.5px; font-weight: 600; color: var(--bc-ink); }
-.ov-pdo-label b:last-child { margin-right: 0; }
+.ov-pdo-label span { margin-right: 12px; }
+.ov-pdo-label b { margin-left: 6px; font-size: 13.5px; font-weight: 600; color: var(--bc-ink); }
+.ov-pdo-label i { margin: 0 8px; font-style: normal; }
 .ov-runtime-actions, .ov-sync { display: flex; align-items: center; gap: 14px; min-height: 44px; border-top: 1px solid var(--bc-line-soft); padding-top: 12px; margin-top: 12px; }
 .ov-runtime-actions .overview-state-buttons { width: 320px; }
 .ov-sync-field { display: flex; align-items: center; gap: 8px; padding-left: 12px; border-left: 1px solid var(--bc-line-soft); }
@@ -235,19 +238,11 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .ov-raw-row { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; padding: 6px 10px; background: var(--bc-well); border: 1px solid var(--bc-line-soft); border-radius: 4px; }
 .ov-raw-row .MuiTypography-caption { color: var(--bc-ink-4); }
 .ov-hexline { letter-spacing: 0.04em; overflow-wrap: anywhere; }
-.ov-group-title { display: block; margin-bottom: 6px; color: var(--bc-ink-3); }
-.ov-group-title b { color: var(--bc-ink); }
-
-.ov-word-table .MuiTableCell-root:first-of-type { width: 76px; }
-.ov-word-table .MuiTableCell-root:nth-of-type(2) { width: 92px; }
-.ov-word-table .ov-col-text { font-size: 12px; line-height: 1.5; }
-.ov-word-table .MuiTableCell-root { height: 32px; padding-top: 4px; padding-bottom: 4px; }
-.ov-word-table .MuiTableCell-root.MuiTableCell-root:first-of-type { padding-left: 0; }
-.ov-word-table .MuiTableCell-root.MuiTableCell-root:last-of-type { padding-right: 0; }
-.ov-card-tail { padding-top: 10px; }
+.ov-detail-table { table-layout: fixed; }
+.ov-detail-table .MuiTableCell-root { text-align: left; }
+.ov-detail-table .ov-col-text { overflow-wrap: anywhere; }
 .ov-card-body { display: flex; flex-direction: column; }
-.ov-eeprom-head.panel-head { justify-content: flex-start; gap: 10px; }
-.ov-eeprom-head .MuiButton-root { margin-left: auto; }
+.ov-eeprom-head > .status-text { margin-left: auto; }
 .ov-fault { display: flex; align-items: flex-start; gap: 8px; margin-top: 12px; padding: 8px 12px; background: var(--bc-err-soft); border: 1px solid var(--bc-line-soft); border-radius: 4px; font-size: 12.5px; line-height: 20px; color: var(--bc-err); }
 .ov-fault b + div { color: var(--bc-ink-2); }
 .ov-check.kv-identity, .ov-config.kv-identity { height: 32px; gap: 8px; font-size: 12px; color: var(--bc-ink-3); }
@@ -258,8 +253,8 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .ov-config > span:last-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ov-result { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--bc-ink); }
 .ov-result .led[data-tone] { width: 7px; height: 7px; box-shadow: none; }
-.ov-diagnostic-card span[data-tone="err"]:not(.state-tag), .ov-mapping .ov-result[data-tone="err"] { color: var(--bc-err); }
-.ov-diagnostic-card span[data-tone="warn"]:not(.state-tag) { color: var(--bc-warn); }
+.ov-diagnostic-card span[data-tone="err"], .ov-mapping .ov-result[data-tone="err"] { color: var(--bc-err); }
+.ov-diagnostic-card span[data-tone="warn"] { color: var(--bc-warn); }
 .ov-diagnostic-card .ov-raw-row { min-height: 34px; }
 .ov-diagnostic-card .ov-hexline { font-size: 12px; letter-spacing: 0; }
 .ov-mapping { grid-column: 1 / -1; }
@@ -267,10 +262,10 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .ov-mapping-grid .ov-mapping-title, .ov-mapping-grid .MuiTableCell-head { background: transparent; color: var(--bc-ink-3); font-size: 12px; height: 32px; line-height: 24px; padding-block: 4px; border-bottom: 1px solid var(--bc-line-soft); }
 .ov-mapping-grid .kv-identity { grid-template-columns: 100px minmax(0, 1fr); gap: 8px; }
 .ov-mapping-grid .MuiTable-root { align-self: start; }
+.ov-mapping-grid .MuiTableRow-root:last-child > td { border-bottom: 0; }
 .ov-mapping-grid .MuiTableCell-root { white-space: nowrap; height: 32px; padding: 4px 6px; }
 .ov-mapping-grid .MuiTableCell-root.MuiTableCell-root:first-of-type { padding-left: 0; }
-.ov-eeprom-details { display: grid; gap: 12px; padding-top: 12px; margin-top: 12px; border-top: 1px solid var(--bc-line-soft); }
-.ov-eeprom-details > section + section { border-top: 1px solid var(--bc-line-soft); padding-top: 14px; }
+.ov-eeprom-details { display: grid; gap: 16px; }
 .ov-disclosure.MuiButton-root { min-height: 26px; padding: 2px 6px; margin-left: -6px; font-weight: 600; font-size: 12.5px; color: var(--bc-accent); }
 .ov-disclosure.MuiButton-root:hover { background: var(--bc-accent-soft); }
 /* A text button that ends a row lets its padding hang into the gutter so its label meets the 16px content edge. */
@@ -658,16 +653,19 @@ button.bus-topology-node:focus-visible { outline: 2px solid var(--bc-accent); ou
 .bus-topology-name { overflow: hidden; text-overflow: ellipsis; }
 .bus-topology-name > :first-child { color: var(--bc-ink-3); font-size: 12px; }
 .bus-topology-state, .bus-topology-state .slave-item-state { font-size: 11.5px; }
-.bus-topology-al { color: var(--bc-err); }
 .bus-slave-actions { display: flex; align-items: center; gap: 12px; color: var(--bc-ink-3); font-size: 12px; white-space: nowrap; }
 .bus-slave-actions .MuiButton-root { font-size: 12px; height: 28px; }
 .bus-saturated-hint { color: var(--bc-warn); }
 .bus-slave-actions [data-tone="muted"] { color: var(--bc-ink-4); }
 .bus-slave-actions [data-tone="warn"] { color: var(--bc-warn); }
 .bus-slave-actions [data-tone="err"] { color: var(--bc-err); }
-.bus-table { table-layout: auto; width: calc(100% - 32px); margin: 0 16px; }
+/* Rules and the selected row run to the card edges, as in every other list. */
+.bus-table { table-layout: auto; }
 .bus-table th, .bus-table td { padding: 0 6px; }
-.bus-table th:first-child, .bus-table td:first-child, .bus-table th:last-child, .bus-table td:last-child { padding: 0; }
+.bus-table th:first-child, .bus-table td:first-child { padding: 0 0 0 16px; }
+.bus-table th:last-child, .bus-table td:last-child { padding: 0 16px 0 0; }
+/* The card edge closes these tables; a rule on the last row would double it. */
+.bus-table tr:last-child td, .slave-ports-table tbody tr:last-child td, .bus-master-table tbody tr:last-child td { border-bottom: 0; }
 .bus-chevron { width: 24px; height: 24px; padding: 0; border: 0; background: transparent; color: var(--bc-ink-3); cursor: pointer; }
 .bus-chevron:hover { color: var(--bc-ink); }
 .bus-chevron[aria-expanded="true"] .MuiSvgIcon-root { transform: rotate(90deg); }

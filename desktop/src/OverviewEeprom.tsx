@@ -27,13 +27,13 @@ export function OverviewEeprom({ slave, profile, disabled, onFlash, onReset }: {
   const disclosure = useDisclosure("详情", "eeprom-details");
   const checks = { "EEPROM 类型": type, "读取": read, "校验": crc, "加载": load, "配置": config };
 
-  return (
+  return <>
     <Card variant="outlined" className="ov-diagnostic-card">
       <CardContent className="ov-card-body">
         <div className="ov-card-summary">
           <Box className="panel-head ov-eeprom-head">
             <Typography variant="h6" className="panel-head-title">EEPROM 诊断</Typography>
-            <span className="state-tag" data-tone={tag.tone}><span className="led" />{tag.text}</span>
+            <span className="status-text" data-tone={tag.tone}><span className="led" data-tone={tag.tone} />{tag.text}</span>
             {action && <Button size="small" variant="outlined" disabled={action === "复位 ESC" && disabled}
               onClick={action === "复位 ESC" ? onReset : onFlash}>{action}</Button>}
           </Box>
@@ -58,59 +58,63 @@ export function OverviewEeprom({ slave, profile, disabled, onFlash, onReset }: {
               <span title={row.note}>{row.note}</span>
             </div>)}
           </div>
-          <Box className="ov-raw-row" sx={{ mt: 1.25 }}>
+        </div>
+        <div className="ov-card-tail">
+          <Box className="ov-raw-row">
             <Typography variant="caption" className="mono">0x0000–0x000F</Typography>
             <Typography variant="body2" className="mono ov-strong ov-hexline">
               {prefix ? prefix.raw.split(" ").map((byte, index) =>
                 <span key={index} data-tone={index === 14 && crc.text === "错误" ? "err" : undefined}>{index ? " " : ""}{byte}</span>) : "—"}
             </Typography>
           </Box>
+          {disclosure.button}
         </div>
-        <span className="ov-card-tail">{disclosure.button}</span>
-        {/* Detail: the prefix word decode and the control/status bit fields. */}
-        <Collapse in={disclosure.expanded} id={disclosure.controls} unmountOnExit>
-          <div className="ov-eeprom-details">
-            {prefix && <section>
-              <Typography variant="caption" className="mono ov-group-title">配置区 · 前 16 字节解析</Typography>
-              <TableContainer>
-                <Table size="small" className="overview-data-table ov-word-table">
-                  <HeadRow labels={["字地址", "值", "说明"]} />
-                  <TableBody>
-                    {prefix.words.map((row) => (
-                      <TableRow key={row.word} hover>
-                        <TableCell className="mono ov-nowrap">{row.word}</TableCell>
-                        <TableCell className="mono ov-nowrap">{row.value}</TableCell>
-                        <TableCell className="ov-col-text">{row.parse}</TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </TableContainer>
-            </section>}
-            {status && <section>
-              <Typography variant="caption" className="mono ov-group-title">控制 / 状态 · 0x0502–0x0503 · <b>{status.raw}</b> · BIN {status.binary}</Typography>
-              <TableContainer>
-                <Table size="small" className="overview-data-table">
-                  <HeadRow labels={BIT_TABLE_COLUMNS} />
-                  <TableBody>
-                    {status.fields.map((field) => (
-                      <TableRow key={field.bits} className={field.error ? "ov-row-error" : undefined}>
-                        <TableCell className="mono ov-col-bit">{field.bits}</TableCell>
-                        <TableCell>{field.name}</TableCell>
-                        <TableCell className="mono ov-col-num">{field.binary}</TableCell>
-                        <TableCell className="ov-col-text">
-                          {field.description}
-                          {field.detail ? <Typography component="span" variant="caption" color="text.secondary">（{field.detail}）</Typography> : null}
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </TableContainer>
-            </section>}
-          </div>
-        </Collapse>
       </CardContent>
     </Card>
-  );
+    {/* Detail: the prefix word decode and the control/status bit fields. */}
+    <Collapse className="ov-details" in={disclosure.expanded} id={disclosure.controls} unmountOnExit>
+      <Card variant="outlined"><CardContent className="ov-eeprom-details">
+        {prefix && <section>
+          <Typography className="ov-section-title">配置区 · 前 16 字节</Typography>
+          <TableContainer>
+            <Table size="small" className="overview-data-table ov-detail-table">
+              <colgroup><col style={{ width: 148 }} /><col style={{ width: 180 }} /><col /></colgroup>
+              <HeadRow labels={["字地址", "值", "说明"]} />
+              <TableBody>
+                {prefix.words.map((row) => (
+                  <TableRow key={row.word} hover>
+                    <TableCell className="mono ov-nowrap">{row.word}</TableCell>
+                    <TableCell className="mono ov-nowrap">{row.value}</TableCell>
+                    <TableCell className="ov-col-text">{row.parse}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </TableContainer>
+        </section>}
+        {status && <section>
+          <Typography className="ov-section-title">控制 / 状态 · 0x0502–0x0503 · {status.raw}</Typography>
+          <TableContainer>
+            <Table size="small" className="overview-data-table ov-detail-table">
+              <colgroup><col style={{ width: 148 }} /><col style={{ width: 180 }} /><col style={{ width: 92 }} /><col /></colgroup>
+              <HeadRow labels={BIT_TABLE_COLUMNS} />
+              <TableBody>
+                {status.fields.map((field) => (
+                  <TableRow key={field.bits} className={field.error ? "ov-row-error" : undefined}>
+                    <TableCell className="mono ov-col-bit">{field.bits}</TableCell>
+                    <TableCell>{field.name}</TableCell>
+                    <TableCell className="mono ov-col-num">{field.binary}</TableCell>
+                    <TableCell className="ov-col-text">
+                      {field.description}
+                      {field.detail ? <Typography component="span" variant="caption" color="text.secondary">（{field.detail}）</Typography> : null}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </TableContainer>
+        </section>}
+      </CardContent></Card>
+    </Collapse>
+  </>;
 }

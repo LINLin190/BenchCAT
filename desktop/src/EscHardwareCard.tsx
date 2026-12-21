@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Alert, Box, Card, CardContent, Collapse, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography } from "@mui/material";
+import { Alert, Box, Card, CardContent, Collapse, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography } from "@mui/material";
 import { CardHeading, useDisclosure } from "./OverviewDisclosure";
 import { decodeEscHardware, hardwareFamily } from "./escHardware";
 import type { SlaveInfo } from "./types";
@@ -55,22 +55,22 @@ export function EscHardwareCard({ slave, profile, modelControl, modelNote, ident
       {modelNote}
       {!decoded ? <Alert severity={slave.esc_hardware_error ? "warning" : "info"} sx={{ mt: 1 }}>
           {slave.esc_hardware_error ? "无法读取硬件信息，可重新扫描" : "无硬件信息"}
-        </Alert> : <>
-        <Stack direction="row" className="ov-raw-row" sx={{ mt: 1.25 }}>
+        </Alert> : null}
+      </div>
+      {decoded && <div className="ov-card-tail">
+        <div className="ov-raw-row">
           <Typography variant="caption" className="mono">0x0E00–0x0E07</Typography>
           <Typography variant="body2" className="mono ov-strong ov-hexline">{decoded.bytes.join(" ")}</Typography>
-        </Stack>
-
-      </>}
-      </div>
-      {decoded && <span className="ov-card-tail">{disclosure.button}</span>}
+        </div>
+        {disclosure.button}
+      </div>}
     </CardContent>
     </Card>
-      {decoded && <Collapse className="ov-hardware-details" in={disclosure.expanded} id={disclosure.controls} unmountOnExit>
+      {decoded && <Collapse className="ov-details" in={disclosure.expanded} id={disclosure.controls} unmountOnExit>
         <Card variant="outlined"><CardContent>
           <Typography className="ov-section-title">ESC 硬件信息 · 0x0E00–0x0E07</Typography>
           <TableContainer sx={{ mt: 0.75 }}>
-            <Table size="small" className="overview-data-table" sx={{ tableLayout: "fixed", "& td": { overflowWrap: "anywhere" } }}>
+            <Table size="small" className="overview-data-table ov-detail-table">
               <colgroup><col style={{ width: 148 }} /><col style={{ width: 180 }} /><col style={{ width: 92 }} /><col /></colgroup>
               <TableHead><TableRow>{["地址", "名称", "值", "说明"].map((label) => <TableCell key={label} scope="col">{label}</TableCell>)}</TableRow></TableHead>
               <TableBody>
