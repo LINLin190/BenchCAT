@@ -460,7 +460,7 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
             {({ listButton, revealButton, warning }) => <EepromSummaryColumn title="待烧录目标"
               headerActions={listButton} warning={warning} dragOver={sourceDragOver}
               footer={<>
-                <Stack component="label" direction="row" alignItems="center" sx={{ flexShrink: 0 }}><Switch size="small" checked={autoResetEsc} disabled={operationInProgress || deviceOperationsBlocked} onChange={(event) => onAutoResetChange(event.target.checked)} inputProps={{ "aria-label": "写入后复位 ESC" }} /><Typography variant="body2">写入后复位 ESC</Typography></Stack>
+                <Stack component="label" direction="row" alignItems="center" gap={1} sx={{ flexShrink: 0 }}><Switch size="small" checked={autoResetEsc} disabled={operationInProgress || deviceOperationsBlocked} onChange={(event) => onAutoResetChange(event.target.checked)} inputProps={{ "aria-label": "写入后复位 ESC" }} /><Typography variant="body2">写入后复位 ESC</Typography></Stack>
                 <Tooltip title={blockers.join("；")}><span><Button size="small" variant="contained" disableRipple={false} disabled={!canFlash} startIcon={<MemoryRounded />} onClick={() => void flash()}>烧录 EEPROM</Button></span></Tooltip>
               </>}
               emptyState={!esi && !bin ? <Stack spacing={0.75} alignItems="center" justifyContent="center" sx={{ flex: 1, minHeight: 100, p: 3, textAlign: "center" }}><Button size="small" variant="outlined" disableRipple={false} startIcon={<FolderOpenRounded />} disabled={sourceDisabled} onClick={() => void selectFile()}>选择 XML/BIN</Button>{!dragOver && <Typography variant="body2" color="text.secondary">选择或拖入 XML/BIN 文件</Typography>}</Stack> : undefined}

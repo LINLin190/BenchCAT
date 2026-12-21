@@ -190,7 +190,7 @@ export const theme = createTheme({
     // Windows 11 toggle: outlined track and thumb, accent fill when on.
     MuiSwitch: {
       styleOverrides: {
-        root: { width: 40, height: 20, padding: 0, overflow: "visible", margin: "0 8px 0 0" },
+        root: { width: 40, height: 20, padding: 0, overflow: "visible" },
         switchBase: {
           padding: 0, margin: 4, color: t.ink3, transition: "transform 140ms ease-out",
           "&.Mui-checked": { transform: "translateX(20px)", color: "#FFFFFF" },
