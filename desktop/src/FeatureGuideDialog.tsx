@@ -3,6 +3,8 @@ import { Box, Button, Dialog, DialogContent, DialogTitle, IconButton, Stack, Too
 import { CloseRounded, DescriptionOutlined, DeveloperBoardRounded, DriveFolderUploadRounded, MenuBookRounded, PauseRounded, PlayArrowRounded, ReplayRounded } from "@mui/icons-material";
 import "./featureGuide.css";
 
+const appIconUrl = new URL("../src-tauri/icons/icon.png", import.meta.url).href;
+
 type GuideTopic = "slave" | "xml" | "drop" | "manual";
 const guides = {
   slave: {
@@ -62,11 +64,11 @@ function DemoCursor({ x, y, label, pulseKey }: { x: number; y: number; label?: s
 }
 
 function cursorPosition(topic: GuideTopic, step: number) {
-  if (topic === "drop") return [[273, 231], [126, 148], [764, 229], [836, 198], [126, 194], [749, 164], [860, 483]][step];
-  if (topic === "manual") return [[32, 183], [428, 218], [768, 390], [560, 240], [648, 103]][step];
+  if (topic === "drop") return [[289, 231], [147, 136], [766, 259], [879, 194], [184, 194], [768, 98], [862, 483]][step];
+  if (topic === "manual") return [[52, 183], [472, 216], [881, 392], [560, 240], [648, 103]][step];
   const explorer = topic === "xml";
-  if (step >= (explorer ? 3 : 2)) return step === 2 ? [164, 412] : step === 3 ? [766, 151] : [793, 467];
-  return explorer ? step === 2 ? [436, 277] : [356, 176] : step === 1 ? [196, 158] : [178, 111];
+  if (step >= (explorer ? 3 : 2)) return step === 2 ? [257, 412] : step === 3 ? [766, 151] : [793, 467];
+  return explorer ? step === 2 ? [476, 277] : [356, 176] : step === 1 ? [250, 158] : [178, 111];
 }
 
 type NavId = "bus" | "coe" | "overview" | "registers" | "eeprom" | "process";
@@ -117,6 +119,7 @@ function WorkbenchShell({
 }) {
   const railW = compact ? 50 : 64;
   const toolbarH = compact ? 38 : 48;
+  const iconSize = compact ? 22 : 28;
   const listW = compact ? 162 : 228;
   const headerH = compact ? 36 : 46;
   const statusH = compact ? 24 : 28;
@@ -149,8 +152,7 @@ function WorkbenchShell({
     <path d={`M${listX} ${y}V${y + height}M${x} ${y + toolbarH}H${x + width}M${contentX} ${y + toolbarH}V${statusY}M${listX} ${bodyY}H${x + width}M${listX} ${statusY}H${x + width}${compact ? "" : `M${x} ${y + height - 0.5}H${x + width}`}`} stroke="var(--bc-line)" />
 
     {/* Brand logo */}
-    <rect x={x + (railW - 22) / 2} y={y + (toolbarH - 22) / 2} width="22" height="22" rx="5" fill="var(--bc-accent)" />
-    <path d={`M${x + railW / 2 - 5} ${toolCy - 5}H${x + railW / 2 + 2}C${x + railW / 2 + 5} ${toolCy - 5} ${x + railW / 2 + 5} ${toolCy} ${x + railW / 2 + 2} ${toolCy}H${x + railW / 2 - 5}M${x + railW / 2 - 5} ${toolCy}H${x + railW / 2 + 3}C${x + railW / 2 + 6} ${toolCy} ${x + railW / 2 + 6} ${toolCy + 5} ${x + railW / 2 + 3} ${toolCy + 5}H${x + railW / 2 - 5}`} fill="none" stroke="var(--bc-surface)" strokeWidth="2.1" strokeLinecap="round" />
+    <image href={appIconUrl} x={x + (railW - iconSize) / 2} y={toolCy - iconSize / 2} width={iconSize} height={iconSize} preserveAspectRatio="xMidYMid meet" />
 
     {/* Primary rail navigation */}
     {navItems.map(([id, label], i) => {
@@ -269,7 +271,7 @@ function QuickFlashModal({
   const cardW = (boxW - 10) / 2;
   const targetX = boxX + cardW + 10;
   const compareY = cardY + cardH + 10;
-  const selectY = cardY + 61;
+  const selectY = cardY + (dragOver ? 67 : 61);
   const flashW = 86;
   const flashX = x + width - 14 - flashW;
   const loaded = mode !== "empty";
@@ -306,7 +308,7 @@ function QuickFlashModal({
     <rect x={x + 1} y={y + headH} width={leftW - 1} height={height - headH - footH} fill="var(--bc-well)" />
     <rect x={rightX} y={y + headH} width={width - leftW - 1} height={height - headH - footH} fill="var(--bc-canvas)" />
     <rect x={x + 1} y={y + headH} width={leftW - 1} height="34" fill="var(--bc-surface)" />
-    {["最近烧录", "收藏列表 2"].map((label, i) => {
+    {["最近烧录", "★ 收藏列表 2"].map((label, i) => {
       const selected = i === Number(xml);
       return <g key={label}>
         <text x={x + leftW * (i + 0.5) / 2} y={y + headH + 21} textAnchor="middle" fontSize="11" fontWeight={selected ? 600 : undefined} fill={selected ? "var(--bc-ink)" : "var(--bc-ink-3)"}>{label}</text>
@@ -328,7 +330,7 @@ function QuickFlashModal({
         <text x={x + 40} y={rowY + 20} fontSize="11" fontWeight="600">{name}</text>
         <text x={x + 40} y={rowY + 36} fontSize="9.5" fill="var(--bc-ink-3)">{metadata}</text>
         <text x={x + 40} y={rowY + 50} fontSize="9.5" fill="var(--bc-ink-3)">{pdi}</text>
-        {xml && <text x={rightX - 22} y={rowY + 20} textAnchor="middle" fontSize="13" fill="var(--bc-ink-2)">★</text>}
+        {xml && i === 0 && <text x={rightX - 24} y={rowY + 20} textAnchor="middle" fontSize="13" fill="var(--bc-ink-3)">★</text>}
       </g>;
     }) : <text x={x + leftW / 2} y={y + headH + 156} textAnchor="middle" fontSize="11" fontWeight="600" fill="var(--bc-ink-3)">暂无最近烧录</text>}
 
@@ -424,14 +426,18 @@ function OverviewContent() {
     <rect x="378" y="150" width="50" height="20" rx="3" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
     <circle cx="388" cy="160" r="3" fill="none" stroke="var(--bc-ink-4)" strokeWidth="1.3" />
     <text className="guide-mono" x="396" y="164" fontSize="10" fontWeight="600" fill="var(--bc-ink-2)">INIT</text>
-    <path d="M442 151V169M782 151V169" stroke="var(--bc-line-soft)" />
+    <path d="M442 151V169M746 151V169" stroke="var(--bc-line-soft)" />
     <text x="454" y="164" fontSize="11" fill="var(--bc-ink-3)">AL 状态码</text>
     <text className="guide-mono" x="514" y="164" fontSize="11.5">0x0000</text>
     <text x="562" y="164" fontSize="11.5">· 无错误</text>
-    <text x="762" y="164" fontSize="10.5" fill="var(--bc-ink-3)">过程数据 输入</text>
-    <text className="guide-mono" x="836" y="164" fontSize="11" fontWeight="600">0 B</text>
-    <text x="862" y="164" fontSize="10.5" fill="var(--bc-ink-3)">· 输出</text>
-    <text className="guide-mono" x="898" y="164" fontSize="11" fontWeight="600">0 B</text>
+    <text x="932" y="164" textAnchor="end" fontSize="10.5" fill="var(--bc-ink-3)">
+      <tspan>过程数据</tspan>
+      <tspan dx="12">输入</tspan>
+      <tspan dx="6" className="guide-mono" fontSize="11" fontWeight="600" fill="var(--bc-ink)">0 B</tspan>
+      <tspan dx="8">·</tspan>
+      <tspan dx="8">输出</tspan>
+      <tspan dx="6" className="guide-mono" fontSize="11" fontWeight="600" fill="var(--bc-ink)">0 B</tspan>
+    </text>
 
     <text x="320" y="200" fontSize="11" fill="var(--bc-ink-3)">状态请求</text>
     <rect x="378" y="184" width="212" height="24" rx="4" fill="var(--bc-well)" stroke="var(--bc-line)" />
@@ -468,15 +474,13 @@ function OverviewContent() {
         {i < 4 && <path d={`M320 ${ry + 9}H558`} stroke="var(--bc-line-soft)" />}
       </g>;
     })}
-    <text x="320" y="470" fontSize="10.5" fontWeight="600" fill="var(--bc-accent)">展开详情 ⌄</text>
 
     {/* Bottom-right: EEPROM Diagnostics card */}
     <rect x="584" y="262" width="364" height="220" rx="6" fill="var(--bc-surface)" stroke="var(--bc-line)" />
     <text x="600" y="285" fontSize="12.5" fontWeight="600">EEPROM 诊断</text>
     <path d="M584 298H948" stroke="var(--bc-line-soft)" />
-    <rect x="686" y="271" width="58" height="19" rx="3" fill="#F0F8F3" stroke="#A8D5BA" />
-    <circle cx="696" cy="280.5" r="3.2" fill="var(--bc-ok-led)" />
-    <text x="703" y="284.5" fontSize="10.5" fontWeight="600" fill="var(--bc-ok)">已加载</text>
+    <circle cx="892" cy="280.5" r="3.2" fill="var(--bc-ok-led)" />
+    <text x="932" y="284.5" textAnchor="end" fontSize="10.5" fill="var(--bc-ink-2)">已加载</text>
     {[
       ["读取", "已读取", "0x0502 = 0x0081"],
       ["校验", "正确", "CRC 0x9D"],
@@ -492,7 +496,10 @@ function OverviewContent() {
         {i < 3 && <path d={`M600 ${ry + 9.5}H932`} stroke="var(--bc-line-soft)" />}
       </g>;
     })}
-    <text x="600" y="469" fontSize="11" fontWeight="600" fill="var(--bc-accent)">展开详情</text>
+    {[320, 600].map(x => <g key={x}>
+      <text x={x} y="469" fontSize="11" fontWeight="600" fill="var(--bc-accent)">展开详情</text>
+      <path d={`M${x + 51} 464l3 3 3-3`} fill="none" stroke="var(--bc-accent)" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+    </g>)}
   </g>;
 }
 
@@ -519,11 +526,10 @@ function FileDropScene({ step }: { step: number }) {
     {/* Right: Quick Flash modal (steps 4-6) or BenchCAT EEPROM page (steps 0-3) */}
     {quickFlash ? <QuickFlashModal x={248} y={42} width={696} height={462} mode={loaded ? "bin" : "empty"} dragOver={step === 5} highlightFlash={step === 6} /> : <WorkbenchShell x={248} y={42} width={696} height={462} compact activeNav="eeprom" pageTitle="EEPROM" showStateTag>
       {/* Current device card */}
-      <rect x="470" y="126" width="214" height="222" rx="6" fill="var(--bc-surface)" stroke="var(--bc-line)" />
+      <rect x="470" y="126" width="214" height="256" rx="6" fill="var(--bc-surface)" stroke="var(--bc-line)" />
       <text x="482" y="147" fontSize="11.5" fontWeight="600">当前从站</text>
-      <rect x="590" y="134" width="82" height="17" rx="3" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
-      <circle cx="599" cy="142.5" r="2.6" fill="var(--bc-ok-led)" />
-      <text x="606" y="145.5" fontSize="9" fill="var(--bc-ink-2)">EEPROM 已加载</text>
+      <circle cx="598" cy="142.5" r="2.6" fill="var(--bc-ok-led)" />
+      <text x="672" y="145.5" textAnchor="end" fontSize="9.5" fill="var(--bc-ink-2)">EEPROM 已加载</text>
       <path d="M470 158H684" stroke="var(--bc-line-soft)" />
       {([
         ["从站", "从站 1 · 示例从站"],
@@ -539,21 +545,28 @@ function FileDropScene({ step }: { step: number }) {
           {i < 4 && <path d={`M482 ${ry + 8}H672`} stroke="var(--bc-line-soft)" />}
         </g>;
       })}
-      <rect x="471" y="268" width="212" height="79" rx="5" fill="var(--bc-well)" />
-      <path d="M470 268H684" stroke="var(--bc-line-soft)" />
+      <rect x="471" y="268" width="212" height="80" fill="var(--bc-well)" />
+      <path d="M470 268H684M470 348H684" stroke="var(--bc-line-soft)" />
       <text x="482" y="286" fontSize="9.5" fill="var(--bc-ink-3)">ConfigData · 前 14 B</text>
       <text className="guide-mono" x="482" y="304" fontSize="9.5">80 0E 00 CC 88 13 F0 00 00 00</text>
       <text className="guide-mono" x="482" y="318" fontSize="9.5">00 00 00 00</text>
       <text x="482" y="334" fontSize="9" fill="var(--bc-ink-3)">PDI 0x80 · SPI-LAN9252 Compat</text>
+      <text x="482" y="368" fontSize="9" fill="var(--bc-ink-3)">读取范围</text>
+      <rect x="524" y="354" width="56" height="22" rx="4" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
+      <text x="552" y="368" textAnchor="middle" fontSize="9">声明容量 ▾</text>
+      <rect x="588" y="354" width="30" height="22" rx="4" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
+      <text x="603" y="368" textAnchor="middle" fontSize="9.5">读取</text>
+      <rect x="624" y="354" width="48" height="22" rx="4" fill="var(--bc-surface)" stroke="var(--bc-line)" />
+      <text x="648" y="368" textAnchor="middle" fontSize="9.5" fill="var(--bc-ink-4)">导出 BIN</text>
 
       {/* Target write card */}
-      <rect x="694" y="126" width="240" height="222" rx="6" fill={step === 2 ? "var(--bc-accent-soft)" : "var(--bc-surface)"} stroke={step >= 2 ? "var(--bc-accent)" : "var(--bc-line)"} />
+      <rect x="694" y="126" width="240" height="256" rx="6" fill={step === 2 ? "var(--bc-accent-soft)" : "var(--bc-surface)"} stroke={step >= 2 ? "var(--bc-accent)" : "var(--bc-line)"} />
       <text x="706" y="147" fontSize="11.5" fontWeight="600">待烧录目标</text>
       <rect x="850" y="132" width="76" height="20" rx="4" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
       <text x="888" y="146" textAnchor="middle" fontSize="9">XML/BIN 列表 ▾</text>
       <path d="M694 158H934" stroke="var(--bc-line-soft)" />
 
-      {step === 2 && <rect x="700" y="164" width="228" height="144" rx="5" fill="none" stroke="var(--bc-accent)" strokeWidth="1.8" strokeDasharray="6 5" />}
+      {step === 2 && <rect x="700" y="164" width="228" height="178" rx="5" fill="none" stroke="var(--bc-accent)" strokeWidth="1.8" strokeDasharray="6 5" />}
       {loaded ? <g className="guide-appear">
         <text x="706" y="177" fontSize="9.5" fill="var(--bc-ink-3)">文件</text>
         <text x="778" y="177" fontSize="9.5" fontWeight="600">Device.xml</text>
@@ -572,44 +585,37 @@ function FileDropScene({ step }: { step: number }) {
           <text x="706" y={217 + i * 20} fontSize="9.5" fill="var(--bc-ink-3)">{label}</text>
           <text className="guide-mono" x="778" y={217 + i * 20} fontSize="9.5">{value}</text>
         </g>)}
-        <rect x="695" y="269" width="238" height="45" fill="var(--bc-well)" />
+        <rect x="695" y="269" width="238" height="79" fill="var(--bc-well)" />
         <text x="706" y="286" fontSize="9" fill="var(--bc-ink-3)">ConfigData · 10 B</text>
         <text className="guide-mono" x="706" y="304" fontSize="9.5">80 0E 00 CC 88 13 F0 00 00 00</text>
         <text x="922" y="304" textAnchor="end" fontSize="9" fill="var(--bc-ink-2)">编辑</text>
+        <text x="706" y="334" fontSize="9" fill="var(--bc-ink-3)">PDI 0x80 · SPI-LAN9252 Compat</text>
       </g> : <g>
-        {step === 2 ? <text x="814" y="226" textAnchor="middle" fontSize="11.5" fontWeight="600" fill="var(--bc-accent)">松开以加载 XML/BIN</text> : <>
-          <rect x="758" y="206" width="112" height="24" rx="4" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
-          <text x="814" y="222" textAnchor="middle" fontSize="9.5" fontWeight="600">选择 XML/BIN</text>
-          <text x="814" y="248" textAnchor="middle" fontSize="9.5" fill="var(--bc-ink-3)">选择或拖入 XML/BIN 文件</text>
+        {step === 2 ? <text x="814" y="243" textAnchor="middle" fontSize="11.5" fontWeight="600" fill="var(--bc-accent)">松开以加载 XML/BIN</text> : <>
+          <rect x="758" y="229" width="112" height="24" rx="4" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
+          <text x="814" y="245" textAnchor="middle" fontSize="9.5" fontWeight="600">选择 XML/BIN</text>
+          <text x="814" y="271" textAnchor="middle" fontSize="9.5" fill="var(--bc-ink-3)">选择或拖入 XML/BIN 文件</text>
         </>}
       </g>}
 
       {/* Target write card bottom bar: ESC reset switch + Flash EEPROM button */}
-      <path d="M694 314H934" stroke="var(--bc-line-soft)" />
-      <rect x="706" y="325" width="22" height="12" rx="6" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
-      <circle cx="712" cy="331" r="3.8" fill="var(--bc-ink-3)" />
-      <text x="734" y="335" fontSize="9.5">写入后复位 ESC</text>
-      <rect x="844" y="320" width="80" height="22" rx="4" fill={loaded ? "var(--bc-accent)" : "var(--bc-line)"} />
-      <text x="884" y="334" textAnchor="middle" fontSize="9.5" fontWeight="600" fill={loaded ? "var(--bc-surface)" : "var(--bc-ink-3)"}>烧录 EEPROM</text>
+      <path d="M694 348H934" stroke="var(--bc-line-soft)" />
+      <rect x="706" y="359" width="22" height="12" rx="6" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
+      <circle cx="712" cy="365" r="3.8" fill="var(--bc-ink-3)" />
+      <text x="734" y="368" fontSize="9.5">写入后复位 ESC</text>
+      <rect x="844" y="354" width="80" height="22" rx="4" fill={loaded ? "var(--bc-accent)" : "var(--bc-line)"} />
+      <text x="884" y="368" textAnchor="middle" fontSize="9.5" fontWeight="600" fill={loaded ? "var(--bc-surface)" : "var(--bc-ink-3)"}>烧录 EEPROM</text>
 
       {/* Bottom Hex Data card */}
-      <rect x="470" y="356" width="464" height="116" rx="6" fill="var(--bc-surface)" stroke="var(--bc-line)" />
-      <text x="482" y="377" fontSize="11.5" fontWeight="600">HEX 数据</text>
-      <rect x="536" y="363" width="92" height="20" rx="4" fill="var(--bc-well)" stroke="var(--bc-line)" />
-      <rect x="538" y="365" width="44" height="16" rx="3" fill="var(--bc-surface)" stroke="var(--bc-line)" />
-      <text x="560" y="376" textAnchor="middle" fontSize="8.5" fontWeight="600">从站读取</text>
-      <text x="605" y="376" textAnchor="middle" fontSize="8.5" fill="var(--bc-ink-3)">目标镜像</text>
-      <text x="690" y="377" fontSize="9" fill="var(--bc-ink-3)">读取范围</text>
-      <rect x="730" y="363" width="74" height="20" rx="3" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
-      <text x="767" y="376" textAnchor="middle" fontSize="8.5">声明容量 ▾</text>
-      <text className="guide-mono" x="812" y="376" fontSize="8.5">2048 B</text>
-      <rect x="848" y="363" width="34" height="20" rx="3" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
-      <text x="865" y="376" textAnchor="middle" fontSize="8.5">读取</text>
-      <rect x="886" y="363" width="40" height="20" rx="3" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
-      <text x="906" y="376" textAnchor="middle" fontSize="8.5">导出 BIN</text>
-      <path d="M470 389H934" stroke="var(--bc-line-soft)" />
-      <text x="702" y="424" textAnchor="middle" fontSize="10.5" fontWeight="600">尚未读取 EEPROM 数据</text>
-      <text x="702" y="444" textAnchor="middle" fontSize="9.5" fill="var(--bc-ink-3)">选择上方读取范围，点“读取”查看数据</text>
+      <rect x="470" y="390" width="464" height="82" rx="6" fill="var(--bc-surface)" stroke="var(--bc-line)" />
+      <text x="482" y="411" fontSize="11.5" fontWeight="600">HEX 数据</text>
+      <rect x="536" y="397" width="92" height="20" rx="4" fill="var(--bc-well)" stroke="var(--bc-line)" />
+      <rect x="538" y="399" width="44" height="16" rx="3" fill="var(--bc-surface)" stroke="var(--bc-line)" />
+      <text x="560" y="410" textAnchor="middle" fontSize="8.5" fontWeight="600">从站读取</text>
+      <text x="605" y="410" textAnchor="middle" fontSize="8.5" fill="var(--bc-ink-3)">目标镜像</text>
+      <path d="M470 423H934" stroke="var(--bc-line-soft)" />
+      <text x="702" y="443" textAnchor="middle" fontSize="10.5" fontWeight="600">尚未读取 EEPROM 数据</text>
+      <text x="702" y="460" textAnchor="middle" fontSize="9.5" fill="var(--bc-ink-3)">选择上方读取范围，点“读取”查看数据</text>
     </WorkbenchShell>}
 
     {/* Keep the preview mounted so it follows the cursor; reveal it after the XML pickup movement. */}
@@ -651,7 +657,7 @@ function RegisterManualScene({ step }: { step: number }) {
       <rect x="488" y="104" width="204" height="26" rx="4" fill="var(--bc-surface)" stroke={step === 1 ? "var(--bc-accent)" : "var(--bc-line-strong)"} />
       <circle cx="500" cy="116" r="3.8" fill="none" stroke="var(--bc-ink-4)" strokeWidth="1.2" />
       <path d="M503 119L506 122" stroke="var(--bc-ink-4)" strokeWidth="1.2" strokeLinecap="round" />
-      <text className={details ? "guide-mono" : undefined} x="513" y="121" fontSize="10.5" fill={details ? "var(--bc-ink)" : "var(--bc-ink-4)"}>{details ? "0x05" : "搜索名称、地址或地址范围"}</text>
+      <text className={details ? "guide-mono" : undefined} x="512" y="121" fontSize="10.5" fill={details ? "var(--bc-ink)" : "var(--bc-ink-4)"}>{details ? "0x05" : "搜索名称、地址或地址范围"}</text>
       <text x="926" y="121" fontSize="12" fill="var(--bc-ink-2)">⋯</text>
 
       {/* Register table card */}
@@ -706,12 +712,15 @@ function RegisterManualScene({ step }: { step: number }) {
         <text x="932" y="324" textAnchor="end" fontSize="11" fill="var(--bc-ink-3)">⌄</text>
 
         <rect x="662" y="346" width="274" height="90" rx="5" fill={step === 2 ? "var(--bc-accent-soft)" : "var(--bc-surface)"} stroke={step === 2 ? "var(--bc-accent)" : "transparent"} />
-        <text x="670" y="366" fontSize="11" fontWeight="600">参考手册</text>
-        <text x="720" y="366" fontSize="9.5" fill="var(--bc-ink-3)">（点击打开文档）</text>
-        <text x="670" y="392" fontSize="9.8" fill="var(--bc-accent)" textDecoration={step === 2 ? "underline" : undefined}>microchip_lan9252_register_zh.pdf · PDF 第 261 页</text>
-        <text x="670" y="418" fontSize="9.8" fill="var(--bc-accent)">microchip_lan9252_register_en.pdf · PDF 第 261 页</text>
+        <text x="666" y="366" fontSize="11" fontWeight="600">参考手册</text>
+        <text x="666" y="392" fontSize="9.8" fill="var(--bc-accent)" textDecoration={step === 2 ? "underline" : undefined}>microchip_lan9252_register_zh.pdf · PDF 第 261 页</text>
+        <text x="666" y="418" fontSize="9.8" fill="var(--bc-accent)">microchip_lan9252_register_en.pdf · PDF 第 261 页</text>
 
-        <text x="666" y="463" fontSize="9.5" fill="var(--bc-ink-3)">读取时间：14:16:31 · 耗时：0.40 ms · WKC 1</text>
+        <path d="M666 440H932" stroke="var(--bc-line-soft)" />
+        <text x="666" y="455" fontSize="9.5" fill="var(--bc-ink-3)">读取时间</text>
+        <text x="724" y="455" fontSize="9.5">14:16:31</text>
+        <text x="666" y="470" fontSize="9.5" fill="var(--bc-ink-3)">耗时</text>
+        <text x="724" y="470" fontSize="9.5">0.40 ms · WKC 1</text>
       </g>}
     </WorkbenchShell>
 
@@ -847,7 +856,7 @@ export function FeatureGuideDialog({ onClose }: { onClose: () => void }) {
     <DialogTitle id="feature-guide-title" sx={{ px: 2.5, py: 1 }}>
       <Stack direction="row" alignItems="center" justifyContent="space-between">
         <Typography component="span" fontSize={15} fontWeight={600}>功能导览</Typography>
-        <IconButton aria-label="关闭功能导览" onClick={onClose}><CloseRounded /></IconButton>
+        <IconButton className="close-end" size="small" aria-label="关闭功能导览" onClick={onClose}><CloseRounded fontSize="small" /></IconButton>
       </Stack>
     </DialogTitle>
     <DialogContent sx={{ display: "flex", flexDirection: "column", minHeight: 0, overflow: "hidden", gap: 1, px: 2.5, pt: "0 !important", pb: 1 }}>
