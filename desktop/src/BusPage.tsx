@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { Button, Card, Typography } from "@mui/material";
 import ChevronRightRounded from "@mui/icons-material/ChevronRightRounded";
@@ -98,23 +98,38 @@ function linkErrorSummary(errors: SuspiciousLinks[number]["errors"]) {
   }).join(" · ");
 }
 
-function BusLinkStatus({ warning, topologyError, topologyReady, counters, links, slaveCount }: {
-  warning?: string; topologyError?: string; topologyReady: boolean; counters: ReturnType<typeof useBusCounters>;
+function BusLinkStatus({ topology, topologyError, counters, links, slaveCount }: {
+  topology?: BusTopology; topologyError?: string; counters: ReturnType<typeof useBusCounters>;
   links: SuspiciousLinks; slaveCount: number;
 }) {
   const { readings, increments, ready, error } = counters;
-  const status = (text: string, tone?: "ok" | "warn" | "err") => <span className="status-text" data-tone={tone} title={text}>
+  const status = (text: string, tone?: "ok" | "warn" | "err", title = text) => <span className="status-text" data-tone={tone} title={title}>
     {tone === "ok" && <PortLed tone="ok" />}<span>{text}</span>
   </span>;
-  if (warning) return status(`无法确定完整拓扑：${warning}`, "warn");
+  if (topology?.warning) return status(`无法确定完整拓扑：${topology.warning}`, "warn");
   if (topologyError !== undefined) return null;
   if (error !== undefined) return status(`读取错误计数失败：${error}`, "err");
   if (links.length) {
-    const details = links.slice(0, 3).map(({ from, to, errors }) =>
-      `${portLabel(from)}${to === undefined ? "" : ` ↔ ${portLabel(to)}`} 链路异常 · ${linkErrorSummary(errors)}`);
-    return status(`${details.join("；")}${links.length > 3 ? ` 等 ${links.length} 处` : ""}`, "err");
+    const segments = links.slice(0, 3).map(({ from, to }, index) => {
+      if (to === "master") return `主站–${from.position}`;
+      if (!to) return portLabel(from);
+      const first = Math.min(from.position, to.position);
+      const last = Math.max(from.position, to.position);
+      return `${index && typeof links[index - 1].to === "object" ? "" : "从站 "}${first}–${last}`;
+    });
+    const details = links.map(({ from, to, errors }) =>
+      `${portLabel(from)}${to === undefined ? "" : ` ↔ ${portLabel(to)}`} · ${linkErrorSummary(errors)}`);
+    return status(`链路异常：${segments.join("、")}${links.length > 3 ? ` 等 ${links.length} 处` : ""}`, "err", details.join("\n"));
   }
-  if (!ready || !topologyReady) return status("正在检查链路…");
+  if (!ready || !topology) return status("正在检查链路…");
+  const inactive = topology.slaves.flatMap(slave => {
+    const reading = readings?.get(slave.position);
+    if (!reading || "error" in reading) return [];
+    return existingPortIndexes(slave)
+      .filter(port => portTone(slave.ports[port], port, reading.dl_status) === "warn")
+      .map(port => portLabel({ position: slave.position, port }));
+  });
+  if (inactive.length) return status(`有链路，未通信：${inactive[0]}${inactive.length > 1 ? ` 等 ${inactive.length} 处` : ""}`, "warn", inactive.join("\n"));
   if ([...(readings?.values() ?? [])].some(slave => "error" in slave)) return status("部分从站读取失败", "warn");
   if (increments.size < slaveCount) return status("正在检查链路…");
   return status("链路正常", "ok");
@@ -122,8 +137,9 @@ function BusLinkStatus({ warning, topologyError, topologyReady, counters, links,
 
 const nodeWidth = 146;
 const nodeHeight = 56;
-const columnWidth = nodeWidth + 40;
-const rowHeight = nodeHeight + 28;
+const gap = 40;
+const columnWidth = nodeWidth + gap;
+const rowHeight = nodeHeight + 32;
 
 function stateTone(slave: SlaveInfo, shortState: string) {
   return ((slave.raw_state ?? slave.state) & 0x10) || slave.al_status ? "err" : shortState === "未知" ? "warn" : undefined;
@@ -139,22 +155,30 @@ function TopologyGraph({ topology, slaves, connections, links, readings, adapter
   readings: ReturnType<typeof useBusCounters>["readings"]; adapterName: string; running: boolean;
   selectedPosition?: number; onSelect: (position: number) => void; onOpenOverview: (position: number) => void;
 }) {
-  const graph = useMemo(() => {
-    const nodes = layoutTopology(topology.slaves);
-    return {
-      nodes, placements: new Map(nodes.map(node => [node.position, node])),
-      width: Math.max(...nodes.map(node => node.column)) * columnWidth + nodeWidth,
-      height: Math.max(...nodes.map(node => node.row)) * rowHeight + nodeHeight,
-    };
-  }, [topology]);
+  const container = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(Infinity);
+  useLayoutEffect(() => {
+    const element = container.current!;
+    const resize = () => setWidth(element.clientWidth || Infinity);
+    resize();
+    const observer = new ResizeObserver(resize);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  const columns = Math.max(2, Math.floor((width + gap) / columnWidth));
+  const nodes = useMemo(() => layoutTopology(topology.slaves, columns), [topology, columns]);
+  const height = nodes[nodes.length - 1].row * rowHeight + nodeHeight;
+  const placements = new Map(nodes.map(node => [node.position, node]));
   const topologyByPosition = new Map(topology.slaves.map(slave => [slave.position, slave]));
   const slavesByPosition = new Map(slaves.map(slave => [slave.position, slave]));
   const suspiciousPorts = new Map(links.filter(link => link.to !== undefined).flatMap(({ errors }) =>
     errors.map(error => [`${error.port.position}:${error.port.port}`, errors] as const)));
-  const matchedPorts = new Set(graph.nodes.flatMap(node => {
-    const parentPort = topologyByPosition.get(node.position)?.parent_port;
-    return node.parent && parentPort != null ? [`${node.parent}:${parentPort}`] : [];
-  }));
+  const branchX = ({ position, column, reversed }: (typeof nodes)[number], port: number) => {
+    // When both branches are present, port 3 turns first and must be on the side the row runs to.
+    const both = connectedPort(connections, position, 2) && connectedPort(connections, position, 3);
+    const offset = both ? (port === 3 ? 3 : 1) / 4 : (port === 3 ? 1 : 2) / 3;
+    return column * columnWidth + nodeWidth * (reversed ? 1 - offset : offset);
+  };
   const toneAt = (position: number, port: number | null) => {
     if (port === null) return undefined;
     const info = topologyByPosition.get(position)?.ports[port];
@@ -163,14 +187,17 @@ function TopologyGraph({ topology, slaves, connections, links, readings, adapter
   };
 
   return <div className="bus-topology-scroll">
-    <div className="bus-topology-graph" style={{ width: graph.width, height: graph.height }}>
-      <svg className="bus-topology-lines" width={graph.width} height={graph.height} aria-hidden="true">
-        {graph.nodes.slice(1).map(node => {
-          const x = node.column * columnWidth;
+    <div ref={container} className="bus-topology-graph" style={{ height }}>
+      <svg className="bus-topology-lines" width="100%" height={height} aria-hidden="true">
+        {nodes.slice(1).map(node => {
+          // Reversed rows run right to left, so everything beside a node is mirrored.
+          const side = node.reversed ? -1 : 1;
+          const anchor = (toRight: boolean) => toRight ? "start" : "end";
+          const x = node.column * columnWidth + (node.reversed ? nodeWidth : 0);
           const y = node.row * rowHeight + nodeHeight / 2;
           const station = topologyByPosition.get(node.position)!;
           const entryPort = station.entry_port;
-          const parent = node.parent === null ? undefined : graph.placements.get(node.parent);
+          const parent = node.parent === null ? undefined : placements.get(node.parent);
           if (!parent) return <g key={node.position}>
             <title>无法确定该从站接在哪个端口上</title>
             <text className="bus-topology-unknown" x={x - 28} y={y} textAnchor="end" dominantBaseline="middle">连接不确定</text>
@@ -178,42 +205,62 @@ function TopologyGraph({ topology, slaves, connections, links, readings, adapter
             {entryPort !== null && <text className="bus-topology-port" x={x - 3} y={y - 4} textAnchor="end">{entryPort}</text>}
           </g>;
 
-          const branch = node.row !== parent.row;
           const parentPort = parent.position === 0 ? null : station.parent_port;
-          const startX = parent.column * columnWidth + (branch ? nodeWidth * (parentPort === 3 ? 1 : 2) / 3 : nodeWidth);
-          const startY = branch ? parent.row * rowHeight + nodeHeight : y;
+          const branch = isBranchPort(parentPort);
+          const below = !node.detached && node.row !== parent.row && node.column === parent.column;
+          const startX = branch ? branchX(parent, parentPort)
+            : parent.column * columnWidth + (below ? nodeWidth / 2 : parent.reversed ? 0 : nodeWidth);
+          const startY = parent.row * rowHeight + (branch || below ? nodeHeight : nodeHeight / 2);
           const errors = (entryPort === null ? undefined : suspiciousPorts.get(`${node.position}:${entryPort}`))
             ?? (parentPort === null ? undefined : suspiciousPorts.get(`${parent.position}:${parentPort}`));
           const tone = errors ? "err" : toneAt(node.position, entryPort) === "warn" || toneAt(parent.position, parentPort) === "warn" ? "warn" : undefined;
           const label = errors && (errors.some(error => error.receiveSaturated || error.lostLinkSaturated)
             ? "255+" : `+${errors.reduce((sum, error) => sum + error.receive + error.lostLink, 0)}`);
-          const vertical = y - startY;
-          const midpoint = (vertical + x - startX) / 2;
-          const labelX = startX + Math.max(0, midpoint - vertical);
-          const labelY = startY + Math.min(midpoint, vertical);
-          const portLabelOffset = label && !branch ? 10 : 4;
+          const labelX = below ? startX : x - side * gap / 2;
+          const labelY = below ? startY + (rowHeight - nodeHeight) / 2 : y;
+          const portLabelOffset = label ? 13 : 4;
+          const portLabelX = startX + (below && label ? 6 + label.length * 3.5 : 3);
+          const source = parentPort === null ? "主站" : portLabel({ position: parent.position, port: parentPort });
+          const target = entryPort === null ? `从站 ${node.position}` : portLabel({ position: node.position, port: entryPort });
+          const detail = errors ? ` · 链路异常 · ${linkErrorSummary(errors)}` : tone === "warn" ? " · 有链路，未通信" : "";
+          const title = `${source} → ${target}${detail}`;
+          let path = `M ${startX} ${startY}`;
+          if (below) {
+            path += ` V ${node.row * rowHeight}`;
+          } else if (node.detached) {
+            path += ` v 12 m -4 -4 l 4 4 4 -4 M ${x - gap - 10} ${y} H ${x}`;
+          } else {
+            path += ` V ${y} H ${x}`;
+          }
 
           return <g key={node.position}>
-            {errors ? <title>{`链路异常 · ${linkErrorSummary(errors)}`}</title> : tone === "warn" ? <title>有链路，未通信</title> : null}
-            <path className="bus-topology-line" data-tone={tone} d={`M ${startX} ${startY} V ${y} H ${x}`} />
-            {parentPort !== null && <text className="bus-topology-port" x={startX + 3} y={startY + (branch ? 13 : -portLabelOffset)}>{parentPort}</text>}
-            {entryPort !== null && <text className="bus-topology-port" x={x - 3} y={y - portLabelOffset} textAnchor="end">{entryPort}</text>}
-            {label && <foreignObject className="bus-topology-error" x={labelX - 32} y={labelY - 9} width={64} height={18}>
-              <div><span className="mono">{label}</span></div>
+            <title>{title}</title>
+            <path className="bus-topology-line" data-tone={tone} d={path} />
+            {node.detached && <text className="bus-topology-unknown" x={x - gap - 15} y={y} textAnchor="end" dominantBaseline="middle">从站 {parent.position} · 端口 {parentPort}</text>}
+            {parentPort !== null && (branch || below
+              ? <text className="bus-topology-port" x={node.detached ? startX + 5 : portLabelX} y={startY + (below ? 12 : 13)}>{parentPort}</text>
+              : <text className="bus-topology-port" x={startX + side * 3} y={startY - portLabelOffset} textAnchor={anchor(!node.reversed)}>{parentPort}</text>)}
+            {entryPort !== null && (below
+              ? <text className="bus-topology-port" x={portLabelX} y={node.row * rowHeight - 4}>{entryPort}</text>
+              : <text className="bus-topology-port" x={x - side * 3} y={y - portLabelOffset} textAnchor={anchor(node.reversed)}>{entryPort}</text>)}
+            {label && <foreignObject className="bus-topology-error" x={labelX - gap / 2} y={labelY - 9} width={gap} height={18}>
+              <div title={title}><span className="mono" data-long={label.length > 4}>{label}</span></div>
             </foreignObject>}
           </g>;
         })}
-        {graph.nodes.slice(1).flatMap(node => {
+        {nodes.slice(1).flatMap(node => {
           const station = topologyByPosition.get(node.position)!;
           return station.ports.map((port, index) => {
             if (port.type === "none" || port.type === "unconfigured" || port.loop_closed || station.entry_port === index
-              || matchedPorts.has(`${node.position}:${index}`)) return null;
+              || connectedPort(connections, node.position, index)) return null;
             const branch = isBranchPort(index);
-            const x = node.column * columnWidth + (branch ? nodeWidth * (index === 3 ? 1 : 2) / 3 : nodeWidth);
+            const side = node.reversed ? -1 : 1;
+            const x = branch ? branchX(node, index) : node.column * columnWidth + (node.reversed ? 0 : nodeWidth);
             const y = node.row * rowHeight + (branch ? nodeHeight : nodeHeight / 2);
             return <g key={`${node.position}:${index}`}>
-              <path className="bus-topology-line" d={branch ? `M ${x} ${y} v 16 m -3 0 h 6` : `M ${x} ${y} h 16 m 0 -3 v 6`} />
-              <text className="bus-topology-port" x={x + 3} y={y + (branch ? 13 : -4)}>{index}</text>
+              <path className="bus-topology-line" d={branch ? `M ${x} ${y} v 15 m -3 0 h 6` : `M ${x} ${y} h ${side * 10} m 0 -3 v 6`} />
+              <text className="bus-topology-port" x={x + (branch ? 3 : side * 3)} y={y + (branch ? 13 : -4)}
+                textAnchor={branch || !node.reversed ? "start" : "end"}>{index}</text>
             </g>;
           });
         })}
@@ -222,7 +269,7 @@ function TopologyGraph({ topology, slaves, connections, links, readings, adapter
         <span>主站</span>
         <TopologyCycleStatus running={running} />
       </div>
-      {graph.nodes.slice(1).map(({ position, column, row }) => {
+      {nodes.slice(1).map(({ position, column, row }) => {
         const slave = slavesByPosition.get(position);
         if (!slave) return null;
         const name = slaveDisplayName(slave);
@@ -364,7 +411,7 @@ export function BusPage({ view, session, slaves, topology, topologyError, connec
     {slaves.length > 0 && <>
       <Card className="bus-card bus-topology-card">
         <div className="panel-head"><Typography className="panel-head-title">拓扑</Typography>
-          <BusLinkStatus warning={topology?.warning} topologyError={topologyError} topologyReady={Boolean(topology)} counters={counters} links={links} slaveCount={slaves.length} />
+          <BusLinkStatus topology={topology} topologyError={topologyError} counters={counters} links={links} slaveCount={slaves.length} />
         </div>
         {topologyError !== undefined || !topology
           ? <div className="bus-topology-empty">{topologyError !== undefined ? `读取拓扑失败：${topologyError}` : "正在读取拓扑…"}</div>

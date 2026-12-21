@@ -654,7 +654,7 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .bus-master-card [data-tone="warn"] { color: var(--bc-warn); }
 .bus-master-card [data-tone="err"] { color: var(--bc-err); }
 .bus-topology-card .panel-head-title { flex-shrink: 0; }
-.bus-topology-scroll { padding: 16px; overflow-x: auto; }
+.bus-topology-scroll { padding: 16px; }
 .bus-topology-empty { padding: 28px 16px; color: var(--bc-ink-3); text-align: center; font-size: 13px; }
 .bus-topology-graph { position: relative; }
 .bus-topology-lines { position: absolute; inset: 0; overflow: visible; }
@@ -665,7 +665,8 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .bus-topology-port { fill: var(--bc-ink-3); font: 11px var(--bc-mono); }
 .bus-topology-unknown { fill: var(--bc-ink-3); font-size: 11px; }
 .bus-topology-error > div { display: grid; height: 100%; place-items: center; }
-.bus-topology-error span { padding: 0 4px; border: 1px solid currentColor; border-radius: 3px; background: var(--bc-surface); color: var(--bc-err); font-size: 11px; line-height: 14px; }
+.bus-topology-error span { padding: 0 2px; border: 1px solid currentColor; border-radius: 3px; background: var(--bc-surface); color: var(--bc-err); font-size: 11px; line-height: 14px; }
+.bus-topology-error span[data-long="true"] { padding: 0 1px; }
 .bus-topology-node { position: absolute; left: 0; top: 0; display: flex; flex-direction: column; justify-content: center; align-items: stretch; gap: 4px; padding: 0 10px; border: 1px solid var(--bc-line-strong); border-radius: 4px; background: var(--bc-surface); color: var(--bc-ink); font: inherit; font-size: 13px; text-align: left; white-space: nowrap; }
 button.bus-topology-node { cursor: pointer; }
 button.bus-topology-node:hover { background: var(--bc-hover); }
