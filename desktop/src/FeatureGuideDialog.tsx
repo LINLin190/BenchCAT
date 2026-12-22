@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Box, Button, Dialog, DialogContent, DialogTitle, IconButton, Stack, Tooltip, Typography } from "@mui/material";
 import { CloseRounded, DescriptionOutlined, DeveloperBoardRounded, DriveFolderUploadRounded, MenuBookRounded, PauseRounded, PlayArrowRounded, ReplayRounded } from "@mui/icons-material";
+import { lineIcons } from "./lineIcons";
 import "./featureGuide.css";
 
 const appIconUrl = new URL("../src-tauri/icons/icon.png", import.meta.url).href;
@@ -64,11 +65,11 @@ function DemoCursor({ x, y, label, pulseKey }: { x: number; y: number; label?: s
 }
 
 function cursorPosition(topic: GuideTopic, step: number) {
-  if (topic === "drop") return [[289, 231], [147, 136], [766, 259], [879, 194], [184, 194], [768, 98], [862, 483]][step];
-  if (topic === "manual") return [[52, 183], [472, 216], [881, 392], [560, 240], [648, 103]][step];
+  if (topic === "drop") return [[330, 167], [147, 136], [766, 229], [879, 164], [184, 194], [768, 98], [862, 483]][step];
+  if (topic === "manual") return [[110, 134], [472, 182], [881, 358], [560, 240], [648, 103]][step];
   const explorer = topic === "xml";
   if (step >= (explorer ? 3 : 2)) return step === 2 ? [257, 412] : step === 3 ? [766, 151] : [793, 467];
-  return explorer ? step === 2 ? [476, 277] : [356, 176] : step === 1 ? [250, 158] : [178, 111];
+  return explorer ? step === 2 ? [476, 277] : [356, 176] : step === 1 ? [304, 350] : [170, 326];
 }
 
 type NavId = "bus" | "coe" | "overview" | "registers" | "eeprom" | "process";
@@ -80,20 +81,11 @@ function EsiBadge({ x, y }: { x: number; y: number }) {
   </g>;
 }
 
-function RailGlyph({ kind, x, y, color }: { kind: NavId | "guide" | "settings"; x: number; y: number; color: string }) {
-  return <g transform={`translate(${x}, ${y})`} fill="none" stroke={color} strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
-    {kind === "bus" && <><rect x="6" y="2" width="4" height="4" rx=".8" /><rect x="2" y="10" width="4" height="4" rx=".8" /><rect x="10" y="10" width="4" height="4" rx=".8" /><path d="M8 6V8M4 10V8H12V10" /></>}
-    {kind === "coe" && <path d="M6 3C4 3 5 7 3 8C5 9 4 13 6 13M10 3C12 3 11 7 13 8C11 9 12 13 10 13" />}
-    {kind === "overview" && <><rect x="2" y="2" width="5" height="5" rx="1" /><rect x="9" y="2" width="5" height="5" rx="1" /><rect x="2" y="9" width="5" height="5" rx="1" /><rect x="9" y="9" width="5" height="5" rx="1" /></>}
-    {kind === "registers" && <><path d="M2 4H14M2 8H14M2 12H14" /><circle cx="6" cy="4" r="1.5" fill="var(--bc-surface)" /><circle cx="11" cy="8" r="1.5" fill="var(--bc-surface)" /><circle cx="5" cy="12" r="1.5" fill="var(--bc-surface)" /></>}
-    {kind === "eeprom" && <><rect x="4" y="4" width="8" height="8" rx="1.2" /><rect x="6.5" y="6.5" width="3" height="3" /><path d="M6 2V4M10 2V4M6 12V14M10 12V14M2 6H4M2 10H4M12 6H14M12 10H14" /></>}
-    {kind === "process" && <><path d="M2.5 5.5H13.5M10.8 3L13.5 5.5L10.8 8" /><path d="M13.5 10.5H2.5M5.2 8L2.5 10.5L5.2 13" /></>}
-    {kind === "guide" && <><path d="M2 3.5C4.4 3 6.4 3.4 8 4.7C9.6 3.4 11.6 3 14 3.5V12.5C11.6 12 9.6 12.4 8 13.5C6.4 12.4 4.4 12 2 12.5Z" /><path d="M8 4.7V13.5" /></>}
-    {kind === "settings" && <><circle cx="8" cy="8" r="2.2" /><path d="M8 2V3.6M8 12.4V14M2 8H3.6M12.4 8H14M3.8 3.8L4.9 4.9M11.1 11.1L12.2 12.2M12.2 3.8L11.1 4.9M4.9 11.1L3.8 12.2" /></>}
-  </g>;
+function Glyph({ kind, x, y, color, size = 16 }: { kind: keyof typeof lineIcons; x: number; y: number; color: string; size?: number }) {
+  return <g transform={`translate(${x}, ${y}) scale(${size / 18})`} style={{ color }}>{lineIcons[kind]}</g>;
 }
 
-// Shared BenchCAT chrome (left rail, toolbar, slave list, page header, status bar).
+// Shared BenchCAT chrome (sidebar and page header).
 function WorkbenchShell({
   x = 0,
   y = 0,
@@ -117,122 +109,99 @@ function WorkbenchShell({
   compact?: boolean;
   children: ReactNode;
 }) {
-  const railW = compact ? 50 : 64;
-  const toolbarH = compact ? 38 : 48;
-  const iconSize = compact ? 22 : 28;
-  const listW = compact ? 162 : 228;
-  const headerH = compact ? 36 : 46;
-  const statusH = compact ? 24 : 28;
-  const listX = x + railW;
-  const contentX = listX + listW;
-  const bodyY = y + toolbarH + headerH;
-  const statusY = y + height - statusH;
-  const toolCy = y + toolbarH / 2;
-  const segX = listX + (compact ? 163 : 186);
-  const segW = compact ? 156 : 196;
-  const segH = compact ? 22 : 26;
-  const segY = toolCy - segH / 2;
-  const btnW = compact ? 44 : 54;
-  const btnH = compact ? 22 : 26;
-  const scanX = x + width - 12 - btnW;
-  const discX = scanX - 6 - btnW;
+  const sideW = compact ? 212 : 292;
+  const headerH = compact ? 44 : 60;
+  const contentX = x + sideW;
+  const left = x + (compact ? 8 : 12);
+  const innerW = sideW - (compact ? 16 : 24);
+  const right = left + innerW;
+  const headerCy = y + headerH / 2;
+  const navH = compact ? 24 : 30;
+  const navSize = compact ? 13 : 16;
   const navItems: [NavId, string][] = [["bus", "总线"], ["overview", "概览"], ["registers", "寄存器"], ["eeprom", "EEPROM"], ["process", "过程数据"], ["coe", "CoE"]];
-  const navStart = y + toolbarH + (compact ? 6 : 8);
-  const navStep = compact ? 42 : 52;
-  const bottomDivY = y + height - (compact ? 78 : 94);
-  const titleW = pageTitle.length * (compact ? 12 : 14) + (pageTitle === "EEPROM" ? -14 : 6);
+  const groupCy = y + headerH + navH * 6 + (compact ? 17 : 22);
+  const segY = groupCy + (compact ? 11 : 14);
+  const segH = compact ? 22 : 26;
+  const listY = segY + segH + 7;
+  const itemH = compact ? 26 : 32;
+  const cardH = compact ? 78 : 92;
+  const cardY = y + height - (compact ? 34 : 40) - cardH;
+  const footCy = y + height - (compact ? 17 : 21);
+  const cardLeft = left + (compact ? 9 : 12);
+  const cardRight = right - (compact ? 9 : 12);
+  const small = compact ? 9.5 : 11.5;
+  const titleW = pageTitle.length * (compact ? 14 : 17) + (pageTitle === "EEPROM" ? -20 : 4);
+  const slaveX = contentX + (compact ? 20 : 26) + titleW;
 
   return <g>
-    <rect x={x} y={y} width={width} height={height} rx={compact ? 6 : 0} fill="var(--bc-canvas)" />
-    <rect x={x} y={y} width={railW} height={height} fill="var(--bc-surface)" />
-    <rect x={listX} y={y} width={width - railW} height={toolbarH} fill="var(--bc-surface)" />
-    <rect x={listX} y={y + toolbarH} width={listW} height={height - toolbarH - statusH} fill="var(--bc-surface)" />
-    <rect x={contentX} y={y + toolbarH} width={width - railW - listW} height={headerH} fill="var(--bc-surface)" />
-    <rect x={listX} y={statusY} width={width - railW} height={statusH} fill="var(--bc-surface)" />
-    <path d={`M${listX} ${y}V${y + height}M${x} ${y + toolbarH}H${x + width}M${contentX} ${y + toolbarH}V${statusY}M${listX} ${bodyY}H${x + width}M${listX} ${statusY}H${x + width}${compact ? "" : `M${x} ${y + height - 0.5}H${x + width}`}`} stroke="var(--bc-line)" />
+    <rect x={x} y={y} width={width} height={height} rx={compact ? 8 : 0} fill="var(--bc-canvas)" />
+    <path d={compact ? `M${contentX} ${y}H${x + 8}a8 8 0 0 0 -8 8V${y + height - 8}a8 8 0 0 0 8 8H${contentX}Z` : `M${x} ${y}H${contentX}V${y + height}H${x}Z`} fill="#F6F5F2" />
+    <path d={`M${contentX} ${y}V${y + height}${compact ? "" : `M${x} ${y + height - 0.5}H${x + width}`}`} stroke="var(--bc-line)" />
 
-    {/* Brand logo */}
-    <image href={appIconUrl} x={x + (railW - iconSize) / 2} y={toolCy - iconSize / 2} width={iconSize} height={iconSize} preserveAspectRatio="xMidYMid meet" />
-
-    {/* Primary rail navigation */}
+    {/* Brand and pages */}
+    <image href={appIconUrl} x={left + (compact ? 6 : 8)} y={headerCy - (compact ? 9 : 12)} width={compact ? 18 : 24} height={compact ? 18 : 24} preserveAspectRatio="xMidYMid meet" />
+    <text x={left + (compact ? 31 : 42)} y={headerCy + (compact ? 4 : 5)} fontSize={compact ? 12 : 15} fontWeight="600">BenchCAT</text>
     {navItems.map(([id, label], i) => {
-      const iy = navStart + i * navStep;
-      const ih = compact ? 38 : 46;
+      const cy = y + headerH + navH * (i + 0.5);
       const selected = activeNav === id;
       return <g key={id}>
-        {selected && <>
-          <rect x={x + 5} y={iy} width={railW - 10} height={ih} rx="4" fill="var(--bc-selected)" />
-          <rect x={x + 5} y={iy + (compact ? 6 : 8)} width="3" height={compact ? 14 : 16} rx="1.5" fill="var(--bc-accent)" />
-        </>}
-        <RailGlyph kind={id} x={x + railW / 2 - 8} y={iy + (compact ? 4 : 6)} color={selected ? "var(--bc-accent)" : "var(--bc-ink-3)"} />
-        <text x={x + railW / 2} y={iy + ih - (compact ? 5 : 7)} textAnchor="middle" fontSize={compact ? (id === "eeprom" ? 7.8 : 8.5) : 10} fontWeight={selected ? "600" : undefined} fill={selected ? "var(--bc-ink)" : "var(--bc-ink-3)"}>{label}</text>
+        {selected && <rect x={left} y={cy - navH / 2} width={innerW} height={navH} rx={compact ? 6 : 8} fill="var(--bc-pressed)" />}
+        <Glyph kind={id} x={left + (compact ? 8 : 10)} y={cy - navSize / 2} size={navSize} color={selected ? "var(--bc-ink)" : "var(--bc-ink-4)"} />
+        <text x={left + (compact ? 29 : 37)} y={cy + 4} fontSize={compact ? 10 : 12} fontWeight={selected ? "600" : undefined} fill={selected ? "var(--bc-ink)" : "var(--bc-ink-2)"}>{label}</text>
       </g>;
     })}
 
-    {/* Bottom rail actions */}
-    <path d={`M${x} ${bottomDivY}H${listX}`} stroke="var(--bc-line-soft)" />
-    {([["guide", "导览"], ["settings", "设置"]] as const).map(([id, label], i) => {
-      const iy = bottomDivY + (compact ? 4 : 6) + i * (compact ? 36 : 42);
-      return <g key={id}>
-        <RailGlyph kind={id} x={x + railW / 2 - 8} y={iy + 2} color="var(--bc-ink-3)" />
-        <text x={x + railW / 2} y={iy + (compact ? 29 : 33)} textAnchor="middle" fontSize={compact ? 8.5 : 10} fill="var(--bc-ink-3)">{label}</text>
-      </g>;
-    })}
-
-    {/* Top toolbar */}
-    <circle cx={listX + 14} cy={toolCy} r="3.8" fill="var(--bc-ok-led)" />
-    <text x={listX + 24} y={toolCy + 4} fontSize={compact ? 10.5 : 12} fontWeight="600">网卡已连接</text>
-    <path d={`M${listX + (compact ? 86 : 96)} ${toolCy - 8}V${toolCy + 8}`} stroke="var(--bc-line)" />
-    <text x={listX + (compact ? 94 : 106)} y={toolCy + 4} fontSize={compact ? 9.5 : 11} fontWeight="600" fill="var(--bc-ink)">全部从站（2）</text>
-    <rect x={segX} y={segY} width={segW} height={segH} rx="4" fill="var(--bc-well)" stroke="var(--bc-line)" />
-    <rect x={segX + 2} y={segY + 2} width={segW / 4 - 3} height={segH - 4} rx="3" fill="var(--bc-surface)" stroke="var(--bc-line)" />
-    {["INIT", "PREOP", "SAFEOP", "OP"].map((state, i) => <text key={state} className="guide-mono" x={segX + segW * (i + 0.5) / 4} y={toolCy + 3.5} textAnchor="middle" fontSize={compact ? 8 : 9.8} fontWeight={i === 0 ? "600" : undefined} fill={i === 0 ? "var(--bc-ink)" : "var(--bc-ink-3)"}>{state}</text>)}
-    <text x={discX - 10} y={toolCy + 4} textAnchor="end" fontSize={compact ? 9.5 : 11} fill="var(--bc-ink-2)">{compact ? "Realtek PCIe GbE" : "Realtek PCIe GbE Family Controller"}</text>
-    <rect x={discX} y={toolCy - btnH / 2} width={btnW} height={btnH} rx="4" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
-    <text x={discX + btnW / 2} y={toolCy + 4} textAnchor="middle" fontSize={compact ? 9.5 : 11}>断开</text>
-    <rect x={scanX} y={toolCy - btnH / 2} width={btnW} height={btnH} rx="4" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
-    <text x={scanX + btnW / 2} y={toolCy + 4} textAnchor="middle" fontSize={compact ? 9.5 : 11}>扫描</text>
-
-    {/* Slave list */}
-    <text x={listX + (compact ? 10 : 16)} y={y + toolbarH + headerH / 2 + 4} fontSize={compact ? 10 : 11.5} fontWeight="600" fill="var(--bc-ink-3)">从站 · 2</text>
-    {[1, 2].map((pos, idx) => {
-      const itemH = compact ? 28 : 32;
-      const iy = bodyY + 6 + idx * (itemH + 4);
+    {/* Slaves */}
+    <text x={left + (compact ? 8 : 10)} y={groupCy + 4} fontSize={compact ? 9 : 11} fill="var(--bc-ink-4)">全部从站（2）</text>
+    <Glyph kind="scan" x={right - (compact ? 20 : 25)} y={groupCy - (compact ? 6 : 7)} size={compact ? 12 : 14} color="var(--bc-ink-4)" />
+    <rect x={left} y={segY} width={innerW} height={segH} rx={compact ? 6 : 8} fill="var(--bc-pressed)" />
+    <rect x={left + 3} y={segY + 3} width={(innerW - 6) / 4} height={segH - 6} rx={compact ? 4 : 6} fill="var(--bc-surface)" />
+    {["INIT", "PREOP", "SAFEOP", "OP"].map((state, i) => <text key={state} className="guide-mono" x={left + 3 + (innerW - 6) * (i + 0.5) / 4} y={segY + segH / 2 + 3.5} textAnchor="middle" fontSize={compact ? 8 : 9.8} fontWeight="600" fill={i === 0 ? "var(--bc-ink)" : "var(--bc-ink-4)"}>{state}</text>)}
+    {[1, 2].map((pos, i) => {
+      const cy = listY + itemH * (i + 0.5);
       return <g key={pos}>
-        {idx === 0 && <rect x={listX + 6} y={iy} width={listW - 12} height={itemH} rx="4" fill="var(--bc-selected)" />}
-        <circle cx={listX + (compact ? 14 : 17)} cy={iy + (compact ? 14 : 16)} r={compact ? 3.2 : 3.8} fill="none" stroke="var(--bc-ink-4)" strokeWidth="1.4" />
-        <EsiBadge x={listX + (compact ? 21 : 26)} y={iy + (compact ? 8 : 9)} />
-        <text x={listX + (compact ? 41 : 48)} y={iy + (compact ? 18 : 20)} fontSize={compact ? 10 : 12} fontWeight={idx === 0 ? 600 : 400}>{pos}　示例从站</text>
-        <text className="guide-mono" x={contentX - 14} textAnchor="end" y={iy + (compact ? 18 : 20)} fontSize={compact ? 8 : 10} fill="var(--bc-ink-3)">INIT</text>
+        {i === 0 && <rect x={left} y={cy - itemH / 2} width={innerW} height={itemH} rx={compact ? 6 : 8} fill="var(--bc-pressed)" />}
+        <text className="guide-mono" x={left + (compact ? 14 : 18)} y={cy + 4} textAnchor="middle" fontSize={compact ? 9 : 11} fill="var(--bc-ink-4)">{pos}</text>
+        <EsiBadge x={left + (compact ? 26 : 36)} y={cy - 7} />
+        <text x={left + (compact ? 50 : 62)} y={cy + 4} fontSize={compact ? 10 : 12} fontWeight={i === 0 ? 600 : 400} fill={i === 0 ? "var(--bc-ink)" : "var(--bc-ink-2)"}>示例从站</text>
+        <text className="guide-mono" x={right - (compact ? 8 : 10)} y={cy + 4} textAnchor="end" fontSize={compact ? 8.5 : 10.5} fill="var(--bc-ink-4)">INIT</text>
       </g>;
     })}
+
+    {/* Cyclic communication and adapter */}
+    <rect x={left} y={cardY} width={innerW} height={cardH} rx={compact ? 8 : 12} fill="var(--bc-surface)" stroke="var(--bc-line)" />
+    <circle cx={cardLeft + 3.5} cy={cardY + (compact ? 14 : 17)} r="3" fill="none" stroke="var(--bc-ink-4)" strokeWidth="1.3" />
+    <text x={cardLeft + 13} y={cardY + (compact ? 18 : 21)} fontSize={small}>周期通信未运行</text>
+    {["WKC", "丢帧", "WKC 错误", "抖动"].map((label, i) => <g key={label}>
+      <text x={cardLeft + (cardRight - cardLeft) * [0, 0.25, 0.46, 0.8][i]} y={cardY + (compact ? 32 : 38)} fontSize={compact ? 8 : 9.5} fill="var(--bc-ink-4)">{label}</text>
+      <text x={cardLeft + (cardRight - cardLeft) * [0, 0.25, 0.46, 0.8][i]} y={cardY + (compact ? 43 : 51)} fontSize={small} fill="var(--bc-ink-4)">—</text>
+    </g>)}
+    <path d={`M${cardLeft} ${cardY + (compact ? 50 : 60)}H${cardRight}`} stroke="var(--bc-line)" />
+    <text x={cardLeft} y={cardY + (compact ? 68 : 80)} fontSize={small}>Realtek PCIe GbE</text>
+    <text x={cardRight} y={cardY + (compact ? 68 : 80)} textAnchor="end" fontSize={compact ? 9 : 10.5} fontWeight="600" fill="var(--bc-ink-2)">断开</text>
+    <Glyph kind="guide" x={left + (compact ? 8 : 10)} y={footCy - (compact ? 6 : 7)} size={compact ? 12 : 14} color="var(--bc-ink-4)" />
+    <text x={left + (compact ? 24 : 30)} y={footCy + 4} fontSize={compact ? 9 : 10.5} fill="var(--bc-ink-4)">导览</text>
+    <Glyph kind="settings" x={left + (compact ? 62 : 80)} y={footCy - (compact ? 6 : 7)} size={compact ? 12 : 14} color="var(--bc-ink-4)" />
+    <text x={left + (compact ? 78 : 100)} y={footCy + 4} fontSize={compact ? 9 : 10.5} fill="var(--bc-ink-4)">设置</text>
 
     {/* Page header */}
-    <text x={contentX + (compact ? 12 : 16)} y={y + toolbarH + headerH / 2 + 5} fontSize={compact ? 12 : 14} fontWeight="600">{pageTitle}</text>
-    <path d={`M${contentX + (compact ? 18 : 24) + titleW} ${y + toolbarH + 10}V${bodyY - 10}`} stroke="var(--bc-line)" />
-    <EsiBadge x={contentX + (compact ? 26 : 34) + titleW} y={y + toolbarH + headerH / 2 - 7} />
-    <text x={contentX + (compact ? 47 : 56) + titleW} y={y + toolbarH + headerH / 2 + 4} fontSize={compact ? 10 : 12} fill="var(--bc-ink-2)">从站 1 · 示例从站</text>
-    {showStateTag && <g transform={`translate(${contentX + (compact ? 142 : 170) + titleW}, ${y + toolbarH + headerH / 2 - 9})`}>
-      <rect width="46" height="18" rx="3" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
+    <text x={contentX + 12} y={headerCy + (compact ? 5 : 6)} fontSize={compact ? 14 : 17} fontWeight="600">{pageTitle}</text>
+    <EsiBadge x={slaveX} y={headerCy - 7} />
+    <text x={slaveX + 23} y={headerCy + 4} fontSize={compact ? 10 : 12} fill="var(--bc-ink-3)">从站 1 · 示例从站</text>
+    {showStateTag && <g transform={`translate(${slaveX + (compact ? 110 : 132)}, ${headerCy - 9})`}>
+      <rect width="46" height="18" rx="5" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
       <circle cx="9" cy="9" r="2.8" fill="none" stroke="var(--bc-ink-4)" strokeWidth="1.3" />
       <text className="guide-mono" x="17" y="13" fontSize="9.5" fontWeight="600" fill="var(--bc-ink-2)">INIT</text>
     </g>}
     {headerAction && <g>
-      <rect x={x + width - 84} y={y + toolbarH + headerH / 2 - 13} width="68" height="26" rx="4" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
-      <text x={x + width - 50} y={y + toolbarH + headerH / 2 + 4} textAnchor="middle" fontSize="11" fill="var(--bc-ink-2)">{headerAction}</text>
+      <rect x={x + width - 110} y={headerCy - 13} width="68" height="26" rx="7" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
+      <text x={x + width - 76} y={headerCy + 4} textAnchor="middle" fontSize="11">{headerAction}</text>
     </g>}
+    <Glyph kind="bell" x={x + width - (compact ? 28 : 28)} y={headerCy - (compact ? 7 : 8)} size={compact ? 14 : 16} color="var(--bc-ink-2)" />
 
-    {/* Content canvas */}
-    {children}
-
-    {/* Bottom status bar */}
-    <circle cx={listX + (compact ? 12 : 16)} cy={statusY + statusH / 2} r="3.2" fill="none" stroke="var(--bc-ink-4)" strokeWidth="1.3" />
-    <text x={listX + (compact ? 21 : 26)} y={statusY + statusH / 2 + 4} fontSize={compact ? 9.5 : 11} fill="var(--bc-ink-2)">周期通信未运行</text>
-    <g transform={`translate(${x + width - (compact ? 68 : 78)}, ${statusY + statusH / 2 - 6})`}>
-      <path d="M6 1.5C4.1 1.5 2.8 2.8 2.8 4.7V7.6L1.6 9H10.4L9.2 7.6V4.7C9.2 2.8 7.9 1.5 6 1.5ZM4.8 9.2C4.9 10 5.4 10.5 6 10.5C6.6 10.5 7.1 10 7.2 9.2" fill="none" stroke="var(--bc-ink-3)" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
-      <text x="15" y="10" fontSize={compact ? 9.5 : 11} fill="var(--bc-ink-2)">消息历史</text>
-    </g>
-    {compact && <rect x={x} y={y} width={width} height={height} rx="6" fill="none" stroke="var(--bc-line)" />}
+    {/* Page content is drawn for a 94px (compact: 74px) header. */}
+    <g transform={`translate(0, ${headerH - (compact ? 74 : 94)})`}>{children}</g>
+    {compact && <rect x={x} y={y} width={width} height={height} rx="8" fill="none" stroke="var(--bc-line)" />}
   </g>;
 }
 
@@ -317,7 +286,7 @@ function QuickFlashModal({
     })}
     <path d={`M${x} ${y + headH + 34}H${rightX}`} stroke="var(--bc-line)" />
 
-    <rect x={x + 10} y={y + headH + 42} width={leftW - 20} height="26" rx="4" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
+    <rect x={x + 10} y={y + headH + 42} width={leftW - 20} height="26" rx="6" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
     <circle cx={x + 21} cy={y + headH + 54} r="3.8" fill="none" stroke="var(--bc-ink-4)" strokeWidth="1.2" />
     <path d={`M${x + 24} ${y + headH + 57}L${x + 27} ${y + headH + 60}`} stroke="var(--bc-ink-4)" strokeWidth="1.2" strokeLinecap="round" />
     <text x={x + 33} y={y + headH + 59} fontSize="10.5" fill="var(--bc-ink-4)">搜索文件、设备型号、Product</text>
@@ -352,7 +321,7 @@ function QuickFlashModal({
         {target && xml && <text x={cardX + cardW - 12} y={cardY + 18} textAnchor="end" fontSize="9.5" fill="var(--bc-ink-3)">XML · 2048 B</text>}
         <path d={`M${cardX} ${cardY + 27}h${cardW}`} stroke="var(--bc-line-soft)" />
         {target && !loaded ? <g>
-          <rect x={cardX + (cardW - 148) / 2} y={selectY} width="148" height="27" rx="4" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
+          <rect x={cardX + (cardW - 148) / 2} y={selectY} width="148" height="27" rx="6" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
           <text x={cardX + cardW / 2} y={selectY + 17} textAnchor="middle" fontSize="10.5" fontWeight="600">选择 XML/BIN</text>
           <text x={cardX + cardW / 2} y={selectY + 45} textAnchor="middle" fontSize="10" fontWeight="600" fill={dragOver ? "var(--bc-accent)" : "var(--bc-ink-3)"}>{dragOver ? "松开以加载 XML/BIN" : "选择文件，或将 XML/BIN 拖入此窗口"}</text>
         </g> : (target ? targetRows : currentRows).map(([label, value], i, rows) => {
@@ -410,7 +379,7 @@ function QuickFlashModal({
     <text x={flashX - 58} y={footY + 25} textAnchor="end" fontSize="10" fill="var(--bc-ink-3)">{loaded ? "烧录后不复位 ESC" : "请选择 XML/BIN"}</text>
     <text x={flashX - 24} y={footY + 25} textAnchor="middle" fontSize="11.5" fill="var(--bc-ink-2)">取消</text>
     {highlightFlash && <rect x={flashX - 4} y={footY + 4} width={flashW + 8} height="34" rx="6" fill="none" stroke="var(--bc-accent)" strokeWidth="2" />}
-    <rect x={flashX} y={footY + 8} width={flashW} height="26" rx="4" fill={loaded ? "var(--bc-accent)" : "var(--bc-line)"} />
+    <rect x={flashX} y={footY + 8} width={flashW} height="26" rx="4" fill={loaded ? "var(--bc-action)" : "var(--bc-line)"} />
     <text x={flashX + flashW / 2} y={footY + 25} textAnchor="middle" fontSize="11.5" fontWeight="600" fill="var(--bc-surface)">烧录</text>
   </g>;
 }
@@ -418,9 +387,9 @@ function QuickFlashModal({
 function OverviewContent() {
   return <g>
     {/* Top Status card */}
-    <rect x="304" y="106" width="644" height="146" rx="6" fill="var(--bc-surface)" stroke="var(--bc-line)" />
+    <rect x="304" y="106" width="644" height="146" rx="10" fill="var(--bc-surface)" stroke="var(--bc-line)" />
     <text x="320" y="129" fontSize="12.5" fontWeight="600">从站 1 状态</text>
-    <path d="M304 142H948M320 177H932M320 215H932" stroke="var(--bc-line-soft)" />
+    <path d="M320 177H932M320 215H932" stroke="var(--bc-line-soft)" />
 
     <text x="320" y="164" fontSize="11" fill="var(--bc-ink-3)">当前状态</text>
     <rect x="378" y="150" width="50" height="20" rx="3" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
@@ -440,22 +409,21 @@ function OverviewContent() {
     </text>
 
     <text x="320" y="200" fontSize="11" fill="var(--bc-ink-3)">状态请求</text>
-    <rect x="378" y="184" width="212" height="24" rx="4" fill="var(--bc-well)" stroke="var(--bc-line)" />
-    <rect x="380" y="186" width="50" height="20" rx="3" fill="var(--bc-surface)" stroke="var(--bc-line)" />
+    <rect x="378" y="184" width="212" height="24" rx="6" fill="var(--bc-track)" />
+    <rect x="380" y="186" width="50" height="20" rx="4" fill="var(--bc-surface)" />
     {["INIT", "PREOP", "SAFEOP", "OP"].map((s, i) => <text key={s} className="guide-mono" x={378 + 212 * (i + 0.5) / 4} y="200" textAnchor="middle" fontSize="10" fontWeight={i === 0 ? "600" : undefined} fill={i === 0 ? "var(--bc-ink)" : "var(--bc-ink-3)"}>{s}</text>)}
-    <rect x="600" y="184" width="76" height="24" rx="4" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
+    <rect x="600" y="184" width="76" height="24" rx="6" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
     <text x="638" y="200" textAnchor="middle" fontSize="10.5">清除错误</text>
 
     <text x="320" y="237" fontSize="11" fill="var(--bc-ink-3)">同步方式</text>
-    <rect x="378" y="222" width="112" height="22" rx="4" fill="var(--bc-well)" stroke="var(--bc-line)" />
-    <rect x="380" y="224" width="54" height="18" rx="3" fill="var(--bc-surface)" stroke="var(--bc-line)" />
+    <rect x="378" y="222" width="112" height="22" rx="6" fill="var(--bc-track)" />
+    <rect x="380" y="224" width="54" height="18" rx="4" fill="var(--bc-surface)" />
     <text x="407" y="237" textAnchor="middle" fontSize="10" fontWeight="600">SM 同步</text>
     <text x="462" y="237" textAnchor="middle" fontSize="10" fill="var(--bc-ink-3)">DC 同步</text>
 
     {/* Bottom-left: Device & Hardware card */}
-    <rect x="304" y="262" width="270" height="220" rx="6" fill="var(--bc-surface)" stroke="var(--bc-line)" />
+    <rect x="304" y="262" width="270" height="220" rx="10" fill="var(--bc-surface)" stroke="var(--bc-line)" />
     <text x="320" y="285" fontSize="12.5" fontWeight="600">设备与硬件</text>
-    <path d="M304 298H574" stroke="var(--bc-line-soft)" />
     {([
       ["站地址", "0x1001"],
       ["Vendor ID", "0x00000009"],
@@ -476,9 +444,8 @@ function OverviewContent() {
     })}
 
     {/* Bottom-right: EEPROM Diagnostics card */}
-    <rect x="584" y="262" width="364" height="220" rx="6" fill="var(--bc-surface)" stroke="var(--bc-line)" />
+    <rect x="584" y="262" width="364" height="220" rx="10" fill="var(--bc-surface)" stroke="var(--bc-line)" />
     <text x="600" y="285" fontSize="12.5" fontWeight="600">EEPROM 诊断</text>
-    <path d="M584 298H948" stroke="var(--bc-line-soft)" />
     <circle cx="892" cy="280.5" r="3.2" fill="var(--bc-ok-led)" />
     <text x="932" y="284.5" textAnchor="end" fontSize="10.5" fill="var(--bc-ink-2)">已加载</text>
     {[
@@ -513,9 +480,9 @@ function FileDropScene({ step }: { step: number }) {
     <text x="18" y="27" fontSize="14" fontWeight="600">从资源管理器拖入 BenchCAT</text>
 
     {/* Left: Windows File Explorer */}
-    <rect x="16" y="42" width="220" height="462" rx="6" fill="var(--bc-surface)" stroke="var(--bc-line)" />
+    <rect x="16" y="42" width="220" height="462" rx="10" fill="var(--bc-surface)" stroke="var(--bc-line)" />
     <text x="30" y="68" fontSize="13" fontWeight="600">文件资源管理器</text>
-    <rect x="28" y="80" width="196" height="26" rx="4" fill="var(--bc-well)" stroke="var(--bc-line)" />
+    <rect x="28" y="80" width="196" height="26" rx="6" fill="var(--bc-track)" />
     <text x="38" y="97" fontSize="10.5" fill="var(--bc-ink-3)">此电脑 › EtherCAT › ESI</text>
     <rect x="28" y={quickFlash ? 174 : 128} width="196" height="40" rx="4" fill="var(--bc-selected)" stroke="var(--bc-accent)" />
     <path d="M40 138H52L58 144V158H40ZM40 184H52L58 190V204H40Z" fill="var(--bc-surface)" stroke="var(--bc-accent)" />
@@ -526,7 +493,7 @@ function FileDropScene({ step }: { step: number }) {
     {/* Right: Quick Flash modal (steps 4-6) or BenchCAT EEPROM page (steps 0-3) */}
     {quickFlash ? <QuickFlashModal x={248} y={42} width={696} height={462} mode={loaded ? "bin" : "empty"} dragOver={step === 5} highlightFlash={step === 6} /> : <WorkbenchShell x={248} y={42} width={696} height={462} compact activeNav="eeprom" pageTitle="EEPROM" showStateTag>
       {/* Current device card */}
-      <rect x="470" y="126" width="214" height="256" rx="6" fill="var(--bc-surface)" stroke="var(--bc-line)" />
+      <rect x="470" y="126" width="214" height="256" rx="10" fill="var(--bc-surface)" stroke="var(--bc-line)" />
       <text x="482" y="147" fontSize="11.5" fontWeight="600">当前从站</text>
       <circle cx="598" cy="142.5" r="2.6" fill="var(--bc-ok-led)" />
       <text x="672" y="145.5" textAnchor="end" fontSize="9.5" fill="var(--bc-ink-2)">EEPROM 已加载</text>
@@ -552,9 +519,9 @@ function FileDropScene({ step }: { step: number }) {
       <text className="guide-mono" x="482" y="318" fontSize="9.5">00 00 00 00</text>
       <text x="482" y="334" fontSize="9" fill="var(--bc-ink-3)">PDI 0x80 · SPI-LAN9252 Compat</text>
       <text x="482" y="368" fontSize="9" fill="var(--bc-ink-3)">读取范围</text>
-      <rect x="524" y="354" width="56" height="22" rx="4" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
+      <rect x="524" y="354" width="56" height="22" rx="6" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
       <text x="552" y="368" textAnchor="middle" fontSize="9">声明容量 ▾</text>
-      <rect x="588" y="354" width="30" height="22" rx="4" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
+      <rect x="588" y="354" width="30" height="22" rx="6" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
       <text x="603" y="368" textAnchor="middle" fontSize="9.5">读取</text>
       <rect x="624" y="354" width="48" height="22" rx="4" fill="var(--bc-surface)" stroke="var(--bc-line)" />
       <text x="648" y="368" textAnchor="middle" fontSize="9.5" fill="var(--bc-ink-4)">导出 BIN</text>
@@ -562,7 +529,7 @@ function FileDropScene({ step }: { step: number }) {
       {/* Target write card */}
       <rect x="694" y="126" width="240" height="256" rx="6" fill={step === 2 ? "var(--bc-selected)" : "var(--bc-surface)"} stroke={step >= 2 ? "var(--bc-accent)" : "var(--bc-line)"} />
       <text x="706" y="147" fontSize="11.5" fontWeight="600">待烧录目标</text>
-      <rect x="850" y="132" width="76" height="20" rx="4" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
+      <rect x="850" y="132" width="76" height="20" rx="6" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
       <text x="888" y="146" textAnchor="middle" fontSize="9">XML/BIN 列表 ▾</text>
       <path d="M694 158H934" stroke="var(--bc-line-soft)" />
 
@@ -592,7 +559,7 @@ function FileDropScene({ step }: { step: number }) {
         <text x="706" y="334" fontSize="9" fill="var(--bc-ink-3)">PDI 0x80 · SPI-LAN9252 Compat</text>
       </g> : <g>
         {step === 2 ? <text x="814" y="243" textAnchor="middle" fontSize="11.5" fontWeight="600" fill="var(--bc-accent)">松开以加载 XML/BIN</text> : <>
-          <rect x="758" y="229" width="112" height="24" rx="4" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
+          <rect x="758" y="229" width="112" height="24" rx="6" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
           <text x="814" y="245" textAnchor="middle" fontSize="9.5" fontWeight="600">选择 XML/BIN</text>
           <text x="814" y="271" textAnchor="middle" fontSize="9.5" fill="var(--bc-ink-3)">选择或拖入 XML/BIN 文件</text>
         </>}
@@ -603,14 +570,14 @@ function FileDropScene({ step }: { step: number }) {
       <rect x="706" y="359" width="22" height="12" rx="6" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
       <circle cx="712" cy="365" r="3.8" fill="var(--bc-ink-3)" />
       <text x="734" y="368" fontSize="9.5">写入后复位 ESC</text>
-      <rect x="844" y="354" width="80" height="22" rx="4" fill={loaded ? "var(--bc-accent)" : "var(--bc-line)"} />
+      <rect x="844" y="354" width="80" height="22" rx="4" fill={loaded ? "var(--bc-action)" : "var(--bc-line)"} />
       <text x="884" y="368" textAnchor="middle" fontSize="9.5" fontWeight="600" fill={loaded ? "var(--bc-surface)" : "var(--bc-ink-3)"}>烧录 EEPROM</text>
 
       {/* Bottom Hex Data card */}
-      <rect x="470" y="390" width="464" height="82" rx="6" fill="var(--bc-surface)" stroke="var(--bc-line)" />
+      <rect x="470" y="390" width="464" height="82" rx="10" fill="var(--bc-surface)" stroke="var(--bc-line)" />
       <text x="482" y="411" fontSize="11.5" fontWeight="600">HEX 数据</text>
-      <rect x="536" y="397" width="92" height="20" rx="4" fill="var(--bc-well)" stroke="var(--bc-line)" />
-      <rect x="538" y="399" width="44" height="16" rx="3" fill="var(--bc-surface)" stroke="var(--bc-line)" />
+      <rect x="536" y="397" width="92" height="20" rx="6" fill="var(--bc-track)" />
+      <rect x="538" y="399" width="44" height="16" rx="4" fill="var(--bc-surface)" />
       <text x="560" y="410" textAnchor="middle" fontSize="8.5" fontWeight="600">从站读取</text>
       <text x="605" y="410" textAnchor="middle" fontSize="8.5" fill="var(--bc-ink-3)">目标镜像</text>
       <path d="M470 423H934" stroke="var(--bc-line-soft)" />
@@ -646,12 +613,12 @@ function RegisterManualScene({ step }: { step: number }) {
 
   return <svg className="guide-scene" viewBox="0 0 960 520" preserveAspectRatio="xMidYMin meet" role="img" aria-label={`寄存器参考手册：${guides.manual.steps[step][0]}`}>
     <WorkbenchShell activeNav="registers" pageTitle="寄存器" showStateTag>
-      <rect x="782" y="58" width="68" height="26" rx="4" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
-      <text x="816" y="75" textAnchor="middle" fontSize="11">刷新全部</text>
-      <text x="940" y="75" textAnchor="end" fontSize="11">原始地址访问</text>
+      <rect x="754" y="51" width="68" height="26" rx="6" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
+      <text x="788" y="68" textAnchor="middle" fontSize="11">刷新全部</text>
+      <text x="912" y="68" textAnchor="end" fontSize="11">原始地址访问</text>
       {/* Filter and search toolbar */}
-      <rect x="304" y="104" width="176" height="26" rx="4" fill="var(--bc-well)" stroke="var(--bc-line)" />
-      <rect x="306" y="106" width="42" height="22" rx="3" fill="var(--bc-surface)" stroke="var(--bc-line)" />
+      <rect x="304" y="104" width="176" height="26" rx="6" fill="var(--bc-track)" />
+      <rect x="306" y="106" width="42" height="22" rx="4" fill="var(--bc-surface)" />
       {["常用", "全部", "收藏", "监视"].map((label, i) => <text key={label} x={327 + i * 44} y="121" textAnchor="middle" fontSize="10.5" fontWeight={i === 0 ? 600 : undefined} fill={i === 0 ? undefined : "var(--bc-ink-3)"}>{label}</text>)}
 
       <rect x="488" y="104" width="204" height="26" rx="4" fill="var(--bc-surface)" stroke={step === 1 ? "var(--bc-accent)" : "var(--bc-line-strong)"} />
@@ -661,7 +628,7 @@ function RegisterManualScene({ step }: { step: number }) {
       <text x="926" y="121" fontSize="12" fill="var(--bc-ink-2)">⋯</text>
 
       {/* Register table card */}
-      <rect x="304" y="138" width={tableW} height="344" rx="6" fill="var(--bc-surface)" stroke="var(--bc-line)" />
+      <rect x="304" y="138" width={tableW} height="344" rx="10" fill="var(--bc-surface)" stroke="var(--bc-line)" />
       <rect x="305" y="139" width={tableW - 2} height="28" rx="5" fill="var(--bc-well)" />
       <path d={`M304 167H${304 + tableW}M304 456H${304 + tableW}`} stroke="var(--bc-line-soft)" />
       <text x="318" y="157" fontSize="10.5" fill="var(--bc-ink-3)">地址</text>
@@ -688,7 +655,7 @@ function RegisterManualScene({ step }: { step: number }) {
 
       {/* Right register detail panel */}
       {details && <g className="guide-appear">
-        <rect x="650" y="138" width="298" height="344" rx="6" fill="var(--bc-surface)" stroke="var(--bc-line)" />
+        <rect x="650" y="138" width="298" height="344" rx="10" fill="var(--bc-surface)" stroke="var(--bc-line)" />
         <text x="666" y="162" fontSize="13" fontWeight="600">EEPROM 控制 / 状态</text>
         <text x="932" y="162" textAnchor="end" fontSize="13" fill="var(--bc-ink-3)">×</text>
         <text x="666" y="179" fontSize="10.5" fill="var(--bc-ink-3)">EEPROM Control/Status</text>
@@ -736,10 +703,10 @@ function RegisterManualScene({ step }: { step: number }) {
       <rect x="58" y="90" width="56" height="26" rx="4" fill={step === 4 ? "var(--bc-selected)" : "var(--bc-surface)"} stroke={step === 4 ? "var(--bc-accent)" : "var(--bc-line-strong)"} />
       <text x="86" y="107" textAnchor="middle" fontSize="11" fontWeight="600" fill={step === 4 ? "var(--bc-accent)" : "var(--bc-ink)"}>目录</text>
       <text x="130" y="107" fontSize="12" fill="var(--bc-ink-3)">‹</text>
-      <rect x="146" y="90" width="58" height="26" rx="4" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
+      <rect x="146" y="90" width="58" height="26" rx="6" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
       <text className="guide-mono" x="175" y="107" textAnchor="middle" fontSize="11">261</text>
       <text x="214" y="107" fontSize="11" fill="var(--bc-ink-3)">/ 332　›</text>
-      <rect x="284" y="90" width="96" height="26" rx="4" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
+      <rect x="284" y="90" width="96" height="26" rx="6" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
       <text x="332" y="107" textAnchor="middle" fontSize="11">适合宽度 ▾</text>
 
       <rect x="556" y="90" width="204" height="26" rx="4" fill="var(--bc-surface)" stroke={step === 4 ? "var(--bc-accent)" : "var(--bc-line-strong)"} strokeWidth={step === 4 ? 1.8 : 1} />
@@ -794,9 +761,9 @@ function DemoScene({ topic, step }: { topic: GuideTopic; step: number }) {
       <text x="892" y="27" fontSize="13" fill="var(--bc-ink-3)">−　□　×</text>
       <rect x="16" y="56" width="928" height="34" rx="4" fill="var(--bc-surface)" stroke="var(--bc-line)" />
       <text x="32" y="78" fontSize="12" fill="var(--bc-ink-3)">‹　›　↑　　此电脑 › EtherCAT › ESI</text>
-      <rect x="16" y="102" width="176" height="402" rx="6" fill="var(--bc-surface)" stroke="var(--bc-line)" />
+      <rect x="16" y="102" width="176" height="402" rx="10" fill="var(--bc-surface)" stroke="var(--bc-line)" />
       {["主页", "桌面", "下载", "文档", "此电脑"].map((label, i) => <text key={label} x="38" y={136 + i * 38} fontSize="12.5" fill="var(--bc-ink-2)">{label}</text>)}
-      <rect x="204" y="102" width="740" height="402" rx="6" fill="var(--bc-surface)" stroke="var(--bc-line)" />
+      <rect x="204" y="102" width="740" height="402" rx="10" fill="var(--bc-surface)" stroke="var(--bc-line)" />
       <text x="224" y="129" fontSize="11.5" fill="var(--bc-ink-3)">名称</text>
       <text x="648" y="129" fontSize="11.5" fill="var(--bc-ink-3)">类型</text>
       <path d="M204 140H944" stroke="var(--bc-line-soft)" />
@@ -812,16 +779,16 @@ function DemoScene({ topic, step }: { topic: GuideTopic; step: number }) {
     </WorkbenchShell>}
 
     {menuOpen && <g className="guide-appear" key={`${topic}-menu`}>
-      <rect x={explorer ? 340 : 116} y={explorer ? 214 : 136} width={explorer ? 220 : 176} height={explorer ? 164 : 44} rx="6" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
+      <rect x={explorer ? 340 : 170} y={explorer ? 214 : 328} width={explorer ? 220 : 176} height={explorer ? 164 : 44} rx="6" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
       {explorer && <>
         <text x="358" y="238" fontSize="12.5" fill="var(--bc-ink-2)">打开</text>
         <path d="M348 250H552M348 304H552" stroke="var(--bc-line-soft)" />
         <text x="358" y="328" fontSize="12.5" fill="var(--bc-ink-2)">复制</text>
         <text x="358" y="358" fontSize="12.5" fill="var(--bc-ink-2)">属性</text>
       </>}
-      <rect x={explorer ? 346 : 122} y={explorer ? 260 : 142} width={explorer ? 208 : 164} height="32" rx="4" fill="var(--bc-selected)" />
-      <RailGlyph kind="eeprom" x={explorer ? 354 : 130} y={explorer ? 268 : 150} color="var(--bc-accent)" />
-      <text x={explorer ? 378 : 154} y={explorer ? 281 : 163} fontSize="12.5" fontWeight="600" fill="var(--bc-accent)">{explorer ? "烧录EEPROM" : "烧录 EEPROM"}</text>
+      <rect x={explorer ? 346 : 176} y={explorer ? 260 : 334} width={explorer ? 208 : 164} height="32" rx="4" fill="var(--bc-selected)" />
+      <Glyph kind="eeprom" x={explorer ? 354 : 184} y={explorer ? 268 : 342} color="var(--bc-ink)" />
+      <text x={explorer ? 378 : 208} y={explorer ? 281 : 355} fontSize="12.5" fontWeight="600">{explorer ? "烧录EEPROM" : "烧录 EEPROM"}</text>
     </g>}
 
     {flashOpen && <g className="guide-appear" key={`${topic}-flash`}>
@@ -852,7 +819,7 @@ export function FeatureGuideDialog({ onClose }: { onClose: () => void }) {
   const selectTopic = (value: GuideTopic) => { setTopic(value); setStep(0); setPlaying(true); };
   const replay = () => { setStep(0); setPlaying(true); };
 
-  return <Dialog open onClose={onClose} fullWidth maxWidth="lg" aria-labelledby="feature-guide-title" PaperProps={{ sx: { width: "calc(100% - 32px)", maxWidth: 1200, height: 940, maxHeight: "calc(100% - 32px)", m: 2, borderRadius: 2 } }}>
+  return <Dialog open onClose={onClose} fullWidth maxWidth="lg" aria-labelledby="feature-guide-title" PaperProps={{ sx: { width: "calc(100% - 32px)", maxWidth: 1200, height: 940, maxHeight: "calc(100% - 32px)", m: 2, borderRadius: 1.5 } }}>
     <DialogTitle id="feature-guide-title" sx={{ px: 2.5, py: 1 }}>
       <Stack direction="row" alignItems="center" justifyContent="space-between">
         <Typography component="span" fontSize={15} fontWeight={600}>功能导览</Typography>
