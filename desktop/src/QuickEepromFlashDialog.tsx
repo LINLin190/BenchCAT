@@ -657,14 +657,14 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
             {tab === 1 && filteredLibrary.length === 0 && <Box sx={{ py: 7, px: 2, textAlign: "center", color: "text.secondary" }}><StarRounded sx={{ opacity: 0.3, fontSize: 38 }} /><Typography fontWeight={600}>{search && fixedEntries.length ? "没有匹配的文件" : "收藏列表为空"}</Typography><Typography variant="caption">{library.directory || "未找到收藏目录"}</Typography></Box>}
           </List>
           {library.errors.length > 0 && tab === 1 && <Alert severity="warning" sx={{ m: 1, mt: 0 }}>{library.errors.length} 个文件无法加载</Alert>}
-          <Box sx={{ p: 1, borderTop: 1, borderColor: "divider", bgcolor: dragOver ? "var(--bc-accent-soft)" : "background.paper" }}>
+          <Box sx={{ p: 1, borderTop: 1, borderColor: "divider", bgcolor: dragOver ? "var(--bc-selected)" : "background.paper" }}>
             <Stack direction="row" gap={0.5}><Button fullWidth size="small" variant="outlined" disableRipple={false} startIcon={<FolderOpenRounded />} disabled={operationInProgress || configSaving} onClick={chooseFile}>选择 XML/BIN</Button><Tooltip title="刷新收藏列表"><span><IconButton size="small" sx={{ width: 30, height: 30, border: "1px solid var(--bc-line-strong)", bgcolor: "background.paper" }} aria-label="刷新收藏列表" disabled={operationInProgress || configSaving} onClick={() => void refreshLibrary()}><RefreshRounded fontSize="small" /></IconButton></span></Tooltip></Stack>
             <Typography variant="caption" color={dragOver ? "primary.main" : "text.secondary"} display="block" textAlign="center" aria-live="polite" sx={{ mt: 0.5 }}>{operationInProgress || configSaving ? "操作进行中，不可切换文件" : dragOver ? "松开以加载 XML/BIN" : "也可将 XML/BIN 拖入此窗口"}</Typography>
           </Box>
         </Box>
 
         <div className="quick-flash">
-          {progress && operationInProgress && <Box sx={{ px: 1.5, py: 0.5, borderRadius: 1.5, bgcolor: "var(--bc-accent-soft)", border: 1, borderColor: "primary.light" }}>
+          {progress && operationInProgress && <Box sx={{ px: 1.5, py: 0.5, borderRadius: 1.5, bgcolor: "var(--bc-selected)", border: 1, borderColor: "primary.light" }}>
             <Stack direction="row" alignItems="center" gap={2}>
               <Typography fontWeight={600}>{progress.stage}</Typography>
               <Typography variant="caption" color="text.secondary" sx={{ flex: 1 }}>{progress.detail}</Typography>
@@ -688,7 +688,7 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
               <SummaryRow label="Product Code">{identity ? hex(identity.product_code, 8) : "未知"}</SummaryRow>
               <SummaryRow label="Revision">{identity ? hex(identity.revision, 8) : "未知"}</SummaryRow>
             </Card>
-            <Card className="eeprom-summary" variant="outlined" sx={dragOver ? { borderColor: "primary.main", bgcolor: "var(--bc-accent-soft)" } : undefined}>
+            <Card className="eeprom-summary" variant="outlined" sx={dragOver ? { borderColor: "primary.main", bgcolor: "var(--bc-selected)" } : undefined}>
               <div className="eeprom-summary-head">待烧录目标{target && <span>XML · {target.size} B</span>}</div>
               {path ? <>
                 <SummaryRow label="文件"><Typography title={path} fontSize={12.5} fontWeight={600}>{fileName(path)}</Typography></SummaryRow>

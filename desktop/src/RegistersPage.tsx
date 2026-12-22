@@ -243,7 +243,7 @@ const RegisterTableRow = memo(function RegisterTableRow({ definition, index, val
   const valueTooltip = [valueHint, error || readHint(definition)].filter(Boolean).join("\n");
   return <TableRow className="data-row" key={key} data-register-key={key} data-register-index={index} aria-rowindex={index + 2} hover selected={selected} tabIndex={writing ? -1 : 0}
     onClick={() => onSelect(definition)} onKeyDown={(event) => { if (event.target === event.currentTarget && event.key === "Enter") onSelect(definition); }}
-    sx={{ cursor: "pointer", height: registerRowHeight, "&:hover .register-favorite, &:focus-within .register-favorite": { visibility: "visible" }, "&.Mui-selected": { bgcolor: "var(--bc-accent-soft)" } }}>
+    sx={{ cursor: "pointer", height: registerRowHeight, "&:hover .register-favorite, &:focus-within .register-favorite": { visibility: "visible" }, "&.Mui-selected": { bgcolor: "var(--bc-selected)" } }}>
     <TableCell className="mono register-address">{isMemoryOverview(definition) ? definition.address_text?.replace("-", "-\n") : hex(definition.address)}</TableCell>
     {/* Show bilingual register names only after a deliberate hover. */}
     <TableCell className="data-name" title={name}><Tooltip title={<Stack spacing={0.25} sx={{ overflowWrap: "anywhere" }}><span>{name}</span>{name !== (definition.official_name ?? definition.name) && <span>{definition.official_name ?? definition.name}</span>}</Stack>}><Typography fontSize="inherit" noWrap>{name}</Typography></Tooltip></TableCell>
@@ -372,14 +372,14 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
       },
       MuiButton: { styleOverrides: { root: {
         transition: "background-color 120ms ease-out, color 120ms ease-out, border-color 120ms ease-out, box-shadow 120ms ease-out",
-        "&:active:not(.Mui-disabled)": { backgroundColor: "#E6E9ED" },
-        "&.MuiButton-contained:active:not(.Mui-disabled)": { backgroundColor: tokens.accentPressed, boxShadow: "inset 0 2px 3px #10121630" },
+        "&:active:not(.Mui-disabled)": { backgroundColor: tokens.pressed },
+        "&.MuiButton-contained:active:not(.Mui-disabled)": { backgroundColor: tokens.actionPressed, boxShadow: "inset 0 2px 3px #10121630" },
         "&.MuiButton-containedError:active:not(.Mui-disabled)": { backgroundColor: "#A32416" },
         "&.MuiButton-outlinedError:active:not(.Mui-disabled)": { backgroundColor: "var(--bc-err-soft)" },
       } } },
       MuiIconButton: { styleOverrides: { root: {
         transition: "background-color 120ms ease-out, color 120ms ease-out",
-        "&:active:not(.Mui-disabled)": { backgroundColor: "#E6E9ED" },
+        "&:active:not(.Mui-disabled)": { backgroundColor: tokens.pressed },
       } } },
     },
   }), [outerTheme]);
@@ -1219,7 +1219,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
               const activeValue = current ?? field.value;
               const entries = field.enumValues.some(entry => entry.value === activeValue) ? field.enumValues
                 : [...field.enumValues, { value: activeValue, meaning: activeValue === field.value && field.meaning || "—" }];
-              return <Fragment key={id}><TableRow hover onClick={toggle} sx={{ cursor: "pointer", bgcolor: changed ? "var(--bc-accent-soft)" : undefined }}>
+              return <Fragment key={id}><TableRow hover onClick={toggle} sx={{ cursor: "pointer", bgcolor: changed ? "var(--bc-selected)" : undefined }}>
                 <TableCell sx={{ width: 40, whiteSpace: "nowrap" }} className="mono">{field.bits}</TableCell>
                 <TableCell className="register-bit-name"><button type="button" aria-expanded={expanded}><ChevronRightRounded />{field.name}</button><Typography fontSize={11} color="text.secondary">{field.meaning}</Typography></TableCell>
                 <TableCell onClick={editable ? event => event.stopPropagation() : undefined} align="right" className="mono" sx={{ width: fieldEditing ? 78 : 56 }}>
@@ -1237,7 +1237,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
               {expanded && <TableRow><TableCell colSpan={3}>
                 <Table size="small" aria-label={field.name} sx={{ "& th": { fontSize: 11, p: 0.5 } }}>
                   <TableHead><TableRow><TableCell sx={{ width: 48 }}>值</TableCell><TableCell>含义</TableCell></TableRow></TableHead>
-                  <TableBody>{entries.map(entry => <TableRow key={entry.value.toString()} sx={entry.value === activeValue ? { bgcolor: "var(--bc-accent-soft)", "& td": { color: "var(--bc-accent)", fontWeight: 600 } } : undefined}>
+                  <TableBody>{entries.map(entry => <TableRow key={entry.value.toString()} sx={entry.value === activeValue ? { bgcolor: "var(--bc-selected)", "& td": { color: "var(--bc-accent)", fontWeight: 600 } } : undefined}>
                     <TableCell className="mono">{entry.value.toString(radix).toUpperCase()}</TableCell>
                     <TableCell>{entry.meaning}</TableCell>
                   </TableRow>)}</TableBody>

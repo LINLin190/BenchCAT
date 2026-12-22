@@ -161,7 +161,7 @@ function WorkbenchShell({
       const selected = activeNav === id;
       return <g key={id}>
         {selected && <>
-          <rect x={x + 5} y={iy} width={railW - 10} height={ih} rx="4" fill="var(--bc-accent-soft)" />
+          <rect x={x + 5} y={iy} width={railW - 10} height={ih} rx="4" fill="var(--bc-selected)" />
           <rect x={x + 5} y={iy + (compact ? 6 : 8)} width="3" height={compact ? 14 : 16} rx="1.5" fill="var(--bc-accent)" />
         </>}
         <RailGlyph kind={id} x={x + railW / 2 - 8} y={iy + (compact ? 4 : 6)} color={selected ? "var(--bc-accent)" : "var(--bc-ink-3)"} />
@@ -199,7 +199,7 @@ function WorkbenchShell({
       const itemH = compact ? 28 : 32;
       const iy = bodyY + 6 + idx * (itemH + 4);
       return <g key={pos}>
-        {idx === 0 && <rect x={listX + 6} y={iy} width={listW - 12} height={itemH} rx="4" fill="var(--bc-accent-soft)" />}
+        {idx === 0 && <rect x={listX + 6} y={iy} width={listW - 12} height={itemH} rx="4" fill="var(--bc-selected)" />}
         <circle cx={listX + (compact ? 14 : 17)} cy={iy + (compact ? 14 : 16)} r={compact ? 3.2 : 3.8} fill="none" stroke="var(--bc-ink-4)" strokeWidth="1.4" />
         <EsiBadge x={listX + (compact ? 21 : 26)} y={iy + (compact ? 8 : 9)} />
         <text x={listX + (compact ? 41 : 48)} y={iy + (compact ? 18 : 20)} fontSize={compact ? 10 : 12} fontWeight={idx === 0 ? 600 : 400}>{pos}　示例从站</text>
@@ -325,7 +325,7 @@ function QuickFlashModal({
     {loaded ? files.map(([name, metadata, pdi], i) => {
       const rowY = y + headH + 76 + i * 62;
       return <g className="guide-appear" key={name}>
-        {i === 0 && <rect x={x + 10} y={rowY} width={leftW - 20} height="58" rx="4" fill="var(--bc-accent-soft)" stroke="var(--bc-accent)" />}
+        {i === 0 && <rect x={x + 10} y={rowY} width={leftW - 20} height="58" rx="4" fill="var(--bc-selected)" stroke="var(--bc-accent)" />}
         {xml ? <EsiBadge x={x + 18} y={rowY + 9} /> : <rect x={x + 18} y={rowY + 9} width="14" height="14" rx="2" fill="none" stroke="var(--bc-ink-3)" />}
         <text x={x + 40} y={rowY + 20} fontSize="11" fontWeight="600">{name}</text>
         <text x={x + 40} y={rowY + 36} fontSize="9.5" fill="var(--bc-ink-3)">{metadata}</text>
@@ -334,9 +334,9 @@ function QuickFlashModal({
       </g>;
     }) : <text x={x + leftW / 2} y={y + headH + 156} textAnchor="middle" fontSize="11" fontWeight="600" fill="var(--bc-ink-3)">暂无最近烧录</text>}
 
-    <rect x={x + 1} y={pickerY} width={leftW - 1} height="54" fill={dragOver ? "var(--bc-accent-soft)" : "var(--bc-surface)"} />
+    <rect x={x + 1} y={pickerY} width={leftW - 1} height="54" fill={dragOver ? "var(--bc-selected)" : "var(--bc-surface)"} />
     <path d={`M${x} ${pickerY}H${rightX}`} stroke="var(--bc-line)" />
-    <rect x={x + 12} y={pickerY + 8} width={leftW - 52} height="26" rx="4" fill={highlightSelectFile ? "var(--bc-accent-soft)" : "var(--bc-surface)"} stroke={highlightSelectFile ? "var(--bc-accent)" : "var(--bc-line-strong)"} strokeWidth={highlightSelectFile ? 1.8 : 1} />
+    <rect x={x + 12} y={pickerY + 8} width={leftW - 52} height="26" rx="4" fill={highlightSelectFile ? "var(--bc-selected)" : "var(--bc-surface)"} stroke={highlightSelectFile ? "var(--bc-accent)" : "var(--bc-line-strong)"} strokeWidth={highlightSelectFile ? 1.8 : 1} />
     <text x={x + 12 + (leftW - 52) / 2} y={pickerY + 25} textAnchor="middle" fontSize="11" fontWeight="600">选择 XML/BIN</text>
     <text x={rightX - 22} y={pickerY + 25} textAnchor="middle" fontSize="14" fill="var(--bc-ink-3)">↻</text>
     <text x={x + leftW / 2} y={pickerY + 47} textAnchor="middle" fontSize="9.5" fill={dragOver ? "var(--bc-accent)" : "var(--bc-ink-3)"}>{dragOver ? "松开以加载 XML/BIN" : "也可将 XML/BIN 拖入此窗口"}</text>
@@ -347,7 +347,7 @@ function QuickFlashModal({
       const target = side === 1;
       const valueX = cardX + 93;
       return <g key={side}>
-        <rect x={cardX} y={cardY} width={cardW} height={cardH} rx="5" fill={target && dragOver ? "var(--bc-accent-soft)" : "var(--bc-surface)"} stroke={target && dragOver ? "var(--bc-accent)" : "var(--bc-line)"} strokeDasharray={target && dragOver ? "6 5" : undefined} />
+        <rect x={cardX} y={cardY} width={cardW} height={cardH} rx="5" fill={target && dragOver ? "var(--bc-selected)" : "var(--bc-surface)"} stroke={target && dragOver ? "var(--bc-accent)" : "var(--bc-line)"} strokeDasharray={target && dragOver ? "6 5" : undefined} />
         <text x={cardX + 12} y={cardY + 18} fontSize="11.5" fontWeight="600">{target ? "待烧录目标" : "当前从站"}</text>
         {target && xml && <text x={cardX + cardW - 12} y={cardY + 18} textAnchor="end" fontSize="9.5" fill="var(--bc-ink-3)">XML · 2048 B</text>}
         <path d={`M${cardX} ${cardY + 27}h${cardW}`} stroke="var(--bc-line-soft)" />
@@ -517,7 +517,7 @@ function FileDropScene({ step }: { step: number }) {
     <text x="30" y="68" fontSize="13" fontWeight="600">文件资源管理器</text>
     <rect x="28" y="80" width="196" height="26" rx="4" fill="var(--bc-well)" stroke="var(--bc-line)" />
     <text x="38" y="97" fontSize="10.5" fill="var(--bc-ink-3)">此电脑 › EtherCAT › ESI</text>
-    <rect x="28" y={quickFlash ? 174 : 128} width="196" height="40" rx="4" fill="var(--bc-accent-soft)" stroke="var(--bc-accent)" />
+    <rect x="28" y={quickFlash ? 174 : 128} width="196" height="40" rx="4" fill="var(--bc-selected)" stroke="var(--bc-accent)" />
     <path d="M40 138H52L58 144V158H40ZM40 184H52L58 190V204H40Z" fill="var(--bc-surface)" stroke="var(--bc-accent)" />
     <text x="68" y="152" fontSize="12" fontWeight="600">Device.xml</text>
     <text x="68" y="198" fontSize="12" fontWeight="600">Device-backup.bin</text>
@@ -560,7 +560,7 @@ function FileDropScene({ step }: { step: number }) {
       <text x="648" y="368" textAnchor="middle" fontSize="9.5" fill="var(--bc-ink-4)">导出 BIN</text>
 
       {/* Target write card */}
-      <rect x="694" y="126" width="240" height="256" rx="6" fill={step === 2 ? "var(--bc-accent-soft)" : "var(--bc-surface)"} stroke={step >= 2 ? "var(--bc-accent)" : "var(--bc-line)"} />
+      <rect x="694" y="126" width="240" height="256" rx="6" fill={step === 2 ? "var(--bc-selected)" : "var(--bc-surface)"} stroke={step >= 2 ? "var(--bc-accent)" : "var(--bc-line)"} />
       <text x="706" y="147" fontSize="11.5" fontWeight="600">待烧录目标</text>
       <rect x="850" y="132" width="76" height="20" rx="4" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
       <text x="888" y="146" textAnchor="middle" fontSize="9">XML/BIN 列表 ▾</text>
@@ -620,7 +620,7 @@ function FileDropScene({ step }: { step: number }) {
 
     {/* Keep the preview mounted so it follows the cursor; reveal it after the XML pickup movement. */}
     <g className="guide-drag-file" style={{ transform: `translate(${cursor[0] + 25}px, ${cursor[1] + 20}px)`, opacity: dragging ? 1 : 0, transitionDelay: step === 1 ? "0ms, 550ms" : "0ms" }}>
-      <rect width={quickFlash ? 132 : 88} height="32" rx="4" fill="var(--bc-accent-soft)" stroke="var(--bc-accent)" opacity=".96" />
+      <rect width={quickFlash ? 132 : 88} height="32" rx="4" fill="var(--bc-selected)" stroke="var(--bc-accent)" opacity=".96" />
       <text x="10" y="20" fontSize="11.5" fontWeight="600" fill="var(--bc-accent)">{quickFlash ? "Device-backup.bin" : "Device.xml"}</text>
     </g>
   </svg>;
@@ -674,7 +674,7 @@ function RegisterManualScene({ step }: { step: number }) {
         const ry = 168 + i * 30;
         const selected = details && addr === "0x0502";
         return <g key={addr}>
-          {selected && <rect x="305" y={ry} width={tableW - 2} height="30" fill="var(--bc-accent-soft)" />}
+          {selected && <rect x="305" y={ry} width={tableW - 2} height="30" fill="var(--bc-selected)" />}
           <text className="guide-mono" x="318" y={ry + 19} fontSize="10.5">{addr}</text>
           <text x="374" y={ry + 19} fontSize="10.5">{name}</text>
           <text className="guide-mono" x={details ? 492 : 536} y={ry + 19} fontSize="10.5">{val}</text>
@@ -711,7 +711,7 @@ function RegisterManualScene({ step }: { step: number }) {
         <text x="666" y="324" fontSize="11" fontWeight="600">完整说明</text>
         <text x="932" y="324" textAnchor="end" fontSize="11" fill="var(--bc-ink-3)">⌄</text>
 
-        <rect x="662" y="346" width="274" height="90" rx="5" fill={step === 2 ? "var(--bc-accent-soft)" : "var(--bc-surface)"} stroke={step === 2 ? "var(--bc-accent)" : "transparent"} />
+        <rect x="662" y="346" width="274" height="90" rx="5" fill={step === 2 ? "var(--bc-selected)" : "var(--bc-surface)"} stroke={step === 2 ? "var(--bc-accent)" : "transparent"} />
         <text x="666" y="366" fontSize="11" fontWeight="600">参考手册</text>
         <text x="666" y="392" fontSize="9.8" fill="var(--bc-accent)" textDecoration={step === 2 ? "underline" : undefined}>microchip_lan9252_register_zh.pdf · PDF 第 261 页</text>
         <text x="666" y="418" fontSize="9.8" fill="var(--bc-accent)">microchip_lan9252_register_en.pdf · PDF 第 261 页</text>
@@ -733,7 +733,7 @@ function RegisterManualScene({ step }: { step: number }) {
       <text x="896" y="56" textAnchor="end" fontSize="14" fill="var(--bc-ink-3)">×</text>
       <path d="M44 84H916M44 122H916" stroke="var(--bc-line)" />
 
-      <rect x="58" y="90" width="56" height="26" rx="4" fill={step === 4 ? "var(--bc-accent-soft)" : "var(--bc-surface)"} stroke={step === 4 ? "var(--bc-accent)" : "var(--bc-line-strong)"} />
+      <rect x="58" y="90" width="56" height="26" rx="4" fill={step === 4 ? "var(--bc-selected)" : "var(--bc-surface)"} stroke={step === 4 ? "var(--bc-accent)" : "var(--bc-line-strong)"} />
       <text x="86" y="107" textAnchor="middle" fontSize="11" fontWeight="600" fill={step === 4 ? "var(--bc-accent)" : "var(--bc-ink)"}>目录</text>
       <text x="130" y="107" fontSize="12" fill="var(--bc-ink-3)">‹</text>
       <rect x="146" y="90" width="58" height="26" rx="4" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
@@ -753,7 +753,7 @@ function RegisterManualScene({ step }: { step: number }) {
         <text x="60" y="148" fontSize="12" fontWeight="600">目录</text>
         <text x="60" y="178" fontSize="11" fill="var(--bc-ink-3)">⌄ EtherCAT 寄存器</text>
         <text className="guide-mono" x="76" y="206" fontSize="10" fill="var(--bc-ink-3)">12.14.48  EEPROM Config</text>
-        <rect x="54" y="218" width="202" height="44" rx="4" fill="var(--bc-accent-soft)" />
+        <rect x="54" y="218" width="202" height="44" rx="4" fill="var(--bc-selected)" />
         <text x="66" y="236" fontSize="10.5" fontWeight="600" fill="var(--bc-accent)">12.14.49  EEPROM Control/Status</text>
         <text className="guide-mono" x="66" y="252" fontSize="10" fill="var(--bc-accent)">0x0502–0x0503</text>
       </g>}
@@ -800,7 +800,7 @@ function DemoScene({ topic, step }: { topic: GuideTopic; step: number }) {
       <text x="224" y="129" fontSize="11.5" fill="var(--bc-ink-3)">名称</text>
       <text x="648" y="129" fontSize="11.5" fill="var(--bc-ink-3)">类型</text>
       <path d="M204 140H944" stroke="var(--bc-line-soft)" />
-      <rect x="212" y="156" width="724" height="44" rx="4" fill="var(--bc-accent-soft)" stroke="var(--bc-accent)" />
+      <rect x="212" y="156" width="724" height="44" rx="4" fill="var(--bc-selected)" stroke="var(--bc-accent)" />
       <path d="M232 166H246L253 173V190H232Z" fill="var(--bc-surface)" stroke="var(--bc-accent)" />
       <text x="268" y="183" fontSize="13" fontWeight="600">Device.xml</text>
       <text x="648" y="183" fontSize="12" fill="var(--bc-ink-3)">XML 文档</text>
@@ -819,7 +819,7 @@ function DemoScene({ topic, step }: { topic: GuideTopic; step: number }) {
         <text x="358" y="328" fontSize="12.5" fill="var(--bc-ink-2)">复制</text>
         <text x="358" y="358" fontSize="12.5" fill="var(--bc-ink-2)">属性</text>
       </>}
-      <rect x={explorer ? 346 : 122} y={explorer ? 260 : 142} width={explorer ? 208 : 164} height="32" rx="4" fill="var(--bc-accent-soft)" />
+      <rect x={explorer ? 346 : 122} y={explorer ? 260 : 142} width={explorer ? 208 : 164} height="32" rx="4" fill="var(--bc-selected)" />
       <RailGlyph kind="eeprom" x={explorer ? 354 : 130} y={explorer ? 268 : 150} color="var(--bc-accent)" />
       <text x={explorer ? 378 : 154} y={explorer ? 281 : 163} fontSize="12.5" fontWeight="600" fill="var(--bc-accent)">{explorer ? "烧录EEPROM" : "烧录 EEPROM"}</text>
     </g>}

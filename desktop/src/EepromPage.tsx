@@ -87,7 +87,7 @@ function EepromSummaryColumn({ title, tag, rows, config, configLabel, configTag,
   const parsed = normalizeConfigData(config);
   const comparison = normalizeConfigData(compareConfig ?? "");
   const decoded = decodeConfigData(config);
-  return <Card className="eeprom-summary" variant="outlined" sx={dragOver ? { borderColor: "primary.main", bgcolor: "var(--bc-accent-soft)" } : undefined}>
+  return <Card className="eeprom-summary" variant="outlined" sx={dragOver ? { borderColor: "primary.main", bgcolor: "var(--bc-selected)" } : undefined}>
     <Stack direction="row" className="eeprom-summary-head">
       <Typography fontSize={13.5} fontWeight={600} noWrap>{title}</Typography>{tag}
       {headerActions && <Box sx={{ flex: 1 }} />}

@@ -2,22 +2,27 @@ import { createTheme } from "@mui/material/styles";
 
 // Design tokens. styles.css mirrors these as --bc-* variables for plain CSS rules.
 export const tokens = {
-  ink: "#1B1D21",
-  ink2: "#41464E",
-  ink3: "#60666F",
-  ink4: "#60666F",
-  line: "#DEE1E5",
-  lineStrong: "#C9CED4",
-  lineSoft: "#EBEDF0",
-  canvas: "#F3F4F6",
+  ink: "#1A1B1E",
+  ink2: "#3C3F45",
+  ink3: "#666A70",
+  ink4: "#7B7F86",
+  line: "#E8E7E3",
+  lineStrong: "#D6D6D1",
+  lineSoft: "#F0F0ED",
+  canvas: "#FCFCFA",
   surface: "#FFFFFF",
-  well: "#F7F8FA",
-  hover: "#F0F2F5",
+  well: "#F7F7F5",
+  hover: "#F4F4F1",
+  pressed: "#EAE9E5",
+  selected: "#F1F1EE",
+  track: "#EFEEEB",
+  // Main buttons and checked controls; the accent is for links and focus.
+  action: "#1C1D20",
+  actionHover: "#34363B",
+  actionPressed: "#0E0F11",
   accent: "#005FB8",
-  accentHover: "#0A69C4",
   accentPressed: "#004C94",
-  accentSoft: "#EAF2FB",
-  ok: "#0F7B3E",
+  ok: "#3B6B52",
   warn: "#905300",
   err: "#C42B1C",
   font: '"Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif',
@@ -31,17 +36,17 @@ const focusRing = { outline: `2px solid ${t.accent}`, outlineOffset: 2 };
 export const theme = createTheme({
   palette: {
     mode: "light",
-    primary: { main: t.accent, dark: t.accentPressed, light: t.accentSoft, contrastText: "#FFFFFF" },
+    primary: { main: t.accent, dark: t.accentPressed, light: t.lineStrong, contrastText: "#FFFFFF" },
     success: { main: t.ok },
     warning: { main: t.warn },
     error: { main: t.err },
     info: { main: t.accent },
     background: { default: t.canvas, paper: t.surface },
-    text: { primary: t.ink, secondary: t.ink3, disabled: "#A3A8AF" },
+    text: { primary: t.ink, secondary: t.ink3, disabled: "#A9ACB1" },
     divider: t.line,
-    action: { hover: t.hover, selected: t.accentSoft, disabledBackground: "#F1F2F4", disabled: "#A3A8AF" },
+    action: { hover: t.hover, selected: t.selected, disabledBackground: t.track, disabled: "#A9ACB1" },
   },
-  shape: { borderRadius: 4 },
+  shape: { borderRadius: 8 },
   typography: {
     fontFamily: t.font,
     h4: { fontWeight: 600, fontSize: "1.25rem", lineHeight: 1.4 },
@@ -65,7 +70,7 @@ export const theme = createTheme({
     MuiTooltip: {
       defaultProps: { enterDelay: 450, enterNextDelay: 450 },
       styleOverrides: {
-        tooltip: { background: "#26292E", color: "#F5F6F7", fontSize: 12, fontWeight: 400, lineHeight: 1.5, padding: "5px 9px", borderRadius: 4, maxWidth: 360 },
+        tooltip: { background: "#26292E", color: "#F5F6F7", fontSize: 12, fontWeight: 400, lineHeight: 1.5, padding: "5px 9px", borderRadius: 6, maxWidth: 360 },
       },
     },
     // Keep auxiliary controls quiet; main EEPROM actions and file selection opt into ripple.
@@ -74,18 +79,18 @@ export const theme = createTheme({
       defaultProps: { disableElevation: true },
       styleOverrides: {
         root: {
-          minHeight: 30, padding: "4px 12px", borderRadius: 4, whiteSpace: "nowrap", lineHeight: "20px",
+          minHeight: 30, padding: "4px 12px", borderRadius: 8, whiteSpace: "nowrap", lineHeight: "20px",
           transition: "background-color 120ms ease-out, border-color 120ms ease-out, color 120ms ease-out",
           "& .MuiButton-startIcon > :nth-of-type(1), & .MuiButton-endIcon > :nth-of-type(1)": { fontSize: 17 },
         },
         sizeSmall: { minHeight: 28, padding: "3px 10px", fontSize: "0.78125rem" },
         startIcon: { marginRight: 6 },
         endIcon: { marginLeft: 4 },
-        contained: { "&.Mui-disabled": { background: "#ECEEF1", color: "#A3A8AF" } },
-        containedPrimary: { "&:hover": { background: t.accentHover }, "&:active": { background: t.accentPressed } },
+        contained: { "&.Mui-disabled": { background: t.track, color: "#A9ACB1" } },
+        containedPrimary: { background: t.action, "&:hover": { background: t.actionHover }, "&:active": { background: t.actionPressed } },
         // Neutral secondary buttons; colour is kept for actions that carry a warning or error meaning.
-        outlined: { background: t.surface, "&.Mui-disabled": { borderColor: t.lineSoft, color: "#A3A8AF" } },
-        outlinedPrimary: { color: t.ink, borderColor: t.lineStrong, "&:hover": { background: t.hover, borderColor: "#B4BAC1" }, "&:active": { background: "#E6E9ED" } },
+        outlined: { background: t.surface, boxShadow: "0 1px 1px rgba(26,27,30,.04)", "&.Mui-disabled": { boxShadow: "none", borderColor: t.line, color: "#A9ACB1" } },
+        outlinedPrimary: { color: t.ink, borderColor: t.lineStrong, "&:hover": { background: t.hover, borderColor: "#BDBDB7" }, "&:active": { background: t.pressed } },
         outlinedWarning: { borderColor: "#E0C49A", "&:hover": { background: "#FFF7EA", borderColor: t.warn } },
         outlinedError: { borderColor: "#E9B6B0", "&:hover": { background: "#FDF0EE", borderColor: t.err } },
         text: { "&:hover": { background: t.hover } },
@@ -94,24 +99,24 @@ export const theme = createTheme({
     },
     MuiIconButton: {
       styleOverrides: {
-        root: { borderRadius: 4, color: t.ink3, "&:hover": { background: t.hover, color: t.ink } },
+        root: { borderRadius: 8, color: t.ink3, "&:hover": { background: t.hover, color: t.ink } },
         sizeSmall: { padding: 5 },
       },
     },
     MuiPaper: { styleOverrides: { root: { backgroundImage: "none" }, outlined: { borderColor: t.line } } },
-    MuiCard: { styleOverrides: { root: { border: `1px solid ${t.line}`, borderRadius: 6, boxShadow: "none" } } },
+    MuiCard: { styleOverrides: { root: { border: `1px solid ${t.line}`, borderRadius: 12, boxShadow: "0 1px 2px rgba(26,27,30,.03)" } } },
     MuiCardContent: { styleOverrides: { root: { padding: 16, "&:last-child": { paddingBottom: 16 } } } },
-    MuiPopover: { styleOverrides: { paper: { border: `1px solid ${t.line}`, borderRadius: 6, boxShadow: t.shadowPop } } },
-    MuiMenu: { styleOverrides: { paper: { border: `1px solid ${t.line}`, borderRadius: 6, boxShadow: t.shadowPop }, list: { padding: 4 } } },
+    MuiPopover: { styleOverrides: { paper: { border: `1px solid ${t.line}`, borderRadius: 10, boxShadow: t.shadowPop } } },
+    MuiMenu: { styleOverrides: { paper: { border: `1px solid ${t.line}`, borderRadius: 10, boxShadow: t.shadowPop }, list: { padding: 4 } } },
     MuiMenuItem: {
       styleOverrides: {
         root: {
-          minHeight: 32, fontSize: 13, borderRadius: 3, padding: "5px 10px",
-          "&.Mui-selected": { background: t.accentSoft }, "&.Mui-selected:hover": { background: "#DFEBF8" },
+          minHeight: 32, fontSize: 13, borderRadius: 6, padding: "5px 10px",
+          "&.Mui-selected": { background: t.selected }, "&.Mui-selected:hover": { background: t.pressed },
         },
       },
     },
-    MuiDialog: { styleOverrides: { paper: { borderRadius: 8, boxShadow: t.shadowDialog } } },
+    MuiDialog: { styleOverrides: { paper: { borderRadius: 12, boxShadow: t.shadowDialog } } },
     MuiBackdrop: { styleOverrides: { root: { "&:not(.MuiBackdrop-invisible)": { background: "rgba(20,22,26,.32)" } } } },
     MuiDialogTitle: { styleOverrides: { root: { fontSize: 15, fontWeight: 600, lineHeight: 1.5, padding: "16px 20px 10px" } } },
     MuiDialogContent: { styleOverrides: { root: { padding: "8px 20px 16px" }, dividers: { borderColor: t.lineSoft, padding: "14px 20px" } } },
@@ -127,22 +132,22 @@ export const theme = createTheme({
     MuiTableRow: { styleOverrides: { root: { "&.MuiTableRow-hover:hover": { background: t.well } } } },
     MuiChip: {
       styleOverrides: {
-        root: { height: 22, borderRadius: 3, fontWeight: 600, fontSize: "0.71875rem" },
+        root: { height: 22, borderRadius: 6, fontWeight: 600, fontSize: "0.71875rem" },
         label: { paddingLeft: 7, paddingRight: 7 },
         outlined: { borderColor: t.lineStrong, background: t.surface },
       },
       // Coloured chips use soft fills instead of saturated ones.
       variants: [
-        { props: { variant: "outlined", color: "success" }, style: { borderColor: "#9FD0B2", background: "#EEF7F1" } },
+        { props: { variant: "outlined", color: "success" }, style: { borderColor: "#CFE0D6", background: "#F3F8F5" } },
         { props: { variant: "outlined", color: "error" }, style: { borderColor: "#EDB3AC", background: "#FDF0EE" } },
         { props: { variant: "outlined", color: "warning" }, style: { borderColor: "#E6C690", background: "#FFF6E6" } },
-        { props: { variant: "filled", color: "success" }, style: { background: "#E3F3E9", color: t.ok } },
+        { props: { variant: "filled", color: "success" }, style: { background: "#E9F1EC", color: t.ok } },
         { props: { variant: "filled", color: "error" }, style: { background: "#FCE6E3", color: t.err } },
         { props: { variant: "filled", color: "warning" }, style: { background: "#FFF0D6", color: t.warn } },
-        { props: { variant: "filled", color: "primary" }, style: { background: t.accentSoft, color: t.accent } },
+        { props: { variant: "filled", color: "primary" }, style: { background: t.track, color: t.ink } },
       ],
     },
-    MuiTabs: { styleOverrides: { root: { minHeight: 38 }, flexContainer: { minHeight: 38 }, indicator: { height: 2, background: t.accent } } },
+    MuiTabs: { styleOverrides: { root: { minHeight: 38 }, flexContainer: { minHeight: 38 }, indicator: { height: 2, background: t.action } } },
     MuiTab: {
       styleOverrides: {
         root: {
@@ -156,13 +161,13 @@ export const theme = createTheme({
     MuiOutlinedInput: {
       styleOverrides: {
         root: {
-          borderRadius: 4, background: t.surface,
+          borderRadius: 8, background: t.surface,
           // A leading icon or prefix brings its own gap, so the input adds none.
           "&.MuiInputBase-adornedStart": { paddingLeft: 10 }, "&.MuiInputBase-adornedStart > input": { paddingLeft: 0 },
           "& .MuiOutlinedInput-notchedOutline": { borderColor: t.lineStrong, padding: "0 4px" },
-          "&:hover:not(.Mui-disabled):not(.Mui-focused) .MuiOutlinedInput-notchedOutline": { borderColor: "#A9AFB7" },
+          "&:hover:not(.Mui-disabled):not(.Mui-focused) .MuiOutlinedInput-notchedOutline": { borderColor: "#B4B4AE" },
           "&.Mui-focused .MuiOutlinedInput-notchedOutline": { borderWidth: 1, borderColor: t.accent, boxShadow: `0 0 0 1px ${t.accent}` },
-          "&.Mui-disabled": { background: "#F6F7F8" },
+          "&.Mui-disabled": { background: t.well },
           "&.Mui-disabled .MuiOutlinedInput-notchedOutline": { borderColor: t.lineSoft },
         },
         input: { padding: "8px 12px" },
@@ -179,25 +184,25 @@ export const theme = createTheme({
     MuiSelect: { styleOverrides: { select: { minHeight: 20, lineHeight: "20px" }, icon: { color: t.ink3 } } },
     MuiAlert: {
       styleOverrides: {
-        root: { borderRadius: 4, padding: "4px 14px", fontSize: 12.5, alignItems: "center", border: "1px solid transparent" },
+        root: { borderRadius: 10, padding: "4px 14px", fontSize: 12.5, alignItems: "center", border: "1px solid transparent" },
         icon: { padding: "6px 0", marginRight: 10, "& svg": { fontSize: 18 } },
         message: { padding: "6px 0" },
         action: { paddingTop: 0, marginRight: -8 },
         standardInfo: { background: "#EEF4FB", borderColor: "#CFE0F3", color: "#16324F", "& .MuiAlert-icon": { color: t.accent } },
-        standardSuccess: { background: "#EEF7F1", borderColor: "#C8E5D3", color: "#123D24", "& .MuiAlert-icon": { color: t.ok } },
+        standardSuccess: { background: "#F3F8F5", borderColor: "#CFE0D6", color: "#123D24", "& .MuiAlert-icon": { color: t.ok } },
         standardWarning: { background: "#FFF7E8", borderColor: "#F0D9AE", color: "#4A3000", "& .MuiAlert-icon": { color: t.warn } },
         standardError: { background: "#FDF1EF", borderColor: "#F2CDC8", color: "#5A140D", "& .MuiAlert-icon": { color: t.err } },
       },
     },
     MuiLinearProgress: { styleOverrides: { root: { height: 3, borderRadius: 2, background: t.lineSoft }, bar: { borderRadius: 2 } } },
-    // Windows 11 toggle: outlined track and thumb, accent fill when on.
+    // Windows 11 toggle: outlined track and thumb, solid fill when on.
     MuiSwitch: {
       styleOverrides: {
         root: { width: 40, height: 20, padding: 0, overflow: "visible" },
         switchBase: {
           padding: 0, margin: 4, color: t.ink3, transition: "transform 140ms ease-out",
           "&.Mui-checked": { transform: "translateX(20px)", color: "#FFFFFF" },
-          "&.Mui-checked + .MuiSwitch-track": { background: t.accent, borderColor: t.accent, opacity: 1 },
+          "&.Mui-checked + .MuiSwitch-track": { background: t.action, borderColor: t.action, opacity: 1 },
           "&.Mui-disabled + .MuiSwitch-track": { opacity: 0.45 },
           "&.Mui-disabled .MuiSwitch-thumb": { opacity: 0.6 },
           "&.Mui-focusVisible + .MuiSwitch-track": focusRing,
@@ -215,7 +220,7 @@ export const theme = createTheme({
       styleOverrides: {
         root: {
           color: t.ink3, borderColor: t.lineStrong, fontWeight: 600, textTransform: "none",
-          "&.Mui-selected": { background: "#E8EBEF", color: t.ink }, "&.Mui-selected:hover": { background: "#E1E5EA" },
+          "&.Mui-selected": { background: t.pressed, color: t.ink }, "&.Mui-selected:hover": { background: "#E3E2DD" },
         },
       },
     },
@@ -224,9 +229,9 @@ export const theme = createTheme({
     MuiListItemButton: {
       styleOverrides: {
         root: {
-          minHeight: 36, borderRadius: 4,
+          minHeight: 36, borderRadius: 8,
           "&:hover": { background: t.hover },
-          "&.Mui-selected": { background: t.accentSoft }, "&.Mui-selected:hover": { background: "#DFEBF8" },
+          "&.Mui-selected": { background: t.selected }, "&.Mui-selected:hover": { background: t.pressed },
         },
       },
     },
