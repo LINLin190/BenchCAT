@@ -110,7 +110,6 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 @keyframes slave-safeop-led { 0%, 100% { background: var(--bc-ok-led); box-shadow: 0 0 0 3px rgba(31,178,90,.16); } 20% { background: transparent; box-shadow: inset 0 0 0 1.5px #A3A9B1; } }
 /* ERR indicator sits beside RUN, as on the device. */
 .slave-led .led-err { position: absolute; right: -4px; top: -4px; width: 7px; height: 7px; border-radius: 50%; background: var(--bc-err-led); border: 1.5px solid var(--bc-surface); }
-@media (prefers-reduced-motion: reduce) { .slave-led .led, .led[data-tone="busy"] { animation: none !important; } }
 
 .state-tag { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px 0 7px; border: 1px solid var(--bc-line-strong); border-radius: 3px; background: var(--bc-surface); font-family: var(--bc-mono); font-size: 12px; font-weight: 600; line-height: 20px; color: var(--bc-ink-2); white-space: nowrap; vertical-align: middle; }
 .state-tag .led { width: 7px; height: 7px; box-shadow: inset 0 0 0 1.5px #A3A9B1; }
@@ -751,8 +750,12 @@ button.bus-topology-node:focus-visible { outline: 2px solid var(--bc-accent); ou
 .status-bar-message-dot { position: absolute; top: -1px; right: -2px; width: 5px; height: 5px; border-radius: 50%; border: 1px solid white; background: var(--bc-warn); }
 .status-bar-message-dot[data-error="true"] { background: var(--bc-err); }
 
-.message-dock { position: fixed; bottom: 40px; right: 16px; max-width: calc(100vw - 32px); overflow: hidden; border: 1px solid var(--bc-line); border-radius: 8px; opacity: 0; transform: translateY(8px); visibility: hidden; pointer-events: none; transition: opacity 120ms ease-in, transform 120ms ease-in, visibility 0s 120ms; }
-.message-dock[data-open="true"] { opacity: 1; transform: translateY(0); visibility: visible; pointer-events: auto; transition: opacity 160ms ease-out, transform 160ms ease-out; }
+/* .MuiPaper-root outranks Paper's own transition, which would otherwise cancel the closing one. */
+.message-dock.MuiPaper-root { position: fixed; bottom: 40px; right: 16px; max-width: calc(100vw - 32px); overflow: hidden; border: 1px solid var(--bc-line); border-radius: 8px; opacity: 0; transform: translateY(8px); visibility: hidden; pointer-events: none; transition: opacity 120ms ease-in, transform 120ms ease-in, visibility 0s 120ms; }
+.message-dock.MuiPaper-root[data-open="true"] { opacity: 1; transform: translateY(0); visibility: visible; pointer-events: auto; transition: opacity 160ms ease-out, transform 160ms ease-out; }
+/* The history panel grows out of its status bar button and shrinks back into it. */
+.message-history-dock.MuiPaper-root { transform: translateY(12px) scale(.92); transform-origin: calc(100% - 32px) 100%; transition: opacity 160ms ease-in, transform 160ms ease-in, visibility 0s 160ms; }
+.message-history-dock.MuiPaper-root[data-open="true"] { transform: none; transition: opacity 140ms ease-out, transform 240ms cubic-bezier(.22,.8,.24,1); }
 .message-details-toggle.MuiButton-root { height: 20px; margin-left: 16px; min-height: 0; min-width: 0; padding: 0; border: 0; color: var(--bc-ink-3); font-size: 11px; font-weight: 400; }
 .message-details-toggle.MuiButton-root.Mui-disabled { visibility: hidden; }
 .message-details-toggle.MuiButton-root .MuiButton-endIcon { margin: 0 -4px 0 4px; }
@@ -763,10 +766,6 @@ button.bus-topology-node:focus-visible { outline: 2px solid var(--bc-accent); ou
 .dock-message-out { animation: dock-message-out 220ms cubic-bezier(.22,.8,.24,1) both; }
 @keyframes dock-message-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes dock-message-out { from { opacity: 1; transform: translateY(0); } to { opacity: 0; transform: translateY(-4px); } }
-@media (prefers-reduced-motion: reduce) {
-  .message-dock, .message-dock[data-open="true"], .message-dock .dock-dismiss { transition: none; }
-  .dock-message-in, .dock-message-out { animation: none; }
-}
 
 .operation-icon-spinning { animation: operation-icon-spin 0.9s linear infinite; }
 @keyframes operation-icon-spin { to { transform: rotate(360deg); } }

@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Box, Button, IconButton, LinearProgress, Paper, Portal, Typography, useMediaQuery, useTheme } from "@mui/material";
+import { Box, Button, IconButton, LinearProgress, Paper, Portal, Typography, useTheme } from "@mui/material";
 import { CheckCircleOutlineRounded, CloseRounded, ErrorOutlineRounded, InfoOutlined, WarningAmberRounded } from "@mui/icons-material";
 import { tokens } from "./theme";
 import type { HistoryMessage } from "./messageHistory";
@@ -22,8 +22,10 @@ interface ContentFrame extends Notice { width: number; progress?: DockProgress }
 const noticeSize = { minWidth: 352, maxWidth: 520, noticeHeight: 64, progressHeight: 72 };
 const minimumVisibleTime = 400;
 const contentFadeTime = 220;
+// Match the .message-dock and .message-history-dock transitions in styles.css.
 const enterTime = 160;
-const exitTime = 120;
+const historyEnterTime = 240;
+const historyExitTime = 160;
 const priority = { info: 0, success: 0, warning: 1, error: 2 };
 const duration = { info: 3000, success: 3000, warning: 6000, error: 8000 };
 const colors = { info: tokens.accent, success: tokens.ok, warning: tokens.warn, error: tokens.err };
@@ -41,7 +43,6 @@ export function MessageDock({ entries, messages, onMessagesConsumed, progress, o
   children: ReactNode; onHistorySettled: (open: boolean) => void;
 }) {
   const theme = useTheme();
-  const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const measure = useRef<CanvasRenderingContext2D | null>(null);
   const [notice, setNotice] = useState<Notice>();
   const [pending, setPending] = useState<Notice[]>([]);
@@ -125,18 +126,16 @@ export function MessageDock({ entries, messages, onMessagesConsumed, progress, o
   historySettled.current = onHistorySettled;
 
   useLayoutEffect(() => {
-    if (reducedMotion) { historySettled.current(open); return; }
-    const timer = window.setTimeout(() => historySettled.current(open), open ? enterTime : exitTime);
+    const timer = window.setTimeout(() => historySettled.current(open), open ? historyEnterTime : historyExitTime);
     return () => window.clearTimeout(timer);
-  }, [open, reducedMotion]);
+  }, [open]);
 
   useLayoutEffect(() => {
-    setSettled(expanded && reducedMotion);
+    setSettled(false);
     if (!expanded) { setHovered(false); setFocused(false); return; }
-    if (reducedMotion) return;
     const timer = window.setTimeout(() => setSettled(true), enterTime);
     return () => window.clearTimeout(timer);
-  }, [expanded, reducedMotion]);
+  }, [expanded]);
 
   useLayoutEffect(() => {
     if (!expanded) { readClock.current = { key: "", notBefore: 0, readyAt: 0 }; return; }
@@ -150,7 +149,7 @@ export function MessageDock({ entries, messages, onMessagesConsumed, progress, o
     if (!expanded || !frame) return;
     if (displayed?.key === frame.key && readClock.current.key === frame.key) { setDisplayed(frame); return; }
     const replace = () => {
-      const crossFade = displayed && readClock.current.key && !reducedMotion;
+      const crossFade = displayed && readClock.current.key;
       setOutgoing(crossFade ? displayed : undefined);
       readClock.current = { key: frame.key, notBefore: performance.now() + (crossFade ? contentFadeTime : 0), readyAt: 0 };
       setDisplayed(frame);
@@ -164,7 +163,7 @@ export function MessageDock({ entries, messages, onMessagesConsumed, progress, o
       }
     }
     replace();
-  }, [expanded, frame, settled, reducedMotion]);
+  }, [expanded, frame, settled]);
   useEffect(() => {
     if (!outgoing) return;
     const timer = window.setTimeout(() => setOutgoing(undefined), contentFadeTime);
@@ -242,7 +241,7 @@ export function MessageDock({ entries, messages, onMessagesConsumed, progress, o
       {displayed && renderFrame(displayed)}
       {!displayed?.progress?.running && <IconButton className="dock-dismiss" aria-label="收起提示" tabIndex={expanded ? 0 : -1} onClick={dismiss} sx={{ position: "absolute", top: "50%", transform: "translateY(-50%)", right: 10, width: 24, height: 24, opacity: hovered || focused ? 1 : 0 }}><CloseRounded sx={{ fontSize: 13 }} /></IconButton>}
     </Paper>
-    <Paper className="message-dock" data-open={open} inert={!open} aria-hidden={!open} elevation={0}
+    <Paper className="message-dock message-history-dock" data-open={open} inert={!open} aria-hidden={!open} elevation={0}
       sx={{ width: 520, height: 580, maxHeight: "calc(100vh - 56px)", boxShadow: tokens.shadowDialog, zIndex: theme.zIndex.drawer + 2 }}>
       {children}
     </Paper>
