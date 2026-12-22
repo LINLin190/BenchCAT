@@ -137,7 +137,13 @@ function BusLinkStatus({ topology, topologyError, counters, links, slaveCount }:
     : `从站 ${failed.map(slave => slave.position).join("、")} 错误计数读取失败，请检查连接`, "warn",
     failed.map(slave => `从站 ${slave.position} ${slave.error}`).join("\n"));
   if (increments.size < slaveCount) return status("正在检查链路…");
-  return status("链路正常", "ok");
+  // Totals from earlier errors stay in the table for the user to judge.
+  const clean = topology.slaves.every(slave => {
+    const reading = readings?.get(slave.position);
+    return reading && !("error" in reading)
+      && existingPortIndexes(slave).every(port => linkCounters.every(field => !reading.ports[port][field]));
+  });
+  return clean ? status("链路正常", "ok") : null;
 }
 
 const nodeWidth = 146;

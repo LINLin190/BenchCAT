@@ -129,6 +129,7 @@ const station = {
 describe("EEPROM diagnostics", () => {
   it("requires both registers, distinguishes contradictions and only treats busy reload as loading", () => {
     expect(eepromDiagnostics(station).config.note).toBe("4 项一致");
+    expect(eepromDiagnostics({ ...station, pdi_config: null }).config).toEqual({ text: "—", note: "3 项一致，1 项未对照" });
     expect(eepromDiagnostics({ ...station, dl_status: null }).tag).toEqual({ text: "未确认", note: "0x0502 = 0x0081 · 0x0110 = —" });
     expect(eepromDiagnostics({ ...station, dl_status: 0 }).tag).toMatchObject({ text: "加载未确认", tone: "warn" });
     expect(eepromDiagnostics({ ...station, eeprom_status: 0x8400 }).tag.text).toBe("加载中");

@@ -276,8 +276,10 @@ export function eepromDiagnostics(slave: SlaveInfo, profile = slave.diagnostic_p
   let config: Check = { text: "—" };
   if (differences) config = { text: pending ? "待复位" : "不一致", tone: "warn",
     note: `${differences} 项不一致${pending ? "，复位后重新加载" : ""}` };
-  else if (checked && rows.every((row, i) => row.checked || (fixed && i !== 1) || masks[i] == null)) {
-    config = { text: "一致", tone: "ok", note: `${checked} 项一致${fixed ? " · 3 项由芯片固定" : ""}` };
+  else if (checked) {
+    const unchecked = (fixed ? 1 : rows.length) - checked;
+    config = unchecked ? { text: "—", note: `${checked} 项一致，${unchecked} 项未对照` }
+      : { text: "一致", tone: "ok", note: `${checked} 项一致${fixed ? " · 3 项由芯片固定" : ""}` };
   }
 
   let tag: Check = load;
