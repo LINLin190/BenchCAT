@@ -96,6 +96,7 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .led[data-tone="ok"] { background: var(--bc-ok-led); box-shadow: 0 0 0 3px rgba(31,178,90,.16); }
 .led[data-tone="err"] { background: var(--bc-err-led); box-shadow: 0 0 0 3px rgba(229,72,58,.16); }
 .led[data-tone="warn"] { background: var(--bc-warn-led); box-shadow: 0 0 0 3px rgba(232,160,16,.18); }
+.led[data-tone="new"] { background: var(--bc-accent); }
 .led[data-tone="busy"] { background: #A3A9B1; box-shadow: none; animation: led-breathe 1.2s ease-in-out infinite; }
 @keyframes led-breathe { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
 .slave-led { position: relative; width: 10px; height: 10px; flex-shrink: 0; }
@@ -773,3 +774,24 @@ button.bus-topology-node:focus-visible { outline: 2px solid var(--bc-accent); ou
 @media (max-width: 1180px) {
   .overview-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* ---------- Online update ---------- */
+.update-meta { padding: 2px 20px 12px; border-bottom: 1px solid var(--bc-line-soft); color: var(--bc-ink-3); font-size: 12.5px; line-height: 18px; }
+.update-notes { max-height: 480px; padding: 16px 20px; overflow-y: auto; font-size: 13px; line-height: 20px; }
+.update-notes h3 { margin: 0 0 8px; font-size: 13px; font-weight: 600; line-height: 20px; }
+.update-notes p { margin: 0; color: var(--bc-ink-3); }
+.update-notes dl { display: grid; grid-template-columns: 80px 1fr; gap: 6px 16px; margin: 0; }
+.update-notes dl + * { margin-top: 20px; }
+.update-notes dt { color: var(--bc-ink-3); }
+.update-notes dd { margin: 0; }
+.update-notes dd[data-wide="true"] { grid-column: 1 / -1; }
+.update-actions { min-height: 55px; }
+.update-actions > :first-child { flex: 1; min-width: 0; margin-right: 8px; }
+.update-hint { color: var(--bc-ink-3); font-size: 12px; }
+.update-progress { display: flex; justify-content: space-between; margin-bottom: 6px; color: var(--bc-ink-2); font-size: 12px; line-height: 18px; }
+.about-cell { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; padding: 11px; border: 1px solid var(--bc-line); border-radius: 4px; }
+.about-cell > :first-child { min-width: 0; }
+.about-cell .MuiButton-root { flex-shrink: 0; width: 72px; }
+.about-value { display: flex; align-items: baseline; gap: 12px; height: 20px; margin-top: 2px; font-size: 13px; line-height: 20px; }
+.about-value .status-text > span { align-self: baseline; }
+.about-value .status-text:not([data-tone="err"]) { color: var(--bc-ink-2); }

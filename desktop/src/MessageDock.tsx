@@ -218,7 +218,7 @@ export function MessageDock({ entries, messages, onMessagesConsumed, progress, o
       role={interactive ? "status" : undefined} aria-hidden={exiting || !expanded} onClick={showRecord}
       sx={{ position: "absolute", left: 0, top: 0, width: content.width - 2, maxWidth: "100%",
         height: (content.progress ? noticeSize.progressHeight : noticeSize.noticeHeight) - 2,
-        display: "flex", alignItems: "center", gap: 1.25, pl: 2, pr: 5, pointerEvents: exiting ? "none" : undefined }}>
+        display: "flex", alignItems: "center", gap: 1.25, pl: 2, pr: content.progress?.running ? 2 : 5, pointerEvents: exiting ? "none" : undefined }}>
       <Box sx={{ display: "flex", alignItems: "center", justifyContent: "center", width: 28, height: 28, flexShrink: 0, borderRadius: "50%", bgcolor: `${frameColor}12` }}><Icon sx={{ fontSize: 18, color: frameColor }} /></Box>
       <Box sx={{ minWidth: 0, flex: 1 }}>
         <Typography component={content.historyId ? "button" : "div"} tabIndex={interactive && content.historyId ? 0 : -1}
@@ -228,7 +228,7 @@ export function MessageDock({ entries, messages, onMessagesConsumed, progress, o
         {content.detail && <Typography fontSize={11} color="text.secondary" title={content.detail} sx={{ overflow: "hidden", whiteSpace: "nowrap", textOverflow: "ellipsis", lineHeight: 1.6 }}>{content.detail}</Typography>}
         {content.progress && <LinearProgress aria-label="任务进度" variant={content.progress.percent === undefined ? "indeterminate" : "determinate"} value={content.progress.percent} sx={{ mt: 0.5, height: 2, borderRadius: 1, bgcolor: "var(--bc-line-soft)", "& .MuiLinearProgress-bar": { bgcolor: frameColor } }} />}
       </Box>
-      {content.progress?.onAction && <Button size="small" tabIndex={interactive ? 0 : -1} onClick={content.progress.onAction} sx={{ minWidth: 0, p: 0.25, fontSize: 11, flexShrink: 0 }}>{content.progress.actionLabel}</Button>}
+      {content.progress?.onAction && <Button size="small" tabIndex={interactive ? 0 : -1} onClick={content.progress.onAction} sx={{ minWidth: 0, p: 0.25, mr: -0.25, fontSize: 11, flexShrink: 0 }}>{content.progress.actionLabel}</Button>}
     </Box>;
   };
 

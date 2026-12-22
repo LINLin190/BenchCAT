@@ -114,6 +114,7 @@ import type {
 } from "./types";
 import { hex, slaveInCycle, stateLabel } from "./types";
 import { checkForUpdate, type AvailableUpdate } from "./updater";
+import { isUpdateInProgress, UpdateDialog, updateFailureMessage, updatePercent, updateProgressText, type UpdateFailure, type UpdateStage, type UpdateState } from "./UpdateDialog";
 
 const appIconUrl = new URL("../src-tauri/icons/icon.png", import.meta.url).href;
 
@@ -173,111 +174,6 @@ function StateChip({ state, error = false }: { state: number; error?: boolean })
 
 function UnknownStateChip() {
   return <span className="state-tag" data-tone="warn"><span className="led" />未知状态</span>;
-}
-
-type UpdateState = "idle" | "checking" | "available" | "preparing" | "downloading" | "installing" | "latest" | "error";
-type UpdateStage = "checking" | "preparing" | "downloading" | "installing";
-interface UpdateFailure { stage: UpdateStage; message: string }
-const UPDATE_STAGE_LABELS: Record<UpdateStage, string> = {
-  checking: "检查更新",
-  preparing: "准备更新",
-  downloading: "下载更新",
-  installing: "准备安装",
-};
-const UPDATE_ERROR_LABELS: Record<UpdateStage, string> = {
-  checking: "检查更新失败",
-  preparing: "准备更新失败",
-  downloading: "下载更新失败",
-  installing: "安装启动失败",
-};
-// Share retry and manual-download guidance while preserving other error details.
-function updateFailureMessage(error: UpdateFailure): string {
-  const requestStage = error.stage === "checking" || error.stage === "downloading";
-  if (requestStage && /error sending request/i.test(error.message)) {
-    return `${UPDATE_ERROR_LABELS[error.stage]}，请检查网络后重试，或前往 GitHub 下载`;
-  }
-  return `${UPDATE_ERROR_LABELS[error.stage]}${requestStage ? "，请重试或前往 GitHub 下载" : ""}`;
-}
-
-function isUpdateInProgress(state: UpdateState): state is "preparing" | "downloading" | "installing" {
-  return state === "preparing" || state === "downloading" || state === "installing";
-}
-
-function formatBytes(value: number): string {
-  if (value < 1024) return `${value} B`;
-  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`;
-  return `${(value / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-function UpdateDialog({
-  open,
-  state,
-  update,
-  progress,
-  blockedReason,
-  error,
-  onClose,
-  onIgnore,
-  onInstall,
-  onRetry,
-  onDownloadPage,
-}: {
-  open: boolean;
-  state: UpdateState;
-  update?: AvailableUpdate;
-  progress: { downloaded: number; total: number };
-  blockedReason: string;
-  error?: UpdateFailure;
-  onClose: () => void;
-  onIgnore: () => void;
-  onInstall: () => void;
-  onRetry: () => void;
-  onDownloadPage: () => void;
-}) {
-  const downloading = state === "downloading";
-  const updating = isUpdateInProgress(state);
-  const percentage = progress.total > 0
-    ? Math.min(100, Math.round(progress.downloaded / progress.total * 100))
-    : undefined;
-  return (
-    <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm" aria-labelledby="update-dialog-title">
-      <DialogTitle id="update-dialog-title" sx={{ pr: 7 }}>
-        {updating ? "正在更新软件" : state === "error" ? "在线更新未完成" : state === "checking" ? "正在检查更新" : "发现新版本"}
-        <IconButton aria-label={updating ? "后台运行" : "关闭更新弹窗"} onClick={onClose} sx={{ position: "absolute", right: 12, top: 12 }}><CloseRounded /></IconButton>
-      </DialogTitle>
-      <DialogContent dividers>
-        <Stack spacing={1.5}>
-          {update && <Typography fontWeight={700}>当前 v{packageInfo.version} → 新版本 v{update.version}</Typography>}
-          {!updating && update?.date && Number.isFinite(Date.parse(update.date)) && <Typography variant="body2" color="text.secondary">发布时间：{new Date(update.date).toLocaleString("zh-CN")}</Typography>}
-          {!updating && update && <Box sx={{ maxHeight: 320, overflow: "auto", whiteSpace: "pre-wrap", overflowWrap: "anywhere", p: 1.5, bgcolor: "action.hover", borderRadius: 1 }}>{update.notes?.trim() || "此版本无更新说明"}</Box>}
-          {(updating || state === "checking") && <>
-            <Typography role="status" variant="body2">{UPDATE_STAGE_LABELS[state]}{state === "installing" ? "，即将启动安装程序…" : "…"}</Typography>
-            <LinearProgress aria-label={UPDATE_STAGE_LABELS[state]} variant={downloading && percentage !== undefined ? "determinate" : "indeterminate"} value={downloading ? percentage : undefined} />
-          </>}
-          {downloading && <>
-            <Stack direction="row" justifyContent="space-between" gap={2}>
-              <Typography variant="body2" color="text.secondary">已下载 {formatBytes(progress.downloaded)}{progress.total > 0 ? ` / ${formatBytes(progress.total)}` : ""}</Typography>
-              {percentage !== undefined && <Typography variant="body2" color="text.secondary">{percentage}%</Typography>}
-            </Stack>
-          </>}
-          {blockedReason && !updating && <Alert severity="info">{blockedReason}</Alert>}
-          {state === "error" && error && <Alert severity="warning" sx={{ overflowWrap: "anywhere" }}>{updateFailureMessage(error)}</Alert>}
-        </Stack>
-      </DialogContent>
-      <Box sx={{ px: 3, pt: 1.5 }}>
-        <Typography variant="caption" color="text.secondary">{updating
-          ? "关闭窗口后会在后台继续更新，安装时自动重启。"
-          : "更新会停止通信并断开网卡，安装时自动重启。忽略后不再提醒此版本。"}</Typography>
-      </Box>
-      <DialogActions sx={{ px: 3, pb: 2, pt: 1.5, gap: 0.5 }}>
-        {state === "available" && <Button onClick={onIgnore} sx={{ mr: "auto" }}>忽略本次更新</Button>}
-        {state === "error" && <Button startIcon={<GitHubIcon />} onClick={onDownloadPage} sx={{ mr: "auto" }}>前往 GitHub 下载</Button>}
-        <Button onClick={onClose}>{updating ? "后台运行" : state === "available" ? "取消" : "关闭"}</Button>
-        {state === "available" && <Button variant="contained" disabled={Boolean(blockedReason) || !update} onClick={onInstall}>立即更新</Button>}
-        {state === "error" && <Button variant="contained" disabled={error?.stage !== "checking" && Boolean(blockedReason)} onClick={onRetry}>{error?.stage === "checking" ? "重新检查" : "重试更新"}</Button>}
-      </DialogActions>
-    </Dialog>
-  );
 }
 
 function StateSelector({ state, disabled, onRequest, label, className = "" }: {
@@ -612,7 +508,6 @@ export default function App() {
   const [updateDialogOpen, setUpdateDialogOpen] = useState(false);
   const [updateError, setUpdateError] = useState<UpdateFailure>();
   const [pendingUpdateReminder, setPendingUpdateReminder] = useState(false);
-  const [ignoredUpdateVersion, setIgnoredUpdateVersion] = useState(() => window.localStorage.getItem(IGNORED_UPDATE_KEY) ?? "");
   const updateTaskRef = useRef(false);
   const startupUpdateCheckedRef = useRef(false);
   const [alLanguage, setAlLanguage] = useState<AlStatusLanguage>(() => window.localStorage.getItem(AL_LANGUAGE_KEY) === "en" ? "en" : "zh");
@@ -1185,7 +1080,6 @@ export default function App() {
       }
       setUpdateState("error");
       setUpdateError({ stage: "checking", message: error instanceof Error ? error.message : String(error) });
-      setUpdateDialogOpen(true);
       return true;
     } finally {
       updateTaskRef.current = false;
@@ -1210,10 +1104,9 @@ export default function App() {
     if (!availableUpdate || updateTaskRef.current) return;
     try {
       window.localStorage.setItem(IGNORED_UPDATE_KEY, availableUpdate.version);
-      setIgnoredUpdateVersion(availableUpdate.version);
       closeUpdateDialog();
     } catch {
-      setMessage({ text: "无法保存设置，请点“取消”关闭", severity: "error" });
+      setMessage({ text: "无法保存设置，请点右上角关闭", severity: "error" });
     }
   };
   const installUpdate = async () => {
@@ -1549,11 +1442,9 @@ export default function App() {
       </Box>
       <CycleStatusBar running={status.cycle_running} slaves={status.slaves} busy={busy || stateRequestBusy} onStop={stopCycle} onOpenBus={() => navigate("bus")}>
         <MessageHistoryPanel messages={messages} onMessagesConsumed={consumeMessages} progress={!updateDialogOpen && updating ? {
-          key: "online-update", title: UPDATE_STAGE_LABELS[updateState], severity: "info", running: true,
-          detail: updateState === "downloading" ? `${formatBytes(updateProgress.downloaded)}${updateProgress.total > 0 ? ` / ${formatBytes(updateProgress.total)}` : ""}`
-            : updateState === "installing" ? "即将退出并打开安装器" : "正在停止通信并断开网卡",
-          percent: updateState === "downloading" && updateProgress.total > 0 ? Math.min(100, updateProgress.downloaded / updateProgress.total * 100) : undefined,
-          actionLabel: "详情", onAction: () => setUpdateDialogOpen(true),
+          key: "online-update", title: `正在更新到 v${availableUpdate?.version}`, severity: "info", running: true,
+          detail: updateProgressText(updateState, updateProgress), percent: updatePercent(updateState, updateProgress),
+          actionLabel: "查看", onAction: () => setUpdateDialogOpen(true),
         } : progress && !isEepromOperation(progress.operation) ? {
           key: `${progress.operation}:${progress.percent < 100 ? "running" : `finished:${progress.tone}`}`,
           title: progress.stage, detail: progress.detail, severity: progress.tone ?? "info", percent: progress.percent, running: progress.percent < 100,
@@ -1576,7 +1467,7 @@ export default function App() {
     </Menu>
     <QuickEepromFlashDialog open={quickFlashOpen} onFlashStart={setSelectedEepromReadResult} slave={slave} onSelectSlave={setSelectedPosition} initialSource={quickFlashSource} onInitialSourceConsumed={consumeQuickFlashSource} onBusyChange={setQuickFlashBusy} status={status} progress={progress} autoResetEsc={eepromAutoReset} setProgress={setProgress} requestState={requestSlaveState} stateRequestBlocked={busy || stateRequestBusy} onClose={() => { setQuickFlashOpen(false); setQuickFlashSource(undefined); }} onOpenDetails={(selection) => { setQuickFlashOpen(false); setEepromDetailSelection(selection); navigate("eeprom"); }} />
     {settings &&
-      <SettingsDialog onClose={() => setSettings(false)} onOpenGuide={() => { setSettings(false); setFeatureGuideOpen(true); }} alLanguage={alLanguage} onLanguageChange={value => { setAlLanguage(value); window.localStorage.setItem(AL_LANGUAGE_KEY, value); }} opCyclePeriodMs={opCyclePeriodMs} onOpCyclePeriodChange={value => { setOpCyclePeriodMs(value); window.localStorage.setItem(OP_CYCLE_PERIOD_KEY, String(value)); }} autoCheckUpdates={autoCheckUpdates} onAutoCheckChange={enabled => { setAutoCheckUpdates(enabled); window.localStorage.setItem(AUTO_UPDATE_KEY, String(enabled)); }} networkIsolation={networkIsolation} isolationNotice={settingsIsolationNotice} isolationBusy={isolationBusy} isolationActionDisabled={busy || disconnectBusy || eepromExclusive || status.cycle_running} isolationActionHint={status.cycle_running ? "请先停止周期通信" : ""} onAuthorizeIsolation={() => void autoIsolate()} onNetworkIsolationChange={enabled => { setNetworkIsolation(enabled); window.localStorage.setItem(NETWORK_ISOLATION_KEY, String(enabled)); }} updateState={updateState} updateError={updateError ? updateFailureMessage(updateError) : undefined} updateStageLabel={updating ? UPDATE_STAGE_LABELS[updateState as UpdateStage] : undefined} updating={updating} availableVersion={availableUpdate?.version} ignoredUpdateVersion={ignoredUpdateVersion} pendingUpdateReminder={pendingUpdateReminder} visit={visit} checkUpdate={checkUpdate} onShowUpdate={() => setUpdateDialogOpen(true)} onShowAvailableUpdate={() => { setPendingUpdateReminder(false); setUpdateDialogOpen(true); }} />
+      <SettingsDialog onClose={() => setSettings(false)} onOpenGuide={() => { setSettings(false); setFeatureGuideOpen(true); }} alLanguage={alLanguage} onLanguageChange={value => { setAlLanguage(value); window.localStorage.setItem(AL_LANGUAGE_KEY, value); }} opCyclePeriodMs={opCyclePeriodMs} onOpCyclePeriodChange={value => { setOpCyclePeriodMs(value); window.localStorage.setItem(OP_CYCLE_PERIOD_KEY, String(value)); }} autoCheckUpdates={autoCheckUpdates} onAutoCheckChange={enabled => { setAutoCheckUpdates(enabled); window.localStorage.setItem(AUTO_UPDATE_KEY, String(enabled)); }} networkIsolation={networkIsolation} isolationNotice={settingsIsolationNotice} isolationBusy={isolationBusy} isolationActionDisabled={busy || disconnectBusy || eepromExclusive || status.cycle_running} isolationActionHint={status.cycle_running ? "请先停止周期通信" : ""} onAuthorizeIsolation={() => void autoIsolate()} onNetworkIsolationChange={enabled => { setNetworkIsolation(enabled); window.localStorage.setItem(NETWORK_ISOLATION_KEY, String(enabled)); }} updateState={updateState} checkError={updateError?.stage === "checking" ? updateFailureMessage(updateError) : undefined} updating={updating} availableVersion={availableUpdate?.version} visit={visit} checkUpdate={checkUpdate} onShowUpdate={() => { setPendingUpdateReminder(false); setUpdateDialogOpen(true); }} />
     }
     {featureGuideOpen &&
       <FeatureGuideDialog onClose={() => setFeatureGuideOpen(false)} />
@@ -1591,7 +1482,6 @@ export default function App() {
       onClose={closeUpdateDialog}
       onIgnore={ignoreUpdate}
       onInstall={() => void installUpdate()}
-      onRetry={() => { if (updateError?.stage === "checking") void checkUpdate(); else void installUpdate(); }}
       onDownloadPage={() => visit(DOWNLOAD_URL)}
     />
   </Box>;
