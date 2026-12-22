@@ -13,7 +13,7 @@ EtherCAT master communication is implemented by the in-repository Rust bus proce
 
 ## Why BenchCAT
 
-BenchCAT brings bus discovery, state diagnostics, ESC register inspection, and EEPROM maintenance into one desktop workflow while isolating hardware requests in one communication Worker. CoE, PDO mapping, and online I/O code remains in the repository but those pages are hidden from the current public navigation.
+BenchCAT brings bus discovery, state diagnostics, ESC register inspection, and EEPROM maintenance into one desktop workflow while isolating hardware requests in one communication Worker. Its pages are Bus, Overview, Registers, EEPROM, Process data, CoE, and Settings.
 
 | Concern | Implementation |
 | --- | --- |
@@ -40,7 +40,7 @@ The application reports actionable errors when Npcap/wpcap is missing, permissio
 
 ### Install and run
 
-Release builds use the Tauri 2 Windows bundle flow and produce only an NSIS (`.exe`) installer with a Simplified Chinese installer and uninstaller UI; MSI packages are no longer built or published. The installer includes a standalone Python bridge, the Python runtime, and the Rust bus process `benchcat-bus.exe`, so target computers do not need a separate Python installation. Npcap is not bundled; hardware communication still requires a separate Npcap installation with WinPcap API-compatible Mode enabled. Run in PowerShell:
+Release builds use the Tauri 2 Windows bundle flow and produce only an NSIS (`.exe`) installer with a Simplified Chinese installer and uninstaller UI; MSI packages are no longer built or published. The installer includes a standalone Python bridge, the Python runtime, the Rust bus process `benchcat-bus.exe`, and the network helper `benchcat-nethelper.exe`, so target computers do not need a separate Python installation. Npcap is not bundled; hardware communication still requires a separate Npcap installation with WinPcap API-compatible Mode enabled. Run in PowerShell:
 
 ```powershell
 git clone https://github.com/LINLin190/BenchCAT.git
@@ -63,20 +63,25 @@ pnpm dev
 
 ### Recommended workflow
 
-The public workflow is `1. Automatic or manual scan -> 2. Select slave -> 3. Read state and AL -> 4. Register or EEPROM diagnostics`.
+The public workflow is `1. Automatic or manual scan -> 2. Select slave -> 3. Read state and AL -> 4. Register, process data, CoE, or EEPROM diagnostics`.
 
 1. Startup attempts connection and scanning; use **Detect and scan** to run it again.
 2. If automatic scanning finds no slave, select an adapter, click **Connect**, then **Scan**, and select the target in the slave tree. Discovery does not change state or map PDOs; it caches identity, PDI, and SM IN/SM OUT widths.
-3. Read actual state and AL status first. State buttons may request a target directly; the backend performs required intermediate transitions and stops cyclic communication before downgrading. PDO mapping is an explicit operational action; passive discovery only reports SM IN/SM OUT widths.
-4. In Registers, confirm the slave, catalog, address, and target value. Catalog writes reread first; a changed current value fails the operation without performing the write. Waiting alone does not require another confirmation. The toolbar's raw address tool reads or writes bytes directly at the specified ESC address and length.
-5. For EEPROM, stop cyclic communication, select XML/Device, inspect Smart View and target image length, then program or restore. INIT and backups are not prerequisites. Use an explicit raw-read length when capacity is unknown.
+3. Read actual state and AL status first. State buttons may request a target directly; the backend performs required intermediate transitions and takes the slave out of cyclic communication before downgrading it. PDO mapping is an explicit operational action; passive discovery only reports SM IN/SM OUT widths.
+4. In Registers, confirm the slave, catalog, address, and target value. Catalog writes reread first; a changed current value fails the operation without performing the write. Waiting alone does not require another confirmation. Raw address access reads or writes bytes directly at the specified ESC address and length.
+5. For EEPROM, switch the target slave to SAFEOP or lower first; other slaves can stay in cyclic communication. Select XML/Device, inspect Smart View and target image length, then program or restore. INIT and backups are not prerequisites. Use an explicit raw-read length when capacity is unknown.
 
 ### Implemented functionality
 
 - adapter detection and selection, manual connect/disconnect, scan, identities, AL status, direct state requests, error acknowledgement, and reconfigure;
-- ESC register catalogs for ET1100, LAN9252, and LAN9253 with search, categories, bit fields, raw access, monitoring, change highlighting, and copy;
+- bus page with topology, per-port link state and error counters, master frame statistics, WKC, and cycle jitter;
+- process data by variable name, output writes, and PDO assignment; cyclic communication starts after switching to OP, with a 2, 4, 10, 20, or 50 ms cycle;
+- CoE object dictionary browsing and search, SDO read/write, continuous monitoring, and comparison with a saved baseline;
+- SM or DC (SYNC0) synchronization for each slave;
+- network isolation that disables the Windows protocols on the selected adapter while connected and restores them on disconnect or exit; the first use requires administrator authorization;
+- ESC register catalogs for ET1100, LAN9252, LAN9253, and TI F28P65 with search, categories, bit fields, raw access, monitoring, change highlighting, and copy;
 - two-stage catalog register writes bound to slave identity, with semantic readback and `AUDIT` logging;
-- raw address access directly on the toolbar, with editable 1–256B length (default 1B) across ESC addresses `0x0000–0xFFFF`; catalog permissions and widths do not restrict raw access. One HEX/DEC selector controls read display and write input. Unsigned values are sent little-endian with zero padding and overflow rejection: 2B HEX `0x1234` and DEC `4660` both send `34 12`. Enter in the write field or the Write button sends one write followed by one read of the same range regardless of write WKC, inside one serial worker task. Both counters are displayed without requiring readback equality; raw writes are logged as `AUDIT`;
+- raw address access with editable 1–256B length (default 1B) across ESC addresses `0x0000–0xFFFF`; catalog permissions and widths do not restrict raw access. One HEX/DEC selector controls read display and write input. Unsigned values are sent little-endian with zero padding and overflow rejection: 2B HEX `0x1234` and DEC `4660` both send `34 12`. Enter in the write field or the Write button sends one write followed by one read of the same range regardless of write WKC, inside one serial worker task. Both counters are displayed without requiring readback equality; raw writes are logged as `AUDIT`;
 - ESI XML selection, drag and drop, five recent files, multiple Device entries, SII generation, Smart View, and capacity checks;
 - explicit-length EEPROM reads, BIN backups, changed-word writes, full-image comparison, up to three programming attempts, and BIN restore;
 - exclusive three-frame ESC ECAT reset using `0x0040 <- 0x52/0x45/0x53`, bounded rediscovery polling, and separate rediscovery/reload results;
@@ -97,7 +102,7 @@ Overview reads the ESC standard AL status register `0x0134` and shows the code, 
 
 ## EEPROM safety rules
 
-EEPROM programming requires stopped cyclic communication, but not INIT or a valid existing SII. Blank contents, bad CRCs, and corrupt size declarations can be repaired using the target image length. Backups are optional. The selected XML/Device fully defines the target image; XML text is never written directly, and old Serial Number, Station Alias, or private data is not silently merged.
+EEPROM programming requires the target slave to be out of cyclic communication, but not INIT or a valid existing SII. Blank contents, bad CRCs, and corrupt size declarations can be repaired using the target image length. Backups are optional. The selected XML/Device fully defines the target image; XML text is never written directly, and old Serial Number, Station Alias, or private data is not silently merged.
 
 Each programming pass is followed by a full-image read and comparison. Remaining differences are rewritten for up to three passes; a persistent mismatch or unreadable result is reported as programming failure. A partial write may be followed by reprogramming, without rollback. Reset/reload outcomes are reported separately from the completed image comparison. During programming or restore, other hardware commands immediately return `EEPROM_BUSY`.
 
@@ -111,7 +116,7 @@ Supported: ConfigData/CRC-8, Identity, standard Mailbox, Strings, General, FMMU,
 
 ## ESC profiles and identification
 
-`chip_model` and `register_family` are stored separately. Profiles include E101, E252, E253, ET1100, LAN9252, LAN9253, and Generic ESC; domestic models are not displayed as original vendor chips. Identification first uses ESC type register `0x0000` (`0x11` for ET1100) and chip identification register `0x0E02` (LAN9252/LAN9253), then uses legacy identifiers and FMMU, SyncManager, and RAM traits only as a LAN9252 fallback. Vendor-specific registers, exact encodings, EEPROM timing, and reset compatibility for E101/E252/E253 remain unverified on physical hardware.
+`chip_model` and `register_family` are stored separately. Profiles include E101, E252, E253, ET1100, LAN9252, LAN9253, TI F28P65, and Generic ESC; domestic models are not displayed as original vendor chips. Identification first uses ESC type register `0x0000` (`0x11` for ET1100, `0x91` for F28P65) and chip identification register `0x0E02` (LAN9252/LAN9253), then uses legacy identifiers and FMMU, SyncManager, and RAM traits only as a LAN9252 fallback. Vendor-specific registers, exact encodings, EEPROM timing, and reset compatibility for E101/E252/E253 remain unverified on physical hardware.
 
 ## Developer guide
 
@@ -149,18 +154,18 @@ pnpm build
 pnpm test
 ```
 
-Current visual acceptance targets are `2560 x 1440` (default), `1920 x 1080`, and `1280 x 720` (minimum window size).
+The default window is `1400 x 1050` and shrinks to fit smaller screens.
 
 ## Current limitations and physical verification
 
 > [!CAUTION]
 > Passing Mock tests does not establish physical EtherCAT hardware verification.
 
-- One E252-EVB-SPI slave has verified PREOP mapping of 6 B input and 2 B output, short PDO cyclic communication, and several state-change rounds. Twenty rounds and multi-slave topologies still require isolated-device validation;
+- OP cyclic communication and DC synchronization have run on a line of three LAN9252 slaves; branched topologies, mixed ESC types, and 32-bit DC have no hardware record yet;
 - the firmware/PDI paths behind INIT-to-PREOP `0x0050`/`0x0051` require device documentation or captures;
 - vendor bit fields, private registers, and exact chip encodings for E101/E252/E253 require datasheets or hardware captures;
 - vendor-private SII Categories and arbitrary complete ESI Schema conversion are outside the current support claim;
-- CoE, PDO mapping, and online I/O pages are hidden in this release; the standard register catalog does not claim complete coverage of every vendor extension.
+- the standard register catalog does not claim complete coverage of every vendor extension.
 
 For first physical contact, enumerate adapters, connect and perform passive discovery, read state/AL, read registers, and read and store an EEPROM BIN offline. Confirm that the backup parses and that the equipment is safe before validating writes on an isolated test slave.
 
