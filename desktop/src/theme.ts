@@ -194,7 +194,8 @@ export const theme = createTheme({
         standardError: { background: "#FDF1EF", borderColor: "#F2CDC8", color: "#5A140D", "& .MuiAlert-icon": { color: t.err } },
       },
     },
-    MuiLinearProgress: { styleOverrides: { root: { height: 3, borderRadius: 2, background: t.lineSoft }, bar: { borderRadius: 2 } } },
+    MuiCircularProgress: { defaultProps: { color: "inherit" } },
+    MuiLinearProgress: { styleOverrides: { root: { height: 3, borderRadius: 2, background: t.track }, bar: ({ ownerState }) => ({ borderRadius: 2, ...(ownerState.color === "primary" && { backgroundColor: t.action }) }) } },
     // Windows 11 toggle: outlined track and thumb, solid fill when on.
     MuiSwitch: {
       styleOverrides: {

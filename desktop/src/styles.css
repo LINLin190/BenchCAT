@@ -17,7 +17,6 @@
   --bc-fill: #F4F3F0;
   --bc-action: #1C1D20;
   --bc-accent: #005FB8;
-  --bc-toolbar-h: 48px;
   --bc-ok: #3B6B52;
   --bc-ok-led: #4E9470;
   --bc-warn: #905300;
@@ -45,57 +44,76 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .mono { font-family: var(--bc-mono) !important; font-variant-numeric: tabular-nums; font-variant-ligatures: none; }
 
 /* ---------- Application shell ---------- */
-.app-rail { width: 64px; background: var(--bc-surface); border-right: 1px solid var(--bc-line); overflow: hidden; }
-.app-rail-brand { height: var(--bc-toolbar-h); display: grid; place-items: center; border-bottom: 1px solid var(--bc-line); flex-shrink: 0; }
-.app-rail-brand img { width: 28px; height: 28px; display: block; }
-.app-rail-nav { padding: 8px 6px !important; display: flex; flex-direction: column; gap: 2px; }
-.app-rail-item.MuiListItemButton-root { position: relative; min-height: 50px; padding: 6px 2px; flex-direction: column; justify-content: center; gap: 3px; color: var(--bc-ink-3); border-radius: 4px; }
-.app-rail-item .MuiListItemIcon-root { min-width: 0; color: inherit; }
-.app-rail-item .MuiSvgIcon-root { font-size: 20px; }
-.app-rail-label { font-size: 11px !important; line-height: 1.3 !important; white-space: nowrap; }
-.app-rail-item.MuiListItemButton-root:hover { background: var(--bc-hover); color: var(--bc-ink); }
-/* Selected item: neutral fill with a short accent bar, as in a Windows navigation pane. */
-.app-rail-item.MuiListItemButton-root.Mui-selected { background: #ECEFF3; color: var(--bc-accent); }
-.app-rail-item.Mui-selected .app-rail-label { color: var(--bc-ink); font-weight: 600; }
-/* Indicator sits beside the icon only, so it never touches the label underneath. */
-.app-rail-item.Mui-selected::before { content: ""; position: absolute; left: 0; top: 9px; width: 3px; height: 16px; border-radius: 2px; background: var(--bc-accent); }
-
-.workbench-toolbar.MuiAppBar-root { background: var(--bc-surface); border-bottom: 1px solid var(--bc-line); color: var(--bc-ink); }
-.workbench-toolbar .MuiToolbar-root { min-height: var(--bc-toolbar-h) !important; padding: 0 16px !important; gap: 8px; }
-.workbench-toolbar .MuiButton-root { height: 30px; min-width: 56px; }
-.workbench-toolbar .MuiInputBase-root { height: 30px; font-size: 12.5px; }
-.workbench-toolbar .MuiSelect-select { padding-top: 5px; padding-bottom: 5px; }
-/* States which slaves the selector beside it acts on; the overview card names its own slave. */
-.toolbar-scope.MuiTypography-root { flex-shrink: 0; font-size: 12px; font-weight: 600; white-space: nowrap; }
-.toolbar-states { white-space: nowrap; color: var(--bc-ink-3); font-size: 12px; flex-shrink: 0; }
-.toolbar-divider { width: 1px; height: 20px; background: var(--bc-line); flex-shrink: 0; margin: 0 6px; }
-.connection-status { display: flex; align-items: center; gap: 8px; min-width: 0; flex-shrink: 1; }
-.connection-status-label { font-size: 13px; font-weight: 600; white-space: nowrap; }
-.connection-status-detail { font-size: 12px; color: var(--bc-ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.connection-status-detail::before { content: "·"; margin-right: 8px; color: var(--bc-ink-4); }
-.toolbar-adapter.MuiTypography-root { line-height: 20px; max-width: 280px; margin-right: 4px; font-size: 12.5px; color: var(--bc-ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-
-.slave-list { width: 208px; flex-shrink: 0; background: var(--bc-surface); border-right: 1px solid var(--bc-line); overflow: auto; }
-/* Same height and bottom line as .page-header, so the rule runs across the window. */
-.slave-list-head { display: flex; align-items: center; height: 48px; padding: 0 16px; border-bottom: 1px solid var(--bc-line); color: var(--bc-ink-3); font-size: 12px; font-weight: 600; }
-.slave-list .MuiList-root { padding: 6px; }
-.slave-item.MuiListItemButton-root { height: 30px; min-height: 30px; padding: 0 10px; align-items: center; gap: 6px; }
-.slave-item + .slave-item { margin-top: 1px; }
-.slave-item-position { min-width: 2ch; flex-shrink: 0; text-align: right; font-size: 12px; color: var(--bc-ink-3); }
-.slave-item-name { flex: 1; min-width: 0; font-size: 13px; font-weight: 400; color: var(--bc-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.slave-item.Mui-selected .slave-item-name { font-weight: 600; }
-.slave-item-state { flex-shrink: 0; text-align: right; color: var(--bc-ink-4); font-size: 11px; }
+.line-icon { width: 18px; height: 18px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.sidebar { --rail-ink-2: #4A4D53; --rail-ink-3: #74787E; display: flex; flex-direction: column; width: 272px; flex-shrink: 0; padding: 0 12px 10px; background: #F6F5F2; border-right: 1px solid #E4E4DF; color: var(--bc-ink); font-size: 13px; line-height: 20px; }
+.sidebar > * { flex-shrink: 0; }
+.sidebar-brand { display: flex; align-items: center; gap: 10px; height: 60px; padding: 0 8px; font-size: 16px; font-weight: 600; letter-spacing: -.01em; }
+.sidebar-brand img { width: 26px; height: 26px; }
+.sidebar-item.MuiListItemButton-root { height: 34px; min-height: 0; padding: 0 10px; gap: 11px; color: var(--rail-ink-2); white-space: nowrap; }
+.sidebar-item .line-icon { color: var(--rail-ink-3); }
+.sidebar-item.MuiListItemButton-root:hover { background: #EFEEEA; }
+.sidebar-item.MuiListItemButton-root.Mui-selected { background: var(--bc-pressed); color: var(--bc-ink); font-weight: 600; }
+.sidebar-item.Mui-selected > .line-icon { color: var(--bc-ink); }
+.sidebar-item-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.sidebar-head { display: flex; align-items: center; justify-content: space-between; height: 32px; margin-top: 14px; padding: 0 4px 0 10px; color: var(--rail-ink-3); font-size: 12px; }
+.sidebar-head .MuiIconButton-root { width: 30px; height: 30px; color: var(--rail-ink-3); }
+.sidebar-head .MuiIconButton-root:hover { background: var(--bc-pressed); color: var(--bc-ink); }
+.sidebar-head .MuiIconButton-root.Mui-disabled { color: #BDBFC2; }
+.sidebar-head .line-icon, .sidebar-foot .line-icon { width: 16px; height: 16px; }
+.sidebar-busy { display: flex; align-items: center; gap: 6px; padding-right: 6px; color: var(--rail-ink-2); }
+.sidebar-states { margin-bottom: 8px; }
+.sidebar-states .state-selector { width: 100%; background: var(--bc-pressed); }
+.sidebar-states .state-selector-thumb { box-shadow: 0 1px 2px rgba(0,0,0,.12); }
+.sidebar-states .state-selector .MuiButton-root { padding: 0; font-size: 11px; }
+.sidebar-states .state-selector i { margin-left: 3px; font-style: normal; font-weight: 400; color: var(--rail-ink-2); }
+.sidebar > .slave-list { flex: 1 1 0; min-height: 0; overflow: hidden auto; scrollbar-width: thin; }
+/* Fourteen compact rows fit the default window without scrolling. */
+.slave-list[data-compact="true"] .slave-item.MuiListItemButton-root { height: 28px; }
+.slave-item-position { width: 18px; flex-shrink: 0; text-align: center; font-size: 12px; font-weight: 400; color: var(--rail-ink-3); }
+.slave-item .esi-icon { display: grid; place-items: center; box-sizing: border-box; width: 20px; height: 20px; padding: 2px; border: 1px solid var(--bc-line); border-radius: 5px; background: var(--bc-surface); object-fit: contain; }
+.slave-item .esi-icon-empty .line-icon { width: 12px; height: 12px; color: inherit; }
+/* The slave being programmed stays readable while the rest of the list is disabled. */
+.slave-item.Mui-selected.MuiListItemButton-root.Mui-disabled { opacity: 1; }
+.slave-item-warning { display: flex; margin-right: -4px; }
+.slave-item-warning .line-icon { width: 15px; height: 15px; color: var(--bc-err); }
+.slave-item-state { flex-shrink: 0; text-align: right; color: var(--bc-ink-4); font-size: 12px; font-weight: 400; }
 .slave-item-state[data-tone="warn"] { color: var(--bc-warn); }
-.slave-item-state[data-tone="err"] { color: var(--bc-err); }
+.slave-item-state[data-tone="err"] { color: var(--bc-err); font-weight: 600; }
+.sidebar-note { padding: 4px 10px; color: var(--rail-ink-3); font-size: 12px; line-height: 18px; list-style: none; }
 
-.page-header { display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 16px; background: var(--bc-surface); border-bottom: 1px solid var(--bc-line); flex-shrink: 0; }
-.page-header-title { font-size: 15px !important; font-weight: 600 !important; white-space: nowrap; }
-.page-header-slave { display: flex !important; align-items: center; gap: 8px; font-size: 13px !important; font-weight: 400 !important; color: var(--bc-ink-2); min-width: 0; padding-left: 12px; border-left: 1px solid var(--bc-line); }
+/* Cyclic communication and the adapter; stop and disconnect are text actions in the same column. */
+.link-card { padding: 11px 12px 10px; border: 1px solid #E7E7E3; border-radius: 12px; background: var(--bc-surface); box-shadow: 0 1px 2px rgba(26,27,30,.04); }
+.link-line { display: flex; align-items: center; gap: 8px; height: 24px; }
+.link-line > span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.link-line .led { width: 7px; height: 7px; margin-right: 8px; vertical-align: 1px; }
+.link-line .MuiButton-root { height: 28px; min-width: 0; margin-right: -8px; padding: 0 8px; font-size: 12px; color: var(--rail-ink-2); }
+.link-line .MuiButton-root:hover { background: var(--bc-err-soft); color: var(--bc-err); }
+.link-line .MuiButton-root.Mui-disabled { color: #A9ACB1; }
+.link-note { padding: 0 0 4px 15px; color: var(--rail-ink-3); font-size: 12px; line-height: 18px; }
+.link-card .MuiInputBase-root { height: 32px; margin: 4px 0 8px; }
+.link-card .MuiButton-fullWidth { height: 32px; margin-bottom: 2px; }
+.cycle-metrics { display: grid; grid-template-columns: 54px 46px 1fr minmax(48px, max-content); row-gap: 4px; margin: 6px 0 8px; padding-bottom: 9px; border-bottom: 1px solid #E7E7E3; }
+.cycle-metric { min-width: 0; padding: 0; border: 0; background: none; color: var(--rail-ink-3); font: inherit; font-size: 11px; line-height: 16px; text-align: left; white-space: nowrap; }
+.cycle-metric b { display: block; color: var(--bc-ink); font: 600 12px/18px var(--bc-mono); }
+.cycle-metric:disabled b { color: var(--bc-ink-4); font-weight: 400; }
+.cycle-metric b[data-error="true"] { color: var(--bc-err); }
+.cycle-metric:enabled { cursor: pointer; }
+.cycle-metric:enabled:hover { color: var(--bc-ink); }
+.cycle-metric:focus-visible { outline: 2px solid var(--bc-accent); outline-offset: 2px; border-radius: 2px; }
+.sidebar-foot { display: flex; gap: 14px; margin-top: 8px; padding: 0 4px; }
+.sidebar-foot .MuiButton-root { min-width: 0; height: 30px; padding: 0 6px; gap: 7px; font-size: 12px; font-weight: 400; color: var(--rail-ink-3); }
+.sidebar-foot .MuiButton-root:hover { background: #EFEEEA; color: var(--bc-ink); }
+
+.page-header { display: flex; align-items: center; gap: 12px; height: 60px; padding: 0 16px; flex-shrink: 0; }
+.page-header-title { font-size: 19px !important; font-weight: 600 !important; letter-spacing: -.01em; white-space: nowrap; }
+.page-header-slave { display: flex !important; align-items: center; gap: 8px; font-size: 13px !important; font-weight: 400 !important; color: var(--bc-ink-3); min-width: 0; }
 .page-header-actions { margin-left: auto; display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 .page-header-actions .MuiButton-root { height: 30px; min-height: 30px; padding-block: 0; }
+.page-alerts { display: flex; flex-direction: column; gap: 8px; flex-shrink: 0; margin: 4px 16px 8px; }
+.page-alerts:empty { display: none; }
 
 /* ---------- State indicators ---------- */
-.led { display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; background: transparent; box-shadow: inset 0 0 0 1.5px #A3A9B1; }
+.led { display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; background: transparent; box-shadow: inset 0 0 0 1.5px #A9ACB1; }
 .led[data-tone] { box-shadow: none; }
 .led[data-tone="ok"] { background: var(--bc-ok-led); }
 .led[data-tone="err"] { background: var(--bc-err-led); }
@@ -103,20 +121,9 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .led[data-tone="new"] { background: var(--bc-accent); }
 .led[data-tone="busy"] { background: #A9ACB1; animation: led-breathe 1.2s ease-in-out infinite; }
 @keyframes led-breathe { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
-.slave-led { position: relative; width: 10px; height: 10px; flex-shrink: 0; }
-/* Block display keeps the dot off the text baseline, which pushed it about 4px low. */
-.slave-led .slave-eeprom-error { display: block; margin: -3px; font-size: 16px; color: var(--bc-err); }
-.slave-led .led { display: block; width: 10px; height: 10px; }
-.slave-led .led[data-state="8"] { background: var(--bc-ok-led); box-shadow: 0 0 0 3px rgba(31,178,90,.16); }
-.slave-led .led[data-state="2"] { animation: slave-preop-led 400ms steps(1, end) infinite; }
-.slave-led .led[data-state="4"] { animation: slave-safeop-led 1000ms steps(1, end) infinite; }
-@keyframes slave-preop-led { 0%, 100% { background: var(--bc-ok-led); box-shadow: 0 0 0 3px rgba(31,178,90,.16); } 50% { background: transparent; box-shadow: inset 0 0 0 1.5px #A3A9B1; } }
-@keyframes slave-safeop-led { 0%, 100% { background: var(--bc-ok-led); box-shadow: 0 0 0 3px rgba(31,178,90,.16); } 20% { background: transparent; box-shadow: inset 0 0 0 1.5px #A3A9B1; } }
-/* ERR indicator sits beside RUN, as on the device. */
-.slave-led .led-err { position: absolute; right: -4px; top: -4px; width: 7px; height: 7px; border-radius: 50%; background: var(--bc-err-led); border: 1.5px solid var(--bc-surface); }
 
 .state-tag { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px 0 7px; border: 1px solid var(--bc-line-strong); border-radius: 6px; background: var(--bc-surface); font-family: var(--bc-mono); font-size: 12px; font-weight: 600; line-height: 20px; color: var(--bc-ink-2); white-space: nowrap; vertical-align: middle; }
-.state-tag .led { width: 7px; height: 7px; box-shadow: inset 0 0 0 1.5px #A3A9B1; }
+.state-tag .led { width: 7px; height: 7px; box-shadow: inset 0 0 0 1.5px #A9ACB1; }
 .state-tag[data-tone="ok"] { border-color: #CFE0D6; background: #F3F8F5; color: var(--bc-ok); }
 .state-tag[data-tone="ok"] .led { background: var(--bc-ok-led); box-shadow: none; }
 .state-tag[data-tone="err"] { border-color: #EDB3AC; background: var(--bc-err-soft); color: var(--bc-err); }
@@ -153,8 +160,8 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .section-label { color: var(--bc-ink-3); font-size: 12px !important; font-weight: 400 !important; letter-spacing: 0; text-transform: none !important; white-space: nowrap; }
 .data-surface { background: var(--bc-well); border: 1px solid var(--bc-line-soft); border-radius: 8px; }
 .esi-icon { width: 16px; height: 14px; flex-shrink: 0; display: inline-block; image-rendering: pixelated; vertical-align: middle; }
-.esi-icon-empty { display: inline-grid; place-items: center; color: #B8B8B3; }
-.esi-icon-empty .MuiSvgIcon-root { font-size: 15px; }
+.esi-icon-empty { display: inline-grid; place-items: center; color: #8A8E95; }
+.esi-icon-empty .line-icon { width: 14px; height: 14px; }
 .empty-state { min-height: 180px; display: grid; place-items: center; text-align: center; color: var(--bc-ink-3); border: 1px dashed var(--bc-line-strong); border-radius: 12px; background: var(--bc-surface); }
 .empty-state .MuiSvgIcon-root { font-size: 28px; color: #B8B8B3; }
 .scan-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 28px; gap: 8px; font-size: 13px; overflow-wrap: anywhere; }
@@ -729,34 +736,22 @@ button.bus-topology-node:focus-visible { outline: 2px solid var(--bc-accent); ou
 .slave-ports-table { min-width: 776px; }
 .slave-ports-table td.pdo-empty { padding: 28px 16px; text-align: center; white-space: normal; }
 
-/* ---------- Status bar ---------- */
-.status-bar { display: flex; align-items: center; gap: 20px; height: 28px; padding: 0 16px; flex-shrink: 0; border-top: 1px solid var(--bc-line); background: var(--bc-surface); font-size: 12px; color: var(--bc-ink-3); white-space: nowrap; overflow: hidden; }
-.status-bar b { margin-left: 6px; font-weight: 400; color: var(--bc-ink); font-family: var(--bc-mono); font-variant-numeric: tabular-nums; }
-.status-bar b[data-error="true"] { color: var(--bc-err); }
-.status-bar-metrics { display: flex; align-items: center; gap: inherit; min-width: 0; overflow: hidden; }
-.status-bar-state { display: flex; align-items: center; gap: 8px; color: var(--bc-ink-2); }
-.status-bar-stop.MuiButton-root { height: 22px; min-height: 0; min-width: 0; padding: 0 8px; gap: 4px; border: 0; color: var(--bc-ink-2); font-size: 12px; font-weight: 400; }
-.status-bar-stop .MuiSvgIcon-root { font-size: 14px; }
-.status-bar-stop.MuiButton-root:hover { color: var(--bc-err); background: var(--bc-err-soft); }
-.status-bar-wkc.MuiButton-root { height: 22px; min-height: 0; min-width: 0; padding: 0 8px; border: 0; border-radius: 4px; color: var(--bc-ink-3); font-size: 12px; font-weight: 400; }
-.status-bar-wkc.MuiButton-root:hover { background: var(--bc-hover); }
+/* ---------- Messages ---------- */
 .wkc-popover { width: 320px; }
 .wkc-popover-title { display: flex; align-items: center; height: 32px; padding: 0 16px; font-size: 13px; font-weight: 600; }
 .wkc-popover .data-row[data-error="true"] td { color: var(--bc-err); }
-.status-bar-message.MuiButton-root { margin-left: auto; margin-right: -8px; padding: 0 8px; gap: 6px; flex-shrink: 0; min-width: 0; min-height: 0; height: 24px; border: 0; border-radius: 4px; box-shadow: none; font-size: 12px; font-weight: 400; line-height: 1; color: var(--bc-ink-2); }
-.status-bar-message.MuiButton-root:hover { background: var(--bc-hover); }
-.status-bar-message.Mui-focusVisible { outline-offset: -2px; }
-.status-bar-message-icon { position: relative; display: flex; color: var(--bc-ink-3); }
-.status-bar-message-icon .MuiSvgIcon-root { font-size: 17px; }
-.status-bar-message-dot { position: absolute; top: -1px; right: -2px; width: 5px; height: 5px; border-radius: 50%; border: 1px solid white; background: var(--bc-warn); }
-.status-bar-message-dot[data-error="true"] { background: var(--bc-err); }
+/* The bell ends the page header: its strokes, not its box, meet the 16px content edge. */
+.message-bell.MuiIconButton-root { position: relative; width: 30px; height: 30px; margin: 0 -6px 0 2px; color: var(--bc-ink-2); }
+.message-bell[aria-expanded="true"] { background: var(--bc-pressed); color: var(--bc-ink); }
+.message-bell[data-unread]::after { content: ""; position: absolute; top: 4px; right: 5px; box-sizing: content-box; width: 7px; height: 7px; border: 1.5px solid var(--bc-canvas); border-radius: 50%; background: var(--bc-warn-led); }
+.message-bell[data-unread="error"]::after { background: var(--bc-err-led); }
 
 /* .MuiPaper-root outranks Paper's own transition, which would otherwise cancel the closing one. */
-.message-dock.MuiPaper-root { position: fixed; bottom: 40px; right: 16px; max-width: calc(100vw - 32px); overflow: hidden; border: 1px solid var(--bc-line); border-radius: 8px; opacity: 0; transform: translateY(8px); visibility: hidden; pointer-events: none; transition: opacity 120ms ease-in, transform 120ms ease-in, visibility 0s 120ms; }
+.message-dock.MuiPaper-root { position: fixed; bottom: 16px; right: 16px; max-width: calc(100vw - 32px); overflow: hidden; border: 1px solid var(--bc-line); border-radius: 12px; opacity: 0; transform: translateY(8px); visibility: hidden; pointer-events: none; transition: opacity 120ms ease-in, transform 120ms ease-in, visibility 0s 120ms; }
 .message-dock.MuiPaper-root[data-open="true"] { opacity: 1; transform: translateY(0); visibility: visible; pointer-events: auto; transition: opacity 160ms ease-out, transform 160ms ease-out; }
-/* The history panel grows out of its status bar button and shrinks back into it. */
-.message-history-dock.MuiPaper-root { transform: translateY(12px) scale(.92); transform-origin: calc(100% - 32px) 100%; transition: opacity 160ms ease-in, transform 160ms ease-in, visibility 0s 160ms; }
-.message-history-dock.MuiPaper-root[data-open="true"] { transform: none; transition: opacity 140ms ease-out, transform 240ms cubic-bezier(.22,.8,.24,1); }
+/* The history panel slides in below the bell, over the right edge of the page. */
+.message-history-dock.MuiPaper-root { top: 56px; transform: translateX(28px); transition: opacity 140ms ease-in, transform 140ms ease-in, visibility 0s 140ms; }
+.message-history-dock.MuiPaper-root[data-open="true"] { transform: none; transition: opacity 200ms ease-out, transform 260ms cubic-bezier(.2,.8,.25,1); }
 .message-details-toggle.MuiButton-root { height: 20px; margin-left: 16px; min-height: 0; min-width: 0; padding: 0; border: 0; color: var(--bc-ink-3); font-size: 11px; font-weight: 400; }
 .message-details-toggle.MuiButton-root.Mui-disabled { visibility: hidden; }
 .message-details-toggle.MuiButton-root .MuiButton-endIcon { margin: 0 -4px 0 4px; }
@@ -767,9 +762,6 @@ button.bus-topology-node:focus-visible { outline: 2px solid var(--bc-accent); ou
 .dock-message-out { animation: dock-message-out 220ms cubic-bezier(.22,.8,.24,1) both; }
 @keyframes dock-message-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes dock-message-out { from { opacity: 1; transform: translateY(0); } to { opacity: 0; transform: translateY(-4px); } }
-
-.operation-icon-spinning { animation: operation-icon-spin 0.9s linear infinite; }
-@keyframes operation-icon-spin { to { transform: rotate(360deg); } }
 
 @media (max-width: 1180px) {
   .overview-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }

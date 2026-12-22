@@ -9,5 +9,5 @@ export function busStateSummary(slaves: Pick<SlaveInfo, "state" | "state_error">
   const state = counts.size === 1 ? counts.keys().next().value || undefined : undefined;
   const summary = counts.size <= 1 ? "" : [8, 4, 2, 3, 1, 0].filter(key => counts.has(key))
     .map(key => `${counts.get(key)} ${key ? stateLabel(key) : "未知"}`).join(" · ");
-  return { state, summary };
+  return { state, counts, summary };
 }

@@ -1292,7 +1292,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
       {monitor && <MenuItem disabled={!pinned.length} onClick={() => { setPinned([]); changeView("pause"); setMoreAnchor(null); }}>清空监视列表</MenuItem>}
       {!monitor && <MenuItem onClick={() => { setShowReservedAddresses(!showReservedAddresses); setMoreAnchor(null); }}>{showReservedAddresses ? "隐藏保留地址" : "显示保留地址"}</MenuItem>}
     </Menu>
-    <Dialog open={rawOpen} aria-labelledby="raw-register-title" onClose={() => { if (!controlsBlocked) setRawOpen(false); }} fullWidth maxWidth="sm" slotProps={{ paper: { sx: { maxWidth: 540, borderRadius: 2 } } }}>
+    <Dialog open={rawOpen} aria-labelledby="raw-register-title" onClose={() => { if (!controlsBlocked) setRawOpen(false); }} fullWidth maxWidth="sm" slotProps={{ paper: { sx: { maxWidth: 540, borderRadius: 1.5 } } }}>
       <DialogTitle id="raw-register-header" sx={{ px: 2.5, pt: 2, pb: 1.5 }}><Stack direction="row" alignItems="center" justifyContent="space-between" spacing={2}>
         <Typography id="raw-register-title" component="span" fontSize={15} fontWeight={600}>原始地址访问</Typography>
         <Stack direction="row" alignItems="center" spacing={1}>

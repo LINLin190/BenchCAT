@@ -3,6 +3,7 @@ import { Accordion, AccordionDetails, AccordionSummary, Box, Button, IconButton,
 import { ArrowUpwardRounded, CheckCircleOutlineRounded, CloseRounded, ContentCopyRounded, DeleteOutlineRounded, ErrorOutlineRounded, ExpandMoreRounded, NotificationsNoneRounded, WarningAmberRounded } from "@mui/icons-material";
 import { copyMessage, messageHistory, messageTime, resultLabels, type HistoryMessage } from "./messageHistory";
 import { MessageDock, type DockMessage, type DockProgress } from "./MessageDock";
+import { lineIcons } from "./lineIcons";
 
 // Centred on the 20px title line; Stack resets margins, so the offset is positional.
 const statusIcon = { fontSize: 15, position: "relative", top: "2.5px" };
@@ -132,25 +133,20 @@ export const MessageHistoryPanel = memo(function MessageHistoryPanel({ messages,
   };
 
   return <>
-      <Button className="status-bar-message" ref={trigger} aria-label="消息历史" aria-expanded={open} aria-controls="message-history-panel"
-        onClick={() => open ? close() : setOpen(true)} onKeyDown={event => {
-          if (open && event.key === "Escape") { event.stopPropagation(); close(); }
-        }}>
-        <span className="status-bar-message-icon">
-          <NotificationsNoneRounded />
-          {!!unread && <span className="status-bar-message-dot" data-error={Boolean(unreadErrors)} />}
-        </span>消息历史
-      </Button>
+    <Tooltip title={open ? "" : "消息历史"}><IconButton className="message-bell" ref={trigger} aria-label={unread ? `消息历史，${unread} 条未读` : "消息历史"} aria-expanded={open} aria-controls="message-history-panel"
+      data-unread={!unread ? undefined : unreadErrors ? "error" : "true"} onClick={() => open ? close() : setOpen(true)} onKeyDown={event => {
+        if (open && event.key === "Escape") { event.stopPropagation(); close(); }
+      }}>{lineIcons.bell}</IconButton></Tooltip>
     <MessageDock entries={entries} messages={messages} onMessagesConsumed={onMessagesConsumed} progress={progress} open={open} onShowRecord={showRecord} onHistorySettled={historySettled}>
     <Box id="message-history-panel" ref={panel} role="region" aria-labelledby="message-history-title" tabIndex={open ? -1 : undefined} onKeyDown={event => {
       if (event.key === "Escape") { event.stopPropagation(); close(); }
     }} sx={{ width: "100%", height: "100%", display: "flex", flexDirection: "column", overflow: "hidden", outline: "none" }}>
       <Stack direction="row" alignItems="center" spacing={0.75} sx={{ px: 2, py: 1.5, borderBottom: 1, borderColor: "var(--bc-line-soft)", flexShrink: 0 }}>
         <Typography id="message-history-title" fontSize={13} fontWeight={600} sx={{ flex: 1, whiteSpace: "nowrap", mr: 0.5 }}>消息历史</Typography>
-        <Stack direction="row" spacing={0.25} role="group" aria-label="消息类型" sx={{ height: 32, p: 0.25, boxSizing: "border-box", borderRadius: 1, bgcolor: "var(--bc-canvas)", flexShrink: 0 }}>
-          {([['all', '全部'], ['error', '错误'], ['warning', '警告'], ['success', '成功']] as const).map(([key, label]) => <Button key={key} aria-pressed={result === key} onClick={() => setResult(key)} sx={{ minWidth: 58, height: 28, minHeight: 28, px: 1, py: 0, borderRadius: 0.75, fontSize: 11.5, lineHeight: "18px", fontWeight: result === key ? 600 : 400, color: result === key ? "text.primary" : "text.secondary", bgcolor: result === key ? "background.paper" : "transparent", "&:hover": { bgcolor: result === key ? "background.paper" : "var(--bc-hover)" } }}>{label}<Box component="span" sx={{ ml: 0.625, minWidth: 12, fontSize: 10.5, fontVariantNumeric: "tabular-nums", color: key === "error" && counts[key] ? "error.main" : key === "warning" && counts[key] ? "warning.main" : key === "success" && counts[key] ? "success.main" : "text.secondary" }}>{counts[key]}</Box></Button>)}
+        <Stack direction="row" spacing={0.25} role="group" aria-label="消息类型" sx={{ height: 30, p: "3px", boxSizing: "border-box", borderRadius: 1, bgcolor: "var(--bc-track)", flexShrink: 0 }}>
+          {([['all', '全部'], ['error', '错误'], ['warning', '警告'], ['success', '成功']] as const).map(([key, label]) => <Button key={key} aria-pressed={result === key} onClick={() => setResult(key)} sx={{ minWidth: 56, height: 24, minHeight: 24, px: 0.75, py: 0, borderRadius: 0.75, fontSize: 11.5, lineHeight: "18px", fontWeight: result === key ? 600 : 400, color: result === key ? "text.primary" : "text.secondary", bgcolor: result === key ? "background.paper" : "transparent", boxShadow: result === key ? "0 1px 2px rgba(16,18,22,.12)" : "none", "&:hover": { bgcolor: result === key ? "background.paper" : "transparent", color: "text.primary" } }}>{label}<Box component="span" sx={{ ml: 0.625, minWidth: 12, fontSize: 10.5, fontVariantNumeric: "tabular-nums", color: key === "error" && counts[key] ? "error.main" : key === "warning" && counts[key] ? "warning.main" : key === "success" && counts[key] ? "success.main" : "text.secondary" }}>{counts[key]}</Box></Button>)}
         </Stack>
-        <Button aria-label="清空消息历史" disabled={!entries.length} onClick={() => { messageHistory.clear(); setCopyResult(undefined); showLatest(); }} startIcon={<DeleteOutlineRounded sx={{ fontSize: "14px !important" }} />} sx={{ height: 32, minHeight: 32, minWidth: 60, px: 1, py: 0, flexShrink: 0, fontSize: 11.5, lineHeight: "18px", borderRadius: 1, color: "text.secondary", bgcolor: "var(--bc-canvas)", "& .MuiButton-startIcon": { mr: 0.5, ml: 0 }, "&:hover": { color: "error.main", bgcolor: "var(--bc-err-soft)" } }}>清空</Button>
+        <Button aria-label="清空消息历史" disabled={!entries.length} onClick={() => { messageHistory.clear(); setCopyResult(undefined); showLatest(); }} startIcon={<DeleteOutlineRounded sx={{ fontSize: "14px !important" }} />} sx={{ height: 30, minHeight: 30, minWidth: 60, px: 1, py: 0, flexShrink: 0, fontSize: 11.5, lineHeight: "18px", borderRadius: 1, color: "text.secondary", "& .MuiButton-startIcon": { mr: 0.5, ml: 0 }, "&:hover": { color: "error.main", bgcolor: "var(--bc-err-soft)" } }}>清空</Button>
         <Tooltip title="关闭"><IconButton aria-label="关闭消息历史" onClick={close} className="close-end" size="small" sx={{ flexShrink: 0 }}><CloseRounded fontSize="small" /></IconButton></Tooltip>
       </Stack>
       <Box sx={{ position: "relative", flex: 1, minHeight: 0 }}>

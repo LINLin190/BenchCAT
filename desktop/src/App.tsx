@@ -11,7 +11,6 @@ import {
 } from "react";
 import {
   Alert,
-  AppBar,
   Box,
   Button,
   Card,
@@ -23,7 +22,6 @@ import {
   DialogContent,
   DialogTitle,
   Divider,
-  Drawer,
   FormControl,
   IconButton,
   InputAdornment,
@@ -38,25 +36,13 @@ import {
   Select,
   Stack,
   TextField,
-  Toolbar,
   Tooltip,
   Typography,
 } from "@mui/material";
 import {
-  AccountTreeRounded,
-  AutoStoriesRounded,
-  LanRounded,
   CloseRounded,
-  DashboardRounded,
   ErrorRounded,
-  DataObjectRounded,
   GitHub as GitHubIcon,
-  MemoryRounded,
-  RefreshRounded,
-  SettingsRounded,
-  StopRounded,
-  SyncAltRounded,
-  TuneRounded,
 } from "@mui/icons-material";
 import packageInfo from "../package.json";
 import { eepromDiagnostics } from "./eepromDiagnostics";
@@ -96,6 +82,7 @@ import { cycleStore, type DcStatus, type ProcessDataSnapshot } from "./cycleStor
 import { currentAlCode, isSlaveStateHealthy, isSlaveStateUnknown, slaveListStateLabel, slaveStateLabel } from "./slaveState";
 import { messageHistory } from "./messageHistory";
 import { MessageHistoryPanel } from "./MessageHistoryPanel";
+import { lineIcons } from "./lineIcons";
 import { cycleFaultHistory } from "./bridgeHistory";
 import { createBridgeStartup } from "./bridgeStartup";
 import { loadEepromAutoReset, saveEepromAutoReset, type FixedEsiEntry } from "./eepromConfig";
@@ -131,6 +118,7 @@ function loadOpCyclePeriod(): number {
 }
 const AUTO_UPDATE_KEY = "benchcat.auto-check-updates";
 const NETWORK_ISOLATION_KEY = "benchcat.network-isolation";
+const NO_ADAPTER = "未找到可用网卡，请确认已启用后点“重新加载网卡”";
 const IGNORED_UPDATE_KEY = "benchcat.ignored-update-version";
 const PROJECT_URL = "https://github.com/LINLin190/BenchCAT";
 const DOWNLOAD_URL = `${PROJECT_URL}/releases/latest`;
@@ -148,12 +136,12 @@ interface SlaveContextMenu {
 
 const pageTitles: Record<PageKey, string> = { bus: "总线", overview: "概览", registers: "寄存器", eeprom: "EEPROM", process: "过程数据", coe: "CoE" };
 const pages: { key: PageKey; label: string; icon: ReactNode }[] = [
-  { key: "bus", label: "总线", icon: <AccountTreeRounded /> },
-  { key: "overview", label: "概览", icon: <DashboardRounded /> },
-  { key: "registers", label: "寄存器", icon: <TuneRounded /> },
-  { key: "eeprom", label: "EEPROM", icon: <MemoryRounded /> },
-  { key: "process", label: "过程数据", icon: <SyncAltRounded /> },
-  { key: "coe", label: "CoE", icon: <DataObjectRounded /> },
+  { key: "bus", label: "总线", icon: lineIcons.bus },
+  { key: "overview", label: "概览", icon: lineIcons.overview },
+  { key: "registers", label: "寄存器", icon: lineIcons.registers },
+  { key: "eeprom", label: "EEPROM", icon: lineIcons.eeprom },
+  { key: "process", label: "过程数据", icon: lineIcons.process },
+  { key: "coe", label: "CoE", icon: lineIcons.coe },
 ];
 
 const cardSx = { minWidth: 0 };
@@ -176,8 +164,10 @@ function UnknownStateChip() {
   return <span className="state-tag" data-tone="warn"><span className="led" />未知状态</span>;
 }
 
-function StateSelector({ state, disabled, onRequest, label, className = "" }: {
+function StateSelector({ state, counts, disabled, onRequest, label, className = "" }: {
   state?: number;
+  /** Slaves per state, shown while they are not all in the same one. */
+  counts?: ReadonlyMap<number, number>;
   disabled: boolean;
   onRequest: (state: number) => Promise<unknown>;
   label: string;
@@ -211,7 +201,7 @@ function StateSelector({ state, disabled, onRequest, label, className = "" }: {
   };
   return <Box ref={group} role="group" aria-label={label} aria-busy={requestRunning} className={`state-selector ${className}`}>
     <Box aria-hidden="true" className="state-selector-thumb" sx={{ opacity: selectedIndex < 0 ? 0 : 1, transform: `translateX(${Math.max(0, selectedIndex) * 100}%)` }} />
-    {controllableStates.map((target) => <Button key={target} size="small" disableRipple aria-pressed={displayedState === target} disabled={disabled || requestRunning || pendingState !== undefined} className={pendingState === target ? "state-selector-pending" : undefined} onClick={() => void request(target)}>{stateLabel(target)}</Button>)}
+    {controllableStates.map((target) => <Button key={target} size="small" disableRipple aria-pressed={displayedState === target} disabled={disabled || requestRunning || pendingState !== undefined} className={pendingState === target ? "state-selector-pending" : undefined} onClick={() => void request(target)}>{stateLabel(target)}{displayedState === undefined && !!counts?.get(target) && <i>{counts.get(target)}</i>}</Button>)}
   </Box>;
 }
 
@@ -388,30 +378,32 @@ const OverviewPage = memo(function OverviewPage({ slave, status, busy, stateRequ
 });
 
 /** Bus-wide cycle health on every page; TwinCAT keeps the same counters on the master's Online tab. */
-function CycleStatusBar({ running, slaves, busy, onStop, onOpenBus, children }: { running: boolean; slaves: SlaveInfo[]; busy: boolean; onStop: () => void; onOpenBus: () => void; children: ReactNode }) {
+function CycleStatus({ running, slaves, positions, busy, onStop, onOpenBus }: { running: boolean; slaves: SlaveInfo[]; positions?: number[] | null; busy: boolean; onStop: () => void; onOpenBus: () => void }) {
   const snapshot = useSyncExternalStore(cycleStore.subscribe, cycleStore.snapshot);
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const runId = snapshot?.cycle_run_id;
   useEffect(() => setAnchor(null), [running, runId]);
-  const wkcMismatch = snapshot && snapshot.actual_wkc !== snapshot.expected_wkc;
-  return <Box className="status-bar">
-    <div className="status-bar-metrics">
-      <span className="status-bar-state">
-        <span className="led" data-tone={!running ? undefined : wkcMismatch ? "warn" : "ok"} />
-        <span>{running ? `周期通信${snapshot?.period_us ? ` · ${snapshot.period_us / 1000} ms` : "运行中"}` : "周期通信未运行"}</span>
-        {running && <Tooltip title="停止周期通信，全部从站退到 SAFEOP">
-          <span><Button className="status-bar-stop" size="small" variant="text" disabled={busy} onClick={onStop}><StopRounded />停止</Button></span>
-        </Tooltip>}
-      </span>
-      {running && snapshot && <>
-        <Button className="status-bar-wkc" aria-haspopup="dialog" onClick={event => setAnchor(event.currentTarget)}>WKC<b>{snapshot.actual_wkc} / {snapshot.expected_wkc}</b></Button>
-        <Button className="status-bar-wkc" onClick={onOpenBus}>丢帧<b data-error={snapshot.lost_frames > 0}>{snapshot.lost_frames}</b></Button>
-        <Button className="status-bar-wkc" aria-haspopup="dialog" onClick={event => setAnchor(event.currentTarget)}>WKC 错误<b data-error={snapshot.wkc_error_count > 0}>{snapshot.wkc_error_count}</b></Button>
-        <Tooltip title="最近 5 秒内发送间隔与周期的最大偏差"><Button className="status-bar-wkc" onClick={onOpenBus}>抖动<b>{snapshot.max_jitter_us != null ? `${snapshot.max_jitter_us} µs` : "—"}</b></Button></Tooltip>
-        {(snapshot.missed_ticks ?? 0) > 0 && <span>漏发<b data-error="true">{snapshot.missed_ticks}</b></span>}
-      </>}
+  const live = running ? snapshot : undefined;
+  const wkcMismatch = live && live.actual_wkc !== live.expected_wkc;
+  const detail = [positions && positions.length < slaves.length && `${positions.length} / ${slaves.length} 站`, live?.period_us && `${live.period_us / 1000} ms`].filter(Boolean).join(" · ");
+  const label = !running ? "周期通信未运行" : wkcMismatch ? "WKC 不符" : live ? "周期通信" : "周期通信运行中";
+  const metric = (name: string, value: ReactNode, error: boolean, onClick: (event: ReactMouseEvent<HTMLElement>) => void, dialog = false) =>
+    <button type="button" className="cycle-metric" disabled={!live} aria-haspopup={dialog ? "dialog" : undefined} onClick={onClick}>{name}<b data-error={error}>{live ? value : "—"}</b></button>;
+  const openWkc = (event: ReactMouseEvent<HTMLElement>) => setAnchor(event.currentTarget);
+  return <>
+    <div className="link-line">
+      <span><i className="led" data-tone={!running ? undefined : wkcMismatch ? "warn" : "ok"} />{label}{running && detail && ` · ${detail}`}</span>
+      {running && <Tooltip placement="right" title="停止周期通信，参与通信的从站退到 SAFEOP">
+        <span><Button size="small" variant="text" disabled={busy} onClick={onStop}>停止</Button></span>
+      </Tooltip>}
     </div>
-    {children}
+    <div className="cycle-metrics">
+      {metric("WKC", live && `${live.actual_wkc}/${live.expected_wkc}`, Boolean(wkcMismatch), openWkc, true)}
+      {metric("丢帧", live?.lost_frames, Boolean(live?.lost_frames), onOpenBus)}
+      {metric("WKC 错误", live?.wkc_error_count, Boolean(live?.wkc_error_count), openWkc, true)}
+      <Tooltip describeChild placement="right" title={live ? "最近 5 秒内发送间隔与周期的最大偏差" : ""}>{metric("抖动", live?.max_jitter_us != null ? `${live.max_jitter_us} µs` : "—", false, onOpenBus)}</Tooltip>
+      {!!live?.missed_ticks && metric("漏发", live.missed_ticks, true, onOpenBus)}
+    </div>
     <Popover open={Boolean(running && snapshot && anchor)} anchorEl={anchor} onClose={() => setAnchor(null)}
       anchorOrigin={{ vertical: "top", horizontal: "left" }} transformOrigin={{ vertical: "bottom", horizontal: "left" }}
       slotProps={{ paper: { className: "wkc-popover", role: "dialog", "aria-label": "各从站 WKC" } }}>
@@ -430,8 +422,11 @@ function CycleStatusBar({ running, slaves, busy, onStop, onOpenBus, children }: 
         })}</tbody>
       </table>
     </Popover>
-  </Box>;
+  </>;
 }
+
+/** "Intel(R) Ethernet Connection I219-LM" fits the sidebar as "Intel Ethernet I219-LM"; the tooltip has the full name. */
+const shortAdapterName = (name: string) => name.replace(/\((R|TM)\)| Connection| Family| Controller/g, "");
 
 export default function App() {
   const reloadAdaptersRef = useRef<() => void>(() => undefined);
@@ -602,7 +597,7 @@ export default function App() {
   const updateBlockedReason = eepromExclusive
     ? "EEPROM 操作进行中，完成后可更新"
     : hardwareBusy || stateRequestBusy || isolationBusy ? "从站操作进行中，完成后可更新" : "";
-  const { state: busState, summary: mixedStates } = busStateSummary(status.slaves);
+  const { state: busState, counts: busStateCounts, summary: mixedStates } = busStateSummary(status.slaves);
   const linkDisconnected = status.slaves.some((item) => item.state_error_kind === "link_disconnected");
   // Counts from before isolation are mostly Windows frames, so an isolated connect starts from zero.
   // Earlier non-zero values are kept in the message history.
@@ -814,7 +809,7 @@ export default function App() {
     setAdapters(ordered);
     setScanAttempts([]);
     setAdapter(ordered.some((item) => item.name === preferred) ? preferred : ordered[0]?.name ?? "");
-    setAdapterLoadError(items.length ? undefined : "未找到可用网卡，请确认已启用后点“重新加载网卡”");
+    setAdapterLoadError(items.length ? undefined : NO_ADAPTER);
   }, []);
 
   const applyAutoScan = useCallback((result: AutoScanResult) => {
@@ -1330,19 +1325,12 @@ export default function App() {
     return <EepromPage key={eepromReadCacheKey} {...props} status={status} progress={progress} setProgress={setProgress} readResult={eeprom} configurationChanged={Boolean(slave?.eeprom_written && !slave.eeprom_prefix)} setReadResult={setSelectedEepromReadResult} operationResult={eepromResult && eepromResult.position === slave?.position ? eepromResult.result : undefined} onOperationResult={showEepromResult} initialSelection={eepromDetailSelection} onInitialSelectionConsumed={consumeEepromDetailSelection} autoResetEsc={eepromAutoReset} onAutoResetChange={changeEepromAutoReset} fileDropEnabled={!quickFlashOpen} deviceOperationsBlocked={updating} requestState={requestSlaveState} stateRequestBlocked={busy || stateRequestBusy} />;
   }, [page, actionsHost, pdoMappings, storePdoMapping, mappingChange, coeCache, updateCoeCache, changeRegisterProfile, registerProfile, offlineRegisterProfile, selectedSlaveKey, selectedPosition, slave, status, progress, mappingRevision, navigate, eepromExclusive, run, reportRegisterError, scanning, setMessage, busy, stateRequestBusy, requestSlaveState, updating, alLanguage, opCyclePeriodMs, eepromAutoReset, changeEepromAutoReset, quickFlashOpen, eeprom, eepromResult, showEepromResult, eepromReadCacheKey, eepromDetailSelection, setSelectedEepromReadResult, consumeEepromDetailSelection, busSession, busMonitoring, topology, topologyError, portConnections, branchLevels, adapterName, openBusSlave, clearBusCounters, clearFrameStats, refreshTopology]);
 
-  const railItem = (key: string, label: string, icon: ReactNode, onClick: () => void, options: { tooltip?: string; selected?: boolean; disabled?: boolean } = {}) => {
-    const button = <ListItemButton key={key} className="app-rail-item" aria-label={options.tooltip ?? label} disabled={options.disabled} selected={options.selected} onClick={onClick}>
-      <ListItemIcon>{icon}</ListItemIcon><Typography className="app-rail-label">{label}</Typography>
-    </ListItemButton>;
-    return options.tooltip ? <Tooltip key={key} title={options.tooltip} placement="right"><span>{button}</span></Tooltip> : button;
-  };
   // Like TwinCAT's ESI cache lookup: vendor and product code must match; the same revision is preferred.
   const slaveIcon = (item: SlaveInfo) => {
     if (item.identity_valid === false) return undefined;
     const matches = esiLibrary.filter((entry) => entry.icon && entry.vendor_id === item.identity.vendor_id && entry.product_code === item.identity.product_code);
     return (matches.find((entry) => entry.revision === item.identity.revision) ?? matches[0])?.icon;
   };
-  const connectionTone = !bridgeAvailable ? bridgeStarting ? "busy" : "err" : status.connected ? "ok" : undefined;
   const fillPage = (page === "eeprom" && hasSlaves) || page === "registers" || page === "process" || page === "coe";
   const scanningNow = bridgeStarting || adaptersLoading || scanning || (connecting && !disconnecting);
   const showScanState = !hasSlaves && page !== "registers";
@@ -1351,107 +1339,105 @@ export default function App() {
       scanning={scanningNow} disabled={busy || eepromExclusive || status.cycle_running} onConnect={connect} onScan={scan} />;
 
   return <Box sx={{ display: "flex", height: "100vh", bgcolor: "background.default" }}>
-    <Drawer variant="permanent" PaperProps={{ className: "app-rail" }}>
-      <Box className="app-rail-brand"><Box component="img" src={appIconUrl} alt="BenchCAT" /></Box>
-      <List className="app-rail-nav">{pages.map((item) => railItem(item.key, item.label, item.icon, () => navigate(item.key), {
-        selected: page === item.key, disabled: (updateState === "preparing" && item.key !== page) || (eepromExclusive && item.key !== "eeprom"),
-      }))}</List>
-      <Box sx={{ flexGrow: 1 }} />
-      <List className="app-rail-nav" sx={{ borderTop: 1, borderColor: "divider" }}>
-        {railItem("guide", "导览", <AutoStoriesRounded />, () => setFeatureGuideOpen(true), { tooltip: "功能导览" })}
-        {railItem("settings", "设置", <SettingsRounded />, () => setSettings(true))}
+    <Box component="aside" className="sidebar">
+      <div className="sidebar-brand"><img src={appIconUrl} alt="" />BenchCAT{previewMode && <Chip size="small" variant="outlined" label="预览" />}</div>
+      <List component="nav" aria-label="页面" disablePadding>{pages.map(item => <ListItemButton key={item.key} className="sidebar-item" selected={page === item.key}
+        disabled={(updateState === "preparing" && item.key !== page) || (eepromExclusive && item.key !== "eeprom")} onClick={() => navigate(item.key)}>
+        {item.icon}<span className="sidebar-item-name">{item.label}</span>
+      </ListItemButton>)}</List>
+      <div className="sidebar-head">
+        <span>{status.slaves.length > 1 ? `全部从站（${status.slaves.length}）` : status.slaves.length ? "从站（1）" : "从站"}</span>
+        {scanning ? <span className="sidebar-busy" role="status"><CircularProgress size={12} color="inherit" />正在扫描…</span>
+          : eepromExclusive ? <span className="sidebar-busy">{progress?.operation === "eeprom-flash" ? `正在烧录从站 ${selectedPosition}` : "EEPROM 操作进行中"}</span>
+          : status.connected && <Tooltip placement="right" title={status.cycle_running ? "请先停止周期通信，再扫描" : "扫描从站"}><span>
+            <IconButton aria-label="扫描" size="small" disabled={!bridgeAvailable || adaptersLoading || busy || status.cycle_running} onClick={scan}>{lineIcons.scan}</IconButton>
+          </span></Tooltip>}
+      </div>
+      {status.connected && status.slaves.length > 1 && <Tooltip placement="right" title={busStateBlockedReason || `全部从站状态控制 · 当前 ${mixedStates || (busState === undefined ? "未知状态" : stateLabel(busState))}`}>
+        <span className="sidebar-states">
+          <StateSelector key={status.session_id} state={busState} counts={busStateCounts} disabled={Boolean(busStateBlockedReason)} onRequest={requestBusState} label="全部从站状态控制" />
+        </span>
+      </Tooltip>}
+      <List className="slave-list" aria-label="从站" disablePadding data-compact={status.slaves.length > 8}>{status.slaves.map((item) => {
+        const eepromWarning = item.eeprom_status != null && (item.eeprom_status & 0x1000) ? eepromDiagnostics(item).warning : "";
+        const shortState = slaveListStateLabel(item);
+        const stateTone = ((item.raw_state ?? item.state) & 0x10) || item.al_status ? "err" : shortState === "未知" ? "warn" : undefined;
+        const name = slaveDisplayName(item);
+        const branchLevel = branchLevels.get(item.position) ?? 0;
+        return <ListItemButton className="sidebar-item slave-item" style={branchLevel ? { paddingLeft: 10 + 12 * branchLevel } : undefined} disabled={eepromExclusive} key={item.position} selected={item.position === selectedPosition} onClick={() => page === "bus" ? openBusSlave(item.position) : setSelectedPosition(item.position)} onContextMenu={(event) => openSlaveContextMenu(event, item.position)}>
+          <span className="mono slave-item-position">{item.position}</span>
+          <EsiIcon icon={slaveIcon(item)} />
+          <span className="sidebar-item-name" title={name}>{name}</span>
+          {eepromWarning && <span className="slave-item-warning" role="img" aria-label="EEPROM 未加载" title={`EEPROM 未加载，${eepromWarning}`}>{lineIcons.warning}</span>}
+          <span className={shortState === "未知" ? "slave-item-state" : "mono slave-item-state"} data-tone={stateTone} title={slaveStateLabel(item)}>{shortState}</span>
+        </ListItemButton>;
+      })}
+        {bridgeAvailable && !status.slaves.length && !scanningNow && (status.connected || adapters.length > 0) && <li className="sidebar-note">{!status.connected ? "连接网卡后自动扫描" : !status.last_scan ? "需要重新扫描" : status.last_scan.link_up === false ? "网卡没有链路" : "未扫描到从站"}</li>}
       </List>
-    </Drawer>
-    <Box sx={{ ml: "64px", flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
-      <AppBar className="workbench-toolbar" position="static" color="inherit" elevation={0}>
-        <Toolbar sx={{ flexWrap: "nowrap", "&:hover .connection-disconnect:not(.Mui-disabled)": { color: "error.main", borderColor: "error.main", transitionDelay: "300ms, 300ms, 0s" } }}>
-          <Box className="connection-status">
-            <span className="led" data-tone={connectionTone} />
-            <Typography className="connection-status-label">{!bridgeAvailable ? bridgeStarting ? "正在启动" : "通信服务不可用" : status.connected ? "网卡已连接" : scanning ? "正在扫描…" : "网卡未连接"}</Typography>
-            {!bridgeAvailable && <Typography className="connection-status-detail">{bridgeStarting ? "正在启动通信服务…" : "请重启软件"}</Typography>}
-            {previewMode && <Chip size="small" variant="outlined" label="预览" />}
-          </Box>
-          {status.connected && status.slaves.length > 0 && status.slaves.length !== 1 && <>
-            <Box className="toolbar-divider" />
-            <Typography className="toolbar-scope">全部从站（{status.slaves.length}）</Typography>
-            <Tooltip title={busStateBlockedReason || `全部从站状态控制 · 当前 ${mixedStates || (busState === undefined ? "未知状态" : stateLabel(busState))}`}>
-              <span style={{ flexShrink: 0 }}>
-                <StateSelector key={status.session_id} state={busState} disabled={Boolean(busStateBlockedReason)} onRequest={requestBusState} label="全部从站状态控制" />
-              </span>
-            </Tooltip>
-            {mixedStates && <span className="toolbar-states">{mixedStates}</span>}
-          </>}
-          <Box sx={{ display: "flex", alignItems: "center", justifyContent: "flex-end", flex: "0 1 auto", minWidth: 0, ml: "auto", gap: 1 }}>
-            {/* While connected the adapter cannot change, so its name replaces the select in the same place. */}
-            {status.connected && <Typography className="toolbar-adapter" title={adapterName}>{adapterName}</Typography>}
-            {!status.connected && <FormControl size="small" sx={{ width: 350, minWidth: 280 }}><Select displayEmpty title={adapterName} inputProps={{ "aria-label": "网卡" }} MenuProps={{ PaperProps: { sx: { width: 350, maxWidth: 380 } } }} value={adapter} disabled={!bridgeAvailable || adaptersLoading || eepromExclusive || status.connected || busy} onChange={(e) => selectAdapter(e.target.value)}>{adapters.map((item) => <MenuItem value={item.name} key={item.name} title={item.description || item.name} sx={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: 12 }}>{item.description || item.name}</MenuItem>)}</Select></FormControl>}
-            {/* Disabled state fades by opacity: the delayed colour change after hover would otherwise keep an enabled button grey. */}
-            <Button className={status.connected && status.slaves.length > 0 ? "connection-disconnect" : undefined} size="small" variant={status.connected ? "outlined" : "contained"} color={status.connected ? "error" : "primary"} startIcon={connecting ? <CircularProgress size={18} color="inherit" /> : <LanRounded />} disabled={!bridgeAvailable || eepromExclusive || (status.connected ? disconnectBusy : busy || adaptersLoading) || (!status.connected && !adapter)} onClick={() => connect(adapter)} sx={{ flexShrink: 0, whiteSpace: "nowrap", ...(status.connected && status.slaves.length > 0 ? { color: "text.secondary", borderColor: "divider", transition: "color 0s 800ms, border-color 0s 800ms, background-color 150ms", "&.Mui-disabled": { transition: "none", color: "text.secondary", borderColor: "divider", opacity: 0.58 } } : {}) }}>{status.connected ? "断开" : "连接"}</Button>
-            <Button size="small" variant="outlined" startIcon={<RefreshRounded className={scanning ? "operation-icon-spinning" : undefined} />} disabled={!bridgeAvailable || adaptersLoading || eepromExclusive || busy || !status.connected || status.cycle_running} onClick={scan} sx={{ flexShrink: 0, whiteSpace: "nowrap" }}>{scanning ? "扫描中…" : "扫描"}</Button>
-          </Box>
-        </Toolbar>
-      </AppBar>
-      {bridgeAvailable && adapterLoadError && <Alert severity="error" sx={{ borderRadius: 0, flexShrink: 0 }} action={<Button color="inherit" size="small" disabled={!bridgeAvailable || adaptersLoading || eepromExclusive || busy} onClick={() => reloadAdaptersRef.current()}>重新加载网卡</Button>}>{adapterLoadError}</Alert>}
-      {bridgeAvailable && linkDisconnected && <Alert severity="error" sx={{ borderRadius: 0, flexShrink: 0 }}>网卡没有链路，请检查网线和从站电源</Alert>}
-      {bridgeAvailable && networkIsolation && !isolationDismissed && !status.isolated
-        && ((status.connected && isolationInfo?.enabled && (!isolationInfo.installed || !isolationInfo.authorized)) || (isolationRetry && isolationRetry === adapter)) &&
-        <Alert severity="warning" sx={{ borderRadius: 0, flexShrink: 0 }} action={<Stack direction="row" alignItems="center" spacing={0.5}>
-          <Tooltip title={status.cycle_running ? "请先停止周期通信" : ""}><span>
-            <Button color="inherit" size="small" disabled={busy || disconnectBusy || eepromExclusive || status.cycle_running} onClick={() => void autoIsolate()}>{isolationBusy ? "隔离中…" : "自动隔离"}</Button>
-          </span></Tooltip>
-          <IconButton color="inherit" size="small" aria-label="关闭" onClick={() => setIsolationDismissed(true)}><CloseRounded fontSize="small" /></IconButton>
-        </Stack>}>Windows 协议会干扰 EtherCAT，可自动隔离，会重新连接一次</Alert>}
-      {!bridgeStarting && !bridgeAvailable && <Alert severity="error" sx={{ borderRadius: 0, flexShrink: 0 }}>{bridgeExit ? "通信服务已停止" : "通信服务不可用"}，请重启软件</Alert>}
-      <Box sx={{ display: "flex", minHeight: 0, flex: 1 }}>
-        {status.slaves.length > 0 && <Box component="aside" className="slave-list">
-          <Box className="slave-list-head">从站 · {status.slaves.length}</Box>
-          <List dense>{status.slaves.map((item) => {
-          const errorFlag = Boolean((item.raw_state ?? item.state) & 0x10);
-          const stateError = !item.state_error && errorFlag;
-          const eepromWarning = item.eeprom_status != null && (item.eeprom_status & 0x1000) ? eepromDiagnostics(item).warning : "";
-          const shortState = slaveListStateLabel(item);
-          const stateTone = errorFlag || item.al_status ? "err" : shortState === "未知" ? "warn" : undefined;
-          const name = slaveDisplayName(item);
-          const branchLevel = branchLevels.get(item.position) ?? 0;
-          return <ListItemButton className="slave-item" style={branchLevel ? { paddingLeft: 10 + 12 * branchLevel } : undefined} disabled={eepromExclusive} key={item.position} selected={item.position === selectedPosition} onClick={() => page === "bus" ? openBusSlave(item.position) : setSelectedPosition(item.position)} onContextMenu={(event) => openSlaveContextMenu(event, item.position)}>
-            {/* RUN indicator, with the ERR indicator beside it when the AL error flag is set. */}
-            {eepromWarning ? <span className="slave-led" title={`EEPROM 未加载，${eepromWarning}`}><ErrorRounded className="slave-eeprom-error" aria-label="EEPROM 未加载" /></span>
-              : <span className="slave-led"><span className="led" data-state={item.state_error ? 0 : item.state} />{stateError && <span className="led-err" role="img" aria-label="状态错误" title="状态错误" />}</span>}
-            <EsiIcon icon={slaveIcon(item)} />
-            <span className="mono slave-item-position" style={{ width: `${String(status.slaves.length).length}ch` }}>{item.position}</span>
-            <span className="slave-item-name" title={name}>{name}</span>
-            <span className={shortState === "未知" ? "slave-item-state" : "mono slave-item-state"} data-tone={stateTone} title={slaveStateLabel(item)}>{shortState}</span>
-          </ListItemButton>;
-        })}</List></Box>}
-        <Box sx={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column" }}>
-          {/* One header for every page: page name, selected slave, and page-level actions. */}
-          <Box className="page-header">
-            <Typography component="h1" className="page-header-title">{pageTitles[page]}</Typography>
-            {page !== "bus" && slave && <>
-              <Typography noWrap className="page-header-slave" onContextMenu={(event) => openSlaveContextMenu(event, slave.position)} title={slaveDisplayName(slave)}><EsiIcon icon={slaveIcon(slave)} />从站 {slave.position} · {slaveDisplayName(slave)}</Typography>
-              {page !== "overview" && (isSlaveStateUnknown(slave) ? <UnknownStateChip /> : page === "registers" && slave.state === 1 ? null : <StateChip state={slave.state} error={Boolean((slave.raw_state ?? slave.state) & 0x10)} />)}
-            </>}
-            {page === "registers" && !slave && <Typography className="page-header-slave">未连接从站 · 只能查看说明</Typography>}
-            {(hasSlaves || page === "registers") && <Box className="page-header-actions">
-              {page === "overview" && <Button size="small" variant="outlined" disabled={busy} onClick={() => run(refreshStates)}>刷新状态</Button>}
-              <Box component="span" ref={setActionsHost} sx={{ display: "contents" }} />
-            </Box>}
-          </Box>
-        <Box component="main" sx={{ flex: 1, minWidth: 0, minHeight: 0, overflow: fillPage ? "hidden" : "auto", p: 2 }}><Box sx={{ width: "100%", maxWidth: 1840, mx: "auto", ...(fillPage ? { height: "100%", minHeight: 0, display: "flex", flexDirection: "column" } : {}) }}>{showScanState ? scanState : content}</Box></Box>
+      <div className="link-card">
+        {!bridgeAvailable ? <>
+          <div className="link-line"><span><i className="led" data-tone={bridgeStarting ? "busy" : "err"} />{bridgeStarting ? "正在启动通信服务…" : bridgeExit ? "通信服务已停止" : "通信服务不可用"}</span></div>
+          {!bridgeStarting && <div className="link-note">请重启软件</div>}
+        </> : status.connected ? <>
+          <CycleStatus running={status.cycle_running} slaves={status.slaves} positions={status.cycle_positions} busy={busy || stateRequestBusy} onStop={stopCycle} onOpenBus={() => navigate("bus")} />
+          <div className="link-line">
+            <span title={adapterName}>{linkDisconnected ? <><i className="led" data-tone="err" />网卡没有链路</> : shortAdapterName(adapterName)}</span>
+            <Button size="small" variant="text" disabled={eepromExclusive || disconnectBusy} onClick={() => connect(adapter)}>断开</Button>
+          </div>
+        </> : <>
+          <div className="link-line"><span><i className="led" data-tone={scanningNow ? "busy" : undefined} />{connecting ? "正在连接…" : scanningNow ? "正在扫描…" : adapterLoadError === NO_ADAPTER ? "未找到可用网卡" : adapterLoadError && !adapters.length ? "网卡列表加载失败" : "网卡未连接"}</span></div>
+          {adapterLoadError === NO_ADAPTER && <div className="link-note">请确认网卡已启用</div>}
+          {adapters.length > 0 ? <>
+            <Select size="small" fullWidth displayEmpty title={adapterName} inputProps={{ "aria-label": "网卡" }} renderValue={() => shortAdapterName(adapterName)} value={adapter} disabled={adaptersLoading || eepromExclusive || busy} onChange={(event) => selectAdapter(event.target.value)}>
+              {adapters.map((item) => <MenuItem value={item.name} key={item.name}>{item.description || item.name}</MenuItem>)}
+            </Select>
+            <Button fullWidth variant="contained" disabled={eepromExclusive || busy || adaptersLoading || !adapter} onClick={() => connect(adapter)}>连接</Button>
+          </> : adapterLoadError && <Button fullWidth variant="outlined" disabled={adaptersLoading || eepromExclusive || busy} onClick={() => reloadAdaptersRef.current()}>重新加载网卡</Button>}
+        </>}
+      </div>
+      <div className="sidebar-foot">
+        <Button variant="text" onClick={() => setFeatureGuideOpen(true)}>{lineIcons.guide}导览</Button>
+        <Button variant="text" onClick={() => setSettings(true)}>{lineIcons.settings}设置</Button>
+      </div>
+    </Box>
+    <Box sx={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
+      {/* One header for every page: page name, selected slave, page-level actions, and messages. */}
+      <Box className="page-header">
+        <Typography component="h1" className="page-header-title">{pageTitles[page]}</Typography>
+        {page !== "bus" && slave && <>
+          <Typography noWrap className="page-header-slave" onContextMenu={(event) => openSlaveContextMenu(event, slave.position)} title={slaveDisplayName(slave)}><EsiIcon icon={slaveIcon(slave)} />从站 {slave.position} · {slaveDisplayName(slave)}</Typography>
+          {page !== "overview" && (isSlaveStateUnknown(slave) ? <UnknownStateChip /> : page === "registers" && slave.state === 1 ? null : <StateChip state={slave.state} error={Boolean((slave.raw_state ?? slave.state) & 0x10)} />)}
+        </>}
+        {page === "registers" && !slave && <Typography className="page-header-slave">未连接从站 · 只能查看说明</Typography>}
+        <Box className="page-header-actions">
+          {page === "overview" && hasSlaves && <Button size="small" variant="outlined" disabled={busy} onClick={() => run(refreshStates)}>刷新状态</Button>}
+          {(hasSlaves || page === "registers") && <Box component="span" ref={setActionsHost} sx={{ display: "contents" }} />}
+          <MessageHistoryPanel messages={messages} onMessagesConsumed={consumeMessages} progress={!updateDialogOpen && updating ? {
+            key: "online-update", title: `正在更新到 v${availableUpdate?.version}`, severity: "info", running: true,
+            detail: updateProgressText(updateState, updateProgress), percent: updatePercent(updateState, updateProgress),
+            actionLabel: "查看", onAction: () => setUpdateDialogOpen(true),
+          } : progress && !isEepromOperation(progress.operation) ? {
+            key: `${progress.operation}:${progress.percent < 100 ? "running" : `finished:${progress.tone}`}`,
+            title: progress.stage, detail: progress.detail, severity: progress.tone ?? "info", percent: progress.percent, running: progress.percent < 100,
+            actionLabel: "取消", onAction: progress.percent < 100 && progress.cancellable !== false ? () => { void bridgeRequest("cancel"); } : undefined,
+            onDismiss: () => setProgress(undefined),
+          } : undefined} />
         </Box>
       </Box>
-      <CycleStatusBar running={status.cycle_running} slaves={status.slaves} busy={busy || stateRequestBusy} onStop={stopCycle} onOpenBus={() => navigate("bus")}>
-        <MessageHistoryPanel messages={messages} onMessagesConsumed={consumeMessages} progress={!updateDialogOpen && updating ? {
-          key: "online-update", title: `正在更新到 v${availableUpdate?.version}`, severity: "info", running: true,
-          detail: updateProgressText(updateState, updateProgress), percent: updatePercent(updateState, updateProgress),
-          actionLabel: "查看", onAction: () => setUpdateDialogOpen(true),
-        } : progress && !isEepromOperation(progress.operation) ? {
-          key: `${progress.operation}:${progress.percent < 100 ? "running" : `finished:${progress.tone}`}`,
-          title: progress.stage, detail: progress.detail, severity: progress.tone ?? "info", percent: progress.percent, running: progress.percent < 100,
-          actionLabel: "取消", onAction: progress.percent < 100 && progress.cancellable !== false ? () => { void bridgeRequest("cancel"); } : undefined,
-          onDismiss: () => setProgress(undefined),
-        } : undefined} />
-      </CycleStatusBar>
+      <Box className="page-alerts">
+        {bridgeAvailable && adapterLoadError && <Alert severity="error" action={<Button color="inherit" size="small" disabled={!bridgeAvailable || adaptersLoading || eepromExclusive || busy} onClick={() => reloadAdaptersRef.current()}>重新加载网卡</Button>}>{adapterLoadError}</Alert>}
+        {bridgeAvailable && linkDisconnected && <Alert severity="error">网卡没有链路，请检查网线和从站电源</Alert>}
+        {bridgeAvailable && networkIsolation && !isolationDismissed && !status.isolated
+          && ((status.connected && isolationInfo?.enabled && (!isolationInfo.installed || !isolationInfo.authorized)) || (isolationRetry && isolationRetry === adapter)) &&
+          <Alert severity="warning" action={<Stack direction="row" alignItems="center" spacing={0.5}>
+            <Tooltip title={status.cycle_running ? "请先停止周期通信" : ""}><span>
+              <Button color="inherit" size="small" disabled={busy || disconnectBusy || eepromExclusive || status.cycle_running} onClick={() => void autoIsolate()}>{isolationBusy ? "隔离中…" : "自动隔离"}</Button>
+            </span></Tooltip>
+            <IconButton color="inherit" size="small" aria-label="关闭" onClick={() => setIsolationDismissed(true)}><CloseRounded fontSize="small" /></IconButton>
+          </Stack>}>Windows 协议会干扰 EtherCAT，可自动隔离，会重新连接一次</Alert>}
+        {!bridgeStarting && !bridgeAvailable && <Alert severity="error">{bridgeExit ? "通信服务已停止" : "通信服务不可用"}，请重启软件</Alert>}
+      </Box>
+      <Box component="main" sx={{ flex: 1, minWidth: 0, minHeight: 0, overflow: fillPage ? "hidden" : "auto", p: "4px 16px 16px" }}><Box sx={{ width: "100%", maxWidth: 1840, mx: "auto", ...(fillPage ? { height: "100%", minHeight: 0, display: "flex", flexDirection: "column" } : {}) }}>{showScanState ? scanState : content}</Box></Box>
     </Box>
     <Menu
       open={Boolean(slaveContextMenu)}
@@ -1461,7 +1447,7 @@ export default function App() {
       slotProps={{ paper: { sx: { minWidth: 210 } } }}
     >
       <MenuItem onClick={openSlaveEeprom}>
-        <ListItemIcon><MemoryRounded fontSize="small" /></ListItemIcon>
+        <ListItemIcon>{lineIcons.eeprom}</ListItemIcon>
         <ListItemText primary="烧录 EEPROM" />
       </MenuItem>
     </Menu>

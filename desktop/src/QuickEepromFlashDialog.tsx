@@ -639,7 +639,7 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
         : header.sii_error ? `EEPROM 内容${header.crc_valid ? "无效" : "校验错误"}，可重新烧录` : undefined;
 
   return <Dialog open={open} onClose={handleClose} fullWidth maxWidth="lg" transitionDuration={0} disableEscapeKeyDown={operationInProgress || configSaving}
-    PaperProps={{ sx: { m: "28px", width: 1080, maxWidth: "calc(100vw - 56px)", height: 780, maxHeight: "calc(100vh - 56px)", borderRadius: 2, overflow: "hidden", outline: dragOver ? "2px solid var(--bc-accent)" : undefined } }}>
+    PaperProps={{ sx: { m: "28px", width: 1080, maxWidth: "calc(100vw - 56px)", height: 780, maxHeight: "calc(100vh - 56px)", borderRadius: 1.5, overflow: "hidden", outline: dragOver ? "2px solid var(--bc-accent)" : undefined } }}>
     <DialogTitle sx={{ py: 1.35, px: 2 }}>快速烧录 EEPROM</DialogTitle>
     <Divider />
     <DialogContent sx={{ p: 0, overflow: "hidden" }}>
@@ -664,7 +664,7 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
         </Box>
 
         <div className="quick-flash">
-          {progress && operationInProgress && <Box sx={{ px: 1.5, py: 0.5, borderRadius: 1.5, bgcolor: "var(--bc-selected)", border: 1, borderColor: "primary.light" }}>
+          {progress && operationInProgress && <Box sx={{ px: 1.5, py: 0.5, borderRadius: 1, bgcolor: "var(--bc-selected)", border: 1, borderColor: "primary.light" }}>
             <Stack direction="row" alignItems="center" gap={2}>
               <Typography fontWeight={600}>{progress.stage}</Typography>
               <Typography variant="caption" color="text.secondary" sx={{ flex: 1 }}>{progress.detail}</Typography>

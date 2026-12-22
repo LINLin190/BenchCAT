@@ -327,7 +327,7 @@ function MasterStatsCard({ enabled, busy, running, onClear }: {
     { label: "周期计数", value: cycle?.cycle_count },
     { label: "WKC", value: cycle && `${cycle.actual_wkc} / ${cycle.expected_wkc}` },
     { label: "WKC 错误", value: cycle?.wkc_error_count, kind: "err" },
-    // Missed ticks appear only when there are some, same as the status bar.
+    // Missed ticks appear only when there are some, same as in the sidebar.
     ...(cycle?.missed_ticks ? [{ label: "漏发", value: cycle.missed_ticks, kind: "err" as const }] : []),
     { label: "抖动", value: cycle?.max_jitter_us != null ? `${cycle.max_jitter_us} µs` : undefined, title: "最近 5 秒内发送间隔与周期的最大偏差" },
   ];

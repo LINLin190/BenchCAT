@@ -24,8 +24,8 @@ const minimumVisibleTime = 400;
 const contentFadeTime = 220;
 // Match the .message-dock and .message-history-dock transitions in styles.css.
 const enterTime = 160;
-const historyEnterTime = 240;
-const historyExitTime = 160;
+const historyEnterTime = 260;
+const historyExitTime = 140;
 const priority = { info: 0, success: 0, warning: 1, error: 2 };
 const duration = { info: 3000, success: 3000, warning: 6000, error: 8000 };
 const colors = { info: tokens.accent, success: tokens.ok, warning: tokens.warn, error: tokens.err };
@@ -242,7 +242,7 @@ export function MessageDock({ entries, messages, onMessagesConsumed, progress, o
       {!displayed?.progress?.running && <IconButton className="dock-dismiss" aria-label="收起提示" tabIndex={expanded ? 0 : -1} onClick={dismiss} sx={{ position: "absolute", top: "50%", transform: "translateY(-50%)", right: 10, width: 24, height: 24, opacity: hovered || focused ? 1 : 0 }}><CloseRounded sx={{ fontSize: 13 }} /></IconButton>}
     </Paper>
     <Paper className="message-dock message-history-dock" data-open={open} inert={!open} aria-hidden={!open} elevation={0}
-      sx={{ width: 520, height: 580, maxHeight: "calc(100vh - 56px)", boxShadow: tokens.shadowDialog, zIndex: theme.zIndex.drawer + 2 }}>
+      sx={{ width: 440, boxShadow: tokens.shadowDialog, zIndex: theme.zIndex.drawer + 2 }}>
       {children}
     </Paper>
   </Portal>;

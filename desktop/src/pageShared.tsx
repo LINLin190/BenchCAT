@@ -3,6 +3,7 @@ import { Box, Button, CircularProgress, Stack, Typography } from "@mui/material"
 import { DeveloperBoardRounded, SearchRounded } from "@mui/icons-material";
 import { decodeConfigData, hexByte, isBinFile } from "./eepromConfig";
 import { hex, type AdapterInfo, type AutoScanAttempt, type EsiDevice, type SlaveInfo, type WorkbenchStatus } from "./types";
+import { lineIcons } from "./lineIcons";
 
 /** The same leading icon for every search box. */
 export const searchIcon = <SearchRounded sx={{ fontSize: 16, color: "text.secondary", mr: 0.75 }} />;
@@ -75,7 +76,7 @@ export function PageTitle({ title, subtitle, actions }: { title: string; subtitl
 export function EsiIcon({ icon, title }: { icon?: string; title?: string }) {
   return icon
     ? <img className="esi-icon" src={`data:image/bmp;base64,${icon}`} alt="" title={title} width={16} height={14} />
-    : <span className="esi-icon esi-icon-empty" title={title}><DeveloperBoardRounded /></span>;
+    : <span className="esi-icon esi-icon-empty" title={title}>{lineIcons.eeprom}</span>;
 }
 
 export function EmptyState({ text }: { text: string }) {
