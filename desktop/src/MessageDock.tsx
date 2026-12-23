@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Box, Button, IconButton, LinearProgress, Paper, Portal, Typography, useTheme } from "@mui/material";
-import { CheckCircleOutlineRounded, CloseRounded, ErrorOutlineRounded, InfoOutlined, WarningAmberRounded } from "@mui/icons-material";
+import { CloseIcon, ErrorIcon, InfoIcon, SuccessIcon, WarningIcon } from "./lineIcons";
 import { tokens } from "./theme";
 import type { HistoryMessage } from "./messageHistory";
 
@@ -17,7 +17,7 @@ export interface DockProgress {
   onAction?: () => void;
   onDismiss?: () => void;
 }
-interface Notice { key: string; title: string; detail: string; severity: Severity; historyId?: number }
+interface Notice { key: string; title: string; detail: string; severity: Severity; historyId?: number; overtaken?: boolean }
 interface ContentFrame extends Notice { width: number; progress?: DockProgress }
 const noticeSize = { minWidth: 352, maxWidth: 520, noticeHeight: 64, progressHeight: 72 };
 const minimumVisibleTime = 400;
@@ -26,8 +26,8 @@ const contentFadeTime = 220;
 const enterTime = 160;
 const priority = { info: 0, success: 0, warning: 1, error: 2 };
 const duration = { info: 3000, success: 3000, warning: 6000, error: 8000 };
-const colors = { info: tokens.accent, success: tokens.ok, warning: tokens.warn, error: tokens.err };
-const icon = { info: InfoOutlined, success: CheckCircleOutlineRounded, warning: WarningAmberRounded, error: ErrorOutlineRounded };
+const colors = { info: tokens.action, success: tokens.ok, warning: tokens.warn, error: tokens.err };
+const icon = { info: InfoIcon, success: SuccessIcon, warning: WarningIcon, error: ErrorIcon };
 
 function fromHistory(entry: HistoryMessage): Notice {
   const diagnostics = entry.wkc?.map(value => `${value.label} ${value.actual} / ${value.expected}`).join(" · ");
@@ -80,6 +80,13 @@ export function MessageDock({ entries, messages, onMessagesConsumed, progress, h
       }
     }
     if (throughId !== undefined) onMessagesConsumed?.(throughId);
+    // The same operation on the same target has succeeded since: its failure gives way at once.
+    const overtaken = (id?: number) => {
+      const failed = entries.find(entry => entry.id === id && entry.result === "error");
+      return Boolean(failed && incoming.some(entry => entry.result === "success" && entry.operation === failed.operation && entry.context === failed.context));
+    };
+    if (overtaken(previous.notice?.historyId)) setNotice(current => current && { ...current, overtaken: true });
+    setPending(queue => queue.some(item => overtaken(item.historyId)) ? queue.filter(item => !overtaken(item.historyId)) : queue);
     const shown = viewing ? next.filter(item => !item.historyId) : next;
     const update = shown.find(item => item.key === previous.notice?.key);
     if (update && previous.showing) setNotice(update);
@@ -173,20 +180,21 @@ export function MessageDock({ entries, messages, onMessagesConsumed, progress, h
     if (!showNotice) { advance(); return; }
     if (!settled || displayed?.key !== notice?.key || !readClock.current.readyAt) return;
     // Hover and focus pause retraction, never delivery of the next notification.
-    const holdTime = notice && priority[pending[0].severity] < priority[notice.severity]
+    const holdTime = notice && !notice.overtaken && priority[pending[0].severity] < priority[notice.severity]
       ? duration[notice.severity] : minimumVisibleTime;
     const remaining = Math.max(0, readClock.current.readyAt + holdTime - performance.now());
     const timer = window.setTimeout(advance, remaining);
     return () => window.clearTimeout(timer);
-  }, [pending, showNotice, settled, displayed?.key, notice?.key, notice?.severity]);
+  }, [pending, showNotice, settled, displayed?.key, notice?.key, notice?.severity, notice?.overtaken]);
 
   useEffect(() => {
     if (notice && clock.current.key !== notice.key) clock.current = { key: notice.key, remaining: duration[notice.severity] };
-    if (!showNotice || autoHidePaused || !settled || displayed?.key !== notice?.key) return;
+    // A waiting message replaces this one; closing at the same moment would drop it.
+    if (!showNotice || pending.length || autoHidePaused || !settled || displayed?.key !== notice?.key) return;
     const started = Date.now();
     const timer = window.setTimeout(() => { clock.current.remaining = 0; setShowNotice(false); }, clock.current.remaining);
     return () => { window.clearTimeout(timer); clock.current.remaining = Math.max(0, clock.current.remaining - (Date.now() - started)); };
-  }, [notice?.key, showNotice, autoHidePaused, settled, displayed?.key]);
+  }, [notice?.key, showNotice, pending.length, autoHidePaused, settled, displayed?.key]);
   useEffect(() => {
     if (!visibleProgress || visibleProgress.running || hovered || focused || !settled || displayed?.key !== `progress:${visibleProgress.key}`) return;
     const timer = window.setTimeout(() => { setDismissedProgress(visibleProgress.key); visibleProgress.onDismiss?.(); }, duration[visibleProgress.severity]);
@@ -233,7 +241,7 @@ export function MessageDock({ entries, messages, onMessagesConsumed, progress, h
         boxShadow: tokens.shadowPop, zIndex: theme.zIndex.drawer + 1 }}>
       {outgoing && renderFrame(outgoing, true)}
       {displayed && renderFrame(displayed)}
-      {!displayed?.progress?.running && <IconButton className="dock-dismiss" aria-label="收起提示" tabIndex={expanded ? 0 : -1} onClick={dismiss} sx={{ position: "absolute", top: "50%", transform: "translateY(-50%)", right: 10, width: 24, height: 24, opacity: hovered || focused ? 1 : 0 }}><CloseRounded sx={{ fontSize: 13 }} /></IconButton>}
+      {!displayed?.progress?.running && <IconButton className="dock-dismiss" aria-label="收起提示" tabIndex={expanded ? 0 : -1} onClick={dismiss} sx={{ position: "absolute", top: "50%", transform: "translateY(-50%)", right: 10, width: 24, height: 24, opacity: hovered || focused ? 1 : 0 }}><CloseIcon sx={{ fontSize: 13 }} /></IconButton>}
     </Paper>
   </Portal>;
 }
