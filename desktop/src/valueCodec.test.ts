@@ -20,11 +20,21 @@ describe("value codec", () => {
     expect(littleEndianValue("00", 16)).toBeUndefined();
   });
 
-  it("keeps edited output bytes and lets untouched ones follow the live image", () => {
-    // The first byte was edited; the target position (bytes 2-5) was written on its own afterwards.
-    expect(followImage("0700393000000800", "0F00393000000800", "0F00140000000800")).toBe("0700140000000800");
-    expect(followImage("0f00", "0F00", "0F01")).toBe("0F01");
-    expect(followImage("0F", "0F00", "0F01")).toBe("0F");
+  it("keeps the draft of other variables when one is written on its own", () => {
+    const entries = [{ bit_offset: 0, bit_length: 16 }, { bit_offset: 16, bit_length: 32 }, { bit_offset: 48, bit_length: 16 }];
+    // The control word was edited; the target position (bytes 2-5) was written on its own afterwards.
+    expect(followImage("0700393000000800", "0F00393000000800", "0F00140000000800", entries)).toBe("0700140000000800");
+    expect(followImage("0f00", "0F00", "0F01", [])).toBe("0F01");
+    expect(followImage("0F", "0F00", "0F01", [])).toBe("0F");
+  });
+
+  it("never joins a drafted value with one written on its own", () => {
+    // Draft 12346 (3A 30), then 1000 (E8 03) written: byte by byte this became 3A 03, which is 826.
+    const target = [{ bit_offset: 0, bit_length: 32 }];
+    expect(followImage("3A300000", "39300000", "E8030000", target)).toBe("E8030000");
+    // Bits that share a byte: only the range written on its own follows.
+    const bits = [{ bit_offset: 0, bit_length: 3 }, { bit_offset: 3, bit_length: 5 }];
+    expect(followImage("0D", "00", "02", bits)).toBe("0A");
   });
 
   it("rounds REAL display while preserving float32 bits", () => {

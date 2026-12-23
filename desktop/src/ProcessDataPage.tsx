@@ -194,9 +194,9 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navi
   // Otherwise writing all bytes would undo a variable written on its own in the meantime.
   useEffect(() => {
     if (!bytesExpanded || !rawOutput || rawOutput === outputBase || !("data" in parsedOutput)) return;
-    setOutput(formatSdoString(followImage(parsedOutput.data, outputBase, rawOutput), "octets"));
+    setOutput(formatSdoString(followImage(parsedOutput.data, outputBase, rawOutput, mapping?.rx ?? []), "octets"));
     setOutputBase(rawOutput);
-  }, [bytesExpanded, rawOutput, outputBase, output]);
+  }, [bytesExpanded, rawOutput, outputBase, output, mapping]);
 
   const writeEntry = async (entry: PdoEntry, value: EditorValue) => {
     let raw: bigint;

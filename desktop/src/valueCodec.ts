@@ -123,11 +123,18 @@ export function formatSdoString(data: string, mode: StringMode): string {
   return (end < 0 ? bytes : bytes.slice(0, end)).map(byte => String.fromCharCode(parseInt(byte, 16))).join("");
 }
 
-/** Bytes the user has not changed since the draft was taken follow the live image. */
-export function followImage(draft: string, base: string, live: string): string {
-  const [edited, before, now] = [draft, base, live].map(text => text.match(/../g) ?? []);
-  if (edited.length !== now.length || before.length !== now.length) return draft;
-  return edited.map((byte, i) => byte.toUpperCase() === before[i].toUpperCase() ? now[i] : byte).join("");
+/** A variable written on its own since the draft was taken replaces its whole range in the draft;
+    following byte by byte could join two values into one that nobody entered. */
+export function followImage(draft: string, base: string, live: string, entries: { bit_offset: number; bit_length: number }[]): string {
+  if (draft.length !== live.length || base.length !== live.length) return draft;
+  const bits = live.length * 4;
+  const [edited, before, now] = [draft, base, live].map(text => littleEndianValue(text, bits) ?? 0n);
+  let follow = before ^ now;
+  for (const { bit_offset, bit_length } of entries) {
+    const range = ((1n << BigInt(bit_length)) - 1n) << BigInt(bit_offset);
+    if ((before ^ now) & range) follow |= range;
+  }
+  return littleEndianHex((edited & ~follow) | (now & follow), bits);
 }
 
 export function parseSdoString(text: string, mode: StringMode): { data: string } | { error: string } {
