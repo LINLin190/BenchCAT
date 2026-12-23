@@ -1,12 +1,11 @@
 import { useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { Box, Button, CircularProgress, Stack, Typography } from "@mui/material";
-import { DeveloperBoardRounded, SearchRounded } from "@mui/icons-material";
 import { decodeConfigData, hexByte, isBinFile } from "./eepromConfig";
 import { hex, type AdapterInfo, type AutoScanAttempt, type EsiDevice, type SlaveInfo, type WorkbenchStatus } from "./types";
-import { lineIcons } from "./lineIcons";
+import { ChipIcon, lineIcons, SearchIcon } from "./lineIcons";
 
 /** The same leading icon for every search box. */
-export const searchIcon = <SearchRounded sx={{ fontSize: 16, color: "text.secondary", mr: 0.75 }} />;
+export const searchIcon = <SearchIcon sx={{ fontSize: 16, color: "text.secondary", mr: 0.75 }} />;
 
 /** File name, device and PDI type; shared by quick programming and the EEPROM page. */
 export function EepromFileText({ path, showPath, byteSize, device, productCode, configData, children }: {
@@ -66,18 +65,6 @@ export function esiDeviceSelectionLabel(device: EsiDevice, devices: EsiDevice[])
   return duplicate ? `${name} · Rev ${hex(Number(device.revision ?? device.revision_number ?? 0), 8)}` : name;
 }
 
-export function PageTitle({ title, subtitle, actions }: { title: string; subtitle: string; actions?: ReactNode }) {
-  return (
-    <Stack direction="row" alignItems="center" justifyContent="space-between" gap={2} sx={{ mb: 1.25 }}>
-      <Box>
-        <Typography variant="h5" fontWeight={750}>{title}</Typography>
-        {subtitle && <Typography variant="body2" color="text.secondary" sx={{ mt: 0.2 }}>{subtitle}</Typography>}
-      </Box>
-      {actions && <Stack direction="row" gap={1}>{actions}</Stack>}
-    </Stack>
-  );
-}
-
 /** 16x14 device image from the ESI file, shown at its native size like the TwinCAT I/O tree.
  *  Without a matching XML a neutral chip glyph keeps names aligned. */
 export function EsiIcon({ icon, title }: { icon?: string; title?: string }) {
@@ -90,7 +77,7 @@ export function EmptyState({ text }: { text: string }) {
   return (
     <Box className="empty-state">
       <Stack alignItems="center" spacing={1}>
-        <DeveloperBoardRounded />
+        <ChipIcon />
         <Typography variant="body2" color="text.secondary">{text}</Typography>
       </Stack>
     </Box>
@@ -115,7 +102,7 @@ export function ScanEmptyState({ status, adapter, adapters, attempts, scanning, 
   const noLink = current?.link_up === false;
   const scanned = status.connected || Boolean(current);
   return <div className="empty-state scan-empty">
-    <DeveloperBoardRounded />
+    <ChipIcon />
     {found.length ? found.map(item => <div className={found.length > 1 ? "scan-found-row" : "scan-found"} key={item.adapter}>
       <strong>在 {label(item.adapter)} 上发现 {item.slave_count} 个从站</strong>
       <Button variant="contained" size="small" disabled={disabled} onClick={() => onConnect(item.adapter)}>连接</Button>

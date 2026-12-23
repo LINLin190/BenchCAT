@@ -129,7 +129,7 @@ describe("operation faults", () => {
     request?.finish({ success: false, result: { image_verification: "回读不一致" } });
     request?.finish({ success: false });
     expect(messageHistory.snapshot().entries).toHaveLength(1);
-    expect(messageHistory.snapshot().entries[0]).toMatchObject({ result: "error", text: "烧录 XML失败", context: "从站 1 · device.xml", reason: "回读不一致，请重新烧录" });
+    expect(messageHistory.snapshot().entries[0]).toMatchObject({ result: "error", text: "烧录 XML 失败", context: "从站 1 · device.xml", reason: "回读不一致，请重新烧录" });
     expect(messageHistory.snapshot().entries[0].details).toContain("从站：PDM");
   });
   it("reports only failed batch members and preserves fresh invalid AL readings", () => {
@@ -193,7 +193,7 @@ describe("operation faults", () => {
   });
   it("reports SDO comparison faults without inventing a WKC", () => {
     createHistoryRequest("sdo_write", { position: 1, index: 0x2000, subindex: 1, data: "01 00" })?.finish({ data: "01 00", readback: "00 00", verified: false });
-    expect(messageHistory.snapshot().entries[0]).toMatchObject({ result: "error", reason: "写入值与回读值不一致", context: "从站 1 · 对象 0x2000:0x01" });
+    expect(messageHistory.snapshot().entries[0]).toMatchObject({ result: "error", reason: "写入值与回读值不一致", context: "从站 1 · 对象 0x2000:01" });
     expect(messageHistory.snapshot().entries[0].wkc).toBeUndefined();
   });
   it("does not report an interrupted dictionary request as a communication failure", () => {
@@ -211,7 +211,7 @@ describe("operation faults", () => {
   it("records write details for successful SDO, PDO entry, and raw output writes", () => {
     createHistoryRequest("sdo_write", { position: 1, index: 0x6060, subindex: 0, data: "08" }, status([slave(1, { name: "Drive" })]), { successText: "0x6060:00 已写入 08" })
       ?.finish({ data: "08", readback: "08", verified: true });
-    expect(messageHistory.snapshot().entries[0]).toMatchObject({ result: "success", text: "0x6060:00 已写入 08", context: "从站 1 · 对象 0x6060:0x00" });
+    expect(messageHistory.snapshot().entries[0]).toMatchObject({ result: "success", text: "0x6060:00 已写入 08", context: "从站 1 · 对象 0x6060:00" });
     expect(messageHistory.snapshot().entries[0].details).toEqual(["从站：Drive", "写入值：08", "回读值：08"]);
 
     createHistoryRequest("set_output_entry", { position: 1, bit_offset: 0, bit_length: 16, value: "000F" }, undefined, { successText: "Controlword 已写入 15" })

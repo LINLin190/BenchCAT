@@ -1,10 +1,9 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { Button, IconButton, Tooltip, Typography } from "@mui/material";
-import { ArrowUpwardRounded, CheckCircleOutlineRounded, CheckRounded, CloseRounded, ContentCopyRounded, ErrorOutlineRounded, ExpandMoreRounded, WarningAmberRounded } from "@mui/icons-material";
 import { copyMessage, messageHistory, messageTime, resultLabels, type HistoryMessage } from "./messageHistory";
 import { MessageDock, type DockMessage, type DockProgress } from "./MessageDock";
-import { lineIcons } from "./lineIcons";
+import { ArrowUpIcon, CheckIcon, ChevronDownIcon, CloseIcon, CopyIcon, ErrorIcon, lineIcons, SuccessIcon, WarningIcon } from "./lineIcons";
 
 const filters = [["all", "全部"], ["error", "错误"], ["warning", "警告"], ["success", "成功"]] as const;
 
@@ -112,7 +111,7 @@ export const MessageHistoryPanel = memo(function MessageHistoryPanel({ messages,
     const expandable = Boolean(entry.details?.length || entry.reason);
     const expanded = expandable && openDetails.has(entry.id);
     const copied = copyResult?.id === entry.id ? copyResult : undefined;
-    const Icon = entry.result === "error" ? ErrorOutlineRounded : entry.result === "success" || entry.result === "recovered" ? CheckCircleOutlineRounded : WarningAmberRounded;
+    const Icon = entry.result === "error" ? ErrorIcon : entry.result === "success" || entry.result === "recovered" ? SuccessIcon : WarningIcon;
     return <div className="message-row" key={entry.id} data-message-id={entry.id} data-expanded={expanded} data-highlighted={highlighted === entry.id}>
       <div className="message-line">
         <Tooltip title={resultLabels[entry.result]}><Icon className="message-icon" data-result={entry.result} aria-label={resultLabels[entry.result]} /></Tooltip>
@@ -120,8 +119,8 @@ export const MessageHistoryPanel = memo(function MessageHistoryPanel({ messages,
         <span className="message-text"><span title={entry.text}>{entry.text}</span>{entry.repeatCount > 1 && <i title={`首次发生：${messageTime(entry.firstTime, Date.now(), true)}`}>×{entry.repeatCount}</i>}</span>
         <span className="message-context" title={full}>{context}</span>
         <span className="mono message-wkc">{entry.wkc?.map((value, index) => <span key={index} data-error={value.actual !== value.expected} title={`实际 ${value.actual} / 期望 ${value.expected}`}>{value.label} {value.actual} / {value.expected}</span>)}</span>
-        <Tooltip title={copied ? copied.text : "复制此条消息"}><IconButton className="message-copy" data-copied={Boolean(copied)} aria-label="复制此条消息" onClick={() => void copy(entry.id, copyMessage(entry))}>{copied && !copied.error ? <CheckRounded /> : <ContentCopyRounded />}</IconButton></Tooltip>
-        {expandable && <Button className="message-details-toggle" aria-label="消息详情" aria-expanded={expanded} endIcon={<ExpandMoreRounded />} onClick={() => toggleDetails(entry.id)}>详情</Button>}
+        <Tooltip title={copied ? copied.text : "复制此条消息"}><IconButton className="message-copy" data-copied={Boolean(copied)} aria-label="复制此条消息" onClick={() => void copy(entry.id, copyMessage(entry))}>{copied && !copied.error ? <CheckIcon /> : <CopyIcon />}</IconButton></Tooltip>
+        {expandable && <Button className="message-details-toggle" aria-label="消息详情" aria-expanded={expanded} endIcon={<ChevronDownIcon />} onClick={() => toggleDetails(entry.id)}>详情</Button>}
       </div>
       {copied?.error && <div className="message-details" role="alert">{copied.text}</div>}
       {expanded && <div className="message-details"><div>{full}</div>{entry.details?.map((detail, index) => <div key={index}>{detail}</div>)}</div>}
@@ -140,9 +139,9 @@ export const MessageHistoryPanel = memo(function MessageHistoryPanel({ messages,
             {filters.map(([key, label]) => <Button key={key} aria-pressed={result === key} onClick={() => setResult(key)}>{label}<span data-tone={counts[key] ? key : undefined}>{counts[key]}</span></Button>)}
           </div>
           <Button className="message-clear" size="small" variant="text" aria-label="清空消息历史" disabled={!entries.length} onClick={() => { messageHistory.clear(); setCopyResult(undefined); showLatest(); }}>清空</Button>
-          <Tooltip title="关闭"><IconButton aria-label="关闭消息历史" onClick={close} className="close-end" size="small"><CloseRounded fontSize="small" /></IconButton></Tooltip>
+          <Tooltip title="关闭"><IconButton aria-label="关闭消息历史" onClick={close} className="close-end" size="small"><CloseIcon fontSize="small" /></IconButton></Tooltip>
         </div>
-        {!atLatest && newestEvent > seenEvent && <Button className="message-new" size="small" variant="contained" startIcon={<ArrowUpwardRounded />} onClick={showLatest}>有新消息</Button>}
+        {!atLatest && newestEvent > seenEvent && <Button className="message-new" size="small" variant="contained" startIcon={<ArrowUpIcon />} onClick={showLatest}>有新消息</Button>}
         <div ref={viewport} className="message-list" data-dated={dated} onScroll={event => {
           const element = event.currentTarget, latest = element.scrollTop <= 12;
           captureScroll(element);

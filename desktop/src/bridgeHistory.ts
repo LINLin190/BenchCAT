@@ -90,12 +90,14 @@ export function createHistoryRequest(method: string, params: Data, before?: Work
   const selected = initialSlaves.find(slave => slave.position === position);
   const path = textOf(options.file ?? params.path);
   const operation = method === "eeprom_flash" && path ? /\.xml$/i.test(path) ? "烧录 XML" : "烧录 BIN" : operations[method];
+  // "烧录 XML 失败": Latin text keeps a space before Chinese.
+  const subject = /[A-Za-z]$/.test(operation) ? `${operation} ` : operation;
   const adapter = textOf(params.adapter ?? before?.adapter);
   const address = options.address ?? params.address;
   const context = [position > 0 ? `从站 ${position}` : undefined,
     path ? fileName(path) : undefined,
     address !== undefined ? `地址 ${hex(Number(address))}` : undefined,
-    params.index !== undefined ? `对象 ${hex(Number(params.index))}:${hex(Number(params.subindex ?? 0), 2)}` : undefined,
+    params.index !== undefined ? `对象 ${hex(Number(params.index))}:${hex(Number(params.subindex ?? 0), 2).slice(2)}` : undefined,
     ["connect", "disconnect", "scan", "auto_scan", "enumerate_adapters"].includes(method) && adapter ? options.adapterLabel || adapter : undefined,
   ].filter(Boolean).join(" · ") || undefined;
   const baseDetails = [selected?.name ? `从站：${selected.name}` : undefined,
@@ -193,7 +195,7 @@ export function createHistoryRequest(method: string, params: Data, before?: Work
         const stateDetails = ["read_states", "clear_error", "reconfig"].includes(method)
           ? finalSlaves.filter(slave => (position === 0 || slave.position === position) && !isSlaveStateHealthy(slave)).flatMap(slave => [stateText(slave), ...alReadings(slave)]) : [];
         record({ result: error.failure?.operation_result === "unknown" ? "warning" : "error", historyOnly: method === "pdo_options",
-          text: `${operation}${error.failure?.operation_result === "unknown" ? "结果未确认" : "失败"}`, reason: error.message,
+          text: `${subject}${error.failure?.operation_result === "unknown" ? "结果未确认" : "失败"}`, reason: error.message,
           details: [...stateDetails, `错误码：${error.code}`, ...(error.failure?.message && error.failure.message !== error.message ? [error.failure.message] : [])] });
         return;
       } else if (method === "scan" || method === "auto_scan") {
@@ -232,7 +234,7 @@ export function createHistoryRequest(method: string, params: Data, before?: Work
         const flash = object(value.result), comparison = object(flash.comparison);
         const problem = value.success === false ? "回读不一致，请重新烧录" : flashProblem(flash);
         if (problem || params.auto_reset === false) {
-          record({ result: value.success === false ? "error" : "warning", text: value.success === false ? `${operation}失败` : problem || "烧录完成（未复位 ESC）",
+          record({ result: value.success === false ? "error" : "warning", text: value.success === false ? `${subject}失败` : problem || "烧录完成（未复位 ESC）",
             reason: value.success === false ? problem : undefined,
             details: [value.success === false ? textOf(flash.image_verification) : "", textOf(flash.reload_error), comparison.equal === false ? `差异 ${comparison.differing_bytes} B；首个差异地址 ${comparison.first_difference == null ? "—" : hex(Number(comparison.first_difference), 5)}` : ""].filter(Boolean) });
           return;
@@ -284,7 +286,7 @@ export function createHistoryRequest(method: string, params: Data, before?: Work
           return;
         }
         if (value.verified !== true) {
-          record({ result: value.verified === false ? "error" : "warning", text: `${operation}${value.verified === false ? "回读不一致" : "结果未确认"}`,
+          record({ result: value.verified === false ? "error" : "warning", text: `${subject}${value.verified === false ? "回读不一致" : "结果未确认"}`,
             reason: textOf(value.conclusion) || (value.verified === false ? "写入值与回读值不一致" : "写入已返回，设备动作结果未确认"),
             wkc: method === "register_execute_write" ? reading("写入 WKC", value.fpwr_wkc) : undefined,
             details: [options.data || params.data || value.data ? `写入值：${options.data || params.data || value.data}` : "", typeof value.readback === "string" ? `回读值：${value.readback}` : ""].filter(Boolean) });
@@ -318,7 +320,7 @@ export function createHistoryRequest(method: string, params: Data, before?: Work
         return;
       } else if (["reconfig", "clear_error"].includes(method)) {
         if (!observed || !isSlaveStateHealthy(observed)) {
-          record({ result: "warning", text: `${operation}后状态${!observed || isSlaveStateUnknown(observed) ? "未确认" : "异常"}`,
+          record({ result: "warning", text: `${subject}后状态${!observed || isSlaveStateUnknown(observed) ? "未确认" : "异常"}`,
             reason: observed ? stateText(observed) : "无法读取从站状态", details: observed ? alReadings(observed) : [] });
           return;
         }

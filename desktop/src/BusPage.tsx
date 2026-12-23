@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { Button, Card, Typography } from "@mui/material";
-import ChevronRightRounded from "@mui/icons-material/ChevronRightRounded";
+import { ChevronRightIcon } from "./lineIcons";
 import { alStatusInfo, type AlStatusLanguage } from "./alStatus";
 import { cycleStore } from "./cycleStore";
 import { layoutTopology } from "./layoutTopology";
@@ -445,7 +445,7 @@ export function BusPage({ view, session, slaves, topology, topologyError, connec
             {/* The header arrow expands or collapses every slave, like a tree table. */}
             <th>{expandablePositions.length > 0 && <button className="coe-chevron bus-chevron" type="button" title={allExpanded ? "收起全部" : "展开全部"}
               aria-label={allExpanded ? "收起全部端口" : "展开全部端口"} aria-expanded={allExpanded}
-              onClick={() => setExpanded(allExpanded ? new Set() : new Set(expandablePositions))}><ChevronRightRounded /></button>}</th>
+              onClick={() => setExpanded(allExpanded ? new Set() : new Set(expandablePositions))}><ChevronRightIcon /></button>}</th>
             <th className="data-number">位置</th><th className="data-number">站地址</th><th>名称</th><th>状态</th><th>端口 0–3</th>
             {[...counterLabels, "处理单元错误", "PDI 错误"].map(label => <th key={label} className="data-number">{label}</th>)}<th />
           </tr></thead>
@@ -472,7 +472,7 @@ export function BusPage({ view, session, slaves, topology, topologyError, connec
                 }}>
                 <td>{node && <button className="coe-chevron bus-chevron" type="button" aria-label={`${isExpanded ? "收起" : "展开"}从站 ${slave.position} 端口`}
                   aria-expanded={isExpanded} onDoubleClick={event => event.stopPropagation()}
-                  onClick={event => { event.stopPropagation(); toggleExpanded(slave.position); }}><ChevronRightRounded /></button>}</td>
+                  onClick={event => { event.stopPropagation(); toggleExpanded(slave.position); }}><ChevronRightIcon /></button>}</td>
                 <td className="mono data-number">{slave.position}</td>
                 <td className="mono data-number">{slave.configured_address == null ? "—" : hex(slave.configured_address)}</td>
                 <td className="bus-name">
