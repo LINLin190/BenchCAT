@@ -309,7 +309,10 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .coe-toolbar .register-view-tabs { flex-shrink: 0; width: 300px; }
 .register-view-tabs .MuiTab-root { flex: 1; }
 .coe-toolbar .register-search .MuiInputBase-root { height: 30px; }
-.register-table th { background: var(--bc-surface); }
+:is(.register-workspace, [aria-labelledby="raw-register-title"], [aria-labelledby="manual-viewer-title"]) .label-left > .MuiInputLabel-root.MuiInputLabel-shrink { transform: none; }
+.register-table.MuiTable-root { border-collapse: separate; }
+.register-table thead { position: sticky; top: -1px; z-index: 2; background: var(--bc-surface); }
+.register-table td.pdo-empty { padding: 28px 16px; text-align: center; color: var(--bc-ink-3); line-height: 20px; border-bottom: 0; }
 .register-table .register-address { color: var(--bc-ink); white-space: pre-line; line-height: 14px; }
 .register-table td.register-row-action:last-child { padding: 0 2px; }
 /* Bit field names wrap under their own first letter; the outer cells meet the panel edges. */

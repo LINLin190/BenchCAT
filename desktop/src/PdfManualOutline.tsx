@@ -1,6 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Alert, Box, Button, IconButton, Stack, Typography } from "@mui/material";
-import { ChevronRightRounded, ExpandMoreRounded } from "@mui/icons-material";
+import { ChevronRightIcon, ChevronDownIcon } from "./lineIcons";
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import type { ManualTarget } from "./PdfManualViewer";
 
@@ -48,7 +48,7 @@ export const PdfManualOutline = memo(function PdfManualOutline({ outline, target
     <Stack direction="row" alignItems="flex-start" sx={{ pl: level * 1.5, bgcolor: selected === item.key ? "action.selected" : undefined }}>
       {item.children.length ? <IconButton size="small" aria-label={`${expanded.has(item.key) ? "收起" : "展开"}章节 ${item.title}`} aria-expanded={expanded.has(item.key)}
         onClick={() => setExpanded((current) => { const next = new Set(current); if (next.has(item.key)) next.delete(item.key); else next.add(item.key); return next; })}>
-        {expanded.has(item.key) ? <ExpandMoreRounded sx={{ fontSize: 18 }} /> : <ChevronRightRounded sx={{ fontSize: 18 }} />}
+        {expanded.has(item.key) ? <ChevronDownIcon sx={{ fontSize: 18 }} /> : <ChevronRightIcon sx={{ fontSize: 18 }} />}
       </IconButton> : <Box sx={{ width: 28, flexShrink: 0 }} />}
       <Button ref={selected === item.key ? activeBookmark : undefined} disabled={!item.destination || disabled} aria-current={selected === item.key ? "location" : undefined}
         sx={{ flex: 1, minWidth: 0, justifyContent: "flex-start", textAlign: "left", px: 0.5, py: 0.65, fontSize: 12, lineHeight: 1.45, color: "text.primary", textTransform: "none", overflowWrap: "anywhere" }}

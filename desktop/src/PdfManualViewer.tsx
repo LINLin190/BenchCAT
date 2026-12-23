@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { Alert, Box, Button, CircularProgress, Dialog, IconButton, MenuItem, Select, Stack, TextField, Typography } from "@mui/material";
-import { CloseRounded, MenuBookRounded, NavigateBeforeRounded, NavigateNextRounded } from "@mui/icons-material";
+import { CloseIcon, BookIcon, ChevronLeftIcon, ChevronRightIcon } from "./lineIcons";
 import { getDocument, GlobalWorkerOptions, type PDFDocumentLoadingTask, type PDFDocumentProxy } from "pdfjs-dist";
 import { EventBus, PDFLinkService, PDFFindController, PDFViewer } from "pdfjs-dist/web/pdf_viewer.mjs";
 import workerUrl from "pdfjs-dist/build/pdf.worker.mjs?url";
@@ -247,17 +247,17 @@ const PdfManualViewer = memo(function PdfManualViewer({ target, open, onClose }:
       <Stack direction="row" alignItems="center" spacing={2}>
         <Box sx={{ flex: 1 }}><Typography id="manual-viewer-title" fontWeight={600}>{target.manual.title}</Typography>
           <Typography fontSize={12} color="text.secondary">{target.name} · {target.address}{target.manual.section ? ` · 章节 ${target.manual.section}` : ""}</Typography></Box>
-        <IconButton className="close-end" size="small" aria-label="关闭手册" onClick={onClose}><CloseRounded fontSize="small" /></IconButton>
+        <IconButton className="close-end" size="small" aria-label="关闭手册" onClick={onClose}><CloseIcon fontSize="small" /></IconButton>
       </Stack>
       <Stack direction="row" spacing={1} alignItems="center">
-        <Button startIcon={<MenuBookRounded />} aria-expanded={outlineOpen} onClick={() => setOutlineOpen((value) => !value)}>目录</Button>
-        <IconButton aria-label="上一页" disabled={disabled || numericPage <= 1} onClick={() => session.current && navigate(session.current, numericPage - 1)}><NavigateBeforeRounded /></IconButton>
-        <TextField label="PDF 页码" size="small" value={page} disabled={disabled} sx={{ width: 96 }}
+        <Button startIcon={<BookIcon />} aria-expanded={outlineOpen} onClick={() => setOutlineOpen((value) => !value)}>目录</Button>
+        <IconButton aria-label="上一页" disabled={disabled || numericPage <= 1} onClick={() => session.current && navigate(session.current, numericPage - 1)}><ChevronLeftIcon /></IconButton>
+        <TextField className="label-left" label="PDF 页码" size="small" value={page} disabled={disabled} sx={{ width: 112 }}
           inputProps={{ inputMode: "numeric", "aria-label": "PDF 页码" }} onChange={(event) => setPage(event.target.value)}
           onBlur={() => { if (session.current) { navigate(session.current, Number(page)); setPage(String(session.current.viewer.currentPageNumber)); } }}
           onKeyDown={(event) => { if (event.key === "Enter" && session.current) navigate(session.current, Number(page)); }} />
         <Typography fontSize={13}>/ {count || "—"}</Typography>
-        <IconButton aria-label="下一页" disabled={disabled || numericPage >= count} onClick={() => session.current && navigate(session.current, numericPage + 1)}><NavigateNextRounded /></IconButton>
+        <IconButton aria-label="下一页" disabled={disabled || numericPage >= count} onClick={() => session.current && navigate(session.current, numericPage + 1)}><ChevronRightIcon /></IconButton>
         <Select size="small" value={zoom} disabled={disabled} inputProps={{ "aria-label": "缩放" }} sx={{ minWidth: 120 }} onChange={(event) => {
           if (session.current) session.current.viewer.currentScaleValue = /^\d+$/.test(event.target.value) ? String(Number(event.target.value) / 100) : event.target.value;
         }}>
@@ -278,12 +278,12 @@ const PdfManualViewer = memo(function PdfManualViewer({ target, open, onClose }:
       {target.manual.pdf_page == null && <Alert severity="info">无对应页码，可搜索 {target.name} 或 {target.address}</Alert>}
       {error && <Alert severity="error">{error}</Alert>}
     </Stack>
-    <Box className="benchcat-manual" sx={{ display: "flex", flex: 1, minHeight: 0, bgcolor: "#525659", borderTop: 1, borderColor: "divider" }}
+    <Box className="benchcat-manual" sx={{ display: "flex", flex: 1, minHeight: 0, bgcolor: "#E9E8E4", borderTop: 1, borderColor: "divider" }}
       onKeyDown={(event) => { if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") { event.preventDefault(); searchInput.current?.focus(); } }}>
       {outlineOpen && <PdfManualOutline outline={outline} target={target} disabled={disabled} loading={outlineLoading} error={outlineError} onNavigate={navigateBookmark} />}
       <Box sx={{ position: "relative", flex: 1, minWidth: 0 }}>
         <div ref={setContainer} className="benchcat-manual-container" tabIndex={0}><div ref={setPages} className="pdfViewer" /></div>
-        {loading && <Stack sx={{ position: "absolute", inset: 0, alignItems: "center", justifyContent: "center", bgcolor: "#525659", color: "white" }} spacing={2}>
+        {loading && <Stack sx={{ position: "absolute", inset: 0, alignItems: "center", justifyContent: "center", bgcolor: "#E9E8E4", color: "text.secondary" }} spacing={2}>
           <CircularProgress color="inherit" size={30} /><Typography fontSize={13}>正在加载离线手册…</Typography>
         </Stack>}
       </Box>
