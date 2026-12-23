@@ -17,6 +17,7 @@ import {
   CardContent,
   Chip,
   CircularProgress,
+  ClickAwayListener,
   Dialog,
   DialogActions,
   DialogContent,
@@ -25,25 +26,20 @@ import {
   FormControl,
   IconButton,
   InputAdornment,
-  LinearProgress,
   List,
   ListItemButton,
   ListItemIcon,
   ListItemText,
   Menu,
   MenuItem,
-  Popover,
+  Paper,
+  Popper,
   Select,
   Stack,
   TextField,
   Tooltip,
   Typography,
 } from "@mui/material";
-import {
-  CloseRounded,
-  ErrorRounded,
-  GitHub as GitHubIcon,
-} from "@mui/icons-material";
 import packageInfo from "../package.json";
 import { eepromDiagnostics } from "./eepromDiagnostics";
 import { OverviewSync, SyncMappingCard } from "./OverviewSync";
@@ -82,7 +78,7 @@ import { cycleStore, type DcStatus, type ProcessDataSnapshot } from "./cycleStor
 import { currentAlCode, isSlaveStateHealthy, isSlaveStateUnknown, slaveListStateLabel, slaveStateLabel } from "./slaveState";
 import { messageHistory } from "./messageHistory";
 import { MessageHistoryPanel } from "./MessageHistoryPanel";
-import { lineIcons } from "./lineIcons";
+import { CloseIcon, ErrorIcon, lineIcons } from "./lineIcons";
 import { cycleFaultHistory } from "./bridgeHistory";
 import { createBridgeStartup } from "./bridgeStartup";
 import { loadEepromAutoReset, saveEepromAutoReset, type FixedEsiEntry } from "./eepromConfig";
@@ -310,10 +306,10 @@ const OverviewPage = memo(function OverviewPage({ slave, status, busy, stateRequ
                 <Typography className="ov-strong">{alCode === undefined ? "—" : <><span className="mono">{hex(alCode)}</span> · {alInfo.name}</>}</Typography>
                 <Typography className="ov-pdo-label"><span>过程数据</span>输入<b className="mono">{slave.input_size == null ? "—" : `${slave.input_size} B`}</b><i>·</i>输出<b className="mono">{slave.output_size == null ? "—" : `${slave.output_size} B`}</b></Typography>
               </Box>
-              {warning && <div className="ov-fault"><ErrorRounded fontSize="small" />
+              {warning && <div className="ov-fault"><ErrorIcon fontSize="small" />
                 <div><b>EEPROM 未加载，从站程序不能访问过程数据</b><div>{warning}</div></div>
               </div>}
-              {!!alCode && <div className="ov-fault"><ErrorRounded fontSize="small" />
+              {!!alCode && <div className="ov-fault"><ErrorIcon fontSize="small" />
                 <div><b>{alAdvice.detail}</b><div>{alAdvice.action}</div></div>
               </div>}
               <Box className="ov-runtime-actions">
@@ -389,7 +385,7 @@ function CycleStatus({ running, slaves, positions, busy, onStop, onOpenBus }: { 
   const label = !running ? "周期通信未运行" : wkcMismatch ? "WKC 不符" : live ? "周期通信" : "周期通信运行中";
   const metric = (name: string, value: ReactNode, error: boolean, onClick: (event: ReactMouseEvent<HTMLElement>) => void, dialog = false) =>
     <button type="button" className="cycle-metric" disabled={!live} aria-haspopup={dialog ? "dialog" : undefined} onClick={onClick}>{name}<b data-error={error}>{live ? value : "—"}</b></button>;
-  const openWkc = (event: ReactMouseEvent<HTMLElement>) => setAnchor(event.currentTarget);
+  const openWkc = (event: ReactMouseEvent<HTMLElement>) => setAnchor(anchor ? null : event.currentTarget.closest<HTMLElement>(".link-card"));
   return <>
     <div className="link-line">
       <span><i className="led" data-tone={!running ? undefined : wkcMismatch ? "warn" : "ok"} />{label}{running && detail && ` · ${detail}`}</span>
@@ -397,16 +393,17 @@ function CycleStatus({ running, slaves, positions, busy, onStop, onOpenBus }: { 
         <span><Button size="small" variant="text" disabled={busy} onClick={onStop}>停止</Button></span>
       </Tooltip>}
     </div>
-    <div className="cycle-metrics">
+    <div className="cycle-metrics" onKeyDown={event => { if (event.key === "Escape") setAnchor(null); }}>
       {metric("WKC", live && `${live.actual_wkc}/${live.expected_wkc}`, Boolean(wkcMismatch), openWkc, true)}
       {metric("丢帧", live?.lost_frames, Boolean(live?.lost_frames), onOpenBus)}
       {metric("WKC 错误", live?.wkc_error_count, Boolean(live?.wkc_error_count), openWkc, true)}
       <Tooltip describeChild placement="right" title={live ? "最近 5 秒内发送间隔与周期的最大偏差" : ""}>{metric("抖动", live?.max_jitter_us != null ? `${live.max_jitter_us} µs` : "—", false, onOpenBus)}</Tooltip>
       {!!live?.missed_ticks && metric("漏发", live.missed_ticks, true, onOpenBus)}
     </div>
-    <Popover open={Boolean(running && snapshot && anchor)} anchorEl={anchor} onClose={() => setAnchor(null)}
-      anchorOrigin={{ vertical: "top", horizontal: "left" }} transformOrigin={{ vertical: "bottom", horizontal: "left" }}
-      slotProps={{ paper: { className: "wkc-popover", role: "dialog", "aria-label": "各从站 WKC" } }}>
+    {/* Beside the card and without a backdrop, so stop stays visible and takes one click. */}
+    <Popper open={Boolean(running && snapshot && anchor)} anchorEl={anchor} placement="right-end" modifiers={[{ name: "offset", options: { offset: [0, 20] } }]} sx={{ zIndex: "popover" }}>
+      <ClickAwayListener onClickAway={event => { if (!(event.target as HTMLElement).closest(".cycle-metric[aria-haspopup]")) setAnchor(null); }}>
+      <Paper className="wkc-popover" role="dialog" aria-label="各从站 WKC">
       <div className="wkc-popover-title">各从站 WKC</div>
       <table className="data-table">
         <colgroup><col /><col style={{ width: 96 }} /><col style={{ width: 80 }} /></colgroup>
@@ -421,7 +418,8 @@ function CycleStatus({ running, slaves, positions, busy, onStop, onOpenBus }: { 
           </tr>;
         })}</tbody>
       </table>
-    </Popover>
+      </Paper></ClickAwayListener>
+    </Popper>
   </>;
 }
 
@@ -1425,7 +1423,7 @@ export default function App() {
             <Tooltip title={status.cycle_running ? "请先停止周期通信" : ""}><span>
               <Button color="inherit" size="small" disabled={busy || disconnectBusy || eepromExclusive || status.cycle_running} onClick={() => void autoIsolate()}>{isolationBusy ? "隔离中…" : "自动隔离"}</Button>
             </span></Tooltip>
-            <IconButton color="inherit" size="small" aria-label="关闭" onClick={() => setIsolationDismissed(true)}><CloseRounded fontSize="small" /></IconButton>
+            <IconButton color="inherit" size="small" aria-label="关闭" onClick={() => setIsolationDismissed(true)}><CloseIcon fontSize="small" /></IconButton>
           </Stack>}>Windows 协议会干扰 EtherCAT，可自动隔离，会重新连接一次</Alert>}
         {!bridgeStarting && !bridgeAvailable && <Alert severity="error">{bridgeExit ? "通信服务已停止" : "通信服务不可用"}，请重启软件</Alert>}
       </Box>

@@ -51,6 +51,7 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .sidebar-brand { display: flex; align-items: center; gap: 10px; height: 60px; padding: 0 8px; font-size: 16px; font-weight: 600; letter-spacing: -.01em; }
 .sidebar-brand img { width: 26px; height: 26px; }
 .sidebar-item.MuiListItemButton-root { height: 34px; min-height: 0; padding: 0 10px; gap: 11px; color: var(--rail-ink-2); white-space: nowrap; }
+.sidebar-item.Mui-focusVisible { outline-offset: -2px; }
 .sidebar-item .line-icon { color: var(--rail-ink-3); }
 .sidebar-item.MuiListItemButton-root:hover { background: #EFEEEA; }
 .sidebar-item.MuiListItemButton-root.Mui-selected { background: var(--bc-pressed); color: var(--bc-ink); font-weight: 600; }
@@ -743,7 +744,7 @@ button.bus-topology-node:focus-visible { outline: 2px solid var(--bc-accent); ou
 .slave-ports-table td.pdo-empty { padding: 28px 16px; text-align: center; white-space: normal; }
 
 /* ---------- Messages ---------- */
-.wkc-popover { width: 320px; }
+.wkc-popover.MuiPaper-root { width: 320px; overflow: hidden; border: 1px solid var(--bc-line); border-radius: 10px; box-shadow: 0 8px 24px rgba(16,18,22,.12), 0 1px 3px rgba(16,18,22,.06); }
 .wkc-popover-title { display: flex; align-items: center; height: 32px; padding: 0 16px; font-size: 13px; font-weight: 600; }
 .wkc-popover .data-row[data-error="true"] td { color: var(--bc-err); }
 .message-trigger.MuiButton-root { position: relative; }
