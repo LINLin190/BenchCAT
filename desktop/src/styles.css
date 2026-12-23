@@ -829,9 +829,31 @@ main:has(+ .message-history[data-open="true"]) { padding-bottom: 0; transition: 
 .update-actions > :first-child { flex: 1; min-width: 0; margin-right: 8px; }
 .update-hint { color: var(--bc-ink-3); font-size: 12px; }
 .update-progress { display: flex; justify-content: space-between; margin-bottom: 6px; color: var(--bc-ink-2); font-size: 12px; line-height: 18px; }
-.about-cell { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; padding: 11px; border: 1px solid var(--bc-line); border-radius: 4px; }
-.about-cell > :first-child { min-width: 0; }
-.about-cell .MuiButton-root { flex-shrink: 0; width: 72px; }
-.about-value { display: flex; align-items: baseline; gap: 12px; height: 20px; margin-top: 2px; font-size: 13px; line-height: 20px; }
-.about-value .status-text > span { align-self: baseline; }
-.about-value .status-text:not([data-tone="err"]) { color: var(--bc-ink-2); }
+
+.settings-content { display: flex; flex-direction: column; color: var(--bc-ink); font-size: 13px; line-height: 20px; }
+.settings-content > * { flex-shrink: 0; }
+.settings-label { margin: 0 0 6px 16px; color: var(--bc-ink-3); font-size: 12px; }
+.settings-card + .settings-label { margin-top: 14px; }
+.settings-card { border: 1px solid var(--bc-line); border-radius: 12px; box-shadow: 0 1px 2px rgba(26,27,30,.03); }
+.settings-card b { font-weight: 600; }
+.settings-card small { display: block; color: var(--bc-ink-3); font-size: 12px; line-height: 18px; }
+.settings-card small[data-warning="true"] { color: var(--bc-warn); }
+.settings-row { display: flex; align-items: center; gap: 16px; min-height: 60px; padding: 9px 16px; }
+.settings-row + .settings-row { border-top: 1px solid var(--bc-line-soft); }
+.settings-row > div:first-of-type { flex: 1; min-width: 0; }
+.settings-row b { display: block; }
+.settings-row .MuiFormControl-root { width: 112px; }
+.settings-row .MuiButton-root { min-width: 78px; font-size: 12.5px; }
+.settings-row .status-text { display: flex; line-height: 18px; }
+.settings-row .led { width: 7px; height: 7px; }
+.about-hero { display: flex; align-items: center; gap: 16px; padding: 6px 16px 16px; }
+.about-hero b { font-size: 19px; line-height: 26px; font-weight: 600; letter-spacing: -.01em; }
+.about-hero span { margin-left: 10px; color: var(--bc-ink-3); font: 12.5px/20px var(--bc-mono); }
+.about-hero p { margin: 2px 0 0; color: var(--bc-ink-3); }
+.about-features { display: grid; grid-template-columns: repeat(3, 1fr); padding: 4px 0; line-height: 18px; }
+.about-features > div { display: grid; grid-template-columns: 18px 1fr; column-gap: 10px; padding: 10px 6px 10px 16px; }
+.about-features small { grid-column: 2; }
+.about-features .line-icon { color: var(--bc-ink-2); }
+.about-links { margin-top: 12px; }
+.about-links .MuiButton-root .MuiButton-endIcon > svg:first-child { font-size: 13px; }
+.about-foot { display: flex; justify-content: space-between; margin-top: auto; padding: 0 16px; color: var(--bc-ink-3); font-size: 12px; }

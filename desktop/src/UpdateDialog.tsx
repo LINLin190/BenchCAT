@@ -1,6 +1,6 @@
 import { Fragment } from "react";
 import { Button, Dialog, DialogActions, DialogTitle, IconButton, LinearProgress } from "@mui/material";
-import CloseRounded from "@mui/icons-material/CloseRounded";
+import { CloseIcon } from "./lineIcons";
 import packageInfo from "../package.json";
 import type { AvailableUpdate } from "./updater";
 
@@ -60,7 +60,7 @@ export function UpdateDialog({ open, state, update, progress, blockedReason, err
   return <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm" aria-labelledby="update-dialog-title">
     <DialogTitle id="update-dialog-title" sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", pb: 0 }}>
       {updating ? `正在更新到 v${update.version}` : state === "error" ? `v${update.version} 更新失败` : `发现新版本 v${update.version}`}
-      <IconButton size="small" className="close-end" aria-label={updating ? "后台运行" : "关闭更新"} onClick={onClose}><CloseRounded fontSize="small" /></IconButton>
+      <IconButton size="small" className="close-end" aria-label={updating ? "后台运行" : "关闭更新"} onClick={onClose}><CloseIcon fontSize="small" /></IconButton>
     </DialogTitle>
     <div className="update-meta">当前 v{packageInfo.version}{!Number.isNaN(published.getTime()) && ` · ${published.toLocaleDateString("sv-SE")} 发布`}</div>
     <div className="update-notes">
