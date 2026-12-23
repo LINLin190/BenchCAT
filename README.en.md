@@ -13,7 +13,9 @@ EtherCAT master communication is implemented by the in-repository Rust bus proce
 
 ## Why BenchCAT
 
-BenchCAT brings bus discovery, state diagnostics, ESC register inspection, and EEPROM maintenance into one desktop workflow while isolating hardware requests in one communication Worker. Its pages are Bus, Overview, Registers, EEPROM, Process data, CoE, and Settings.
+BenchCAT brings bus discovery, state diagnostics, ESC register inspection, and EEPROM maintenance into one desktop workflow while isolating hardware requests in one communication Worker. Its six pages are Bus, Overview, Registers, EEPROM, Process data, and CoE.
+
+Open **Settings → General** to configure communication and display preferences or check for updates. **Settings → About** shows the version, page descriptions, GitHub project and feedback links, and license information.
 
 | Concern | Implementation |
 | --- | --- |
@@ -89,7 +91,7 @@ The public workflow is `1. Automatic or manual scan -> 2. Select slave -> 3. Rea
 
 ## AL status codes
 
-Overview reads the ESC standard AL status register `0x0134` and shows the code, name, details, and troubleshooting action. Use **Settings -> AL status language** to switch between Chinese and English; the choice is persisted locally.
+Overview reads the ESC standard AL status register `0x0134` and shows the code, name, details, and troubleshooting action. Under **Settings → General → Display**, use **AL status language** to switch between Chinese and English. BenchCAT saves your choice locally.
 
 | Range/code | Meaning |
 | --- | --- |
