@@ -1340,7 +1340,7 @@ export default function App() {
       scanning={scanningNow} disabled={busy || eepromExclusive || status.cycle_running} onConnect={connect} onScan={scan} />;
 
   return <Box sx={{ display: "flex", height: "100vh", bgcolor: "background.default" }}>
-    <Box component="aside" className="sidebar">
+    <Box component="aside" className="app-sidebar">
       <div className="sidebar-brand"><img src={appIconUrl} alt="" />BenchCAT{previewMode && <Chip size="small" variant="outlined" label="预览" />}</div>
       <List component="nav" aria-label="页面" disablePadding>{pages.map(item => <ListItemButton key={item.key} className="sidebar-item" selected={page === item.key}
         disabled={(updateState === "preparing" && item.key !== page) || (eepromExclusive && item.key !== "eeprom")} onClick={() => navigate(item.key)}>

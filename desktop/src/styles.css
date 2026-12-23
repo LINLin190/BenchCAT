@@ -46,8 +46,8 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 
 /* ---------- Application shell ---------- */
 .line-icon { width: 18px; height: 18px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-.sidebar { --rail-ink-2: #4A4D53; --rail-ink-3: #74787E; display: flex; flex-direction: column; width: 272px; flex-shrink: 0; padding: 0 12px 10px; background: #F6F5F2; border-right: 1px solid #E4E4DF; color: var(--bc-ink); font-size: 13px; line-height: 20px; }
-.sidebar > * { flex-shrink: 0; }
+.app-sidebar { --rail-ink-2: #4A4D53; --rail-ink-3: #74787E; display: flex; flex-direction: column; width: 272px; flex-shrink: 0; padding: 0 12px 10px; background: #F6F5F2; border-right: 1px solid #E4E4DF; color: var(--bc-ink); font-size: 13px; line-height: 20px; }
+.app-sidebar > * { flex-shrink: 0; }
 .sidebar-brand { display: flex; align-items: center; gap: 10px; height: 60px; padding: 0 8px; font-size: 16px; font-weight: 600; letter-spacing: -.01em; }
 .sidebar-brand img { width: 26px; height: 26px; }
 .sidebar-item.MuiListItemButton-root { height: 34px; min-height: 0; padding: 0 10px; gap: 11px; color: var(--rail-ink-2); white-space: nowrap; }
@@ -67,7 +67,7 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .sidebar-states .state-selector-thumb { box-shadow: 0 1px 2px rgba(0,0,0,.12); }
 .sidebar-states .state-selector .MuiButton-root { padding: 0; font-size: 11px; }
 .sidebar-states .state-selector i { margin-left: 3px; font-style: normal; font-weight: 400; color: var(--rail-ink-2); }
-.sidebar > .slave-list { flex: 1 1 0; min-height: 0; overflow: hidden auto; scrollbar-width: thin; }
+.app-sidebar > .slave-list { flex: 1 1 0; min-height: 0; overflow: hidden auto; scrollbar-width: thin; }
 /* Fourteen compact rows fit the default window without scrolling. */
 .slave-list[data-compact="true"] .slave-item.MuiListItemButton-root { height: 28px; }
 .slave-item-position { width: 18px; flex-shrink: 0; text-align: center; font-size: 12px; font-weight: 400; color: var(--rail-ink-3); }
