@@ -1,4 +1,6 @@
+import { createElement } from "react";
 import { createTheme } from "@mui/material/styles";
+import { ChevronDownIcon, ErrorIcon, InfoIcon, SuccessIcon, WarningIcon } from "./lineIcons";
 
 // Design tokens. styles.css mirrors these as --bc-* variables for plain CSS rules.
 export const tokens = {
@@ -31,6 +33,7 @@ export const tokens = {
   shadowDialog: "0 24px 64px rgba(16,18,22,.20), 0 2px 8px rgba(16,18,22,.08)",
 };
 const t = tokens;
+const segment = { background: t.surface, boxShadow: "0 0 0 1px rgba(16,18,22,.08), 0 1px 2px rgba(16,18,22,.10)" };
 const focusRing = { outline: `2px solid ${t.accent}`, outlineOffset: 2 };
 
 export const theme = createTheme({
@@ -90,7 +93,7 @@ export const theme = createTheme({
         containedPrimary: { background: t.action, "&:hover": { background: t.actionHover }, "&:active": { background: t.actionPressed } },
         // Neutral secondary buttons; colour is kept for actions that carry a warning or error meaning.
         outlined: { background: t.surface, boxShadow: "0 1px 1px rgba(26,27,30,.04)", "&.Mui-disabled": { boxShadow: "none", borderColor: t.line, color: "#A9ACB1" } },
-        outlinedPrimary: { color: t.ink, borderColor: t.lineStrong, "&:hover": { background: t.hover, borderColor: "#BDBDB7" }, "&:active": { background: t.pressed } },
+        outlinedPrimary: { color: t.ink, borderColor: t.lineStrong, '&[aria-pressed="true"]': { background: t.selected, borderColor: t.action }, "&:hover": { background: t.hover, borderColor: "#BDBDB7" }, "&:active": { background: t.pressed } },
         outlinedWarning: { borderColor: "#E0C49A", "&:hover": { background: "#FFF7EA", borderColor: t.warn } },
         outlinedError: { borderColor: "#E9B6B0", "&:hover": { background: "#FDF0EE", borderColor: t.err } },
         text: { "&:hover": { background: t.hover } },
@@ -126,7 +129,7 @@ export const theme = createTheme({
       styleOverrides: {
         // Outer cells use the 16 px card inset so table text lines up with card titles.
         root: { padding: "7px 12px", fontSize: "0.78125rem", borderBottom: `1px solid ${t.lineSoft}`, "&:first-of-type": { paddingLeft: 16 }, "&:last-of-type": { paddingRight: 16 } },
-        head: { color: t.ink3, fontWeight: 600, fontSize: 12, background: t.well, borderBottom: `1px solid ${t.line}`, whiteSpace: "nowrap" },
+        head: { color: t.ink3, fontWeight: 400, fontSize: 12, background: t.surface, borderBottom: `1px solid ${t.line}`, whiteSpace: "nowrap" },
       },
     },
     MuiTableRow: { styleOverrides: { root: { "&.MuiTableRow-hover:hover": { background: t.well } } } },
@@ -147,12 +150,19 @@ export const theme = createTheme({
         { props: { variant: "filled", color: "primary" }, style: { background: t.track, color: t.ink } },
       ],
     },
-    MuiTabs: { styleOverrides: { root: { minHeight: 38 }, flexContainer: { minHeight: 38 }, indicator: { height: 2, background: t.action } } },
+    // Tabs and toggle groups are one control: a white block, 3px inside a recessed track.
+    MuiTabs: {
+      styleOverrides: {
+        root: { minHeight: 30, height: 30, padding: 3, borderRadius: 8, background: t.track },
+        flexContainer: { minHeight: 24 },
+        indicator: { bottom: 0, height: 24, borderRadius: 6, transition: "left 180ms ease-out, width 180ms ease-out", pointerEvents: "none", ...segment },
+      },
+    },
     MuiTab: {
       styleOverrides: {
         root: {
-          minHeight: 38, padding: "6px 12px", fontSize: 13, fontWeight: 400, color: t.ink3,
-          "&.Mui-selected": { color: t.ink, fontWeight: 600 }, "&:hover": { color: t.ink },
+          zIndex: 1, minWidth: 0, minHeight: 24, padding: "2px 10px", borderRadius: 6, fontSize: 12, fontWeight: 400, color: t.ink3, transition: "color 160ms ease-out",
+          "&.Mui-selected": { color: t.ink, fontWeight: 600 }, "&:hover": { color: t.ink }, "&.Mui-focusVisible": { outlineOffset: -2 },
           "& > .MuiTab-icon.MuiTab-icon": { marginRight: 6 },
         },
       },
@@ -181,15 +191,16 @@ export const theme = createTheme({
     MuiInputAdornment: { styleOverrides: { root: { "& .MuiTypography-root": { fontSize: 12.5 } } } },
     MuiInputLabel: { styleOverrides: { root: { fontSize: 13 }, sizeSmall: { fontSize: 12.5, lineHeight: "20px", "&.MuiInputLabel-outlined": { transform: "translate(10px, 5px) scale(1)" }, "&.MuiInputLabel-outlined.MuiInputLabel-shrink": { transform: "translate(10px, -9px) scale(0.75)" } } } },
     MuiFormHelperText: { styleOverrides: { root: { fontSize: 11.5, marginLeft: 0, marginRight: 0 } } },
-    MuiSelect: { styleOverrides: { select: { minHeight: 20, lineHeight: "20px" }, icon: { color: t.ink3 } } },
+    MuiSelect: { defaultProps: { IconComponent: ChevronDownIcon }, styleOverrides: { select: { minHeight: 20, lineHeight: "20px" }, icon: { top: "calc(50% - 9px)", fontSize: 18, color: t.ink3 } } },
     MuiAlert: {
+      defaultProps: { iconMapping: { error: createElement(ErrorIcon), warning: createElement(WarningIcon), success: createElement(SuccessIcon), info: createElement(InfoIcon) } },
       styleOverrides: {
         root: { borderRadius: 10, padding: "4px 14px", fontSize: 12.5, alignItems: "center", border: "1px solid transparent" },
         icon: { padding: "6px 0", marginRight: 10, "& svg": { fontSize: 18 } },
         message: { padding: "6px 0" },
         action: { paddingTop: 0, marginRight: -8 },
         standardInfo: { background: "#EEF4FB", borderColor: "#CFE0F3", color: "#16324F", "& .MuiAlert-icon": { color: t.accent } },
-        standardSuccess: { background: "#F3F8F5", borderColor: "#CFE0D6", color: "#123D24", "& .MuiAlert-icon": { color: t.ok } },
+        standardSuccess: { background: t.surface, borderColor: t.line, color: t.ink, "& .MuiAlert-icon": { color: t.ok } },
         standardWarning: { background: "#FFF7E8", borderColor: "#F0D9AE", color: "#4A3000", "& .MuiAlert-icon": { color: t.warn } },
         standardError: { background: "#FDF1EF", borderColor: "#F2CDC8", color: "#5A140D", "& .MuiAlert-icon": { color: t.err } },
       },
@@ -217,11 +228,21 @@ export const theme = createTheme({
         },
       },
     },
+    MuiToggleButtonGroup: {
+      styleOverrides: {
+        root: { height: 30, padding: 3, borderRadius: 8, background: t.track },
+        grouped: {
+          "&.MuiToggleButton-root": { height: 24, minWidth: 44, margin: 0, padding: "0 10px", border: 0, borderRadius: 6, background: "transparent" },
+          "&.MuiToggleButton-root.Mui-selected": segment,
+        },
+      },
+    },
+    // On its own a toggle looks like an outlined button, pressed or not.
     MuiToggleButton: {
       styleOverrides: {
         root: {
-          color: t.ink3, borderColor: t.lineStrong, fontWeight: 600, textTransform: "none",
-          "&.Mui-selected": { background: t.pressed, color: t.ink }, "&.Mui-selected:hover": { background: "#E3E2DD" },
+          padding: "3px 10px", color: t.ink3, background: t.surface, borderColor: t.lineStrong, fontSize: 12, fontWeight: 600, textTransform: "none", "&:hover": { background: t.hover },
+          "&.Mui-selected, &.Mui-selected:hover": { background: t.selected, borderColor: t.action, color: t.ink },
         },
       },
     },

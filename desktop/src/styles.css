@@ -285,6 +285,16 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .ov-eeprom-details { display: grid; gap: 16px; }
 .ov-disclosure.MuiButton-root { min-height: 26px; padding: 2px 6px; margin-left: -6px; font-weight: 600; font-size: 12.5px; color: var(--bc-accent); }
 .ov-disclosure.MuiButton-root:hover { background: var(--bc-selected); }
+/* Label beside a text field instead of on its border. An error goes into the field as an end adornment (.field-error),
+   so neither the field nor the row changes size. */
+.label-left.MuiFormControl-root { flex-direction: row; align-items: center; gap: 8px; }
+.label-left > .MuiInputLabel-root.MuiInputLabel-root { position: static; flex-shrink: 0; max-width: none; overflow: visible; transform: none; color: var(--bc-ink-3); font-size: 12px; pointer-events: auto; }
+.label-left > .MuiInputBase-root { flex: 1; min-width: 0; }
+.label-left .MuiOutlinedInput-notchedOutline { top: 0; }
+.label-left .MuiOutlinedInput-notchedOutline > legend { display: none; }
+.field-error { flex-shrink: 0; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--bc-err); font-size: 12px; }
+/* A text field whose label is on its left keeps this distance from the next one. */
+.label-left + .label-left { margin-left: 8px; }
 /* A text button that ends a row lets its padding hang into the gutter so its label meets the 16px content edge. */
 .text-action-end.MuiButton-root { margin-right: -12px; }
 .text-action-start.MuiButton-root { margin-left: -12px; }
@@ -295,12 +305,8 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 
 /* ---------- Registers ---------- */
 /* Register segments stay anchored and share a single sliding selection surface. */
-.coe-toolbar .register-view-tabs { flex-shrink: 0; width: 300px; min-height: 30px; padding: 3px; background: var(--bc-track); border-radius: 8px; }
-.register-view-tabs .MuiTabs-flexContainer { min-height: 24px; }
-.register-view-tabs .MuiTab-root { z-index: 1; flex: 1; min-width: 0; min-height: 24px; padding: 2px 10px; font-size: 12px; border-radius: 6px; color: var(--bc-ink-3); transition: color 160ms ease-out; }
-.register-view-tabs .MuiTab-root.Mui-selected { background: transparent; color: var(--bc-ink); }
-.register-view-tabs .MuiTab-root.Mui-focusVisible { outline-offset: -2px; }
-.register-view-tabs .MuiTabs-indicator { bottom: 0; height: 24px; border-radius: 6px; background: var(--bc-surface); box-shadow: 0 0 0 1px rgba(16,18,22,.08), 0 1px 2px rgba(16,18,22,.10); transition: left 180ms ease-out, width 180ms ease-out; pointer-events: none; }
+.coe-toolbar .register-view-tabs { flex-shrink: 0; width: 300px; }
+.register-view-tabs .MuiTab-root { flex: 1; }
 .coe-toolbar .register-search .MuiInputBase-root { height: 30px; }
 .register-table th { background: var(--bc-surface); }
 .register-table .register-address { color: var(--bc-ink); white-space: pre-line; line-height: 14px; }
@@ -576,7 +582,6 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 /* PDO assignment */
 .assignment-open { margin-left: auto; }
 .assignment-open .MuiButton-root, .assignment-actions .MuiButton-root { height: 30px; white-space: nowrap; }
-.assignment-open .MuiButton-root[aria-pressed="true"] { background: var(--bc-selected); border-color: var(--bc-action); }
 .data-details.assignment { display: flex; flex-direction: column; overflow: hidden; padding: 0; }
 .assignment-head, .assignment-info { padding: 16px 16px 12px; border-bottom: 1px solid var(--bc-line-soft); }
 .assignment-info { color: var(--bc-ink-2); }
