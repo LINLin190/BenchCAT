@@ -28,7 +28,7 @@ import {
   Tooltip,
   Typography,
 } from "@mui/material";
-import { MemoryRounded, SaveAltRounded, EditRounded, FolderOpenRounded } from "@mui/icons-material";
+import { ChipIcon, DownloadIcon, EditIcon, FolderOpenIcon } from "./lineIcons";
 import { operationStore } from "./operationStore";
 import { EepromDataView } from "./EepromDataView";
 import { messageTime } from "./messageHistory";
@@ -87,11 +87,11 @@ function EepromSummaryColumn({ title, tag, rows, config, configLabel, configTag,
   const parsed = normalizeConfigData(config);
   const comparison = normalizeConfigData(compareConfig ?? "");
   const decoded = decodeConfigData(config);
-  return <Card className="eeprom-summary" variant="outlined" sx={dragOver ? { borderColor: "primary.main", bgcolor: "var(--bc-selected)" } : undefined}>
+  return <Card className="eeprom-summary" variant="outlined" sx={dragOver ? { borderColor: "var(--bc-action)", bgcolor: "var(--bc-selected)" } : undefined}>
     <Stack direction="row" className="eeprom-summary-head">
       <Typography fontSize={13.5} fontWeight={600} noWrap>{title}</Typography>{tag}
       {headerActions && <Box sx={{ flex: 1 }} />}
-      {dragOver && <Typography variant="caption" color="primary.main" aria-live="polite" sx={{ whiteSpace: "nowrap" }}>松开以加载 XML/BIN</Typography>}
+      {dragOver && <Typography variant="caption" color="var(--bc-action)" aria-live="polite" sx={{ whiteSpace: "nowrap" }}>松开以加载 XML/BIN</Typography>}
       {headerActions}
     </Stack>
     {warning}
@@ -473,17 +473,17 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
               </Stack>
               <Stack direction="row" alignItems="center" gap={1}>
                 <Tooltip title={readBlocker}><span><Button variant="outlined" size="small" disableRipple={false} disabled={readDisabled} onClick={() => void readFull()}>读取</Button></span></Tooltip>
-                <Tooltip title={readBlocker || "按所选范围重新读取并导出"}><span><Button variant="outlined" size="small" disableRipple={false} startIcon={<SaveAltRounded />} disabled={readDisabled} onClick={() => void exportBin()}>导出 BIN</Button></span></Tooltip>
+                <Tooltip title={readBlocker || "按所选范围重新读取并导出"}><span><Button variant="outlined" size="small" disableRipple={false} startIcon={<DownloadIcon />} disabled={readDisabled} onClick={() => void exportBin()}>导出 BIN</Button></span></Tooltip>
               </Stack>
             </>} />
           <EepromSources recent={recentEsi} current={sourceEntry} disabled={sourceDisabled} active={fileDropEnabled} onChoose={selectFile} onSelect={selectSource} onRemoveRecent={removeRecentSource}>
             {({ listButton, revealButton, warning }) => <EepromSummaryColumn title="待烧录目标"
               headerActions={listButton} warning={warning} dragOver={sourceDragOver}
               footer={<>
-                <Stack component="label" direction="row" alignItems="center" gap={1} sx={{ flexShrink: 0 }}><Switch size="small" checked={autoResetEsc} disabled={operationInProgress || deviceOperationsBlocked} onChange={(event) => onAutoResetChange(event.target.checked)} inputProps={{ "aria-label": "写入后复位 ESC" }} /><Typography variant="body2">写入后复位 ESC</Typography></Stack>
-                <Tooltip title={blockers.join("；")}><span><Button size="small" variant="contained" disableRipple={false} disabled={!canFlash} startIcon={<MemoryRounded />} onClick={() => void flash()}>烧录 EEPROM</Button></span></Tooltip>
+                <Stack component="label" direction="row" alignItems="center" gap={1} sx={{ flexShrink: 0 }}><Switch size="small" checked={autoResetEsc} disabled={operationInProgress || deviceOperationsBlocked} onChange={(event) => onAutoResetChange(event.target.checked)} inputProps={{ "aria-label": "烧录后复位 ESC" }} /><Typography variant="body2">烧录后复位 ESC</Typography></Stack>
+                <Tooltip title={blockers.join("；")}><span><Button size="small" variant="contained" disableRipple={false} disabled={!canFlash} startIcon={<ChipIcon />} onClick={() => void flash()}>烧录 EEPROM</Button></span></Tooltip>
               </>}
-              emptyState={!esi && !bin ? <Stack spacing={0.75} alignItems="center" justifyContent="center" sx={{ flex: 1, minHeight: 100, p: 3, textAlign: "center" }}><Button size="small" variant="outlined" disableRipple={false} startIcon={<FolderOpenRounded />} disabled={sourceDisabled} onClick={() => void selectFile()}>选择 XML/BIN</Button>{!dragOver && <Typography variant="body2" color="text.secondary">选择或拖入 XML/BIN 文件</Typography>}</Stack> : undefined}
+              emptyState={!esi && !bin ? <Stack spacing={0.75} alignItems="center" justifyContent="center" sx={{ flex: 1, minHeight: 100, p: 3, textAlign: "center" }}><Button size="small" variant="outlined" disableRipple={false} startIcon={<FolderOpenIcon />} disabled={sourceDisabled} onClick={() => void selectFile()}>选择 XML/BIN</Button>{!dragOver && <Typography variant="body2" color="text.secondary">选择或拖入 XML/BIN 文件</Typography>}</Stack> : undefined}
               configInput={configEditing ? <TextField fullWidth autoFocus size="small" value={configDraft} disabled={configSaving || operationInProgress || deviceOperationsBlocked} error={Boolean(configDataResult.error || configSaveError)}
                 onChange={(event) => { setConfigDraft(event.target.value.toUpperCase()); setConfigSaveError(""); }}
                 onBlur={() => setConfigDraft(draft => draft === undefined ? undefined : normalizeConfigData(draft).formatted ?? draft)}
@@ -491,7 +491,7 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
               configAction={configEditing ? <>
                 <Button size="small" sx={{ minWidth: 48 }} disabled={configSaving} onClick={cancelConfigEdit}>取消</Button>
                 <Button size="small" variant="contained" startIcon={configSaving ? <CircularProgress size={14} color="inherit" /> : undefined} disabled={configSaving || operationInProgress || deviceOperationsBlocked || Boolean(configDataResult.error)} onClick={() => void saveConfig()}>保存到 XML</Button>
-              </> : esi && ordinal >= 0 ? <Button size="small" className="text-action-end" startIcon={<EditRounded />} disabled={operationInProgress || deviceOperationsBlocked} onClick={() => setConfigDraft(configData)}>编辑</Button> : undefined}
+              </> : esi && ordinal >= 0 ? <Button size="small" className="text-action-end" startIcon={<EditIcon />} disabled={operationInProgress || deviceOperationsBlocked} onClick={() => setConfigDraft(configData)}>编辑</Button> : undefined}
               configNotice={configEditing ? "保存会修改当前设备型号的 ConfigData" : undefined}
               configError={configEditing ? configSaveError || configDataResult.error : undefined}
               config={effectiveConfig} configTag={configUnsaved && <span className="state-tag eeprom-unsaved" data-tone="warn">未保存</span>} compareConfig={actualConfig} placeholder={bin ? "BIN 按原始字节写入，不编辑 ConfigData" : ordinal < 0 && esi ? "请选择设备型号" : "选择 XML 后显示配置"}

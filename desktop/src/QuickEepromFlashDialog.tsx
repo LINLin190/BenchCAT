@@ -5,9 +5,9 @@ import {
   MenuItem, TextField, Tooltip, Typography,
 } from "@mui/material";
 import {
-  DeleteOutlineRounded, FolderOpenRounded, HistoryRounded, MemoryRounded, SaveRounded,
-  RefreshRounded, StarOutlineRounded, StarRounded,
-} from "@mui/icons-material";
+  TrashIcon, FolderOpenIcon, HistoryIcon, ChipIcon, SaveIcon,
+  RefreshIcon, StarIcon, StarFilledIcon,
+} from "./lineIcons";
 import { BridgeRequestError, bridgeRequest, onFileDrop, pickFile, revealPath } from "./api";
 import {
   addFixedEsiEntry, flashProblem, resetCycleBlocker, fixedEsiEntries, fixedEsiKey, hexByte, hexWord, loadFixedEsiState, loadFlashHistory,
@@ -478,7 +478,7 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
   useEffect(() => { setVisibleCount(50); }, [search, tab, fixedEntries, history, open]);
 
   // The reset switch is only on the EEPROM page.
-  const resetBlocker = autoResetEsc && resetCycleBlocker(status.cycle_positions, slave?.position) && "请先停止周期通信，或到 EEPROM 页关闭“写入后复位 ESC”";
+  const resetBlocker = autoResetEsc && resetCycleBlocker(status.cycle_positions, slave?.position) && "请先停止周期通信，或到 EEPROM 页关闭“烧录后复位 ESC”";
   const blocker = operationInProgress ? "EEPROM 操作正在执行"
     : configSaving ? "正在修改 XML 文件"
     : inCycle ? (switchToSafeOp ? `从站 ${position} ${slave?.state === 8 ? "处于 OP" : "正在周期通信"}，不能烧录` : "周期通信运行中，请先停止")
@@ -601,7 +601,7 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
         onClick={() => void loadFile(path, itemOrdinal)}
         onDoubleClick={() => void openXmlLocation(path)}
         title={`${path}\n双击打开文件位置`}
-        sx={{ alignItems: "flex-start", gap: 1, borderRadius: 1, border: 1, borderColor: selected ? "primary.main" : "transparent", p: "7px 32px 7px 10px", "& > .esi-icon": { mt: "3px" } }}
+        sx={{ alignItems: "flex-start", gap: 1, borderRadius: 1, p: "8px 33px 8px 11px", "& > .esi-icon": { mt: "3px" } }}
       >
         <EsiIcon icon={icon} />
         <EepromFileText path={path} showPath={showPath} byteSize={byteSize} device={itemOrdinal >= 0 ? deviceName : undefined} productCode={productCode} configData={sourceConfig}>
@@ -609,8 +609,8 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
         </EepromFileText>
       </ListItemButton>
       <Stack sx={{ position: "absolute", top: 3, right: 4 }}>
-        {recent ? <Tooltip title={inFixedList ? "取消收藏" : "添加到收藏列表"}><span className={inFixedList ? undefined : "eeprom-hover-action"}><IconButton size="small" disabled={operationInProgress || configSaving} aria-label={inFixedList ? "取消收藏" : "添加到收藏列表"} onClick={() => inFixedList ? removeFixed(item) : favoriteHistory(item as FlashHistoryEntry)}>{inFixedList ? <StarRounded fontSize="small" /> : <StarOutlineRounded fontSize="small" />}</IconButton></span></Tooltip> : <Tooltip title="取消收藏（不删除文件）"><span className="eeprom-hover-action" data-keep><IconButton size="small" disabled={operationInProgress || configSaving} aria-label="取消收藏" onClick={() => removeFixed(item)}><StarRounded fontSize="small" /></IconButton></span></Tooltip>}
-        {recent && <Tooltip title="删除记录（不删除文件）"><span className="eeprom-hover-action"><IconButton size="small" disabled={operationInProgress || configSaving} aria-label={`删除记录 ${fileName(path)}`} onClick={() => setHistory(current => removeFlashHistory(item, current))}><DeleteOutlineRounded fontSize="small" /></IconButton></span></Tooltip>}
+        {recent ? <Tooltip title={inFixedList ? "取消收藏" : "添加到收藏列表"}><span className={inFixedList ? undefined : "eeprom-hover-action"}><IconButton size="small" disabled={operationInProgress || configSaving} aria-label={inFixedList ? "取消收藏" : "添加到收藏列表"} onClick={() => inFixedList ? removeFixed(item) : favoriteHistory(item as FlashHistoryEntry)}>{inFixedList ? <StarFilledIcon fontSize="small" /> : <StarIcon fontSize="small" />}</IconButton></span></Tooltip> : <Tooltip title="取消收藏（不删除文件）"><span className="eeprom-hover-action" data-keep><IconButton size="small" disabled={operationInProgress || configSaving} aria-label="取消收藏" onClick={() => removeFixed(item)}><StarFilledIcon fontSize="small" /></IconButton></span></Tooltip>}
+        {recent && <Tooltip title="删除记录（不删除文件）"><span className="eeprom-hover-action"><IconButton size="small" disabled={operationInProgress || configSaving} aria-label={`删除记录 ${fileName(path)}`} onClick={() => setHistory(current => removeFlashHistory(item, current))}><TrashIcon fontSize="small" /></IconButton></span></Tooltip>}
       </Stack>
     </Box>;
   }, [bin?.path, esi, fixedIndex, libraryIcons, displayedIndex, operationInProgress, configSaving, loadFile, openXmlLocation, favoriteHistory, removeFixed]);
@@ -639,32 +639,32 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
         : header.sii_error ? `EEPROM 内容${header.crc_valid ? "无效" : "校验错误"}，可重新烧录` : undefined;
 
   return <Dialog open={open} onClose={handleClose} fullWidth maxWidth="lg" transitionDuration={0} disableEscapeKeyDown={operationInProgress || configSaving}
-    PaperProps={{ sx: { m: "28px", width: 1080, maxWidth: "calc(100vw - 56px)", height: 780, maxHeight: "calc(100vh - 56px)", borderRadius: 1.5, overflow: "hidden", outline: dragOver ? "2px solid var(--bc-accent)" : undefined } }}>
+    PaperProps={{ sx: { m: "28px", width: 1080, maxWidth: "calc(100vw - 56px)", height: 780, maxHeight: "calc(100vh - 56px)", borderRadius: 1.5, overflow: "hidden", outline: dragOver ? "2px solid var(--bc-action)" : undefined } }}>
     <DialogTitle sx={{ py: 1.35, px: 2 }}>快速烧录 EEPROM</DialogTitle>
     <Divider />
     <DialogContent sx={{ p: 0, overflow: "hidden" }}>
       <Box sx={{ display: "grid", gridTemplateColumns: "314px minmax(0, 1fr)", height: "100%", minHeight: 0 }}>
         <Box sx={{ borderRight: 1, borderColor: "divider", display: "flex", flexDirection: "column", minHeight: 0, bgcolor: "var(--bc-well)" }}>
-          <Tabs value={tab} onChange={(_, value: 0 | 1) => { setTab(value); saveQuickFlashTab(value); }} variant="fullWidth" sx={{ minHeight: 40, bgcolor: "background.paper" }}>
-            <Tab disableRipple={false} icon={<HistoryRounded sx={{ fontSize: 18 }} />} iconPosition="start" label={`最近烧录 ${history.length || ""}`} sx={{ minHeight: 40, py: 0.7, fontSize: 12.5 }} />
-            <Tab disableRipple={false} icon={<StarRounded sx={{ fontSize: 18 }} />} iconPosition="start" label={`收藏列表 ${fixedEntries.length || ""}`} sx={{ minHeight: 40, py: 0.7, fontSize: 12.5 }} />
+          <Tabs value={tab} onChange={(_, value: 0 | 1) => { setTab(value); saveQuickFlashTab(value); }} variant="fullWidth" sx={{ m: 1, flexShrink: 0 }}>
+            <Tab disableRipple={false} icon={<HistoryIcon sx={{ fontSize: 18 }} />} iconPosition="start" label={`最近烧录 ${history.length || ""}`} />
+            <Tab disableRipple={false} icon={<StarIcon sx={{ fontSize: 18 }} />} iconPosition="start" label={`收藏列表 ${fixedEntries.length || ""}`} />
           </Tabs>
-          <Box sx={{ p: 1 }}><TextField fullWidth size="small" placeholder="搜索文件、设备型号、Product" value={query} onChange={(event) => setQuery(event.target.value)} InputProps={{ startAdornment: searchIcon }} sx={{ "& .MuiInputBase-input": { py: 0.8, fontSize: 12.5 } }} /></Box>
+          <Box sx={{ px: 1, pb: 1 }}><TextField fullWidth size="small" placeholder="搜索文件、设备型号、Product" value={query} onChange={(event) => setQuery(event.target.value)} InputProps={{ startAdornment: searchIcon }} sx={{ "& .MuiInputBase-input": { py: 0.8, fontSize: 12.5 } }} /></Box>
           <List dense sx={{ px: 1, pb: 1, overflow: "auto", flex: 1 }}>
             {sourceRows}
             {tab === 1 && filteredLibrary.length > visibleCount && <Button fullWidth size="small" onClick={() => setVisibleCount(count => count + 50)}>显示更多（{visibleCount} / {filteredLibrary.length}）</Button>}
-            {tab === 0 && filteredHistory.length === 0 && <Box sx={{ py: 7, px: 2, textAlign: "center", color: "text.secondary" }}><HistoryRounded sx={{ opacity: 0.3, fontSize: 38 }} /><Typography fontWeight={600}>{search && history.length ? "没有匹配的文件" : "暂无最近烧录"}</Typography><Typography variant="caption">成功烧录后保留最近 {FLASH_HISTORY_LIMIT} 个文件，同一路径只显示最新记录</Typography></Box>}
-            {tab === 1 && filteredLibrary.length === 0 && <Box sx={{ py: 7, px: 2, textAlign: "center", color: "text.secondary" }}><StarRounded sx={{ opacity: 0.3, fontSize: 38 }} /><Typography fontWeight={600}>{search && fixedEntries.length ? "没有匹配的文件" : "收藏列表为空"}</Typography><Typography variant="caption">{library.directory || "未找到收藏目录"}</Typography></Box>}
+            {tab === 0 && filteredHistory.length === 0 && <Box sx={{ py: 7, px: 2, textAlign: "center", color: "text.secondary" }}><HistoryIcon sx={{ opacity: 0.3, fontSize: 38 }} /><Typography fontWeight={600}>{search && history.length ? "没有匹配的文件" : "暂无最近烧录"}</Typography><Typography variant="caption">成功烧录后保留最近 {FLASH_HISTORY_LIMIT} 个文件，同一路径只显示最新记录</Typography></Box>}
+            {tab === 1 && filteredLibrary.length === 0 && <Box sx={{ py: 7, px: 2, textAlign: "center", color: "text.secondary" }}><StarIcon sx={{ opacity: 0.3, fontSize: 38 }} /><Typography fontWeight={600}>{search && fixedEntries.length ? "没有匹配的文件" : "收藏列表为空"}</Typography><Typography variant="caption">{library.directory || "未找到收藏目录"}</Typography></Box>}
           </List>
           {library.errors.length > 0 && tab === 1 && <Alert severity="warning" sx={{ m: 1, mt: 0 }}>{library.errors.length} 个文件无法加载</Alert>}
           <Box sx={{ p: 1, borderTop: 1, borderColor: "divider", bgcolor: dragOver ? "var(--bc-selected)" : "background.paper" }}>
-            <Stack direction="row" gap={0.5}><Button fullWidth size="small" variant="outlined" disableRipple={false} startIcon={<FolderOpenRounded />} disabled={operationInProgress || configSaving} onClick={chooseFile}>选择 XML/BIN</Button><Tooltip title="刷新收藏列表"><span><IconButton size="small" sx={{ width: 30, height: 30, border: "1px solid var(--bc-line-strong)", bgcolor: "background.paper" }} aria-label="刷新收藏列表" disabled={operationInProgress || configSaving} onClick={() => void refreshLibrary()}><RefreshRounded fontSize="small" /></IconButton></span></Tooltip></Stack>
-            <Typography variant="caption" color={dragOver ? "primary.main" : "text.secondary"} display="block" textAlign="center" aria-live="polite" sx={{ mt: 0.5 }}>{operationInProgress || configSaving ? "操作进行中，不可切换文件" : dragOver ? "松开以加载 XML/BIN" : "也可将 XML/BIN 拖入此窗口"}</Typography>
+            <Stack direction="row" gap={0.5}><Button fullWidth size="small" variant="outlined" disableRipple={false} startIcon={<FolderOpenIcon />} disabled={operationInProgress || configSaving} onClick={chooseFile}>选择 XML/BIN</Button><Tooltip title="刷新收藏列表"><span><IconButton size="small" sx={{ width: 30, height: 30, border: "1px solid var(--bc-line-strong)", bgcolor: "background.paper" }} aria-label="刷新收藏列表" disabled={operationInProgress || configSaving} onClick={() => void refreshLibrary()}><RefreshIcon fontSize="small" /></IconButton></span></Tooltip></Stack>
+            <Typography variant="caption" color={dragOver ? "var(--bc-action)" : "text.secondary"} display="block" textAlign="center" aria-live="polite" sx={{ mt: 0.5 }}>{operationInProgress || configSaving ? "操作进行中，不可切换文件" : dragOver ? "松开以加载 XML/BIN" : "也可将 XML/BIN 拖入此窗口"}</Typography>
           </Box>
         </Box>
 
         <div className="quick-flash">
-          {progress && operationInProgress && <Box sx={{ px: 1.5, py: 0.5, borderRadius: 1, bgcolor: "var(--bc-selected)", border: 1, borderColor: "primary.light" }}>
+          {progress && operationInProgress && <Box sx={{ px: 1.5, py: 0.5, borderRadius: 1, bgcolor: "var(--bc-selected)", border: 1, borderColor: "var(--bc-line)" }}>
             <Stack direction="row" alignItems="center" gap={2}>
               <Typography fontWeight={600}>{progress.stage}</Typography>
               <Typography variant="caption" color="text.secondary" sx={{ flex: 1 }}>{progress.detail}</Typography>
@@ -688,7 +688,7 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
               <SummaryRow label="Product Code">{identity ? hex(identity.product_code, 8) : "未知"}</SummaryRow>
               <SummaryRow label="Revision">{identity ? hex(identity.revision, 8) : "未知"}</SummaryRow>
             </Card>
-            <Card className="eeprom-summary" variant="outlined" sx={dragOver ? { borderColor: "primary.main", bgcolor: "var(--bc-selected)" } : undefined}>
+            <Card className="eeprom-summary" variant="outlined" sx={dragOver ? { borderColor: "var(--bc-action)", bgcolor: "var(--bc-selected)" } : undefined}>
               <div className="eeprom-summary-head">待烧录目标{target && <span>XML · {target.size} B</span>}</div>
               {path ? <>
                 <SummaryRow label="文件"><Typography title={path} fontSize={12.5} fontWeight={600}>{fileName(path)}</Typography></SummaryRow>
@@ -709,8 +709,8 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
                 <SummaryRow label="Product Code">{currentDevice ? <TargetIdentity value={currentDevice.product_code} current={identity?.product_code} /> : "—"}</SummaryRow>
                 <SummaryRow label="Revision">{currentDevice ? <TargetIdentity value={Number(currentDevice.revision ?? currentDevice.revision_number ?? 0)} current={identity?.revision} /> : "—"}</SummaryRow>
               </> : <Stack alignItems="center" justifyContent="center" gap={1} aria-live="polite" sx={{ gridRow: "span 5", px: 2, textAlign: "center", color: "text.secondary" }}>
-                <Button size="small" variant="outlined" startIcon={<FolderOpenRounded />} disabled={operationInProgress || configSaving} onClick={chooseFile}>选择 XML/BIN</Button>
-                <Typography fontWeight={600} color={dragOver ? "primary.main" : undefined}>{dragOver ? "松开以加载 XML/BIN" : sourcePath ? fileName(sourcePath) : "选择文件，或将 XML/BIN 拖入此窗口"}</Typography>
+                <Button size="small" variant="outlined" startIcon={<FolderOpenIcon />} disabled={operationInProgress || configSaving} onClick={chooseFile}>选择 XML/BIN</Button>
+                <Typography fontWeight={600} color={dragOver ? "var(--bc-action)" : undefined}>{dragOver ? "松开以加载 XML/BIN" : sourcePath ? fileName(sourcePath) : "选择文件，或将 XML/BIN 拖入此窗口"}</Typography>
                 <Typography variant="body2">{!slave ? "请先连接网卡并扫描从站" : sourcePath && loading ? "正在加载烧录文件…" : "XML 可临时修改 ConfigData；BIN 按原始内容写入"}</Typography>
                 {(loading || initialSource) && <CircularProgress size={22} />}
               </Stack>}
@@ -735,7 +735,7 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
                 onChange={(event) => { requestRef.current += 1; generatedConfigRef.current = ""; setConfigData(event.target.value.toUpperCase()); setTarget(undefined); }}
                 onBlur={() => parsedConfig.formatted && setConfigData(parsedConfig.formatted)}
                 inputProps={{ "aria-label": "快速烧录 ConfigData", className: "mono", spellCheck: false }} FormHelperTextProps={{ sx: { fontSize: 12, mt: 0.45 } }} />
-              <Button size="small" sx={{ flexShrink: 0, pr: 0 }} startIcon={configSaving ? <CircularProgress size={14} color="inherit" /> : <SaveRounded />} disabled={operationInProgress || configSaving || loading || ordinal < 0 || Boolean(parsedConfig.error) || parsedConfig.formatted === originalConfigData} onClick={() => void saveConfigToFile()}>保存到 XML</Button>
+              <Button size="small" sx={{ flexShrink: 0, pr: 0 }} startIcon={configSaving ? <CircularProgress size={14} color="inherit" /> : <SaveIcon />} disabled={operationInProgress || configSaving || loading || ordinal < 0 || Boolean(parsedConfig.error) || parsedConfig.formatted === originalConfigData} onClick={() => void saveConfigToFile()}>保存到 XML</Button>
             </Stack> : null}
           </ConfigDataComparison>}
         </div>
@@ -745,9 +745,9 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
     <DialogActions sx={{ px: 2, py: 1, justifyContent: "space-between" }}>
       <Button className="text-action-start" disabled={(!bin && (!esi || ordinal < 0 || (Boolean(parsedConfig.error) && configData !== originalConfigData))) || operationInProgress || loading || configSaving} onClick={() => onOpenDetails({ path: bin?.path ?? esi!.path, ordinal: bin ? -1 : ordinal, configData: bin ? "" : configData })}>进入 EEPROM 详情</Button>
       <Stack direction="row" gap={1} alignItems="center">
-        <Typography variant="caption" color={stateError ? "error" : "text.secondary"} role={stateError ? "alert" : undefined} sx={{ maxWidth: 420, textAlign: "right" }}>{stateError || blocker || (autoResetEsc ? "烧录后自动复位 ESC" : "烧录后不复位 ESC")}</Typography>
+        <Typography variant="caption" color={stateError ? "error" : "text.secondary"} role={stateError ? "alert" : undefined} sx={{ maxWidth: 420, textAlign: "right" }}>{stateError || blocker || (autoResetEsc ? "烧录后复位 ESC" : "烧录后不复位 ESC")}</Typography>
         {switchToSafeOp && <Button size="small" variant="outlined" className="quick-flash-safeop" disabled={stateRequestBlocked || operationInProgress || configSaving} onClick={switchToSafeOp}>切换到 SAFEOP</Button>}
-        <Button disabled={operationInProgress || configSaving} onClick={() => handleClose()}>取消</Button><Button variant="contained" disableRipple={false} startIcon={operationInProgress ? <CircularProgress size={16} color="inherit" /> : <MemoryRounded />} disabled={Boolean(blocker)} onClick={flash}>烧录</Button>
+        <Button disabled={operationInProgress || configSaving} onClick={() => handleClose()}>取消</Button><Button variant="contained" disableRipple={false} startIcon={operationInProgress ? <CircularProgress size={16} color="inherit" /> : <ChipIcon />} disabled={Boolean(blocker)} onClick={flash}>烧录</Button>
       </Stack>
     </DialogActions>
   </Dialog>;

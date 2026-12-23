@@ -160,7 +160,6 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .panel-head-title { font-size: 14px !important; font-weight: 600 !important; }
 .panel-head .MuiButton-root, .eeprom-summary-head .MuiButton-root { height: 28px; min-height: 28px; padding-block: 0; }
 .section-label { color: var(--bc-ink-3); font-size: 12px !important; font-weight: 400 !important; letter-spacing: 0; text-transform: none !important; white-space: nowrap; }
-.data-surface { background: var(--bc-well); border: 1px solid var(--bc-line-soft); border-radius: 8px; }
 .esi-icon { width: 16px; height: 14px; flex-shrink: 0; display: inline-block; image-rendering: pixelated; vertical-align: middle; }
 .esi-icon-empty { display: inline-grid; place-items: center; color: #8A8E95; }
 .esi-icon-empty .line-icon { width: 14px; height: 14px; }
@@ -174,19 +173,6 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .scan-found-row { display: flex; align-items: center; gap: 16px; margin-top: 8px; }
 .scan-found-row .MuiButton-root { margin-top: 0; flex-shrink: 0; }
 .scan-checked { margin-top: 8px; font-size: 12px; }
-
-/* Instrument-style readout: label above value, cells divided by hairlines. */
-.readout { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
-.readout-cell { min-width: 0; padding: 0 16px; display: flex; flex-direction: column; justify-content: center; gap: 5px; }
-.readout-cell + .readout-cell { border-left: 1px solid var(--bc-line-soft); }
-.readout-cell:first-child { padding-left: 0; }
-.readout-value { font-size: 14px !important; line-height: 1.4 !important; color: var(--bc-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.readout-value b { font-weight: 600; }
-.readout-value .readout-unit { color: var(--bc-ink-3); font-weight: 400; }
-.readout-note { font-size: 11.5px !important; color: var(--bc-ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.readout-lg .readout-value { font-size: 20px !important; font-weight: 400; }
-.readout-lg .readout-cell { padding-top: 14px; padding-bottom: 14px; }
-.readout-lg .readout-cell:first-child { padding-left: 16px; }
 
 /* ---------- Overview ---------- */
 .overview-cards .MuiCardContent-root { padding: 16px; min-width: 0; }
@@ -238,7 +224,6 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .kv-compact .ov-model-control { padding-top: 2px; padding-bottom: 3px; }
 .kv-compact .ov-model-control .MuiInputBase-root { height: 26px; font-size: 12.5px; }
 .kv-compact .ov-model-control .MuiSelect-select { padding-top: 3px; padding-bottom: 3px; }
-.ov-card-head { margin-bottom: 10px; }
 
 /* Register tables: fixed narrow bit/value tracks so digits always line up. */
 .overview-data-table .MuiTableCell-root { font-size: 12px; padding: 6px 10px; }
@@ -354,7 +339,6 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .eeprom-source-panel > :not(.eeprom-source-list) { flex-shrink: 0; }
 .eeprom-source-list { flex: 1; min-height: 0; overflow: auto; padding: 6px 8px !important; }
 .eeprom-source-list .MuiListItemButton-root { margin-bottom: 2px; }
-.eeprom-source-panel .MuiTab-root { min-width: 0; padding: 6px; font-size: 12.5px; }
 .eeprom-source-panel .MuiInputBase-root { font-size: 12.5px; }
 /* Reveal secondary file actions on hover or keyboard focus without moving row content. */
 .eeprom-file-row .eeprom-hover-action { opacity: 0; pointer-events: none; }
@@ -440,7 +424,7 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .eeprom-hex-table .MuiTableCell-root:last-child { text-align: left; padding-left: 16px; color: var(--bc-ink-3); }
 /* Slightly separate ASCII characters while retaining their alignment with each byte row. */
 .eeprom-hex-table tbody .MuiTableCell-root:last-child { letter-spacing: 2px; }
-.eeprom-hex-table .eeprom-hex-highlight { background: var(--bc-selected); color: var(--bc-accent); font-weight: 600; box-shadow: inset 0 0 0 1px var(--bc-accent); }
+.eeprom-hex-table .eeprom-hex-highlight { background: var(--bc-selected); color: var(--bc-action); font-weight: 600; box-shadow: inset 0 0 0 1px var(--bc-action); }
 .eeprom-hex-pagination { padding: 6px 12px 6px 16px; border-top: 1px solid var(--bc-line-soft); background: var(--bc-well); flex-shrink: 0; border-radius: 0 0 11px 11px; }
 /* ---------- Other pages ---------- */
 /* Process data and CoE */
@@ -635,7 +619,6 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .coe-tools > .MuiIconButton-root:last-child { width: 30px; height: 30px; margin-right: -8px; }
 .data-value-actions .coe-watch.Mui-disabled { pointer-events: auto; cursor: default; }
 .coe-notice { margin-bottom: 12px; overflow-wrap: anywhere; }
-.coe-source-warning { color: var(--bc-warn); }
 .coe-address-bar { padding: 10px 0 0; margin-bottom: 12px; }
 .coe-table td.pdo-empty { padding: 28px 16px; text-align: center; }
 .coe-table .coe-index { color: var(--bc-ink); }

@@ -1,6 +1,6 @@
 export function resetCycleBlocker(positions: number[] | null | undefined, position: number | undefined) {
   const others = positions?.filter(item => item !== position);
-  return others?.length ? `从站 ${others.join("、")} 正在周期通信，请先停止周期通信，或关闭“写入后复位 ESC”` : "";
+  return others?.length ? `从站 ${others.join("、")} 正在周期通信，请先停止周期通信，或关闭“烧录后复位 ESC”` : "";
 }
 
 /** What still needs attention after the written bytes were read back correctly. */
@@ -47,8 +47,7 @@ export function pdiMeaning(value: number): string {
 // Preserve the XML's actual configuration length, including extended bytes.
 export function normalizeConfigData(value: string): { formatted?: string; bytes?: number[]; error?: string } {
   const compact = value.replace(/[\s,_-]/g, "");
-  if (!/^[0-9a-fA-F]*$/.test(compact)) return { error: "只能输入十六进制字节" };
-  if (compact.length % 2) return { error: "每个字节需要两个十六进制字符" };
+  if (!/^[0-9a-fA-F]*$/.test(compact) || compact.length % 2) return { error: "每个字节输入两位十六进制数" };
   if (compact.length < 2 || compact.length > 28) return { error: `需要 1–14 B，当前 ${compact.length / 2} B` };
   const bytes = Array.from({ length: compact.length / 2 }, (_, index) => Number.parseInt(compact.slice(index * 2, index * 2 + 2), 16));
   return { bytes, formatted: bytes.map((item) => item.toString(16).toUpperCase().padStart(2, "0")).join(" ") };

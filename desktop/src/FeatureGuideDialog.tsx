@@ -1,7 +1,10 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Box, Button, Dialog, DialogContent, DialogTitle, IconButton, Stack, Tooltip, Typography } from "@mui/material";
-import { CloseRounded, DescriptionOutlined, DeveloperBoardRounded, DriveFolderUploadRounded, MenuBookRounded, PauseRounded, PlayArrowRounded, ReplayRounded } from "@mui/icons-material";
-import { lineIcons } from "./lineIcons";
+import {
+  ArrowUpIcon, BookIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, ChipIcon, CloseIcon, CopyIcon, FileIcon,
+  FolderInputIcon, FolderOpenIcon, HistoryIcon, lineIcons, ListAddIcon, MoreIcon, PauseIcon, PlayIcon, RefreshIcon,
+  ReplayIcon, SearchIcon, StarFilledIcon, StarIcon,
+} from "./lineIcons";
 import "./featureGuide.css";
 
 const appIconUrl = new URL("../src-tauri/icons/icon.png", import.meta.url).href;
@@ -58,9 +61,9 @@ const guides = {
 
 function DemoCursor({ x, y, label, pulseKey }: { x: number; y: number; label?: string; pulseKey: string }) {
   return <g className="guide-cursor" style={{ transform: `translate(${x}px, ${y}px)` }}>
-    <circle key={pulseKey} className="guide-click" r="19" fill="none" stroke="var(--bc-accent)" strokeWidth="2" />
+    <circle key={pulseKey} className="guide-click" r="19" fill="none" stroke="var(--bc-action)" strokeWidth="2" />
     <path d="M0 0L0 26L7 20L13 32L18 29L12 18L22 17Z" fill="var(--bc-ink)" stroke="#fff" strokeWidth="2" strokeLinejoin="round" />
-    {label && <g><rect x="24" y="10" width="50" height="25" rx="12" fill="var(--bc-accent)" /><text x="49" y="27" textAnchor="middle" fill="#fff" fontSize="12">{label}</text></g>}
+    {label && <g><rect x="24" y="10" width="50" height="25" rx="12" fill="var(--bc-action)" /><text x="49" y="27" textAnchor="middle" fill="#fff" fontSize="12">{label}</text></g>}
   </g>;
 }
 
@@ -136,7 +139,7 @@ function WorkbenchShell({
   return <g>
     <rect x={x} y={y} width={width} height={height} rx={compact ? 8 : 0} fill="var(--bc-canvas)" />
     <path d={compact ? `M${contentX} ${y}H${x + 8}a8 8 0 0 0 -8 8V${y + height - 8}a8 8 0 0 0 8 8H${contentX}Z` : `M${x} ${y}H${contentX}V${y + height}H${x}Z`} fill="#F6F5F2" />
-    <path d={`M${contentX} ${y}V${y + height}${compact ? "" : `M${x} ${y + height - 0.5}H${x + width}`}`} stroke="var(--bc-line)" />
+    <path d={`M${contentX} ${y}V${y + height}`} stroke="var(--bc-line)" />
 
     {/* Brand and pages */}
     <image href={appIconUrl} x={left + (compact ? 6 : 8)} y={headerCy - (compact ? 9 : 12)} width={compact ? 18 : 24} height={compact ? 18 : 24} preserveAspectRatio="xMidYMid meet" />
@@ -269,45 +272,47 @@ function QuickFlashModal({
   ] : [["Device-backup.bin", "BIN · 2048 B", "原始数据"]];
 
   return <g>
-    <rect x={x} y={y} width={width} height={height} rx="8" fill="var(--bc-surface)" stroke={dragOver ? "var(--bc-accent)" : "var(--bc-line)"} strokeWidth={dragOver ? 2 : 1} />
+    <rect x={x} y={y} width={width} height={height} rx="8" fill="var(--bc-surface)" stroke={dragOver ? "var(--bc-action)" : "var(--bc-line)"} strokeWidth={dragOver ? 2 : 1} />
     <text x={x + 16} y={y + 22} fontSize="14" fontWeight="600">快速烧录 EEPROM</text>
 
     {/* Left source browser */}
     <rect x={x + 1} y={y + headH} width={leftW - 1} height={height - headH - footH} fill="var(--bc-well)" />
     <rect x={rightX} y={y + headH} width={width - leftW - 1} height={height - headH - footH} fill="var(--bc-canvas)" />
-    <rect x={x + 1} y={y + headH} width={leftW - 1} height="34" fill="var(--bc-surface)" />
-    {["最近烧录", "★ 收藏列表 2"].map((label, i) => {
+    <rect x={x + 10} y={y + headH + 8} width={leftW - 20} height="26" rx="6" fill="var(--bc-track)" />
+    {["最近烧录", "收藏列表 2"].map((label, i) => {
       const selected = i === Number(xml);
+      const tabWidth = (leftW - 24) / 2;
+      const tabX = x + 12 + i * tabWidth;
+      const Icon = i === 0 ? HistoryIcon : StarIcon;
       return <g key={label}>
-        <text x={x + leftW * (i + 0.5) / 2} y={y + headH + 21} textAnchor="middle" fontSize="11" fontWeight={selected ? 600 : undefined} fill={selected ? "var(--bc-ink)" : "var(--bc-ink-3)"}>{label}</text>
-        {selected && <rect x={x + 1 + i * leftW / 2} y={y + headH + 32} width={leftW / 2 - 2} height="2" fill="var(--bc-accent)" />}
+        {selected && <rect x={tabX} y={y + headH + 10} width={tabWidth} height="22" rx="4" fill="var(--bc-surface)" />}
+        <Icon x={tabX + tabWidth / 2 - 36} y={y + headH + 14} width={14} height={14} />
+        <text x={tabX + tabWidth / 2 + 9} y={y + headH + 25} textAnchor="middle" fontSize="11" fontWeight={selected ? 600 : undefined} fill={selected ? "var(--bc-ink)" : "var(--bc-ink-3)"}>{label}</text>
       </g>;
     })}
-    <path d={`M${x} ${y + headH + 34}H${rightX}`} stroke="var(--bc-line)" />
 
     <rect x={x + 10} y={y + headH + 42} width={leftW - 20} height="26" rx="6" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
-    <circle cx={x + 21} cy={y + headH + 54} r="3.8" fill="none" stroke="var(--bc-ink-4)" strokeWidth="1.2" />
-    <path d={`M${x + 24} ${y + headH + 57}L${x + 27} ${y + headH + 60}`} stroke="var(--bc-ink-4)" strokeWidth="1.2" strokeLinecap="round" />
+    <SearchIcon x={x + 15} y={y + headH + 48} width={14} height={14} />
     <text x={x + 33} y={y + headH + 59} fontSize="10.5" fill="var(--bc-ink-4)">搜索文件、设备型号、Product</text>
 
     {loaded ? files.map(([name, metadata, pdi], i) => {
       const rowY = y + headH + 76 + i * 62;
       return <g className="guide-appear" key={name}>
-        {i === 0 && <rect x={x + 10} y={rowY} width={leftW - 20} height="58" rx="4" fill="var(--bc-selected)" stroke="var(--bc-accent)" />}
+        {i === 0 && <rect x={x + 10} y={rowY} width={leftW - 20} height="58" rx="4" fill="var(--bc-selected)" />}
         {xml ? <EsiBadge x={x + 18} y={rowY + 9} /> : <rect x={x + 18} y={rowY + 9} width="14" height="14" rx="2" fill="none" stroke="var(--bc-ink-3)" />}
         <text x={x + 40} y={rowY + 20} fontSize="11" fontWeight="600">{name}</text>
         <text x={x + 40} y={rowY + 36} fontSize="9.5" fill="var(--bc-ink-3)">{metadata}</text>
         <text x={x + 40} y={rowY + 50} fontSize="9.5" fill="var(--bc-ink-3)">{pdi}</text>
-        {xml && i === 0 && <text x={rightX - 24} y={rowY + 20} textAnchor="middle" fontSize="13" fill="var(--bc-ink-3)">★</text>}
+        {xml && i === 0 && <StarFilledIcon x={rightX - 31} y={rowY + 9} width={14} height={14} />}
       </g>;
     }) : <text x={x + leftW / 2} y={y + headH + 156} textAnchor="middle" fontSize="11" fontWeight="600" fill="var(--bc-ink-3)">暂无最近烧录</text>}
 
     <rect x={x + 1} y={pickerY} width={leftW - 1} height="54" fill={dragOver ? "var(--bc-selected)" : "var(--bc-surface)"} />
     <path d={`M${x} ${pickerY}H${rightX}`} stroke="var(--bc-line)" />
-    <rect x={x + 12} y={pickerY + 8} width={leftW - 52} height="26" rx="4" fill={highlightSelectFile ? "var(--bc-selected)" : "var(--bc-surface)"} stroke={highlightSelectFile ? "var(--bc-accent)" : "var(--bc-line-strong)"} strokeWidth={highlightSelectFile ? 1.8 : 1} />
+    <rect x={x + 12} y={pickerY + 8} width={leftW - 52} height="26" rx="4" fill={highlightSelectFile ? "var(--bc-selected)" : "var(--bc-surface)"} stroke={highlightSelectFile ? "var(--bc-action)" : "var(--bc-line-strong)"} strokeWidth={highlightSelectFile ? 1.8 : 1} />
     <text x={x + 12 + (leftW - 52) / 2} y={pickerY + 25} textAnchor="middle" fontSize="11" fontWeight="600">选择 XML/BIN</text>
-    <text x={rightX - 22} y={pickerY + 25} textAnchor="middle" fontSize="14" fill="var(--bc-ink-3)">↻</text>
-    <text x={x + leftW / 2} y={pickerY + 47} textAnchor="middle" fontSize="9.5" fill={dragOver ? "var(--bc-accent)" : "var(--bc-ink-3)"}>{dragOver ? "松开以加载 XML/BIN" : "也可将 XML/BIN 拖入此窗口"}</text>
+    <RefreshIcon x={rightX - 29} y={pickerY + 14} width={14} height={14} />
+    <text x={x + leftW / 2} y={pickerY + 47} textAnchor="middle" fontSize="9.5" fill={dragOver ? "var(--bc-action)" : "var(--bc-ink-3)"}>{dragOver ? "松开以加载 XML/BIN" : "也可将 XML/BIN 拖入此窗口"}</text>
     <path d={`M${x} ${y + headH}H${x + width}M${rightX} ${y + headH}V${footY}M${x} ${footY}H${x + width}`} stroke="var(--bc-line)" />
 
     {/* Aligned current and target rows */}
@@ -315,22 +320,22 @@ function QuickFlashModal({
       const target = side === 1;
       const valueX = cardX + 93;
       return <g key={side}>
-        <rect x={cardX} y={cardY} width={cardW} height={cardH} rx="5" fill={target && dragOver ? "var(--bc-selected)" : "var(--bc-surface)"} stroke={target && dragOver ? "var(--bc-accent)" : "var(--bc-line)"} strokeDasharray={target && dragOver ? "6 5" : undefined} />
+        <rect x={cardX} y={cardY} width={cardW} height={cardH} rx="5" fill={target && dragOver ? "var(--bc-selected)" : "var(--bc-surface)"} stroke={target && dragOver ? "var(--bc-action)" : "var(--bc-line)"} strokeDasharray={target && dragOver ? "6 5" : undefined} />
         <text x={cardX + 12} y={cardY + 18} fontSize="11.5" fontWeight="600">{target ? "待烧录目标" : "当前从站"}</text>
         {target && xml && <text x={cardX + cardW - 12} y={cardY + 18} textAnchor="end" fontSize="9.5" fill="var(--bc-ink-3)">XML · 2048 B</text>}
         <path d={`M${cardX} ${cardY + 27}h${cardW}`} stroke="var(--bc-line-soft)" />
         {target && !loaded ? <g>
           <rect x={cardX + (cardW - 148) / 2} y={selectY} width="148" height="27" rx="6" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
           <text x={cardX + cardW / 2} y={selectY + 17} textAnchor="middle" fontSize="10.5" fontWeight="600">选择 XML/BIN</text>
-          <text x={cardX + cardW / 2} y={selectY + 45} textAnchor="middle" fontSize="10" fontWeight="600" fill={dragOver ? "var(--bc-accent)" : "var(--bc-ink-3)"}>{dragOver ? "松开以加载 XML/BIN" : "选择文件，或将 XML/BIN 拖入此窗口"}</text>
+          <text x={cardX + cardW / 2} y={selectY + 45} textAnchor="middle" fontSize="10" fontWeight="600" fill={dragOver ? "var(--bc-action)" : "var(--bc-ink-3)"}>{dragOver ? "松开以加载 XML/BIN" : "选择文件，或将 XML/BIN 拖入此窗口"}</text>
         </g> : (target ? targetRows : currentRows).map(([label, value], i, rows) => {
           const rowY = cardY + 44 + i * 21;
           const select = target ? xml && i === 1 : i === 0;
           const highlighted = target && highlightDevice && select;
           return <g key={label}>
             <text x={cardX + 12} y={rowY} fontSize="10" fill="var(--bc-ink-3)">{label}</text>
-            {select && <rect x={valueX - 5} y={rowY - 13} width={cardW - 100} height="18" rx="3" fill="var(--bc-surface)" stroke={highlighted ? "var(--bc-accent)" : "var(--bc-line-strong)"} strokeWidth={highlighted ? 1.8 : 1} />}
-            {select && <text x={cardX + cardW - 18} y={rowY} textAnchor="end" fontSize="10" fill="var(--bc-ink-3)">▾</text>}
+            {select && <rect x={valueX - 5} y={rowY - 13} width={cardW - 100} height="18" rx="3" fill="var(--bc-surface)" stroke={highlighted ? "var(--bc-action)" : "var(--bc-line-strong)"} strokeWidth={highlighted ? 1.8 : 1} />}
+            {select && <ChevronDownIcon x={cardX + cardW - 28} y={rowY - 11} width={14} height={14} />}
             <text x={valueX} y={rowY} className={i >= 2 || label === "大小" ? "guide-mono" : undefined} fontSize="10" fontWeight={target && i === 0 ? 600 : undefined}>{value}</text>
             {i < rows.length - 1 && <path d={`M${cardX + 12} ${rowY + 7}h${cardW - 24}`} stroke="var(--bc-line-soft)" />}
           </g>;
@@ -377,7 +382,7 @@ function QuickFlashModal({
     <text x={x + 16} y={footY + 25} fontSize="11.5" fill={loaded ? "var(--bc-ink-2)" : "var(--bc-ink-4)"}>进入 EEPROM 详情</text>
     <text x={flashX - 58} y={footY + 25} textAnchor="end" fontSize="10" fill="var(--bc-ink-3)">{loaded ? "烧录后不复位 ESC" : "请选择 XML/BIN"}</text>
     <text x={flashX - 24} y={footY + 25} textAnchor="middle" fontSize="11.5" fill="var(--bc-ink-2)">取消</text>
-    {highlightFlash && <rect x={flashX - 4} y={footY + 4} width={flashW + 8} height="34" rx="6" fill="none" stroke="var(--bc-accent)" strokeWidth="2" />}
+    {highlightFlash && <rect x={flashX - 4} y={footY + 4} width={flashW + 8} height="34" rx="6" fill="none" stroke="var(--bc-action)" strokeWidth="2" />}
     <rect x={flashX} y={footY + 8} width={flashW} height="26" rx="4" fill={loaded ? "var(--bc-action)" : "var(--bc-line)"} />
     <text x={flashX + flashW / 2} y={footY + 25} textAnchor="middle" fontSize="11.5" fontWeight="600" fill="var(--bc-surface)">烧录</text>
   </g>;
@@ -436,7 +441,7 @@ function OverviewContent() {
         {k === "ESC 型号" ? <g>
           <rect x="412" y={ry - 14} width="96" height="20" rx="3" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
           <text x="420" y={ry} fontSize="10.5">{v}</text>
-          <text x="500" y={ry} textAnchor="end" fontSize="10" fill="var(--bc-ink-3)">▾</text>
+          <ChevronDownIcon x="488" y={ry - 11} width={14} height={14} />
         </g> : <text className={k === "类型" ? undefined : "guide-mono"} x="412" y={ry} fontSize="10.5">{v}</text>}
         {i < 4 && <path d={`M320 ${ry + 9}H558`} stroke="var(--bc-line-soft)" />}
       </g>;
@@ -464,7 +469,7 @@ function OverviewContent() {
     })}
     {[320, 600].map(x => <g key={x}>
       <text x={x} y="469" fontSize="11" fontWeight="600" fill="var(--bc-accent)">展开详情</text>
-      <path d={`M${x + 51} 464l3 3 3-3`} fill="none" stroke="var(--bc-accent)" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+      <ChevronDownIcon x={x + 48} y="458" style={{ color: "var(--bc-accent)" }} width={14} height={14} />
     </g>)}
   </g>;
 }
@@ -483,8 +488,8 @@ function FileDropScene({ step }: { step: number }) {
     <text x="30" y="68" fontSize="13" fontWeight="600">文件资源管理器</text>
     <rect x="28" y="80" width="196" height="26" rx="6" fill="var(--bc-track)" />
     <text x="38" y="97" fontSize="10.5" fill="var(--bc-ink-3)">此电脑 › EtherCAT › ESI</text>
-    <rect x="28" y={quickFlash ? 174 : 128} width="196" height="40" rx="4" fill="var(--bc-selected)" stroke="var(--bc-accent)" />
-    <path d="M40 138H52L58 144V158H40ZM40 184H52L58 190V204H40Z" fill="var(--bc-surface)" stroke="var(--bc-accent)" />
+    <rect x="28" y={quickFlash ? 174 : 128} width="196" height="40" rx="4" fill="var(--bc-selected)" stroke="var(--bc-action)" />
+    <FileIcon x="38" y="137" width={22} height={22} /><FileIcon x="38" y="183" width={22} height={22} />
     <text x="68" y="152" fontSize="12" fontWeight="600">Device.xml</text>
     <text x="68" y="198" fontSize="12" fontWeight="600">Device-backup.bin</text>
     <text x="30" y="486" fontSize="11" fill="var(--bc-ink-3)">XML / BIN 文件</text>
@@ -519,29 +524,29 @@ function FileDropScene({ step }: { step: number }) {
       <text x="482" y="334" fontSize="9" fill="var(--bc-ink-3)">PDI 0x80 · SPI-LAN9252 Compat</text>
       <text x="482" y="368" fontSize="9" fill="var(--bc-ink-3)">读取范围</text>
       <rect x="524" y="354" width="56" height="22" rx="6" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
-      <text x="552" y="368" textAnchor="middle" fontSize="9">声明容量 ▾</text>
+      <text x="546" y="368" textAnchor="middle" fontSize="9">声明容量</text><ChevronDownIcon x="564" y="358" width={14} height={14} />
       <rect x="588" y="354" width="30" height="22" rx="6" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
       <text x="603" y="368" textAnchor="middle" fontSize="9.5">读取</text>
       <rect x="624" y="354" width="48" height="22" rx="4" fill="var(--bc-surface)" stroke="var(--bc-line)" />
       <text x="648" y="368" textAnchor="middle" fontSize="9.5" fill="var(--bc-ink-4)">导出 BIN</text>
 
       {/* Target write card */}
-      <rect x="694" y="126" width="240" height="256" rx="6" fill={step === 2 ? "var(--bc-selected)" : "var(--bc-surface)"} stroke={step >= 2 ? "var(--bc-accent)" : "var(--bc-line)"} />
+      <rect x="694" y="126" width="240" height="256" rx="6" fill={step === 2 ? "var(--bc-selected)" : "var(--bc-surface)"} stroke={step >= 2 ? "var(--bc-action)" : "var(--bc-line)"} />
       <text x="706" y="147" fontSize="11.5" fontWeight="600">待烧录目标</text>
       <rect x="850" y="132" width="76" height="20" rx="6" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
-      <text x="888" y="146" textAnchor="middle" fontSize="9">XML/BIN 列表 ▾</text>
+      <text x="882" y="146" textAnchor="middle" fontSize="9">XML/BIN 列表</text><ChevronDownIcon x="911" y="135" width={14} height={14} />
       <path d="M694 158H934" stroke="var(--bc-line-soft)" />
 
-      {step === 2 && <rect x="700" y="164" width="228" height="178" rx="5" fill="none" stroke="var(--bc-accent)" strokeWidth="1.8" strokeDasharray="6 5" />}
+      {step === 2 && <rect x="700" y="164" width="228" height="178" rx="5" fill="none" stroke="var(--bc-action)" strokeWidth="1.8" strokeDasharray="6 5" />}
       {loaded ? <g className="guide-appear">
         <text x="706" y="177" fontSize="9.5" fill="var(--bc-ink-3)">文件</text>
         <text x="778" y="177" fontSize="9.5" fontWeight="600">Device.xml</text>
-        <path d="M909 171H914L916 173H923V180H909Z" fill="none" stroke="var(--bc-ink-3)" strokeLinejoin="round" />
+        <FolderOpenIcon x="909" y="169" width={14} height={14} />
         <text x="706" y="197" fontSize="9.5" fill="var(--bc-ink-3)">设备型号</text>
-        <rect x="778" y="184" width="146" height="18" rx="3" fill="var(--bc-surface)" stroke="var(--bc-accent)" strokeWidth="1.5" />
+        <rect x="778" y="184" width="146" height="18" rx="3" fill="var(--bc-surface)" stroke="var(--bc-action)" strokeWidth="1.5" />
         <EsiBadge x={784} y={186} />
         <text x="805" y="197" fontSize="9.5" fontWeight="600">示例设备</text>
-        <text x="918" y="197" textAnchor="end" fontSize="9.5" fill="var(--bc-ink-3)">▾</text>
+        <ChevronDownIcon x="906" y="187" width={14} height={14} />
         <path d="M706 182H922M706 205H922M706 225H922M706 245H922M694 268H934" stroke="var(--bc-line-soft)" />
         {[
           ["Vendor ID", "0x00000009"],
@@ -557,7 +562,7 @@ function FileDropScene({ step }: { step: number }) {
         <text x="922" y="304" textAnchor="end" fontSize="9" fill="var(--bc-ink-2)">编辑</text>
         <text x="706" y="334" fontSize="9" fill="var(--bc-ink-3)">PDI 0x80 · SPI-LAN9252 Compat</text>
       </g> : <g>
-        {step === 2 ? <text x="814" y="243" textAnchor="middle" fontSize="11.5" fontWeight="600" fill="var(--bc-accent)">松开以加载 XML/BIN</text> : <>
+        {step === 2 ? <text x="814" y="243" textAnchor="middle" fontSize="11.5" fontWeight="600" fill="var(--bc-action)">松开以加载 XML/BIN</text> : <>
           <rect x="758" y="229" width="112" height="24" rx="6" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
           <text x="814" y="245" textAnchor="middle" fontSize="9.5" fontWeight="600">选择 XML/BIN</text>
           <text x="814" y="271" textAnchor="middle" fontSize="9.5" fill="var(--bc-ink-3)">选择或拖入 XML/BIN 文件</text>
@@ -568,7 +573,7 @@ function FileDropScene({ step }: { step: number }) {
       <path d="M694 348H934" stroke="var(--bc-line-soft)" />
       <rect x="706" y="359" width="22" height="12" rx="6" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
       <circle cx="712" cy="365" r="3.8" fill="var(--bc-ink-3)" />
-      <text x="734" y="368" fontSize="9.5">写入后复位 ESC</text>
+      <text x="734" y="368" fontSize="9.5">烧录后复位 ESC</text>
       <rect x="844" y="354" width="80" height="22" rx="4" fill={loaded ? "var(--bc-action)" : "var(--bc-line)"} />
       <text x="884" y="368" textAnchor="middle" fontSize="9.5" fontWeight="600" fill={loaded ? "var(--bc-surface)" : "var(--bc-ink-3)"}>烧录 EEPROM</text>
 
@@ -586,8 +591,8 @@ function FileDropScene({ step }: { step: number }) {
 
     {/* Keep the preview mounted so it follows the cursor; reveal it after the XML pickup movement. */}
     <g className="guide-drag-file" style={{ transform: `translate(${cursor[0] + 25}px, ${cursor[1] + 20}px)`, opacity: dragging ? 1 : 0, transitionDelay: step === 1 ? "0ms, 550ms" : "0ms" }}>
-      <rect width={quickFlash ? 132 : 88} height="32" rx="4" fill="var(--bc-selected)" stroke="var(--bc-accent)" opacity=".96" />
-      <text x="10" y="20" fontSize="11.5" fontWeight="600" fill="var(--bc-accent)">{quickFlash ? "Device-backup.bin" : "Device.xml"}</text>
+      <rect width={quickFlash ? 132 : 88} height="32" rx="4" fill="var(--bc-selected)" stroke="var(--bc-action)" opacity=".96" />
+      <text x="10" y="20" fontSize="11.5" fontWeight="600" fill="var(--bc-action)">{quickFlash ? "Device-backup.bin" : "Device.xml"}</text>
     </g>
   </svg>;
 }
@@ -620,15 +625,13 @@ function RegisterManualScene({ step }: { step: number }) {
       <rect x="306" y="106" width="42" height="22" rx="4" fill="var(--bc-surface)" />
       {["常用", "全部", "收藏", "监视"].map((label, i) => <text key={label} x={327 + i * 44} y="121" textAnchor="middle" fontSize="10.5" fontWeight={i === 0 ? 600 : undefined} fill={i === 0 ? undefined : "var(--bc-ink-3)"}>{label}</text>)}
 
-      <rect x="488" y="104" width="204" height="26" rx="4" fill="var(--bc-surface)" stroke={step === 1 ? "var(--bc-accent)" : "var(--bc-line-strong)"} />
-      <circle cx="500" cy="116" r="3.8" fill="none" stroke="var(--bc-ink-4)" strokeWidth="1.2" />
-      <path d="M503 119L506 122" stroke="var(--bc-ink-4)" strokeWidth="1.2" strokeLinecap="round" />
+      <rect x="488" y="104" width="204" height="26" rx="4" fill="var(--bc-surface)" stroke={step === 1 ? "var(--bc-action)" : "var(--bc-line-strong)"} />
+      <SearchIcon x="494" y="110" width={14} height={14} />
       <text className={details ? "guide-mono" : undefined} x="512" y="121" fontSize="10.5" fill={details ? "var(--bc-ink)" : "var(--bc-ink-4)"}>{details ? "0x05" : "搜索名称、地址或地址范围"}</text>
-      <text x="926" y="121" fontSize="12" fill="var(--bc-ink-2)">⋯</text>
+      <MoreIcon x="926" y="110" width={14} height={14} />
 
       {/* Register table card */}
       <rect x="304" y="138" width={tableW} height="344" rx="10" fill="var(--bc-surface)" stroke="var(--bc-line)" />
-      <rect x="305" y="139" width={tableW - 2} height="28" rx="5" fill="var(--bc-well)" />
       <path d={`M304 167H${304 + tableW}M304 456H${304 + tableW}`} stroke="var(--bc-line-soft)" />
       <text x="318" y="157" fontSize="10.5" fill="var(--bc-ink-3)">地址</text>
       <text x="374" y="157" fontSize="10.5" fill="var(--bc-ink-3)">寄存器</text>
@@ -656,28 +659,26 @@ function RegisterManualScene({ step }: { step: number }) {
       {details && <g className="guide-appear">
         <rect x="650" y="138" width="298" height="344" rx="10" fill="var(--bc-surface)" stroke="var(--bc-line)" />
         <text x="666" y="162" fontSize="13" fontWeight="600">EEPROM 控制 / 状态</text>
-        <text x="932" y="162" textAnchor="end" fontSize="13" fill="var(--bc-ink-3)">×</text>
+        <CloseIcon x="920" y="151" width={14} height={14} />
         <text x="666" y="179" fontSize="10.5" fill="var(--bc-ink-3)">EEPROM Control/Status</text>
         <text className="guide-mono" x="666" y="196" fontSize="10.5">0x0502–0x0503</text>
         <text x="757" y="196" fontSize="10.5" fill="var(--bc-ink-3)">· 2 B · 按位</text>
 
         <rect x="666" y="208" width="266" height="64" rx="4" fill="var(--bc-well)" stroke="var(--bc-line-soft)" />
         <text x="678" y="225" fontSize="10" fill="var(--bc-ink-3)">当前值</text>
-        <g fill="none" stroke="var(--bc-ink-2)" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M866 219H873M866 222H873M866 225H870M875 222V228M872 225H878"><title>加入监视</title></path>
-          <path d="M897 221A4 4 0 1 0 897 225M897 218V222H893"><title>刷新</title></path>
-          <path d="M911 220H909V228H916V226M912 218H919V225H912Z"><title>复制</title></path>
-        </g>
+        <ListAddIcon x="865" y="215" width={14} height={14} />
+        <RefreshIcon x="886" y="215" width={14} height={14} />
+        <CopyIcon x="907" y="215" width={14} height={14} />
         <text className="guide-mono" x="678" y="246" fontSize="14" fontWeight="600">0x0080</text>
         <text className="guide-mono" x="678" y="263" fontSize="9.5" fill="var(--bc-ink-3)">BIN  0000 0000 1000 0000</text>
 
         <text x="666" y="294" fontSize="11" fontWeight="600">位字段解析</text>
-        <text x="932" y="294" textAnchor="end" fontSize="11" fill="var(--bc-ink-3)">⌄</text>
+        <ChevronDownIcon x="920" y="283" width={14} height={14} />
         <path d="M666 304H932M666 334H932" stroke="var(--bc-line-soft)" />
         <text x="666" y="324" fontSize="11" fontWeight="600">完整说明</text>
-        <text x="932" y="324" textAnchor="end" fontSize="11" fill="var(--bc-ink-3)">⌄</text>
+        <ChevronDownIcon x="920" y="313" width={14} height={14} />
 
-        <rect x="662" y="346" width="274" height="90" rx="5" fill={step === 2 ? "var(--bc-selected)" : "var(--bc-surface)"} stroke={step === 2 ? "var(--bc-accent)" : "transparent"} />
+        <rect x="662" y="346" width="274" height="90" rx="5" fill={step === 2 ? "var(--bc-selected)" : "var(--bc-surface)"} stroke={step === 2 ? "var(--bc-action)" : "transparent"} />
         <text x="666" y="366" fontSize="11" fontWeight="600">参考手册</text>
         <text x="666" y="392" fontSize="9.8" fill="var(--bc-accent)" textDecoration={step === 2 ? "underline" : undefined}>microchip_lan9252_register_zh.pdf · PDF 第 261 页</text>
         <text x="666" y="418" fontSize="9.8" fill="var(--bc-accent)">microchip_lan9252_register_en.pdf · PDF 第 261 页</text>
@@ -696,32 +697,32 @@ function RegisterManualScene({ step }: { step: number }) {
       <rect x="44" y="32" width="872" height="456" rx="8" fill="var(--bc-surface)" stroke="var(--bc-line)" />
       <text x="60" y="56" fontSize="14" fontWeight="600">LAN9252 参考手册</text>
       <text x="60" y="73" fontSize="10.5" fill="var(--bc-ink-3)">EEPROM 控制 / 状态 · 0x0502–0x0503 · 章节 12.14.49</text>
-      <text x="896" y="56" textAnchor="end" fontSize="14" fill="var(--bc-ink-3)">×</text>
+      <CloseIcon x="883" y="44" width={14} height={14} />
       <path d="M44 84H916M44 122H916" stroke="var(--bc-line)" />
 
-      <rect x="58" y="90" width="56" height="26" rx="4" fill={step === 4 ? "var(--bc-selected)" : "var(--bc-surface)"} stroke={step === 4 ? "var(--bc-accent)" : "var(--bc-line-strong)"} />
-      <text x="86" y="107" textAnchor="middle" fontSize="11" fontWeight="600" fill={step === 4 ? "var(--bc-accent)" : "var(--bc-ink)"}>目录</text>
-      <text x="130" y="107" fontSize="12" fill="var(--bc-ink-3)">‹</text>
+      <rect x="58" y="90" width="56" height="26" rx="4" fill={step === 4 ? "var(--bc-selected)" : "var(--bc-surface)"} stroke={step === 4 ? "var(--bc-action)" : "var(--bc-line-strong)"} />
+      <text x="86" y="107" textAnchor="middle" fontSize="11" fontWeight="600" fill={step === 4 ? "var(--bc-action)" : "var(--bc-ink)"}>目录</text>
+      <ChevronLeftIcon x="126" y="96" width={14} height={14} />
       <rect x="146" y="90" width="58" height="26" rx="6" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
       <text className="guide-mono" x="175" y="107" textAnchor="middle" fontSize="11">261</text>
-      <text x="214" y="107" fontSize="11" fill="var(--bc-ink-3)">/ 332　›</text>
+      <text x="214" y="107" fontSize="11" fill="var(--bc-ink-3)">/ 332</text><ChevronRightIcon x="255" y="96" width={14} height={14} />
       <rect x="284" y="90" width="96" height="26" rx="6" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
-      <text x="332" y="107" textAnchor="middle" fontSize="11">适合宽度 ▾</text>
+      <text x="332" y="107" textAnchor="middle" fontSize="11">适合宽度</text><ChevronDownIcon x="360" y="96" width={14} height={14} />
 
-      <rect x="556" y="90" width="204" height="26" rx="4" fill="var(--bc-surface)" stroke={step === 4 ? "var(--bc-accent)" : "var(--bc-line-strong)"} strokeWidth={step === 4 ? 1.8 : 1} />
+      <rect x="556" y="90" width="204" height="26" rx="4" fill="var(--bc-surface)" stroke={step === 4 ? "var(--bc-action)" : "var(--bc-line-strong)"} strokeWidth={step === 4 ? 1.8 : 1} />
       <text x="568" y="107" fontSize="11" fill={step === 4 ? "var(--bc-ink)" : "var(--bc-ink-4)"}>{step === 4 ? "EEPROM" : "搜索名称或地址"}</text>
       <text x="778" y="107" fontSize="11" fill={step === 4 ? "var(--bc-ink)" : "var(--bc-ink-4)"}>上一个　下一个</text>
 
-      <rect x="45" y="123" width="870" height="364" fill="#525659" />
+      <rect x="45" y="123" width="870" height="364" fill="#E9E8E4" />
       {step === 4 && <g>
         <rect x="45" y="123" width="220" height="364" fill="var(--bc-surface)" />
         <path d="M265 123V487" stroke="var(--bc-line)" />
         <text x="60" y="148" fontSize="12" fontWeight="600">目录</text>
-        <text x="60" y="178" fontSize="11" fill="var(--bc-ink-3)">⌄ EtherCAT 寄存器</text>
+        <ChevronDownIcon x="58" y="167" width={14} height={14} /><text x="75" y="178" fontSize="11" fill="var(--bc-ink-3)">EtherCAT 寄存器</text>
         <text className="guide-mono" x="76" y="206" fontSize="10" fill="var(--bc-ink-3)">12.14.48  EEPROM Config</text>
         <rect x="54" y="218" width="202" height="44" rx="4" fill="var(--bc-selected)" />
-        <text x="66" y="236" fontSize="10.5" fontWeight="600" fill="var(--bc-accent)">12.14.49  EEPROM Control/Status</text>
-        <text className="guide-mono" x="66" y="252" fontSize="10" fill="var(--bc-accent)">0x0502–0x0503</text>
+        <text x="66" y="236" fontSize="10.5" fontWeight="600" fill="var(--bc-action)">12.14.49  EEPROM Control/Status</text>
+        <text className="guide-mono" x="66" y="252" fontSize="10" fill="var(--bc-action)">0x0502–0x0503</text>
       </g>}
 
       <g transform={`translate(${step === 4 ? 336 : 244}, 140)`}>
@@ -731,7 +732,7 @@ function RegisterManualScene({ step }: { step: number }) {
         {step === 4 && <rect x="90" y="61" width="61" height="18" fill="#FFE9C2" />}
         <text x="28" y="75" fontSize="13" fontWeight="600">12.14.49　EEPROM CONTROL/STATUS</text>
         <text className="guide-mono" x="28" y="97" fontSize="11" fill="var(--bc-ink-3)">Offset: 0502h–0503h · Size: 16 bits</text>
-        <rect x="28" y="114" width="416" height="26" fill="var(--bc-well)" stroke="var(--bc-line-soft)" />
+        <rect x="28" y="114" width="416" height="26" fill="var(--bc-surface)" stroke="var(--bc-line-soft)" />
         <text x="40" y="131" fontSize="11" fontWeight="600">位字段与寄存器说明</text>
         {[168, 200, 232, 264, 296].map((ry) => <g key={ry}>
           <path d={`M28 ${ry}H444`} stroke="var(--bc-line-soft)" />
@@ -755,19 +756,20 @@ function DemoScene({ topic, step }: { topic: GuideTopic; step: number }) {
     {explorer && !flashOpen ? <g>
       <rect width="960" height="520" fill="var(--bc-canvas)" />
       <rect width="960" height="44" fill="var(--bc-surface)" />
-      <path d="M0 44H960M0 519.5H960" stroke="var(--bc-line)" />
+      <path d="M0 44H960" stroke="var(--bc-line)" />
       <text x="20" y="28" fontSize="14" fontWeight="600">文件资源管理器</text>
-      <text x="892" y="27" fontSize="13" fill="var(--bc-ink-3)">−　□　×</text>
+      <text x="892" y="27" fontSize="13" fill="var(--bc-ink-3)">−　□</text><CloseIcon x="933" y="15" width={14} height={14} />
       <rect x="16" y="56" width="928" height="34" rx="4" fill="var(--bc-surface)" stroke="var(--bc-line)" />
-      <text x="32" y="78" fontSize="12" fill="var(--bc-ink-3)">‹　›　↑　　此电脑 › EtherCAT › ESI</text>
+      <ChevronLeftIcon x="30" y="66" width={14} height={14} /><ChevronRightIcon x="51" y="66" width={14} height={14} /><ArrowUpIcon x="72" y="66" width={14} height={14} />
+      <text x="101" y="78" fontSize="12" fill="var(--bc-ink-3)">此电脑 › EtherCAT › ESI</text>
       <rect x="16" y="102" width="176" height="402" rx="10" fill="var(--bc-surface)" stroke="var(--bc-line)" />
       {["主页", "桌面", "下载", "文档", "此电脑"].map((label, i) => <text key={label} x="38" y={136 + i * 38} fontSize="12.5" fill="var(--bc-ink-2)">{label}</text>)}
       <rect x="204" y="102" width="740" height="402" rx="10" fill="var(--bc-surface)" stroke="var(--bc-line)" />
       <text x="224" y="129" fontSize="11.5" fill="var(--bc-ink-3)">名称</text>
       <text x="648" y="129" fontSize="11.5" fill="var(--bc-ink-3)">类型</text>
       <path d="M204 140H944" stroke="var(--bc-line-soft)" />
-      <rect x="212" y="156" width="724" height="44" rx="4" fill="var(--bc-selected)" stroke="var(--bc-accent)" />
-      <path d="M232 166H246L253 173V190H232Z" fill="var(--bc-surface)" stroke="var(--bc-accent)" />
+      <rect x="212" y="156" width="724" height="44" rx="4" fill="var(--bc-selected)" stroke="var(--bc-action)" />
+      <FileIcon x="229" y="165" width={26} height={26} />
       <text x="268" y="183" fontSize="13" fontWeight="600">Device.xml</text>
       <text x="648" y="183" fontSize="12" fill="var(--bc-ink-3)">XML 文档</text>
       <text x="268" y="232" fontSize="13" fill="var(--bc-ink-2)">Device-backup.bin</text>
@@ -818,16 +820,16 @@ export function FeatureGuideDialog({ onClose }: { onClose: () => void }) {
   const selectTopic = (value: GuideTopic) => { setTopic(value); setStep(0); setPlaying(true); };
   const replay = () => { setStep(0); setPlaying(true); };
 
-  return <Dialog open onClose={onClose} fullWidth maxWidth="lg" aria-labelledby="feature-guide-title" PaperProps={{ sx: { width: "calc(100% - 32px)", maxWidth: 1200, height: 940, maxHeight: "calc(100% - 32px)", m: 2, borderRadius: 1.5 } }}>
+  return <Dialog open onClose={onClose} fullWidth maxWidth="lg" aria-labelledby="feature-guide-title" PaperProps={{ sx: { width: "calc(100% - 32px)", maxWidth: 1200, maxHeight: "calc(100% - 32px)", m: 2, borderRadius: 1.5 } }}>
     <DialogTitle id="feature-guide-title" sx={{ px: 2.5, py: 1 }}>
       <Stack direction="row" alignItems="center" justifyContent="space-between">
         <Typography component="span" fontSize={15} fontWeight={600}>功能导览</Typography>
-        <IconButton className="close-end" size="small" aria-label="关闭功能导览" onClick={onClose}><CloseRounded fontSize="small" /></IconButton>
+        <IconButton className="close-end" size="small" aria-label="关闭功能导览" onClick={onClose}><CloseIcon fontSize="small" /></IconButton>
       </Stack>
     </DialogTitle>
-    <DialogContent sx={{ display: "flex", flexDirection: "column", minHeight: 0, overflow: "hidden", gap: 1, px: 2.5, pt: "0 !important", pb: 1 }}>
+    <DialogContent sx={{ display: "flex", flexDirection: "column", minHeight: 0, overflow: "hidden", gap: 1, px: 2.5, pt: 0, pb: 1 }}>
       <Stack direction="row" useFlexGap flexWrap="wrap" spacing={1} sx={{ flexShrink: 0 }}>
-        {(["slave", "xml", "drop", "manual"] as const).map(value => <Button key={value} variant={topic === value ? "contained" : "outlined"} aria-pressed={topic === value} onClick={() => selectTopic(value)} startIcon={value === "slave" ? <DeveloperBoardRounded /> : value === "xml" ? <DescriptionOutlined /> : value === "drop" ? <DriveFolderUploadRounded /> : <MenuBookRounded />}>{guides[value].title}</Button>)}
+        {(["slave", "xml", "drop", "manual"] as const).map(value => <Button key={value} variant={topic === value ? "contained" : "outlined"} aria-pressed={topic === value} onClick={() => selectTopic(value)} startIcon={value === "slave" ? <ChipIcon /> : value === "xml" ? <FileIcon /> : value === "drop" ? <FolderInputIcon /> : <BookIcon />}>{guides[value].title}</Button>)}
       </Stack>
       <Typography fontWeight={600} sx={{ flexShrink: 0 }}>{guide.subtitle}</Typography>
       <Box className={`guide-stage${playing ? "" : " guide-paused"}`}>
@@ -838,12 +840,12 @@ export function FeatureGuideDialog({ onClose }: { onClose: () => void }) {
         </svg>
       </Box>
       <Box sx={{ flexShrink: 0 }} aria-live={playing ? "off" : "polite"}>
-        <Typography fontWeight={600}><Box component="span" sx={{ color: "primary.main", mr: 1 }}>{step + 1} / {guide.steps.length}</Box>{guide.steps[step][0]}</Typography>
+        <Typography fontWeight={600}><Box component="span" sx={{ color: "var(--bc-action)", mr: 1 }}>{step + 1} / {guide.steps.length}</Box>{guide.steps[step][0]}</Typography>
         <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>{guide.steps[step][1]}</Typography>
       </Box>
       <Stack direction="row" alignItems="center" spacing={1} sx={{ flexShrink: 0 }}>
-        <Button variant="outlined" startIcon={playing ? <PauseRounded /> : <PlayArrowRounded />} onClick={() => playing ? setPlaying(false) : step === guide.steps.length - 1 ? replay() : setPlaying(true)}>{playing ? "暂停" : step === guide.steps.length - 1 ? "再次播放" : "播放"}</Button>
-        <Tooltip title="从头重播"><IconButton aria-label="从头重播" onClick={replay}><ReplayRounded /></IconButton></Tooltip>
+        <Button variant="outlined" startIcon={playing ? <PauseIcon /> : <PlayIcon />} onClick={() => playing ? setPlaying(false) : step === guide.steps.length - 1 ? replay() : setPlaying(true)}>{playing ? "暂停" : step === guide.steps.length - 1 ? "再次播放" : "播放"}</Button>
+        <Tooltip title="从头重播"><IconButton aria-label="从头重播" onClick={replay}><ReplayIcon /></IconButton></Tooltip>
         <Box sx={{ display: "flex", flex: 1, gap: 0.75, ml: "12px !important" }}>
           {guide.steps.map(([title], index) => <button key={index} className={`guide-progress${index <= step ? " guide-progress-filled" : ""}`} aria-label={`第 ${index + 1} 步：${title}`} aria-current={index === step ? "step" : undefined} title={title} onClick={() => { setPlaying(false); setStep(index); }} />)}
         </Box>

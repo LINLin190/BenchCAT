@@ -1,6 +1,6 @@
 import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Alert, Box, Button, IconButton, List, ListItemButton, Popover, Stack, Tab, Tabs, TextField, Tooltip, Typography } from "@mui/material";
-import { CloseRounded, DeleteOutlineRounded, ExpandMoreRounded, FolderOpenRounded, ListAltRounded, RefreshRounded, StarOutlineRounded, StarRounded } from "@mui/icons-material";
+import { CloseIcon, TrashIcon, ChevronDownIcon, FolderOpenIcon, ListIcon, RefreshIcon, StarIcon, StarFilledIcon } from "./lineIcons";
 import { BridgeRequestError, bridgeRequest, revealPath } from "./api";
 import { addFixedEsiEntry, eepromSourceIndex, fixedEsiEntries, fixedEsiKey, isBinFile, loadFixedEsiState, removeFixedEsiEntry, sameEepromSource, saveFixedEsiState, sourcePathKey, type FixedEsiEntry } from "./eepromConfig";
 import { EepromFileText, EsiIcon, searchIcon } from "./pageShared";
@@ -69,8 +69,8 @@ export const EepromSources = memo(function EepromSources({ recent, current, disa
       <EepromFileText path={entry.path} showPath={showPath} byteSize={entry.byte_size} device={entry.ordinal >= 0 ? entry.type_name || entry.device_name : undefined} productCode={entry.product_code} configData={entry.config_data} />
     </ListItemButton>
     <Stack sx={{ position: "absolute", top: 3, right: 4 }}>
-      <Tooltip title={inFixedList ? "取消收藏（不删除文件）" : "添加到收藏列表"}><span className={recentRow && inFixedList ? undefined : "eeprom-hover-action"} data-keep={!recentRow || undefined}><IconButton size="small" disabled={disabled} aria-label={`${inFixedList ? "取消收藏" : "添加到收藏列表"} ${fileName(entry.path)}`} onClick={() => setFixed(state => saveFixedEsiState(inFixedList ? removeFixedEsiEntry(state, entry, library.entries) : addFixedEsiEntry(state, favorite)))}>{inFixedList ? <StarRounded fontSize="small" /> : <StarOutlineRounded fontSize="small" />}</IconButton></span></Tooltip>
-      {recentRow && <Tooltip title="删除记录（不删除文件）"><span className="eeprom-hover-action"><IconButton size="small" disabled={disabled} aria-label={`删除记录 ${fileName(entry.path)}`} onClick={() => onRemoveRecent(entry.path)}><DeleteOutlineRounded fontSize="small" /></IconButton></span></Tooltip>}
+      <Tooltip title={inFixedList ? "取消收藏（不删除文件）" : "添加到收藏列表"}><span className={recentRow && inFixedList ? undefined : "eeprom-hover-action"} data-keep={!recentRow || undefined}><IconButton size="small" disabled={disabled} aria-label={`${inFixedList ? "取消收藏" : "添加到收藏列表"} ${fileName(entry.path)}`} onClick={() => setFixed(state => saveFixedEsiState(inFixedList ? removeFixedEsiEntry(state, entry, library.entries) : addFixedEsiEntry(state, favorite)))}>{inFixedList ? <StarFilledIcon fontSize="small" /> : <StarIcon fontSize="small" />}</IconButton></span></Tooltip>
+      {recentRow && <Tooltip title="删除记录（不删除文件）"><span className="eeprom-hover-action"><IconButton size="small" disabled={disabled} aria-label={`删除记录 ${fileName(entry.path)}`} onClick={() => onRemoveRecent(entry.path)}><TrashIcon fontSize="small" /></IconButton></span></Tooltip>}
     </Stack>
   </Box>;
   };
@@ -85,16 +85,16 @@ export const EepromSources = memo(function EepromSources({ recent, current, disa
   const select = (path: string, ordinal?: number) => { setAnchor(null); onSelect(path, ordinal); };
   const choose = () => { setAnchor(null); onChoose(); };
 
-  const listButton = <Button size="small" variant="outlined" disableRipple={false} startIcon={<ListAltRounded />} aria-label="XML/BIN 列表" aria-haspopup="dialog" aria-expanded={Boolean(anchor)} endIcon={<ExpandMoreRounded />} disabled={disabled} onClick={event => setAnchor(event.currentTarget)} sx={{ flexShrink: 0 }}>XML/BIN 列表</Button>;
-  const revealButton = current && <Tooltip title="在文件夹中显示"><span><IconButton size="small" sx={{ mr: "-7px" }} aria-label="在文件夹中显示" title={current.path} disabled={disabled} onClick={() => void openLocation()}><FolderOpenRounded fontSize="small" /></IconButton></span></Tooltip>;
+  const listButton = <Button size="small" variant="outlined" disableRipple={false} startIcon={<ListIcon />} aria-label="XML/BIN 列表" aria-haspopup="dialog" aria-expanded={Boolean(anchor)} endIcon={<ChevronDownIcon />} disabled={disabled} onClick={event => setAnchor(event.currentTarget)} sx={{ flexShrink: 0 }}>XML/BIN 列表</Button>;
+  const revealButton = current && <Tooltip title="在文件夹中显示"><span><IconButton size="small" sx={{ mr: "-7px" }} aria-label="在文件夹中显示" title={current.path} disabled={disabled} onClick={() => void openLocation()}><FolderOpenIcon fontSize="small" /></IconButton></span></Tooltip>;
   const warning = error && !anchor && <Alert severity="warning" sx={{ mx: 2, mt: 1 }}>{error}</Alert>;
 
   return <>
     {children({ listButton, revealButton, warning })}
     <Popover open={Boolean(anchor) && active && !disabled} anchorEl={anchor} onClose={() => setAnchor(null)} anchorOrigin={{ vertical: "bottom", horizontal: "left" }} transformOrigin={{ vertical: "top", horizontal: "left" }} slotProps={{ paper: { className: "eeprom-source-panel", role: "dialog", "aria-label": "XML/BIN 列表" } }}>
     {/* The list opens directly on its tabs; closing stays beside the tab strip. */}
-    <Stack direction="row" alignItems="center"><Tabs value={tab} onChange={(_, value) => setTab(value)} variant="fullWidth" aria-label="EEPROM 文件列表" sx={{ flex: 1, minWidth: 0 }}><Tab disableRipple={false} label={`最近打开 ${recent.length}`} /><Tab disableRipple={false} label={`收藏列表 ${entries.length}`} /></Tabs><IconButton size="small" sx={{ mr: "-1px" }} aria-label="关闭文件列表" onClick={() => setAnchor(null)}><CloseRounded fontSize="small" /></IconButton></Stack>
-    <Box sx={{ px: 1, pt: 1 }}><TextField fullWidth size="small" placeholder={tab === 0 ? "搜索文件名、路径" : "搜索文件、设备型号、Product"} value={query} onChange={event => setQuery(event.target.value)} inputProps={{ "aria-label": "搜索 EEPROM 文件" }} InputProps={{ startAdornment: searchIcon }} /></Box>
+    <Stack direction="row" alignItems="center" sx={{ p: 1, gap: 1 }}><Tabs value={tab} onChange={(_, value) => setTab(value)} variant="fullWidth" aria-label="EEPROM 文件列表" sx={{ flex: 1, minWidth: 0 }}><Tab disableRipple={false} label={`最近打开 ${recent.length}`} /><Tab disableRipple={false} label={`收藏列表 ${entries.length}`} /></Tabs><IconButton size="small" aria-label="关闭文件列表" onClick={() => setAnchor(null)}><CloseIcon fontSize="small" /></IconButton></Stack>
+    <Box sx={{ px: 1 }}><TextField fullWidth size="small" placeholder={tab === 0 ? "搜索文件名、路径" : "搜索文件、设备型号、Product"} value={query} onChange={event => setQuery(event.target.value)} inputProps={{ "aria-label": "搜索 EEPROM 文件" }} InputProps={{ startAdornment: searchIcon }} /></Box>
     <List dense className="eeprom-source-list">
       {tab === 0 ? filteredRecent.map(path => renderEntry(recentEntry(path), true)) : filteredFixed.slice(0, visibleCount).map(entry => renderEntry(entry, false))}
       {tab === 1 && filteredFixed.length > visibleCount && <Button fullWidth size="small" onClick={() => setVisibleCount(count => count + 50)}>显示更多（{visibleCount} / {filteredFixed.length}）</Button>}
@@ -102,7 +102,7 @@ export const EepromSources = memo(function EepromSources({ recent, current, disa
     </List>
     {error && <Alert severity="warning" sx={{ m: 1 }}>{error}</Alert>}
     {tab === 1 && library.errors.length > 0 && <Typography variant="caption" color="warning.main" sx={{ px: 1.5 }}>{library.errors.length} 个文件无法加载</Typography>}
-    <Stack direction="row" justifyContent="space-between" sx={{ p: 1, borderTop: 1, borderColor: "divider" }}><Button variant="outlined" size="small" disableRipple={false} startIcon={<FolderOpenRounded />} disabled={disabled} onClick={choose}>选择 XML/BIN</Button><Tooltip title="重新扫描收藏目录"><span><Button size="small" className="text-action-end" startIcon={<RefreshRounded />} disabled={disabled} onClick={() => { refreshRequested.current = true; setRevision(value => value + 1); }}>刷新收藏列表</Button></span></Tooltip></Stack>
+    <Stack direction="row" justifyContent="space-between" sx={{ p: 1, borderTop: 1, borderColor: "divider" }}><Button variant="outlined" size="small" disableRipple={false} startIcon={<FolderOpenIcon />} disabled={disabled} onClick={choose}>选择 XML/BIN</Button><Tooltip title="重新扫描收藏目录"><span><Button size="small" className="text-action-end" startIcon={<RefreshIcon />} disabled={disabled} onClick={() => { refreshRequested.current = true; setRevision(value => value + 1); }}>刷新收藏列表</Button></span></Tooltip></Stack>
     </Popover>
   </>;
 });

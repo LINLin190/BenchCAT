@@ -1,6 +1,7 @@
 /* Shrink the illustration first so captions and playback controls stay visible. */
-.guide-stage { position: relative; flex: 1; min-height: 0; overflow: hidden; border: 1px solid var(--bc-line); border-radius: 6px; background: var(--bc-canvas); }
+.guide-stage { position: relative; flex: 0 1 auto; width: 100%; aspect-ratio: 960 / 520; min-height: 0; overflow: hidden; border: 1px solid var(--bc-line); border-radius: 10px; background: var(--bc-canvas); }
 .guide-scene { display: block; width: 100%; height: 100%; font-family: "Segoe UI", "Microsoft YaHei UI", sans-serif; font-size: 14px; fill: var(--bc-ink); }
+.guide-scene .MuiSvgIcon-root { color: var(--bc-ink-3); }
 .guide-mono { font-family: var(--bc-mono); }
 .guide-cursor-layer { position: absolute; inset: 0; pointer-events: none; }
 .guide-cursor, .guide-drag-file { transition: transform 550ms ease-in-out; pointer-events: none; }
@@ -11,7 +12,7 @@
 .guide-paused .guide-appear { animation: none; }
 .guide-progress { flex: 1; height: 24px; padding: 9px 0; border: 0; background: transparent; cursor: pointer; }
 .guide-progress::after { content: ""; display: block; height: 6px; border-radius: 4px; background: var(--bc-line); }
-.guide-progress-filled::after { background: var(--bc-accent); }
+.guide-progress-filled::after { background: var(--bc-action); }
 .guide-progress:focus-visible { outline: 2px solid var(--bc-accent); outline-offset: 2px; border-radius: 4px; }
 @keyframes guide-click { from { opacity: .8; transform: scale(.5); } to { opacity: 0; transform: scale(1.5); } }
 @keyframes guide-appear { from { opacity: 0; } to { opacity: 1; } }
