@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { Box, Button, CircularProgress, Stack, Typography } from "@mui/material";
 import { DeveloperBoardRounded, SearchRounded } from "@mui/icons-material";
 import { decodeConfigData, hexByte, isBinFile } from "./eepromConfig";
@@ -27,7 +27,14 @@ export function EepromFileText({ path, showPath, byteSize, device, productCode, 
 function DetailsPanel({ animate, children }: { animate: boolean; children: ReactNode }) {
   // 只看打开那一刻，已打开的面板换内容时不重播。
   const [entering] = useState(animate);
-  return <Box className="details-panel" data-entering={entering || undefined}>{children}</Box>;
+  // Opening the panel narrows the list, so the second click of a double-click on a value lands in here.
+  // Ignore it: it would change the draft and take the focus from the value being edited.
+  const clickedHere = useRef(false);
+  const ignoreStrayClick = (event: MouseEvent) => {
+    if (event.type === "mousedown" && event.detail === 1) clickedHere.current = true;
+    if (event.detail > 1 && !clickedHere.current) { event.preventDefault(); event.stopPropagation(); }
+  };
+  return <Box className="details-panel" data-entering={entering || undefined} onMouseDownCapture={ignoreStrayClick} onClickCapture={ignoreStrayClick}>{children}</Box>;
 }
 
 export function RegisterDetailsPanel({ open, animate, children }: { open: boolean; animate: boolean; children: ReactNode }) {
