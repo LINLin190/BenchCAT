@@ -179,10 +179,10 @@ function WorkbenchShell({
     <path d={`M${cardLeft} ${cardY + (compact ? 50 : 60)}H${cardRight}`} stroke="var(--bc-line)" />
     <text x={cardLeft} y={cardY + (compact ? 68 : 80)} fontSize={small}>Realtek PCIe GbE</text>
     <text x={cardRight} y={cardY + (compact ? 68 : 80)} textAnchor="end" fontSize={compact ? 9 : 10.5} fontWeight="600" fill="var(--bc-ink-2)">断开</text>
-    <Glyph kind="guide" x={left + (compact ? 8 : 10)} y={footCy - (compact ? 6 : 7)} size={compact ? 12 : 14} color="var(--bc-ink-4)" />
-    <text x={left + (compact ? 24 : 30)} y={footCy + 4} fontSize={compact ? 9 : 10.5} fill="var(--bc-ink-4)">导览</text>
-    <Glyph kind="settings" x={left + (compact ? 62 : 80)} y={footCy - (compact ? 6 : 7)} size={compact ? 12 : 14} color="var(--bc-ink-4)" />
-    <text x={left + (compact ? 78 : 100)} y={footCy + 4} fontSize={compact ? 9 : 10.5} fill="var(--bc-ink-4)">设置</text>
+    {([["settings", "设置", 0], ["guide", "导览", 0.34], ["bell", "消息历史", 0.67]] as const).map(([kind, label, offset]) => <g key={kind}>
+      <Glyph kind={kind} x={left + (compact ? 6 : 10) + innerW * offset} y={footCy - (compact ? 6 : 7)} size={compact ? 12 : 14} color="var(--bc-ink-4)" />
+      <text x={left + (compact ? 21 : 30) + innerW * offset} y={footCy + 4} fontSize={compact ? 9 : 10.5} fill="var(--bc-ink-4)">{label}</text>
+    </g>)}
 
     {/* Page header */}
     <text x={contentX + 12} y={headerCy + (compact ? 5 : 6)} fontSize={compact ? 14 : 17} fontWeight="600">{pageTitle}</text>
@@ -194,10 +194,9 @@ function WorkbenchShell({
       <text className="guide-mono" x="17" y="13" fontSize="9.5" fontWeight="600" fill="var(--bc-ink-2)">INIT</text>
     </g>}
     {headerAction && <g>
-      <rect x={x + width - 110} y={headerCy - 13} width="68" height="26" rx="7" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
-      <text x={x + width - 76} y={headerCy + 4} textAnchor="middle" fontSize="11">{headerAction}</text>
+      <rect x={x + width - 80} y={headerCy - 13} width="68" height="26" rx="7" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
+      <text x={x + width - 46} y={headerCy + 4} textAnchor="middle" fontSize="11">{headerAction}</text>
     </g>}
-    <Glyph kind="bell" x={x + width - (compact ? 28 : 28)} y={headerCy - (compact ? 7 : 8)} size={compact ? 14 : 16} color="var(--bc-ink-2)" />
 
     {/* Page content is drawn for a 94px (compact: 74px) header. */}
     <g transform={`translate(0, ${headerH - (compact ? 74 : 94)})`}>{children}</g>
@@ -613,9 +612,9 @@ function RegisterManualScene({ step }: { step: number }) {
 
   return <svg className="guide-scene" viewBox="0 0 960 520" preserveAspectRatio="xMidYMin meet" role="img" aria-label={`寄存器参考手册：${guides.manual.steps[step][0]}`}>
     <WorkbenchShell activeNav="registers" pageTitle="寄存器" showStateTag>
-      <rect x="754" y="51" width="68" height="26" rx="6" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
-      <text x="788" y="68" textAnchor="middle" fontSize="11">刷新全部</text>
-      <text x="912" y="68" textAnchor="end" fontSize="11">原始地址访问</text>
+      <rect x="790" y="51" width="68" height="26" rx="6" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
+      <text x="824" y="68" textAnchor="middle" fontSize="11">刷新全部</text>
+      <text x="948" y="68" textAnchor="end" fontSize="11">原始地址访问</text>
       {/* Filter and search toolbar */}
       <rect x="304" y="104" width="176" height="26" rx="6" fill="var(--bc-track)" />
       <rect x="306" y="106" width="42" height="22" rx="4" fill="var(--bc-surface)" />

@@ -496,6 +496,7 @@ export default function App() {
     setCoeCache(current => ({ ...current, [key]: change(current[key] ?? {}) })), []);
   // Pages render their header actions into this slot through a portal.
   const [actionsHost, setActionsHost] = useState<HTMLElement | null>(null);
+  const [messageTriggerHost, setMessageTriggerHost] = useState<HTMLElement | null>(null);
   const [featureGuideOpen, setFeatureGuideOpen] = useState(false);
   const [updateState, setUpdateState] = useState<UpdateState>("idle");
   const [availableUpdate, setAvailableUpdate] = useState<AvailableUpdate>();
@@ -1396,12 +1397,13 @@ export default function App() {
         </>}
       </div>
       <div className="sidebar-foot">
-        <Button variant="text" onClick={() => setFeatureGuideOpen(true)}>{lineIcons.guide}导览</Button>
         <Button variant="text" onClick={() => setSettings(true)}>{lineIcons.settings}设置</Button>
+        <Button variant="text" onClick={() => setFeatureGuideOpen(true)}>{lineIcons.guide}导览</Button>
+        <Box component="span" ref={setMessageTriggerHost} sx={{ display: "contents" }} />
       </div>
     </Box>
     <Box sx={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
-      {/* One header for every page: page name, selected slave, page-level actions, and messages. */}
+      {/* One header for every page: page name, selected slave, and page-level actions. */}
       <Box className="page-header">
         <Typography component="h1" className="page-header-title">{pageTitles[page]}</Typography>
         {page !== "bus" && slave && <>
@@ -1409,20 +1411,10 @@ export default function App() {
           {page !== "overview" && (isSlaveStateUnknown(slave) ? <UnknownStateChip /> : page === "registers" && slave.state === 1 ? null : <StateChip state={slave.state} error={Boolean((slave.raw_state ?? slave.state) & 0x10)} />)}
         </>}
         {page === "registers" && !slave && <Typography className="page-header-slave">未连接从站 · 只能查看说明</Typography>}
-        <Box className="page-header-actions">
-          {page === "overview" && hasSlaves && <Button size="small" variant="outlined" disabled={busy} onClick={() => run(refreshStates)}>刷新状态</Button>}
-          {(hasSlaves || page === "registers") && <Box component="span" ref={setActionsHost} sx={{ display: "contents" }} />}
-          <MessageHistoryPanel messages={messages} onMessagesConsumed={consumeMessages} progress={!updateDialogOpen && updating ? {
-            key: "online-update", title: `正在更新到 v${availableUpdate?.version}`, severity: "info", running: true,
-            detail: updateProgressText(updateState, updateProgress), percent: updatePercent(updateState, updateProgress),
-            actionLabel: "查看", onAction: () => setUpdateDialogOpen(true),
-          } : progress && !isEepromOperation(progress.operation) ? {
-            key: `${progress.operation}:${progress.percent < 100 ? "running" : `finished:${progress.tone}`}`,
-            title: progress.stage, detail: progress.detail, severity: progress.tone ?? "info", percent: progress.percent, running: progress.percent < 100,
-            actionLabel: "取消", onAction: progress.percent < 100 && progress.cancellable !== false ? () => { void bridgeRequest("cancel"); } : undefined,
-            onDismiss: () => setProgress(undefined),
-          } : undefined} />
-        </Box>
+        {(hasSlaves || page === "registers") && <Box className="page-header-actions">
+          {page === "overview" && <Button size="small" variant="outlined" disabled={busy} onClick={() => run(refreshStates)}>刷新状态</Button>}
+          <Box component="span" ref={setActionsHost} sx={{ display: "contents" }} />
+        </Box>}
       </Box>
       <Box className="page-alerts">
         {bridgeAvailable && adapterLoadError && <Alert severity="error" action={<Button color="inherit" size="small" disabled={!bridgeAvailable || adaptersLoading || eepromExclusive || busy} onClick={() => reloadAdaptersRef.current()}>重新加载网卡</Button>}>{adapterLoadError}</Alert>}
@@ -1438,6 +1430,16 @@ export default function App() {
         {!bridgeStarting && !bridgeAvailable && <Alert severity="error">{bridgeExit ? "通信服务已停止" : "通信服务不可用"}，请重启软件</Alert>}
       </Box>
       <Box component="main" sx={{ flex: 1, minWidth: 0, minHeight: 0, overflow: fillPage ? "hidden" : "auto", p: "4px 16px 16px" }}><Box sx={{ width: "100%", maxWidth: 1840, mx: "auto", ...(fillPage ? { height: "100%", minHeight: 0, display: "flex", flexDirection: "column" } : {}) }}>{showScanState ? scanState : content}</Box></Box>
+      <MessageHistoryPanel triggerHost={messageTriggerHost} messages={messages} onMessagesConsumed={consumeMessages} progress={!updateDialogOpen && updating ? {
+        key: "online-update", title: `正在更新到 v${availableUpdate?.version}`, severity: "info", running: true,
+        detail: updateProgressText(updateState, updateProgress), percent: updatePercent(updateState, updateProgress),
+        actionLabel: "查看", onAction: () => setUpdateDialogOpen(true),
+      } : progress && !isEepromOperation(progress.operation) ? {
+        key: `${progress.operation}:${progress.percent < 100 ? "running" : `finished:${progress.tone}`}`,
+        title: progress.stage, detail: progress.detail, severity: progress.tone ?? "info", percent: progress.percent, running: progress.percent < 100,
+        actionLabel: "取消", onAction: progress.percent < 100 && progress.cancellable !== false ? () => { void bridgeRequest("cancel"); } : undefined,
+        onDismiss: () => setProgress(undefined),
+      } : undefined} />
     </Box>
     <Menu
       open={Boolean(slaveContextMenu)}

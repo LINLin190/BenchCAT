@@ -36,7 +36,7 @@ export const EepromDataView = memo(function EepromDataView({ read, targetId, ful
   return <Card className={`eeprom-data${displayed?.data ? " eeprom-data-loaded" : ""}`} variant="outlined">
     <Stack direction="row" alignItems="center" gap={1} className="eeprom-data-heading">
       <Typography component="h2" sx={{ flexShrink: 0 }}>HEX 数据</Typography>
-      <Stack direction="row" className="eeprom-data-switch" role="group" aria-label="HEX 数据来源" sx={{ height: 28, py: "1px", flexShrink: 0 }}>
+      <Stack direction="row" className="eeprom-data-switch" role="group" aria-label="HEX 数据来源" sx={{ flexShrink: 0 }}>
         <Button size="small" color="inherit" aria-pressed={source === "read"} onClick={() => setSource("read")}>从站读取</Button>
         <Button size="small" color="inherit" aria-pressed={source === "target"} disabled={!target} onClick={() => setSource("target")}>目标镜像</Button>
       </Stack>

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Box, Button, IconButton, LinearProgress, Paper, Portal, Typography, useTheme } from "@mui/material";
 import { CheckCircleOutlineRounded, CloseRounded, ErrorOutlineRounded, InfoOutlined, WarningAmberRounded } from "@mui/icons-material";
 import { tokens } from "./theme";
@@ -22,10 +22,8 @@ interface ContentFrame extends Notice { width: number; progress?: DockProgress }
 const noticeSize = { minWidth: 352, maxWidth: 520, noticeHeight: 64, progressHeight: 72 };
 const minimumVisibleTime = 400;
 const contentFadeTime = 220;
-// Match the .message-dock and .message-history-dock transitions in styles.css.
+// Match the .message-dock transition in styles.css.
 const enterTime = 160;
-const historyEnterTime = 260;
-const historyExitTime = 140;
 const priority = { info: 0, success: 0, warning: 1, error: 2 };
 const duration = { info: 3000, success: 3000, warning: 6000, error: 8000 };
 const colors = { info: tokens.accent, success: tokens.ok, warning: tokens.warn, error: tokens.err };
@@ -37,10 +35,11 @@ function fromHistory(entry: HistoryMessage): Notice {
     severity: entry.result === "error" ? "error" : entry.result === "recovered" || entry.result === "success" ? "success" : "warning", historyId: entry.id };
 }
 
-export function MessageDock({ entries, messages, onMessagesConsumed, progress, open, onShowRecord, children, onHistorySettled }: {
-  entries: readonly HistoryMessage[]; messages: readonly DockMessage[]; onMessagesConsumed?: (throughId: number) => void; progress?: DockProgress; open: boolean;
+export function MessageDock({ entries, messages, onMessagesConsumed, progress, historyOpen, viewing, onShowRecord }: {
+  entries: readonly HistoryMessage[]; messages: readonly DockMessage[]; onMessagesConsumed?: (throughId: number) => void; progress?: DockProgress; historyOpen: boolean;
+  /** New records appear in the open history list, so they need no toast of their own. */
+  viewing: boolean;
   onShowRecord: (id: number) => void;
-  children: ReactNode; onHistorySettled: (open: boolean) => void;
 }) {
   const theme = useTheme();
   const measure = useRef<CanvasRenderingContext2D | null>(null);
@@ -81,10 +80,10 @@ export function MessageDock({ entries, messages, onMessagesConsumed, progress, o
       }
     }
     if (throughId !== undefined) onMessagesConsumed?.(throughId);
-    if (open || !next.length) return;
-    const update = next.find(item => item.key === previous.notice?.key);
+    const shown = viewing ? next.filter(item => !item.historyId) : next;
+    const update = shown.find(item => item.key === previous.notice?.key);
     if (update && previous.showing) setNotice(update);
-    const additions = next.filter(item => item.key !== previous.notice?.key);
+    const additions = shown.filter(item => item.key !== previous.notice?.key);
     if (!additions.length) return;
     setPending(queue => {
       const updated = [...queue];
@@ -96,13 +95,18 @@ export function MessageDock({ entries, messages, onMessagesConsumed, progress, o
       // Severity orders waiting messages; it never interrupts the visible message.
       return updated.sort((left, right) => priority[right.severity] - priority[left.severity]);
     });
-  }, [entries, latest, messages, onMessagesConsumed, open]);
+  }, [entries, latest, messages, onMessagesConsumed, viewing]);
 
-  useEffect(() => { if (open) { setShowNotice(false); setPending([]); } }, [open]);
+  // Opening the history shows every recorded message, so those toasts are done.
+  const dropRecorded = () => {
+    if (current.current.notice?.historyId) setShowNotice(false);
+    setPending(queue => queue.filter(item => !item.historyId));
+  };
+  useEffect(() => { if (historyOpen) dropRecorded(); }, [historyOpen, viewing]);
   const visibleProgress = progress && dismissedProgress !== progress.key ? progress : undefined;
   // Queued notifications take their turn; progress resumes when they finish.
   const showingProgress = Boolean(visibleProgress && (!showNotice || !notice));
-  const expanded = !open && Boolean(showingProgress || showNotice && notice);
+  const expanded = Boolean(showingProgress || showNotice && notice);
   const autoHidePaused = hovered || focused || showingProgress;
   const frame = useMemo<ContentFrame | undefined>(() => {
     const content = showingProgress && visibleProgress
@@ -122,13 +126,6 @@ export function MessageDock({ entries, messages, onMessagesConsumed, progress, o
   const [outgoing, setOutgoing] = useState<ContentFrame>();
   const readClock = useRef({ key: "", notBefore: 0, readyAt: 0 });
   const [settled, setSettled] = useState(false);
-  const historySettled = useRef(onHistorySettled);
-  historySettled.current = onHistorySettled;
-
-  useLayoutEffect(() => {
-    const timer = window.setTimeout(() => historySettled.current(open), open ? historyEnterTime : historyExitTime);
-    return () => window.clearTimeout(timer);
-  }, [open]);
 
   useLayoutEffect(() => {
     setSettled(false);
@@ -171,7 +168,7 @@ export function MessageDock({ entries, messages, onMessagesConsumed, progress, o
   }, [outgoing]);
 
   useEffect(() => {
-    if (open || !pending.length) return;
+    if (!pending.length) return;
     const advance = () => { setNotice(pending[0]); setShowNotice(true); setPending(queue => queue.slice(1)); };
     if (!showNotice) { advance(); return; }
     if (!settled || displayed?.key !== notice?.key || !readClock.current.readyAt) return;
@@ -181,24 +178,21 @@ export function MessageDock({ entries, messages, onMessagesConsumed, progress, o
     const remaining = Math.max(0, readClock.current.readyAt + holdTime - performance.now());
     const timer = window.setTimeout(advance, remaining);
     return () => window.clearTimeout(timer);
-  }, [open, pending, showNotice, settled, displayed?.key, notice?.key, notice?.severity]);
+  }, [pending, showNotice, settled, displayed?.key, notice?.key, notice?.severity]);
 
   useEffect(() => {
     if (notice && clock.current.key !== notice.key) clock.current = { key: notice.key, remaining: duration[notice.severity] };
-    if (!showNotice || open || autoHidePaused || !settled || displayed?.key !== notice?.key) return;
+    if (!showNotice || autoHidePaused || !settled || displayed?.key !== notice?.key) return;
     const started = Date.now();
     const timer = window.setTimeout(() => { clock.current.remaining = 0; setShowNotice(false); }, clock.current.remaining);
     return () => { window.clearTimeout(timer); clock.current.remaining = Math.max(0, clock.current.remaining - (Date.now() - started)); };
-  }, [notice?.key, showNotice, open, autoHidePaused, settled, displayed?.key]);
+  }, [notice?.key, showNotice, autoHidePaused, settled, displayed?.key]);
   useEffect(() => {
-    if (!visibleProgress || visibleProgress.running || open || hovered || focused || !settled || displayed?.key !== `progress:${visibleProgress.key}`) return;
+    if (!visibleProgress || visibleProgress.running || hovered || focused || !settled || displayed?.key !== `progress:${visibleProgress.key}`) return;
     const timer = window.setTimeout(() => { setDismissedProgress(visibleProgress.key); visibleProgress.onDismiss?.(); }, duration[visibleProgress.severity]);
     return () => window.clearTimeout(timer);
-  }, [visibleProgress?.key, visibleProgress?.running, visibleProgress?.severity, open, hovered, focused, settled, displayed?.key]);
+  }, [visibleProgress?.key, visibleProgress?.running, visibleProgress?.severity, hovered, focused, settled, displayed?.key]);
   useEffect(() => { setDismissedProgress(undefined); }, [progress?.key]);
-  useEffect(() => {
-    if (open && progress && !progress.running) setDismissedProgress(progress.key);
-  }, [open, progress?.key, progress?.running]);
 
   const dismiss = () => {
     setPending([]);
@@ -212,7 +206,7 @@ export function MessageDock({ entries, messages, onMessagesConsumed, progress, o
     const Icon = icon[content.severity];
     const frameColor = colors[content.severity];
     const interactive = expanded && !exiting;
-    const showRecord = () => { if (interactive && content.historyId) { setShowNotice(false); onShowRecord(content.historyId); } };
+    const showRecord = () => { if (interactive && content.historyId) { dropRecorded(); onShowRecord(content.historyId); } };
     return <Box key={`${exiting ? "out" : "in"}:${content.key}`} className={exiting ? "dock-message-out" : outgoing ? "dock-message-in" : undefined}
       role={interactive ? "status" : undefined} aria-hidden={exiting || !expanded} onClick={showRecord}
       sx={{ position: "absolute", left: 0, top: 0, width: content.width - 2, maxWidth: "100%",
@@ -232,7 +226,7 @@ export function MessageDock({ entries, messages, onMessagesConsumed, progress, o
   };
 
   return <Portal>
-    <Paper className="message-dock" data-open={expanded} inert={!expanded} aria-hidden={!expanded} elevation={0}
+    <Paper className="message-dock" data-open={expanded} data-raised={historyOpen} inert={!expanded} aria-hidden={!expanded} elevation={0}
       onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}
       onFocus={() => setFocused(true)} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false); }}
       sx={{ width: displayed?.width ?? noticeSize.minWidth, height: displayed?.progress ? noticeSize.progressHeight : noticeSize.noticeHeight,
@@ -240,10 +234,6 @@ export function MessageDock({ entries, messages, onMessagesConsumed, progress, o
       {outgoing && renderFrame(outgoing, true)}
       {displayed && renderFrame(displayed)}
       {!displayed?.progress?.running && <IconButton className="dock-dismiss" aria-label="收起提示" tabIndex={expanded ? 0 : -1} onClick={dismiss} sx={{ position: "absolute", top: "50%", transform: "translateY(-50%)", right: 10, width: 24, height: 24, opacity: hovered || focused ? 1 : 0 }}><CloseRounded sx={{ fontSize: 13 }} /></IconButton>}
-    </Paper>
-    <Paper className="message-dock message-history-dock" data-open={open} inert={!open} aria-hidden={!open} elevation={0}
-      sx={{ width: 440, boxShadow: tokens.shadowDialog, zIndex: theme.zIndex.drawer + 2 }}>
-      {children}
     </Paper>
   </Portal>;
 }

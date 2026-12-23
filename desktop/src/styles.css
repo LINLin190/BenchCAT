@@ -25,6 +25,7 @@
   --bc-err: #C42B1C;
   --bc-err-led: #E5483A;
   --bc-err-soft: #FDF0EE;
+  --message-history-h: min(317px, 50vh);
   --bc-mono: "BenchCAT Mono", "Cascadia Mono", Consolas, "Microsoft YaHei UI", monospace;
 }
 
@@ -100,7 +101,7 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .cycle-metric:enabled { cursor: pointer; }
 .cycle-metric:enabled:hover { color: var(--bc-ink); }
 .cycle-metric:focus-visible { outline: 2px solid var(--bc-accent); outline-offset: 2px; border-radius: 2px; }
-.sidebar-foot { display: flex; gap: 14px; margin-top: 8px; padding: 0 4px; }
+.sidebar-foot { display: flex; justify-content: space-between; margin-top: 8px; padding: 0 4px; }
 .sidebar-foot .MuiButton-root { min-width: 0; height: 30px; padding: 0 6px; gap: 7px; font-size: 12px; font-weight: 400; color: var(--rail-ink-3); }
 .sidebar-foot .MuiButton-root:hover { background: #EFEEEA; color: var(--bc-ink); }
 
@@ -405,10 +406,10 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .eeprom-hex-empty .eeprom-state-notice .MuiTypography-root { font-size: 13px; }
 .eeprom-state-notice .MuiButton-root { flex-shrink: 0; height: 28px; min-height: 28px; padding-block: 0; }
 /* Source selection stays subordinate to the Hex heading. */
-.eeprom-data-switch { padding: 3px; gap: 2px; border-radius: 8px; background: var(--bc-track); }
-.eeprom-data-switch .MuiButton-root { min-height: 24px; padding: 2px 10px; font-size: 12px; font-weight: 400; color: var(--bc-ink-3); background: transparent; border-radius: 6px; }
-.eeprom-data-switch .MuiButton-root:hover { background: transparent; color: var(--bc-ink); }
-.eeprom-data-switch .MuiButton-root[aria-pressed="true"] { background: var(--bc-surface); color: var(--bc-ink); font-weight: 600; box-shadow: 0 0 0 1px rgba(16,18,22,.08), 0 1px 2px rgba(16,18,22,.10); }
+.eeprom-data-switch, .message-filter { padding: 3px; gap: 2px; border-radius: 8px; background: var(--bc-track); }
+.eeprom-data-switch .MuiButton-root, .message-filter .MuiButton-root { min-height: 24px; padding: 2px 10px; font-size: 12px; font-weight: 400; color: var(--bc-ink-3); background: transparent; border-radius: 6px; }
+.eeprom-data-switch .MuiButton-root:hover, .message-filter .MuiButton-root:hover { background: transparent; color: var(--bc-ink); }
+.eeprom-data-switch .MuiButton-root[aria-pressed="true"], .message-filter .MuiButton-root[aria-pressed="true"] { background: var(--bc-surface); color: var(--bc-ink); font-weight: 600; box-shadow: 0 0 0 1px rgba(16,18,22,.08), 0 1px 2px rgba(16,18,22,.10); }
 .eeprom-hex-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 28px 16px; }
 .eeprom-hex-empty > .MuiTypography-root:first-child { font-size: 13.5px; font-weight: 600; }
 .eeprom-hex-view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
@@ -740,21 +741,62 @@ button.bus-topology-node:focus-visible { outline: 2px solid var(--bc-accent); ou
 .wkc-popover { width: 320px; }
 .wkc-popover-title { display: flex; align-items: center; height: 32px; padding: 0 16px; font-size: 13px; font-weight: 600; }
 .wkc-popover .data-row[data-error="true"] td { color: var(--bc-err); }
-/* The bell ends the page header: its strokes, not its box, meet the 16px content edge. */
-.message-bell.MuiIconButton-root { position: relative; width: 30px; height: 30px; margin: 0 -6px 0 2px; color: var(--bc-ink-2); }
-.message-bell[aria-expanded="true"] { background: var(--bc-pressed); color: var(--bc-ink); }
-.message-bell[data-unread]::after { content: ""; position: absolute; top: 4px; right: 5px; box-sizing: content-box; width: 7px; height: 7px; border: 1.5px solid var(--bc-canvas); border-radius: 50%; background: var(--bc-warn-led); }
-.message-bell[data-unread="error"]::after { background: var(--bc-err-led); }
+.message-trigger.MuiButton-root { position: relative; }
+.message-trigger.MuiButton-root[aria-expanded="true"] { background: var(--bc-pressed); color: var(--bc-ink); }
+.message-trigger[data-unread]::after { content: ""; position: absolute; top: 5px; left: 16px; box-sizing: content-box; width: 6px; height: 6px; border: 1.5px solid #F6F5F2; border-radius: 50%; background: var(--bc-warn-led); }
+.message-trigger[data-unread="error"]::after { background: var(--bc-err-led); }
+
+/* The page gives up its space at once and the card rises into it; on closing the card leaves first. */
+.message-history { flex-shrink: 0; height: 0; padding: 0 16px; overflow: hidden; visibility: hidden; outline: none; transition: height 0s 140ms, padding 0s 140ms, visibility 0s 140ms; }
+.message-history[data-open="true"] { height: var(--message-history-h); padding: 12px 16px 16px; visibility: visible; transition: none; }
+main { transition: padding 0s 140ms; }
+main:has(+ .message-history[data-open="true"]) { padding-bottom: 0; transition: none; }
+.message-history-card { position: relative; display: flex; flex-direction: column; height: 100%; overflow: hidden; border: 1px solid var(--bc-line); border-radius: 12px; background: var(--bc-surface); opacity: 0; transform: translateY(24px); transition: opacity 140ms ease-in, transform 140ms ease-in; }
+.message-history[data-open="true"] .message-history-card { opacity: 1; transform: none; transition: opacity 180ms ease-out, transform 240ms cubic-bezier(.2,.8,.25,1); }
+.message-history-head { display: flex; align-items: center; gap: 12px; height: 46px; flex-shrink: 0; padding: 0 16px; border-bottom: 1px solid var(--bc-line); }
+.message-filter { display: flex; }
+.message-filter span { margin-left: 6px; font-weight: 400; font-size: 11px; font-variant-numeric: tabular-nums; }
+.message-filter span[data-tone="error"] { color: var(--bc-err); }
+.message-filter span[data-tone="warning"] { color: var(--bc-warn); }
+.message-clear.MuiButton-root { margin-left: auto; font-size: 12px; font-weight: 400; color: var(--bc-ink-3); }
+.message-clear.MuiButton-root:hover { background: var(--bc-err-soft); color: var(--bc-err); }
+.message-new.MuiButton-root { position: absolute; top: 54px; left: 50%; z-index: 1; min-height: 26px; padding-block: 0; transform: translateX(-50%); font-size: 11px; }
+.message-new .MuiSvgIcon-root { font-size: 13px !important; }
+.message-list { flex: 1; min-height: 0; overflow-y: auto; overflow-anchor: none; scrollbar-width: thin; }
+.message-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; height: 100%; color: var(--bc-ink-3); font-size: 12px; }
+.message-empty strong { color: var(--bc-ink); font-size: 13px; font-weight: 600; }
+.message-row { border-bottom: 1px solid var(--bc-line-soft); transition: background-color 180ms; user-select: text; }
+.message-row[data-highlighted="true"] { background: var(--bc-selected); }
+/* One line per record: result, time, what happened, where and why, WKC, copy, details. */
+.message-line { display: grid; grid-template-columns: 16px 60px 220px minmax(0, 1fr) auto 20px 44px; align-items: center; gap: 12px; height: 29px; padding: 0 16px; font-size: 12.5px; white-space: nowrap; }
+.message-list[data-dated="true"] .message-line { grid-template-columns: 16px 136px 220px minmax(0, 1fr) auto 20px 44px; }
+.message-icon.MuiSvgIcon-root { font-size: 16px; color: var(--bc-warn); }
+.message-icon[data-result="error"] { color: var(--bc-err); }
+.message-icon:is([data-result="success"], [data-result="recovered"]) { color: var(--bc-ok-led); }
+.message-time, .message-wkc { font-size: 12px; color: var(--bc-ink-3); }
+.message-text { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; }
+.message-text > span, .message-context { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.message-text i { flex-shrink: 0; padding: 0 5px; border-radius: 5px; background: var(--bc-track); color: var(--bc-ink-2); font-size: 11px; font-style: normal; line-height: 16px; }
+.message-context { color: var(--bc-ink-3); }
+.message-wkc { display: flex; gap: 12px; }
+.message-wkc [data-error="true"] { color: var(--bc-err); }
+.message-copy.MuiIconButton-root { width: 20px; height: 20px; padding: 0; border-radius: 5px; opacity: 0; }
+.message-row:hover .message-copy, .message-copy:focus-visible, .message-copy[data-copied="true"] { opacity: 1; }
+.message-copy .MuiSvgIcon-root { font-size: 13px; }
+.message-row[data-expanded="true"] .message-line { height: auto; min-height: 29px; padding-block: 4px; }
+.message-row[data-expanded="true"] .message-text > span { white-space: normal; overflow-wrap: anywhere; }
+/* Starts under the message text. */
+.message-details { margin: 0 16px 8px 104px; padding: 7px 12px; border-radius: 8px; background: var(--bc-well); color: var(--bc-ink-2); font-size: 12px; line-height: 20px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.message-list[data-dated="true"] .message-details { margin-left: 180px; }
 
 /* .MuiPaper-root outranks Paper's own transition, which would otherwise cancel the closing one. */
 .message-dock.MuiPaper-root { position: fixed; bottom: 16px; right: 16px; max-width: calc(100vw - 32px); overflow: hidden; border: 1px solid var(--bc-line); border-radius: 12px; opacity: 0; transform: translateY(8px); visibility: hidden; pointer-events: none; transition: opacity 120ms ease-in, transform 120ms ease-in, visibility 0s 120ms; }
 .message-dock.MuiPaper-root[data-open="true"] { opacity: 1; transform: translateY(0); visibility: visible; pointer-events: auto; transition: opacity 160ms ease-out, transform 160ms ease-out; }
-/* The history panel slides in below the bell, over the right edge of the page. */
-.message-history-dock.MuiPaper-root { top: 56px; transform: translateX(28px); transition: opacity 140ms ease-in, transform 140ms ease-in, visibility 0s 140ms; }
-.message-history-dock.MuiPaper-root[data-open="true"] { transform: none; transition: opacity 200ms ease-out, transform 260ms cubic-bezier(.2,.8,.25,1); }
-.message-details-toggle.MuiButton-root { height: 20px; margin-left: 16px; min-height: 0; min-width: 0; padding: 0; border: 0; color: var(--bc-ink-3); font-size: 11px; font-weight: 400; }
-.message-details-toggle.MuiButton-root.Mui-disabled { visibility: hidden; }
-.message-details-toggle.MuiButton-root .MuiButton-endIcon { margin: 0 -4px 0 4px; }
+/* With the history open, toasts and progress sit above it. */
+.message-dock.MuiPaper-root[data-raised="true"] { bottom: var(--message-history-h); }
+.message-details-toggle.MuiButton-root { justify-self: end; height: 20px; min-height: 0; min-width: 0; padding: 0; color: var(--bc-ink-3); font-size: 12px; font-weight: 400; }
+.message-details-toggle.MuiButton-root:hover { background: none; color: var(--bc-ink); }
+.message-details-toggle.MuiButton-root .MuiButton-endIcon { margin: 0 -3px 0 2px; }
 .message-details-toggle.MuiButton-root .MuiSvgIcon-root { font-size: 13px; }
 .message-details-toggle[aria-expanded="true"] .MuiSvgIcon-root { transform: rotate(180deg); }
 .dock-dismiss { transition: opacity 120ms; }

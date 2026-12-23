@@ -1,14 +1,15 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { Accordion, AccordionDetails, AccordionSummary, Box, Button, IconButton, Stack, Tooltip, Typography } from "@mui/material";
-import { ArrowUpwardRounded, CheckCircleOutlineRounded, CloseRounded, ContentCopyRounded, DeleteOutlineRounded, ErrorOutlineRounded, ExpandMoreRounded, NotificationsNoneRounded, WarningAmberRounded } from "@mui/icons-material";
+import { createPortal } from "react-dom";
+import { Button, IconButton, Tooltip, Typography } from "@mui/material";
+import { ArrowUpwardRounded, CheckCircleOutlineRounded, CheckRounded, CloseRounded, ContentCopyRounded, ErrorOutlineRounded, ExpandMoreRounded, WarningAmberRounded } from "@mui/icons-material";
 import { copyMessage, messageHistory, messageTime, resultLabels, type HistoryMessage } from "./messageHistory";
 import { MessageDock, type DockMessage, type DockProgress } from "./MessageDock";
 import { lineIcons } from "./lineIcons";
 
-// Centred on the 20px title line; Stack resets margins, so the offset is positional.
-const statusIcon = { fontSize: 15, position: "relative", top: "2.5px" };
+const filters = [["all", "全部"], ["error", "错误"], ["warning", "警告"], ["success", "成功"]] as const;
 
-export const MessageHistoryPanel = memo(function MessageHistoryPanel({ messages, onMessagesConsumed, progress }: { messages: readonly DockMessage[]; onMessagesConsumed?: (throughId: number) => void; progress?: DockProgress }) {
+/** Docked below the page: opening it shortens the page instead of covering it, and it stays open until closed. */
+export const MessageHistoryPanel = memo(function MessageHistoryPanel({ messages, onMessagesConsumed, progress, triggerHost }: { triggerHost: HTMLElement | null; messages: readonly DockMessage[]; onMessagesConsumed?: (throughId: number) => void; progress?: DockProgress }) {
   const { entries, unread, unreadErrors } = useSyncExternalStore(messageHistory.subscribe, messageHistory.snapshot);
   const [open, setOpen] = useState(false);
   const [result, setResult] = useState("all");
@@ -27,7 +28,6 @@ export const MessageHistoryPanel = memo(function MessageHistoryPanel({ messages,
   const panel = useRef<HTMLDivElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
   const pendingRecord = useRef<number | undefined>(undefined);
-  const restoreFocus = useRef(false);
   const scroll = useRef<{ top: number; height: number; latest: boolean; anchor?: { id: string; offset: number } }>({ top: 0, height: 0, latest: true });
   const newestEvent = entries[0]?.lastEvent ?? 0;
   const counts = {
@@ -46,16 +46,6 @@ export const MessageHistoryPanel = memo(function MessageHistoryPanel({ messages,
   };
 
   useEffect(() => { messageHistory.setViewing(open && atLatest); return () => messageHistory.setViewing(false); }, [open, atLatest]);
-  useEffect(() => {
-    if (!open) return;
-    const clickAway = (event: PointerEvent) => {
-      const target = event.target as Node;
-      if (panel.current?.contains(target) || trigger.current?.contains(target)) return;
-      close();
-    };
-    document.addEventListener("pointerdown", clickAway, true);
-    return () => document.removeEventListener("pointerdown", clickAway, true);
-  }, [open]);
   useEffect(() => {
     if (!highlighted) return;
     const timer = window.setTimeout(() => setHighlighted(undefined), 2000);
@@ -94,18 +84,13 @@ export const MessageHistoryPanel = memo(function MessageHistoryPanel({ messages,
     if (!row) return;
     element.scrollTop += row.getBoundingClientRect().top - element.getBoundingClientRect().top - element.clientHeight / 3;
     captureScroll(element); setAtLatest(element.scrollTop <= 12); setHighlighted(id); pendingRecord.current = undefined;
+    // The toast that led here is gone, so the focus moves to the list.
+    panel.current?.focus();
   }, [open, filtered, visible]);
 
-  const close = () => { restoreFocus.current = true; setOpen(false); setCopyResult(undefined); };
-  const historySettled = (isOpen: boolean) => {
-    if (isOpen) {
-      restoreFocus.current = false;
-      if (!panel.current?.contains(document.activeElement)) panel.current?.focus();
-    } else if (restoreFocus.current) {
-      restoreFocus.current = false;
-      // Leave focus on the control selected by an outside click.
-      if (document.activeElement === document.body || panel.current?.contains(document.activeElement)) trigger.current?.focus();
-    }
+  const close = () => {
+    if (panel.current?.contains(document.activeElement)) trigger.current?.focus();
+    setOpen(false); setCopyResult(undefined);
   };
   const showRecord = (id: number) => { pendingRecord.current = id; setResult("all"); setOpen(true); };
   const showLatest = () => {
@@ -118,77 +103,58 @@ export const MessageHistoryPanel = memo(function MessageHistoryPanel({ messages,
     catch { setCopyResult({ id, text: "复制失败，请手动选中复制", error: true }); }
   };
 
+  // Records of an earlier day need the date, and then every row gets it so the columns stay aligned.
+  const dated = entries.some(entry => new Date(entry.time).toDateString() !== new Date().toDateString());
 
-  const isPlain = (entry: HistoryMessage) => entry.result === "success" && !entry.reason && !entry.wkc?.length && entry.repeatCount <= 1
-    && (!entry.context || entry.text.includes(entry.context));
-  const detailBox = { px: 1.25, py: 1, bgcolor: "var(--bc-well)", border: "1px solid var(--bc-line-soft)", borderRadius: 1, color: "text.secondary" };
-  const detailLines = (entry: HistoryMessage) => entry.details?.map((detail, index) => <Typography key={index} fontSize={11} sx={{ py: 0.125, fontFamily: "inherit", whiteSpace: "pre-wrap", overflowWrap: "anywhere", lineHeight: 1.6 }}>{detail}</Typography>);
-  const summary = (entry: HistoryMessage) => {
-    const text = [entry.operation, entry.context, entry.reason].filter(Boolean).join(" · ");
-    return <Stack direction="row" alignItems="center" spacing={1} sx={{ flex: 1, minWidth: 0 }}>
-      <Tooltip title={text}><Typography fontSize={11} color="text.secondary" noWrap sx={{ flex: 1, minWidth: 0, lineHeight: 1.6 }}>{text}</Typography></Tooltip>
-      {entry.wkc?.map((value, index) => <Tooltip key={index} title={`实际 ${value.actual} / 期望 ${value.expected}`}><Typography className="mono" fontSize={11} color={value.actual !== value.expected ? "error.main" : "text.secondary"} sx={{ flexShrink: 0, whiteSpace: "nowrap" }}>{value.label} {value.actual} / {value.expected}</Typography></Tooltip>)}
-      {entry.repeatCount > 1 && <Tooltip title={`首次发生：${messageTime(entry.firstTime, Date.now(), true)}`}><Typography fontSize={10} color="text.secondary" sx={{ flexShrink: 0, px: 0.5, bgcolor: "var(--bc-canvas)", borderRadius: 1 }}>重复 ×{entry.repeatCount}</Typography></Tooltip>}
-    </Stack>;
+  const row = (entry: HistoryMessage) => {
+    const context = [entry.context && !entry.text.includes(entry.context) && entry.context, entry.reason].filter(Boolean).join(" · ");
+    const full = [entry.operation, entry.context, entry.reason].filter(Boolean).join(" · ");
+    const expandable = Boolean(entry.details?.length || entry.reason);
+    const expanded = expandable && openDetails.has(entry.id);
+    const copied = copyResult?.id === entry.id ? copyResult : undefined;
+    const Icon = entry.result === "error" ? ErrorOutlineRounded : entry.result === "success" || entry.result === "recovered" ? CheckCircleOutlineRounded : WarningAmberRounded;
+    return <div className="message-row" key={entry.id} data-message-id={entry.id} data-expanded={expanded} data-highlighted={highlighted === entry.id}>
+      <div className="message-line">
+        <Tooltip title={resultLabels[entry.result]}><Icon className="message-icon" data-result={entry.result} aria-label={resultLabels[entry.result]} /></Tooltip>
+        <span className="mono message-time" title={`${entry.repeatCount > 1 ? "最近发生：" : ""}${messageTime(entry.time, Date.now(), true)}`}>{messageTime(entry.time, Date.now(), dated)}</span>
+        <span className="message-text"><span title={entry.text}>{entry.text}</span>{entry.repeatCount > 1 && <i title={`首次发生：${messageTime(entry.firstTime, Date.now(), true)}`}>×{entry.repeatCount}</i>}</span>
+        <span className="message-context" title={full}>{context}</span>
+        <span className="mono message-wkc">{entry.wkc?.map((value, index) => <span key={index} data-error={value.actual !== value.expected} title={`实际 ${value.actual} / 期望 ${value.expected}`}>{value.label} {value.actual} / {value.expected}</span>)}</span>
+        <Tooltip title={copied ? copied.text : "复制此条消息"}><IconButton className="message-copy" data-copied={Boolean(copied)} aria-label="复制此条消息" onClick={() => void copy(entry.id, copyMessage(entry))}>{copied && !copied.error ? <CheckRounded /> : <ContentCopyRounded />}</IconButton></Tooltip>
+        {expandable && <Button className="message-details-toggle" aria-label="消息详情" aria-expanded={expanded} endIcon={<ExpandMoreRounded />} onClick={() => toggleDetails(entry.id)}>详情</Button>}
+      </div>
+      {copied?.error && <div className="message-details" role="alert">{copied.text}</div>}
+      {expanded && <div className="message-details"><div>{full}</div>{entry.details?.map((detail, index) => <div key={index}>{detail}</div>)}</div>}
+    </div>;
   };
 
   return <>
-    <Tooltip title={open ? "" : "消息历史"}><IconButton className="message-bell" ref={trigger} aria-label={unread ? `消息历史，${unread} 条未读` : "消息历史"} aria-expanded={open} aria-controls="message-history-panel"
-      data-unread={!unread ? undefined : unreadErrors ? "error" : "true"} onClick={() => open ? close() : setOpen(true)} onKeyDown={event => {
-        if (open && event.key === "Escape") { event.stopPropagation(); close(); }
-      }}>{lineIcons.bell}</IconButton></Tooltip>
-    <MessageDock entries={entries} messages={messages} onMessagesConsumed={onMessagesConsumed} progress={progress} open={open} onShowRecord={showRecord} onHistorySettled={historySettled}>
-    <Box id="message-history-panel" ref={panel} role="region" aria-labelledby="message-history-title" tabIndex={open ? -1 : undefined} onKeyDown={event => {
-      if (event.key === "Escape") { event.stopPropagation(); close(); }
-    }} sx={{ width: "100%", height: "100%", display: "flex", flexDirection: "column", overflow: "hidden", outline: "none" }}>
-      <Stack direction="row" alignItems="center" spacing={0.75} sx={{ px: 2, py: 1.5, borderBottom: 1, borderColor: "var(--bc-line-soft)", flexShrink: 0 }}>
-        <Typography id="message-history-title" fontSize={13} fontWeight={600} sx={{ flex: 1, whiteSpace: "nowrap", mr: 0.5 }}>消息历史</Typography>
-        <Stack direction="row" spacing={0.25} role="group" aria-label="消息类型" sx={{ height: 30, p: "3px", boxSizing: "border-box", borderRadius: 1, bgcolor: "var(--bc-track)", flexShrink: 0 }}>
-          {([['all', '全部'], ['error', '错误'], ['warning', '警告'], ['success', '成功']] as const).map(([key, label]) => <Button key={key} aria-pressed={result === key} onClick={() => setResult(key)} sx={{ minWidth: 56, height: 24, minHeight: 24, px: 0.75, py: 0, borderRadius: 0.75, fontSize: 11.5, lineHeight: "18px", fontWeight: result === key ? 600 : 400, color: result === key ? "text.primary" : "text.secondary", bgcolor: result === key ? "background.paper" : "transparent", boxShadow: result === key ? "0 1px 2px rgba(16,18,22,.12)" : "none", "&:hover": { bgcolor: result === key ? "background.paper" : "transparent", color: "text.primary" } }}>{label}<Box component="span" sx={{ ml: 0.625, minWidth: 12, fontSize: 10.5, fontVariantNumeric: "tabular-nums", color: key === "error" && counts[key] ? "error.main" : key === "warning" && counts[key] ? "warning.main" : key === "success" && counts[key] ? "success.main" : "text.secondary" }}>{counts[key]}</Box></Button>)}
-        </Stack>
-        <Button aria-label="清空消息历史" disabled={!entries.length} onClick={() => { messageHistory.clear(); setCopyResult(undefined); showLatest(); }} startIcon={<DeleteOutlineRounded sx={{ fontSize: "14px !important" }} />} sx={{ height: 30, minHeight: 30, minWidth: 60, px: 1, py: 0, flexShrink: 0, fontSize: 11.5, lineHeight: "18px", borderRadius: 1, color: "text.secondary", "& .MuiButton-startIcon": { mr: 0.5, ml: 0 }, "&:hover": { color: "error.main", bgcolor: "var(--bc-err-soft)" } }}>清空</Button>
-        <Tooltip title="关闭"><IconButton aria-label="关闭消息历史" onClick={close} className="close-end" size="small" sx={{ flexShrink: 0 }}><CloseRounded fontSize="small" /></IconButton></Tooltip>
-      </Stack>
-      <Box sx={{ position: "relative", flex: 1, minHeight: 0 }}>
-        {!atLatest && newestEvent > seenEvent && <Button size="small" variant="contained" startIcon={<ArrowUpwardRounded sx={{ fontSize: "13px !important" }} />} onClick={showLatest} sx={{ position: "absolute", top: 8, left: "50%", transform: "translateX(-50%)", height: 26, fontSize: 11, borderRadius: 1, boxShadow: 2, zIndex: 1 }}>有新消息</Button>}
-        <Box ref={viewport} onScroll={event => {
+    {triggerHost && createPortal(<Button ref={trigger} className="message-trigger" variant="text" aria-label={unread ? `消息历史，${unread} 条未读` : undefined} aria-expanded={open} aria-controls="message-history-panel"
+      data-unread={!unread ? undefined : unreadErrors ? "error" : "true"} onClick={() => open ? close() : setOpen(true)} onKeyDown={event => { if (open && event.key === "Escape") close(); }}>{lineIcons.bell}消息历史</Button>, triggerHost)}
+    <section id="message-history-panel" className="message-history" ref={panel} data-open={open} inert={!open} aria-labelledby="message-history-title" tabIndex={-1}
+      onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); close(); } }}>
+      <div className="message-history-card">
+        <div className="message-history-head">
+          <Typography component="h2" id="message-history-title" className="panel-head-title">消息历史</Typography>
+          <div className="message-filter" role="group" aria-label="消息类型">
+            {filters.map(([key, label]) => <Button key={key} aria-pressed={result === key} onClick={() => setResult(key)}>{label}<span data-tone={counts[key] ? key : undefined}>{counts[key]}</span></Button>)}
+          </div>
+          <Button className="message-clear" size="small" variant="text" aria-label="清空消息历史" disabled={!entries.length} onClick={() => { messageHistory.clear(); setCopyResult(undefined); showLatest(); }}>清空</Button>
+          <Tooltip title="关闭"><IconButton aria-label="关闭消息历史" onClick={close} className="close-end" size="small"><CloseRounded fontSize="small" /></IconButton></Tooltip>
+        </div>
+        {!atLatest && newestEvent > seenEvent && <Button className="message-new" size="small" variant="contained" startIcon={<ArrowUpwardRounded />} onClick={showLatest}>有新消息</Button>}
+        <div ref={viewport} className="message-list" data-dated={dated} onScroll={event => {
           const element = event.currentTarget, latest = element.scrollTop <= 12;
           captureScroll(element);
           setAtLatest(latest);
           if (latest) setSeenEvent(newestEvent);
-        }} sx={{ height: "100%", overflowY: "auto", overflowAnchor: "none", px: 2 }}>
-          {!filtered.length && <Stack alignItems="center" justifyContent="center" spacing={1} sx={{ height: "100%", minHeight: 140, color: "text.secondary" }}>
-            <NotificationsNoneRounded sx={{ fontSize: 28, color: "var(--bc-ink-4)" }} />
-            <Typography fontSize={12}>{entries.length ? "没有匹配的记录" : "暂无消息"}</Typography>
-            <Typography fontSize={11}>{entries.length ? "可切换消息类型查看" : "写入记录、错误、警告与恢复记录会显示在这里"}</Typography>
-          </Stack>}
-          {filtered.slice(0, visible).map(entry => <Box key={entry.id} data-message-id={entry.id} sx={{ py: isPlain(entry) ? 1.25 : 1.5, borderBottom: 1, borderColor: "var(--bc-line-soft)", bgcolor: highlighted === entry.id ? "var(--bc-selected)" : "transparent", transition: "background-color 180ms", userSelect: "text", "& .message-copy": { opacity: 0, pointerEvents: "none" }, "&:hover .message-copy, &:focus-within .message-copy": { opacity: 1, pointerEvents: "auto" } }}>
-            <Stack direction="row" spacing={1} alignItems="flex-start">
-              <Tooltip title={resultLabels[entry.result]}>{entry.result === "error" ? <ErrorOutlineRounded aria-label="错误" sx={{ color: "error.main", ...statusIcon }} /> : entry.result === "recovered" || entry.result === "success" ? <CheckCircleOutlineRounded aria-label={resultLabels[entry.result]} sx={{ color: "success.main", ...statusIcon }} /> : <WarningAmberRounded aria-label="警告" sx={{ color: "warning.main", ...statusIcon }} />}</Tooltip>
-              <Box sx={{ flex: 1, minWidth: 0 }}>
-                <Stack direction="row" alignItems="center" spacing={1}>
-                  <Typography fontSize={12} fontWeight={600} sx={{ flex: 1, overflowWrap: "anywhere", lineHeight: 1.6 }}>{entry.text}</Typography>
-                  <Tooltip title="复制此条消息"><IconButton className="message-copy" aria-label="复制此条消息" onClick={() => void copy(entry.id, copyMessage(entry))} sx={{ width: 20, height: 20, flexShrink: 0, color: "text.secondary" }}><ContentCopyRounded sx={{ fontSize: 12 }} /></IconButton></Tooltip>
-                  <Tooltip title={`${entry.repeatCount > 1 ? '最近发生：' : ''}${messageTime(entry.time, Date.now(), true)}`}><Typography className="mono" fontSize={11} color="text.secondary" sx={{ flexShrink: 0, whiteSpace: "nowrap", lineHeight: 1.6 }}>{messageTime(entry.time, Date.now(), true)}</Typography></Tooltip>
-                  {isPlain(entry) && <Button className="message-details-toggle" aria-label="展开消息详情" aria-expanded={openDetails.has(entry.id)} disabled={!entry.details?.length} endIcon={<ExpandMoreRounded />} onClick={() => toggleDetails(entry.id)}>详情</Button>}
-                </Stack>
-                <Box sx={{ mt: 0.375, "&:empty": { display: "none" } }}>
-                  {isPlain(entry) ? openDetails.has(entry.id) && <Box sx={{ mt: 0.75, ...detailBox }}>{detailLines(entry)}</Box> : entry.details?.length ? <Accordion disableGutters elevation={0} sx={{ minWidth: 0, bgcolor: "transparent", "&:before": { display: "none" } }}>
-                    <AccordionSummary aria-label="展开消息详情" expandIcon={<ExpandMoreRounded sx={{ fontSize: 13, mr: "-3px" }} />} sx={{ p: 0, minHeight: "24px !important", "& .MuiAccordionSummary-content, & .MuiAccordionSummary-content.Mui-expanded": { my: 0.25, minWidth: 0, gap: 1, alignItems: "center", mr: 0.375 } }}>
-                      {summary(entry)}
-                      <Typography fontSize={11} color="text.secondary" sx={{ flexShrink: 0 }}>详情</Typography>
-                    </AccordionSummary>
-                    <AccordionDetails sx={{ mt: 0.5, ...detailBox }}>{detailLines(entry)}</AccordionDetails>
-                  </Accordion> : summary(entry)}
-                  {copyResult?.id === entry.id && <Typography role="status" fontSize={10} color={copyResult.error ? "error.main" : "text.secondary"} sx={{ display: "block", mt: 0.5 }}>{copyResult.text}</Typography>}
-                </Box>
-              </Box>
-            </Stack>
-          </Box>)}
-          {filtered.length > visible && <Button fullWidth size="small" sx={{ my: 0.75, height: 28, fontSize: 11 }} onClick={() => setVisible(value => value + 100)}>显示更多记录</Button>}
-        </Box>
-      </Box>
-    </Box>
-    </MessageDock>
+        }}>
+          {!filtered.length && <div className="message-empty"><strong>{entries.length ? "没有匹配的记录" : "暂无消息"}</strong>{entries.length ? "可切换消息类型查看" : "写入记录、错误、警告与恢复记录会显示在这里"}</div>}
+          {filtered.slice(0, visible).map(row)}
+          {filtered.length > visible && <Button fullWidth size="small" onClick={() => setVisible(value => value + 100)}>显示更多记录</Button>}
+        </div>
+      </div>
+    </section>
+    <MessageDock entries={entries} messages={messages} onMessagesConsumed={onMessagesConsumed} progress={progress} historyOpen={open} viewing={open && result === "all"} onShowRecord={showRecord} />
   </>;
 });
