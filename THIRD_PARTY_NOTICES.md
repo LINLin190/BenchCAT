@@ -4,22 +4,24 @@ BenchCAT depends on third-party software whose own licenses continue to apply.
 
 | Component | Project | License |
 | --- | --- | --- |
-| Tauri 2 | https://tauri.app/ | Apache-2.0 / MIT |
+| Tauri 2 (including wry, tao, muda and the dialog, process and updater plugins) | https://tauri.app/ | Apache-2.0 / MIT |
 | React | https://react.dev/ | MIT |
 | Material UI | https://mui.com/ | MIT |
 | Emotion | https://emotion.sh/ | MIT |
 | Lucide (icon outlines in `desktop/src/lineIcons.tsx`) | https://lucide.dev/ | ISC and MIT (Feather-derived icons) |
+| PDF.js (`pdfjs-dist`) | https://mozilla.github.io/pdf.js/ | Apache-2.0 |
 | Vite | https://vite.dev/ | MIT |
 | Python | https://www.python.org/ | PSF License |
 | PyInstaller bootloader | https://pyinstaller.org/ | GPL-2.0-or-later with bootloader exception |
-| serde, serde_core 1.0.230 | https://github.com/serde-rs/serde | MIT OR Apache-2.0 |
-| serde_json 1.0.157 | https://github.com/serde-rs/json | MIT OR Apache-2.0 |
-| itoa 1.0.19 | https://github.com/dtolnay/itoa | MIT OR Apache-2.0 |
-| memchr 2.8.4 | https://github.com/BurntSushi/memchr | Unlicense OR MIT |
-| zmij 1.0.23 | https://github.com/dtolnay/zmij | MIT |
-| windows-sys 0.59.0 | https://github.com/microsoft/windows-rs | MIT OR Apache-2.0 |
-| windows-targets 0.52.6 | https://github.com/microsoft/windows-rs | MIT OR Apache-2.0 |
-| windows_x86_64_msvc 0.52.6 | https://github.com/microsoft/windows-rs | MIT OR Apache-2.0 |
+| serde, serde_json, itoa | https://github.com/serde-rs, https://github.com/dtolnay/itoa | MIT OR Apache-2.0 |
+| memchr | https://github.com/BurntSushi/memchr | Unlicense OR MIT |
+| zmij | https://github.com/dtolnay/zmij | MIT |
+| windows, windows-sys, windows-targets | https://github.com/microsoft/windows-rs | MIT OR Apache-2.0 |
+| reqwest, tokio | https://github.com/seanmonstar/reqwest, https://github.com/tokio-rs/tokio | MIT OR Apache-2.0, MIT |
+| rustls, rustls-webpki, ring | https://github.com/rustls, https://github.com/briansmith/ring | Apache-2.0 OR ISC OR MIT, ISC, Apache-2.0 AND ISC |
+| minisign-verify, webview2-com, rfd, zip | https://github.com/jedisct1/rust-minisign-verify, https://github.com/wravery/webview2-rs, https://github.com/PolyMeilex/rfd, https://github.com/zip-rs/zip2 | MIT |
+| cssparser, selectors, dtoa-short, option-ext | https://github.com/servo, https://github.com/upsuper/dtoa-short, https://github.com/soc/option-ext | MPL-2.0 |
+| ICU4X crates | https://github.com/unicode-org/icu4x | Unicode-3.0 |
 
 The dependency lockfiles are the authoritative component/version inventory for a build. Distribution tooling must collect the corresponding license texts when producing a bundle.
 

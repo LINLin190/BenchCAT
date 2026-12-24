@@ -32,7 +32,9 @@
     "targets": ["nsis"],
     "resources": {
       "resources/bridge/": "bridge/",
-      "resources/manuals/": "manuals/"
+      "resources/manuals/": "manuals/",
+      "../../LICENSE.md": "LICENSE.md",
+      "../../THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md"
     },
     "icon": [
       "icons/windows_desktop_shortcut.ico"
