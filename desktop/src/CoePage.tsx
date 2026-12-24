@@ -2,14 +2,14 @@ import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRe
 import { createPortal } from "react-dom";
 import {
   Button, Card, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, FormControl,
-  IconButton, InputAdornment, Menu, MenuItem, Select, Tab, Tabs, TextField, ToggleButton, Typography,
+  IconButton, InputAdornment, Menu, MenuItem, Select, Tab, Tabs, TextField, Typography,
 } from "@mui/material";
-import { ChevronRight, MoreHorizRounded, PlaylistAddRounded, PlaylistRemoveRounded } from "@mui/icons-material";
+import { ChevronRightIcon, MoreIcon, ListAddIcon, ListRemoveIcon } from "./lineIcons";
 import { BridgeRequestError, bridgeRequest } from "./api";
 import { cia402Description, cia402Index, isCia402 } from "./cia402";
 import { isSlaveStateUnknown } from "./slaveState";
 import { EmptyState, RegisterDetailsPanel, searchIcon } from "./pageShared";
-import { jumpView, matchesEntry, matchesIndex, pdoId, useDataView, type DataNavigation } from "./dataView";
+import { jumpView, matchesEntry, matchesIndex, pdoId, submitOnEnter, useDataView, type DataNavigation } from "./dataView";
 import { hex, type CoeDictionary, type CoeEntry, type CoeObject, type PdoMapping, type SlaveInfo } from "./types";
 import { ValueEditor, type ValueEditorProps, type EditorValue } from "./ValueEditor";
 import {
@@ -29,6 +29,7 @@ export interface CoeCache {
   values?: Record<string, SdoValue>;
   round?: Record<string, SdoValue>;
   readAt?: number;
+  watchedAt?: number;
   changedValues?: string[];
   readError?: string;
 }
@@ -95,7 +96,7 @@ const normalized = (data: string) => data.replace(/\s+/g, "").toUpperCase();
 export function coeDifferences(before: Baseline["values"], current: Record<string, SdoValue>) {
   return new Set(Object.keys(current).filter(id => {
     const value = current[id];
-    return before[id] !== undefined && ("error" in value || normalized(before[id]) !== normalized(value.data));
+    return before[id] !== undefined && "data" in value && normalized(before[id]) !== normalized(value.data);
   }));
 }
 
@@ -130,6 +131,23 @@ function accessInfo(access: number) {
 
 const addressText = ({ index, subindex }: Address) => `${hex(index)}:${hex(subindex, 2).slice(2)}`;
 const readTime = (time?: number) => time ? new Date(time).toLocaleTimeString("zh-CN", { hour12: false }) : "—";
+
+function comparisonResult(ids: string[], values: Record<string, SdoValue> | undefined) {
+  let first = Infinity, last = 0, unread = 0;
+  for (const id of ids) {
+    const value = values?.[id];
+    if (!value || !("data" in value)) { unread++; continue; }
+    if (value.readAt) {
+      first = Math.min(first, value.readAt);
+      last = Math.max(last, value.readAt);
+    }
+  }
+  if (unread === ids.length) return "还没读到基准里的对象";
+  if (unread) return `已读到的值没有差异，另有 ${unread} 项没读到`;
+  if (!last) return "上次读取时与基准一致";
+  const time = readTime(first) === readTime(last) ? readTime(last) : `${readTime(first)}–${readTime(last)}`;
+  return `${time} 读取时与基准一致`;
+}
 
 export function decodeMapping(raw: bigint) {
   const value = Number(raw);
@@ -251,15 +269,19 @@ function AddressAccess({ blocked, write, read }: {
   };
 
   const prefix = <InputAdornment position="start">0x</InputAdornment>;
+  const dataError = data && !valid ? "每个字节输入两位十六进制数" : "";
   return <div className="process-byte-editor coe-address-bar">
-    <TextField label="索引" size="small" sx={{ width: 106, flexShrink: 0 }} value={index} inputRef={indexInput}
-      disabled={busy} error={idx === undefined} InputProps={{ startAdornment: prefix }}
+    <TextField className="label-left" label="索引" size="small" sx={{ width: 164, flexShrink: 0 }} value={index} inputRef={indexInput}
+      disabled={busy} error={idx === undefined} onKeyDown={event => submitOnEnter(event, () => request(false))}
+      InputProps={{ startAdornment: prefix, endAdornment: idx === undefined && <span className="field-error" title="输入 1–4 位十六进制数">1–4 位</span> }}
       onChange={event => { setIndex(event.target.value.trim().replace(/^0x/i, "")); setData(""); }} inputProps={{ className: "mono" }} />
-    <TextField label="子索引" size="small" sx={{ width: 88, flexShrink: 0 }} value={subindex}
-      disabled={busy} error={sub === undefined} InputProps={{ startAdornment: prefix }}
+    <TextField className="label-left" label="子索引" size="small" sx={{ width: 162, flexShrink: 0 }} value={subindex}
+      disabled={busy} error={sub === undefined} onKeyDown={event => submitOnEnter(event, () => request(false))}
+      InputProps={{ startAdornment: prefix, endAdornment: sub === undefined && <span className="field-error" title="输入 1–2 位十六进制数">1–2 位</span> }}
       onChange={event => { setSubindex(event.target.value.trim().replace(/^0x/i, "")); setData(""); }} inputProps={{ className: "mono" }} />
-    <TextField label="数据（十六进制）" size="small" fullWidth value={data} disabled={busy}
-      error={Boolean(data) && !valid} helperText={data && !valid ? "每个字节输入两位十六进制数" : undefined}
+    <TextField className="label-left" label="数据（十六进制）" size="small" fullWidth value={data} disabled={busy}
+      error={Boolean(dataError)} onKeyDown={event => submitOnEnter(event, () => request(true))}
+      InputProps={{ endAdornment: dataError && <span className="field-error" title={dataError}>{dataError}</span> }}
       onChange={event => setData(event.target.value)} inputProps={{ className: "mono" }} />
     <Button size="small" variant="outlined" disabled={disabled} onClick={() => request(false)}>读取</Button>
     <Button size="small" variant="contained" disabled={disabled || !valid} onClick={() => request(true)}>写入</Button>
@@ -282,7 +304,7 @@ export function CoePage({ slave, busy, scanning, notify, run, actionsHost, cache
 }) {
   const [addressOpen, setAddressOpen] = useState(false);
   const { view, setView, select, list, edit, setEdit, animate } = useDataView(memory, `coe:${cacheKey}`, Boolean(cache?.dictionary));
-  const { category, search, expanded, collapsed } = view;
+  const { category, expanded, collapsed } = view;
   const position = slave?.position;
   const bit = slave && !isSlaveStateUnknown(slave) ? readingBit[slave.state] : undefined;
   const dictionary = cache?.dictionary;
@@ -292,6 +314,7 @@ export function CoePage({ slave, busy, scanning, notify, run, actionsHost, cache
   const update = useCallback((change: (previous: CoeCache) => CoeCache) => onCache(cacheKey, change), [cacheKey, onCache]);
   const [more, setMore] = useState<HTMLElement | null>(null);
   const monitor = category === categories.length;
+  const search = monitor ? view.watchSearch ?? "" : view.search;
   const identity = slave?.identity;
   const model = `${identity?.vendor_id}:${identity?.product_code}`;
   const baselineKey = `benchcat-coe-baseline:${model}:${identity?.revision}:${identity?.serial_number}:${position}`;
@@ -307,7 +330,6 @@ export function CoePage({ slave, busy, scanning, notify, run, actionsHost, cache
   });
   const [watching, setWatching] = useState(false);
   const [watchError, setWatchError] = useState("");
-  const [watchedAt, setWatchedAt] = useState<number>();
   const watched = useMemo(() => coeWatchItems(dictionary, watch.ids), [dictionary, watch.ids]);
   const watchIds = new Set(watched.map(item => item.id));
   const watchBatch = bit === undefined ? [] : watched.filter(item => item.access & (1 << bit)).map(item => item.address);
@@ -341,8 +363,7 @@ export function CoePage({ slave, busy, scanning, notify, run, actionsHost, cache
           }
           const readAt = Date.now();
           const returned = Object.fromEntries(items.map((item, i) => [addressKey(item), { ...values[i], readAt }]));
-          setWatchedAt(readAt);
-          update(previous => ({ ...previous, values: { ...previous.values, ...returned },
+          update(previous => ({ ...previous, watchedAt: readAt, values: { ...previous.values, ...returned },
             changedValues: previous.changedValues?.filter(id => !(id in returned)) }));
         } catch (error) {
           if (!active) return;
@@ -422,12 +443,15 @@ export function CoePage({ slave, busy, scanning, notify, run, actionsHost, cache
     );
   }, [position, bit, readAttempts, cacheKey, dictionary, cache, loadDictionary, progress, round, update]);
 
-  const displayedValues = progress ? { ...cache?.values, ...progress.completed } : cache?.values;
+  const displayedValues = bit === undefined ? undefined : progress ? { ...cache?.values, ...progress.completed } : cache?.values;
   const differences = coeDifferences(baseline?.values ?? {}, displayedValues ?? {});
   const baselineIds = Object.keys(baseline?.values ?? {});
-  const unread = baselineIds.filter(id => !displayedValues?.[id]).length;
-  const noDifference = !unread ? "与基准一致" : unread === baselineIds.length ? "还没读到基准里的对象" : `没有不同，还有 ${unread} 个对象没读到`;
-  const filteredOut = view.selected && (comparing && !differences.has(view.selected) || monitor && !watchIds.has(view.selected));
+  const failed = new Set(baselineIds.filter(id => {
+    const value = displayedValues?.[id];
+    return value && "error" in value;
+  }));
+  const compareRow = (id: string) => differences.has(id) || failed.has(id);
+  const filteredOut = view.selected && (comparing && !compareRow(view.selected) || monitor && !watchIds.has(view.selected));
   // A jump can name an object that the dictionary turns out not to contain.
   useEffect(() => {
     if (!dictionary || !view.selected) return;
@@ -436,9 +460,7 @@ export function CoePage({ slave, busy, scanning, notify, run, actionsHost, cache
     if (filteredOut || !object || (object.entries.length > 0 && !object.entries.some(entry => entry.subindex === subindex))) select();
   }, [dictionary, view.selected, filteredOut, edit?.writing]);
 
-  const values = Object.values(cache?.values ?? {});
-  const failed = values.filter(value => "error" in value).length;
-  const saveDisabled = Boolean(round) || values.length === failed;
+  const saveDisabled = Boolean(round) || !Object.values(displayedValues ?? {}).some(value => "data" in value);
   const changeBaseline = (clear: boolean) => {
     setConfirm(undefined);
     try {
@@ -466,13 +488,9 @@ export function CoePage({ slave, busy, scanning, notify, run, actionsHost, cache
         setEdit(undefined);
         update(previous => ({ ...previous, round: {}, readError: undefined }));
       }}>刷新值</Button>
-    <Button className="text-action-end" size="small" variant="text" disabled={!slave || bit === undefined} aria-expanded={addressOpen}
+    <Button size="small" variant="outlined" disabled={!slave || bit === undefined} aria-pressed={addressOpen && bit !== undefined} aria-expanded={addressOpen && bit !== undefined}
       onClick={() => setAddressOpen(!addressOpen)}>按索引访问</Button>
   </>, actionsHost);
-  if (!slave) return <>{actions}<EmptyState text="在左侧选择从站后查看 CoE 对象" /></>;
-  const empty = bit === undefined ? (isSlaveStateUnknown(slave) || (slave.state !== 1 && slave.state !== 3) ? "从站状态未知，请刷新状态" : `当前为 ${slave.state === 1 ? "INIT" : "BOOT"}，切换到 PREOP 后自动读取`)
-    : cache?.dictionaryError ?? (!dictionary ? "正在读取对象字典…" : undefined);
-
   const storeValue = (address: Address, value: SdoValue) => {
     const entry = dictionary?.objects.find(object => object.index === address.index)?.entries
       .find(item => item.subindex === address.subindex);
@@ -497,6 +515,24 @@ export function CoePage({ slave, busy, scanning, notify, run, actionsHost, cache
       throw error;
     }
   });
+
+  // On a first visit the dictionary load already reads every accessible entry.
+  const jumpTarget = useRef(view.reveal && dictionary ? view.selected : undefined);
+  const readTarget = useEffectEvent(read);
+  useEffect(() => {
+    const id = jumpTarget.current;
+    if (!id) return;
+    if (id !== view.selected || bit === undefined) { jumpTarget.current = undefined; return; }
+    if (round || busy || scanning) return;
+    jumpTarget.current = undefined;
+    const [index, subindex] = id.split(":").map(Number);
+    const entry = dictionary?.objects.find(object => object.index === index)?.entries.find(item => item.subindex === subindex);
+    if (entry && entry.data_type !== 0x0F && (entry.access & (1 << bit))) void readTarget({ index, subindex });
+  }, [view.selected, dictionary, round, busy, scanning, bit]);
+
+  if (!slave) return <>{actions}<EmptyState text="在左侧选择从站后查看 CoE 对象" /></>;
+  const empty = bit === undefined ? (isSlaveStateUnknown(slave) || (slave.state !== 1 && slave.state !== 3) ? "从站状态未知，请刷新状态" : `当前为 ${slave.state === 1 ? "INIT" : "BOOT"}，切换到 PREOP 后自动读取`)
+    : cache?.dictionaryError ?? (!dictionary ? "正在读取对象字典…" : undefined);
 
   const write = async (address: Address, data: string, name: string, format = (value: string) => value.toUpperCase(), showReadback?: (value: string) => void) => {
     const displayed = format(data);
@@ -582,7 +618,7 @@ export function CoePage({ slave, busy, scanning, notify, run, actionsHost, cache
     const actualMode = ciaIndex === undefined ? undefined : cachedRaw(address.index - ciaIndex + 0x6061, 8);
 
     const { encoded, decoded, target, destination, targetEntry, mapped, description } = describeCoe(address, spec, raw, objects);
-    const base = entry && baseline && differences.has(id) ? coeDisplay(entry, baseline.values[id]) : undefined;
+    const base = entry && baseline && compareRow(id) ? coeDisplay(entry, baseline.values[id]) : undefined;
     // Mapping entries compare as encoded objects, not as decimal numbers.
     const baseMeaning = base?.raw !== undefined && encoded ? describeCoe(address, spec, base.raw, objects).description : undefined;
     const baseText = base && (baseMeaning ? `${base.hex} ${baseMeaning}` : base.value);
@@ -610,7 +646,7 @@ export function CoePage({ slave, busy, scanning, notify, run, actionsHost, cache
           disabled={!access.read || domain || full || edit?.writing} onClick={() => {
             saveWatch({ ...watch, ids: pinned ? watch.ids.filter(key => key !== id) : [...watch.ids, id] });
             if (monitor) select();
-          }}>{pinned ? <PlaylistRemoveRounded color="primary" /> : <PlaylistAddRounded />}</IconButton>,
+          }}>{pinned ? <ListRemoveIcon /> : <ListAddIcon />}</IconButton>,
         children: <>
           {target && <>
             <h4>{encoded ? "映射到" : "指定 PDO"}</h4>
@@ -642,16 +678,24 @@ export function CoePage({ slave, busy, scanning, notify, run, actionsHost, cache
         <td title={spec?.data_type}>{spec?.data_type ?? "—"}</td></>)} />;
   };
 
-  const visibleObjects = dictionary?.objects.filter(object => object.index >= range.from && object.index <= range.to).flatMap(object => {
+  const visibleObjects = (empty ? [] : dictionary?.objects ?? []).filter(object => object.index >= range.from && object.index <= range.to).flatMap(object => {
     const parentMatches = !query || object.name.toLowerCase().includes(query) || matchesIndex(object.index, query);
     const group = object.entries.length > 0 && (object.object_code === 8 || object.object_code === 9 || object.entries.length > 1);
     const entries = object.entries.filter(entry => (!monitor || watchIds.has(`${object.index}:${entry.subindex}`))
-      && (!comparing || differences.has(`${object.index}:${entry.subindex}`))
+      && (!comparing || compareRow(`${object.index}:${entry.subindex}`))
       && (parentMatches || matchesEntry(object.index, entry.subindex, entry.name, typeName(entry), query)));
     if (!entries.length && (monitor || comparing || object.entries.length || !parentMatches)) return [];
     const hits = Boolean(query) && entries.some(entry => matchesEntry(object.index, entry.subindex, entry.name, typeName(entry), query));
     return [{ object, entries, group, open: expanded.has(object.index) || ((comparing || hits) && !collapsed.has(object.index)) }];
-  }) ?? [];
+  });
+  let count = 0, failedCount = 0;
+  for (const { object, entries } of visibleObjects) {
+    count += entries.length || 1;
+    for (const entry of entries) {
+      const value = displayedValues?.[`${object.index}:${entry.subindex}`];
+      if (value && "error" in value) failedCount++;
+    }
+  }
   const copyTable = async () => {
     setMore(null);
     try {
@@ -684,7 +728,7 @@ export function CoePage({ slave, busy, scanning, notify, run, actionsHost, cache
     return [<tr key={object.index} className="data-row">
       <td className="mono coe-index">{hex(object.index)}</td>
       <td className="data-name"><button type="button" className="coe-expand" aria-expanded={open} onClick={toggle} title={object.name} disabled={edit?.writing}>
-        <span className="coe-chevron"><ChevronRight /></span><span>{object.name || "—"}</span>
+        <span className="coe-chevron"><ChevronRightIcon /></span><span>{object.name || "—"}</span>
       </button></td>
       <td className="coe-muted value-cell"><div className="cell-value">{comparing ? entries.length : object.max_subindex} 项</div></td>
       {!view.selected && (comparing ? <td /> : <><td /><td /></>)}
@@ -700,7 +744,8 @@ export function CoePage({ slave, busy, scanning, notify, run, actionsHost, cache
         <Tab label={watched.length ? `监视 ${watched.length}` : "监视"} />
       </Tabs>
       <TextField className="register-search" size="small" value={search} onChange={event => {
-        setEdit(undefined); setView({ ...view, search: event.target.value, collapsed: new Set(), selected: undefined });
+        setEdit(undefined);
+        setView({ ...view, [monitor ? "watchSearch" : "search"]: event.target.value, collapsed: new Set(), selected: undefined });
       }} disabled={edit?.writing} placeholder="搜索名称、索引或类型" inputProps={{ "aria-label": "搜索名称或索引" }}
         InputProps={{ startAdornment: searchIcon }} />
       <div className="coe-tools">
@@ -712,13 +757,13 @@ export function CoePage({ slave, busy, scanning, notify, run, actionsHost, cache
             {watchIntervals.map(ms => <MenuItem key={ms} value={ms}>{ms / 1000} 秒</MenuItem>)}
           </Select></FormControl>
         </>}
-        {!monitor && baseline && <ToggleButton size="small" value="differences" selected={comparing} title={`基准：${baselineTime}`}
-          sx={{ height: 30, px: 1.25, fontSize: 12 }} disabled={edit?.writing} onChange={() => {
+        {!monitor && baseline && <Button size="small" variant="outlined" aria-pressed={comparing} title={`基准：${baselineTime}`}
+          disabled={edit?.writing || !!empty} onClick={() => {
             setEdit(undefined);
             setView({ ...view, differencesOnly: !comparing, selected: undefined, collapsed: new Set() });
-          }}>只看差异 {differences.size}</ToggleButton>}
+          }}>只看差异 {differences.size}</Button>}
         <IconButton size="small" aria-label="更多操作" onClick={event => setMore(event.currentTarget)}>
-          <MoreHorizRounded sx={{ fontSize: 21 }} />
+          <MoreIcon sx={{ fontSize: 21 }} />
         </IconButton>
       </div>
     </div>
@@ -746,8 +791,12 @@ export function CoePage({ slave, busy, scanning, notify, run, actionsHost, cache
           onClick={() => changeBaseline(confirm === "清除基准")}>{confirm}</Button>
       </DialogActions>
     </Dialog>
-    {monitor && watchError && <div className="process-notice coe-notice" data-warn role="alert" title={watchError}>监视已暂停，请点“开始监视”</div>}
-    {cache?.readError && <div className="process-notice coe-notice" data-warn role="alert" title={cache.readError}>读取未完成，请点“刷新值”</div>}
+    {monitor && watchError && <div className="process-notice coe-notice" data-warn role="alert" title={watchError}>
+      <span>监视已暂停：{watchError}</span>，请点“开始监视”
+    </div>}
+    {cache?.readError && <div className="process-notice coe-notice" data-warn role="alert" title={cache.readError}>
+      <span>读取未完成：{cache.readError}</span>，请点“刷新值”
+    </div>}
     {addressOpen && position !== undefined && bit !== undefined && <AddressAccess read={read} blocked={busy || Boolean(progress || edit?.writing)} write={write} />}
     <div className="data-workspace">
       <Card className="data-list" variant="outlined">
@@ -756,27 +805,28 @@ export function CoePage({ slave, busy, scanning, notify, run, actionsHost, cache
             {bit !== undefined && cache?.dictionaryError && <div><Button size="small" variant="text" onClick={loadDictionary}>重试</Button></div>}
           </div> : <table className="data-table coe-table" data-details={Boolean(view.selected)}>
             <colgroup><col style={{ width: monitor || view.selected ? 98 : 106 }} /><col /><col style={{ width: monitor && view.selected ? 248 : 276 }} />
-              {!view.selected && (comparing ? <col style={{ width: 196 }} /> : <><col style={{ width: 80 }} /><col style={{ width: 116 }} /></>)}</colgroup>
+              {!view.selected && (comparing ? <col style={{ width: 316 }} /> : <><col style={{ width: 80 }} /><col style={{ width: 116 }} /></>)}</colgroup>
             <thead><tr>
               <th scope="col">索引</th><th scope="col"><div className="coe-name-head">
                 {!monitor && <button type="button" className="coe-chevron bus-chevron" title={allExpanded ? "收起全部" : "展开全部"}
                   aria-label={allExpanded ? "收起全部" : "展开全部"} aria-expanded={allExpanded} disabled={!groupIndexes.length || edit?.writing}
-                  onClick={toggleAll}><ChevronRight /></button>}名称
+                  onClick={toggleAll}><ChevronRightIcon /></button>}名称
               </div></th><th scope="col">值</th>
               {!view.selected && (comparing ? <th scope="col">基准</th> : <><th scope="col">权限</th><th scope="col">类型</th></>)}
             </tr></thead>
             <tbody>{rows.length ? rows : <tr><td className="pdo-empty" colSpan={view.selected ? 3 : comparing ? 4 : 5}>
-              {monitor && !watched.length ? "在对象详情中加入监视" : comparing && !differences.size ? noDifference : "没有匹配的对象"}
+              {monitor && !watched.length ? "在对象详情中加入监视"
+                : comparing && !differences.size && !failed.size && !query ? comparisonResult(baselineIds, displayedValues) : "没有匹配的对象"}
             </td></tr>}</tbody>
           </table>}
         </div>
         <footer className="data-footer" aria-live="polite">
           {progress ? <span><CircularProgress size={12} color="inherit" /> 正在读取值 {progress.done} / {progress.total}</span>
-            : monitor ? <span>{rows.length} 项</span>
-            : <span>{values.length - failed} 项{failed > 0 && <span className="coe-read-failed"> · {failed} 项读取失败</span>}
-              {cache?.readError && <span className="coe-read-failed"> · 读取失败</span>}
-              {dictionary && (dictionary.source === "esi" ? " · 目录来自 ESI，值从从站读取" : " · 来自从站 SDO 信息")}</span>}
-          <span>{watching ? `监视中 · ${readTime(watchedAt)}` : readTime(cache?.readAt)}</span>
+            : <span>{monitor && query && !empty ? `显示 ${count} / 监视 ${watched.length}` : `${count} 项`}
+              {failedCount > 0 && <span className="coe-read-failed"> · {failedCount} 项没读到</span>}
+              {!monitor && !empty && dictionary && (dictionary.source === "esi" ? " · 目录来自 ESI，值从从站读取" : " · 来自从站 SDO 信息")}</span>}
+          {!empty && <span>{monitor ? watching ? `监视中 · ${readTime(cache?.watchedAt)}`
+            : cache?.watchedAt && `监视已暂停 · ${readTime(cache.watchedAt)}` : readTime(cache?.readAt)}</span>}
         </footer>
       </Card>
       <RegisterDetailsPanel open={!empty && Boolean(details)} animate={animate}>{details}</RegisterDetailsPanel>

@@ -31,6 +31,7 @@ it("groups continuous channels before filtering without crossing gaps, PDOs or i
   }));
   entries[2].subindex = 32;
   expect(pdoRows(entries, "").map(row => row.entries.length)).toEqual([4, 4, 1]);
+  expect(pdoRows(entries, "", true).map(row => row.entries.length)).toEqual([2, 2, 2, 2, 1]);
   expect(pdoRows(entries, "led 3")).toEqual([{ channels: true, entries: [entries[2]] }]);
   for (const split of [{ index: 0 }, { pdo_index: 0x1601 }, { index: 0x7020 }, { bit_length: 2 }, { bit_offset: 13 }]) {
     const changed = entries.slice(0, 7);
@@ -117,10 +118,14 @@ it("resumes only unfinished readable addresses and compares both sides of a page
   expect(changedCoeValues(before, { ...resumed.completed, "123:32": { data: "01" } })).toEqual(["123:1", "123:32"]);
 });
 
-it("compares only baseline addresses with a current read, including failed reads", () => {
+it("compares only baseline addresses with a successful current read", () => {
   const baseline = { a: "aB 00", b: "01", c: "02", d: "FF" };
   const current = { a: { data: "AB00" }, b: { error: "读取失败" }, c: { data: "03" }, e: { data: "04" }, f: { error: "中止" } };
-  expect([...coeDifferences(baseline, current)]).toEqual(["b", "c"]);
+  expect([...coeDifferences(baseline, current)]).toEqual(["c"]);
+});
+
+it("does not count an SDO failure as a difference when all other reads match", () => {
+  expect(coeDifferences({ a: "01", b: "02" }, { a: { data: "01" }, b: { error: "读取失败" } }).size).toBe(0);
 });
 
 it("copies all filtered children with values, descriptions, errors and optional baseline as TSV", () => {
