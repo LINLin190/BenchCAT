@@ -67,7 +67,7 @@ pnpm dev
 
 The public workflow is `1. Automatic or manual scan -> 2. Select slave -> 3. Read state and AL -> 4. Register, process data, CoE, or EEPROM diagnostics`.
 
-1. Startup attempts connection and scanning; use **Detect and scan** to run it again.
+1. Startup attempts connection and scanning; use the scan button in the slave list to run it again.
 2. If automatic scanning finds no slave, select an adapter, click **Connect**, then **Scan**, and select the target in the slave tree. Discovery does not change state or map PDOs; it caches identity, PDI, and SM IN/SM OUT widths.
 3. Read actual state and AL status first. State buttons may request a target directly; the backend performs required intermediate transitions and takes the slave out of cyclic communication before downgrading it. PDO mapping is an explicit operational action; passive discovery only reports SM IN/SM OUT widths.
 4. In Registers, confirm the slave, catalog, address, and target value. Catalog writes reread first; a changed current value fails the operation without performing the write. Waiting alone does not require another confirmation. Raw address access reads or writes bytes directly at the specified ESC address and length.

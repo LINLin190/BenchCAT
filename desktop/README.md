@@ -1,6 +1,6 @@
 # BenchCAT Desktop
 
-新的主界面使用 Tauri 2、React、TypeScript、Material UI 和 Emotion。EtherCAT Master、Worker、EEPROM 与寄存器安全逻辑继续由 Python 核心唯一持有，Rust 宿主通过持久化 JSON 通道与 Python 桥接进程通信。
+新的主界面使用 Tauri 2、React、TypeScript、Material UI 和 Emotion。EtherCAT 帧收发和周期通信由 Rust 总线进程 `benchcat-bus`（`bus/`）完成，Python 桥接负责调度以及 EEPROM、寄存器的安全逻辑，Tauri 宿主通过命名管道与 Python 桥接通信。
 
 ## 开发运行
 
@@ -30,6 +30,6 @@ pnpm build
 ## 布局基准
 
 - 主目标：2560 × 1440、1920 × 1080。
-- 最小窗口：1280 × 720。
+- 默认窗口：1400 × 1050，最小窗口：960 × 600。
 - 2560 宽度下主内容最大 1840 px，避免超宽表格损害可读性。
 - 主导航与从站上下文固定，工作区独立滚动。
