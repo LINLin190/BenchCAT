@@ -23,15 +23,15 @@ describe("value codec", () => {
   it("keeps the draft of other variables when one is written on its own", () => {
     const entries = [{ bit_offset: 0, bit_length: 16 }, { bit_offset: 16, bit_length: 32 }, { bit_offset: 48, bit_length: 16 }];
     // The control word was edited; the target position (bytes 2-5) was written on its own afterwards.
-    expect(followImage("0700393000000800", "0F00393000000800", "0F00140000000800", entries)).toBe("0700140000000800");
-    expect(followImage("0f00", "0F00", "0F01", [])).toBe("0F01");
-    expect(followImage("0F", "0F00", "0F01", [])).toBe("0F");
+    expect(followImage("0700393000000800", "0F 00 39 30 00 00 08 00", "0F 00 14 00 00 00 08 00", entries)).toBe("0700140000000800");
+    expect(followImage("0f00", "0F 00", "0F 01", [])).toBe("0F01");
+    expect(followImage("0F", "0F 00", "0F 01", [])).toBe("0F");
   });
 
   it("never joins a drafted value with one written on its own", () => {
     // Draft 12346 (3A 30), then 1000 (E8 03) written: byte by byte this became 3A 03, which is 826.
     const target = [{ bit_offset: 0, bit_length: 32 }];
-    expect(followImage("3A300000", "39300000", "E8030000", target)).toBe("E8030000");
+    expect(followImage("3A 30 00 00", "39 30 00 00", "E8 03 00 00", target)).toBe("E8030000");
     // Bits that share a byte: only the range written on its own follows.
     const bits = [{ bit_offset: 0, bit_length: 3 }, { bit_offset: 3, bit_length: 5 }];
     expect(followImage("0D", "00", "02", bits)).toBe("0A");
@@ -53,6 +53,12 @@ describe("value codec", () => {
     const spec = { bit_length, data_type: bit_length === 32 ? "REAL" : "LREAL" };
     expect(formatEntryValue(raw, spec, true).decimal).toBe(draft);
     expect(parseDraft(draft, spec)).toEqual({ raw });
+  });
+
+  it("decodes valid UTF-8 up to NUL and preserves bytes on any decoding error", () => {
+    expect(formatSdoString("E4 B8 AD E6 96 87 00 FF", "ascii")).toBe("中文");
+    expect(formatSdoString("E4 B8 AD E6 96", "ascii")).toBe("\xE4\xB8\xAD\xE6\x96");
+    expect(formatSdoString("E4 B8 AD", "octets")).toBe("E4 B8 AD");
   });
 
   it("handles ASCII terminators and validates OCTET_STRING byte pairs", () => {

@@ -116,16 +116,27 @@ export function littleEndianHex(raw: bigint, bits: number) {
 
 export type StringMode = "ascii" | "octets";
 
+const utf8 = new TextDecoder("utf-8", { fatal: true });
+
 export function formatSdoString(data: string, mode: StringMode): string {
   const bytes: string[] = data.match(/[0-9a-f]{2}/gi) ?? [];
   if (mode === "octets") return bytes.join(" ").toUpperCase();
   const end = bytes.indexOf("00");
-  return (end < 0 ? bytes : bytes.slice(0, end)).map(byte => String.fromCharCode(parseInt(byte, 16))).join("");
+  const text = Uint8Array.from(end < 0 ? bytes : bytes.slice(0, end), byte => parseInt(byte, 16));
+  try {
+    return utf8.decode(text);
+  } catch {
+    // Preserve the original byte-for-character display for non-UTF-8 devices.
+    return Array.from(text, byte => String.fromCharCode(byte)).join("");
+  }
 }
 
 /** A variable written on its own since the draft was taken replaces its whole range in the draft;
     following byte by byte could join two values into one that nobody entered. */
 export function followImage(draft: string, base: string, live: string, entries: { bit_offset: number; bit_length: number }[]): string {
+  draft = draft.replace(/\s+/g, "");
+  base = base.replace(/\s+/g, "");
+  live = live.replace(/\s+/g, "");
   if (draft.length !== live.length || base.length !== live.length) return draft;
   const bits = live.length * 4;
   const [edited, before, now] = [draft, base, live].map(text => littleEndianValue(text, bits) ?? 0n);

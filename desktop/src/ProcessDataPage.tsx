@@ -97,6 +97,7 @@ export function ProcessDataPage({ slave, status, run, actionsHost, mappingKey, v
   const navigation = useDataView(memory, `process:${mappingKey}`, typeof mappingState === "object");
   const { edit, setEdit } = navigation;
   const position = slave?.position;
+  const inCycle = slaveInCycle(status, position);
   const knownState = slave && !isSlaveStateUnknown(slave) ? slave.state : undefined;
   const canRead = knownState === 2 || knownState === 4 || knownState === 8;
   const assignment = usePdoAssignment(position, version, canRead, onAssign);
@@ -104,7 +105,7 @@ export function ProcessDataPage({ slave, status, run, actionsHost, mappingKey, v
   useLayoutEffect(() => {
     setEdit(undefined);
     setBytesWriting(false);
-  }, [version, setEdit]);
+  }, [version, inCycle, setEdit]);
   const onControl = (index: number) => {
     const entry = typeof mappingState === "object" && mappingState.rx.find(item => item.index === index && !item.subindex);
     if (!entry) return onJump(`${index}:0`, index);
@@ -145,7 +146,7 @@ export function ProcessDataPage({ slave, status, run, actionsHost, mappingKey, v
 
   return <>
     {actions}
-    <ProcessDataPanels key={version} slave={slave} inCycle={slaveInCycle(status, slave.position)} knownState={knownState}
+    <ProcessDataPanels key={`${version}:${inCycle}`} slave={slave} inCycle={inCycle} knownState={knownState}
       assignment={assignment} onControl={onControl} busy={busy} canRead={canRead}
       mappingState={mappingState} run={run} navigation={navigation} dictionary={dictionary} onJump={onJump}
       running={status.cycle_running} bytesWriting={bytesWriting} setBytesWriting={setBytesWriting} />
@@ -167,6 +168,7 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navi
   }, []);
   const [output, setOutput] = useState("");
   const [outputBase, setOutputBase] = useState("");
+  const [pendingOutput, setPendingOutput] = useState<string>();
   const [bytesExpanded, setBytesExpanded] = useState(false);
   const index = slave.position - 1;
   const inputInvalid = useSyncExternalStore(cycleStore.subscribe, () => cycleStore.snapshot()?.input_valid?.[index] === false);
@@ -196,7 +198,7 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navi
   const parsedOutput = parseSdoString(output, "octets");
   const outputError = "error" in parsedOutput ? parsedOutput.error : outputBytes !== slave.output_size ? "长度不符" : "";
   const byteCount = `已输入 ${outputBytes} / ${slave.output_size} B`;
-  const writeBlocked = Boolean(outputError || edit?.writing || bytesWriting || assignment.applying);
+  const writeBlocked = Boolean(outputError || edit?.writing || bytesWriting || assignment.applying || pendingOutput !== undefined);
   const writeBytes = async () => {
     if (writeBlocked) return;
     setEdit(undefined);
@@ -208,12 +210,16 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navi
       if (mounted.current) setBytesWriting(false);
     }
   };
-  // Otherwise writing all bytes would undo a variable written on its own in the meantime.
-  useEffect(() => {
-    if (!bytesExpanded || !rawOutput || rawOutput === outputBase || !("data" in parsedOutput)) return;
+  // Wait for the acknowledged image so an older cyclic snapshot cannot undo the entry write.
+  useLayoutEffect(() => {
+    if (pendingOutput !== undefined) {
+      if (rawOutput !== pendingOutput) return;
+      setPendingOutput(undefined);
+    }
+    if (!bytesExpanded || !rawOutput || rawOutput === outputBase || outputError || !("data" in parsedOutput)) return;
     setOutput(formatSdoString(followImage(parsedOutput.data, outputBase, rawOutput, mapping?.rx ?? []), "octets"));
     setOutputBase(rawOutput);
-  }, [bytesExpanded, rawOutput, outputBase, output, mapping]);
+  }, [bytesExpanded, rawOutput, pendingOutput, outputBase, output, outputError, mapping]);
 
   const writeEntry = async (entry: PdoEntry, value: EditorValue) => {
     let raw: bigint;
@@ -230,7 +236,7 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navi
     let reason = "未能写入输出变量";
     const result = await run(async () => {
       try {
-        return await bridgeRequest("set_output_entry", {
+        return await bridgeRequest<{ data: string }>("set_output_entry", {
           position: slave.position, bit_offset: entry.bit_offset, bit_length: entry.bit_length, value: hexText.slice(2),
         }, { successText: `${entry.name || entryIndex(entry)} 已写入 ${display}` });
       } catch (error) {
@@ -238,7 +244,8 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navi
         throw error;
       }
     });
-    return result === undefined ? reason : undefined;
+    if (result === undefined) return reason;
+    setPendingOutput(result.data);
   };
 
   const cia402 = isCia402(mapping?.device_type, mapping ? [...mapping.rx, ...mapping.tx] : []);
