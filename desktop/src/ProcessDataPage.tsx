@@ -8,7 +8,7 @@ import { cycleStore } from "./cycleStore";
 import { EmptyState, RegisterDetailsPanel, searchIcon } from "./pageShared";
 import { jumpView, matchesEntry, pdoId, submitOnEnter, useDataView, type DataNavigation } from "./dataView";
 import { blockedDrive, PdoAssignment, usePdoAssignment, type Assign } from "./PdoAssignment";
-import { isSlaveStateHealthy, isSlaveStateUnknown } from "./slaveState";
+import { isSlaveStateUnknown } from "./slaveState";
 import { hex, slaveInCycle, stateLabel, type CoeDictionary, type PdoEntry, type PdoMapping, type SlaveInfo, type WorkbenchStatus } from "./types";
 import { entryHex, followImage, formatEntryValue, formatSdoString, littleEndianHex, littleEndianValue, parseSdoString, type StringMode } from "./valueCodec";
 import { ValueEditor, type EditorValue, type ValueEditorProps } from "./ValueEditor";
@@ -182,7 +182,8 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navi
   const assignmentHint = !canRead ? `${knownState ? "当前为 " + stateLabel(knownState) : "从站状态未确认"}，切换到 PREOP 后才能读取 PDO 分配`
     : !mapping ? mappingMessage
     : !(mapping.rx.length || mapping.tx.length) ? "没有 PDO 映射，无法读取分配" : undefined;
-  const alError = !inCycle && knownState !== undefined && !isSlaveStateHealthy(slave);
+  // Some slaves keep the last AL status code after the error is cleared, so only the ERROR flag counts.
+  const alError = !inCycle && knownState !== undefined && Boolean((slave.raw_state ?? slave.state) & 0x10);
   const notice = alError ? `AL 状态码 ${hex(slave.al_status)}，请到概览查看原因并清除错误`
     : !mapping && (knownState === 1 || knownState === 3) ? `当前为 ${stateLabel(knownState)}，切换到 PREOP 后自动读取映射，切换到 OP 后显示在线值`
     : !inCycle && (knownState === 2 || knownState === 4) ? (mapping && "切换到 OP 后显示在线值")
