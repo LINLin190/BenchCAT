@@ -1,9 +1,9 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { CellEdit } from "./ValueEditor";
 import type { PdoEntry } from "./types";
 
 type View = {
-  category: number; search: string; expanded: Set<number>; collapsed: Set<number>;
+  category: number; search: string; watchSearch?: string; expanded: Set<number>; collapsed: Set<number>;
   selected?: string; scrollTop: number; reveal?: boolean; differencesOnly?: boolean;
 };
 export type ViewMemory = Map<string, View>;
@@ -13,6 +13,12 @@ export type DataNavigation = {
 };
 export const pdoId = (entry: PdoEntry) =>
   [entry.direction, entry.pdo_index, entry.index, entry.subindex, entry.bit_offset].join(":");
+
+export function submitOnEnter(event: ReactKeyboardEvent, submit: () => void) {
+  if (event.key !== "Enter" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+  event.preventDefault();
+  if (!event.repeat) submit();
+}
 
 export function matchesIndex(index: number, query: string) {
   const prefix = query.replace(/^0?x/, "");
@@ -32,7 +38,7 @@ export function matchesEntry(index: number, subindex: number, name: string, type
 export function jumpView(saved: View | undefined, selected: string, parent?: number): View {
   const expanded = new Set(saved?.expanded);
   if (parent !== undefined) expanded.add(parent);
-  return { category: 0, search: "", expanded, collapsed: new Set(), selected, scrollTop: 0, reveal: true };
+  return { category: 0, search: "", watchSearch: saved?.watchSearch, expanded, collapsed: new Set(), selected, scrollTop: 0, reveal: true };
 }
 
 export function useDataView(memory: ViewMemory, key: string, ready: boolean) {
@@ -45,10 +51,16 @@ export function useDataView(memory: ViewMemory, key: string, ready: boolean) {
   const list = useRef<HTMLDivElement>(null);
   const scrollTop = useRef(view.scrollTop);
   const restored = useRef(false);
+  const returnFocus = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
     const node = list.current;
     if (!node || !ready) return;
-    if (view.reveal) {
+    if (returnFocus.current) {
+      const row = node.querySelector<HTMLElement>(`[data-entry="${returnFocus.current}"]`);
+      row?.focus({ preventScroll: true });
+      row?.scrollIntoView({ block: "nearest" });
+      returnFocus.current = undefined;
+    } else if (view.reveal) {
       node.querySelector<HTMLElement>('[data-selected="true"]')?.scrollIntoView({ block: "nearest" });
       setView(current => ({ ...current, reveal: false }));
     } else if (!restored.current) node.scrollTop = scrollTop.current;
@@ -67,6 +79,7 @@ export function useDataView(memory: ViewMemory, key: string, ready: boolean) {
 
   const select = (selected?: string) => {
     if (edit?.writing || selected === view.selected) return;
+    if (!selected) returnFocus.current = view.selected;
     setEdit(undefined);
     setAnimate(true);
     setView(current => ({ ...current, selected }));
@@ -75,11 +88,11 @@ export function useDataView(memory: ViewMemory, key: string, ready: boolean) {
     const escape = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || edit?.writing) return;
       if (edit) setEdit(undefined);
-      else { setAnimate(true); setView(current => ({ ...current, selected: undefined })); }
+      else select();
     };
     document.addEventListener("keydown", escape);
     return () => document.removeEventListener("keydown", escape);
-  }, [edit]);
+  }, [edit, view.selected]);
 
   return { view, setView, list, edit, setEdit, select, animate };
 }

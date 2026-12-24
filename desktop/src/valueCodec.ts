@@ -142,6 +142,6 @@ export function parseSdoString(text: string, mode: StringMode): { data: string }
     if (/[^\x00-\x7F]/.test(text)) return { error: "请输入 ASCII 字符" };
     return { data: Array.from(text, char => char.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")).join("") };
   }
-  if (!/^(?:[0-9a-f]{2}\s*)*$/i.test(text.trim())) return { error: "请输入完整的十六进制字节" };
+  if (!/^(?:[0-9a-f]{2}\s*)*$/i.test(text.trim())) return { error: "每个字节输入两位十六进制数" };
   return { data: text.replace(/\s+/g, "").toUpperCase() };
 }

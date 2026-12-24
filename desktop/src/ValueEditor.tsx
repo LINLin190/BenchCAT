@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, type Dispatch, type KeyboardEvent, type ReactNode, type SetStateAction } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type Dispatch, type KeyboardEvent, type ReactNode, type SetStateAction } from "react";
 import { Button, Card, CircularProgress, IconButton, Paper, Popper } from "@mui/material";
-import { Check, CloseRounded, ContentCopyRounded, RefreshRounded } from "@mui/icons-material";
+import { CheckIcon, CloseIcon, CopyIcon, RefreshIcon } from "./lineIcons";
+import { tokens } from "./theme";
 import { cia402BitNames, cia402Description, cia402Modes } from "./cia402";
 import { entryHex, formatEntryValue, integerKind, parseDraft, parseSdoString, type StringMode, type ValueSpec } from "./valueCodec";
 
@@ -58,7 +59,7 @@ export type ValueEditorProps = {
 export function ValueEditor({ id, edit, setEdit, spec, mode, raw, data, text, readError, readReason, hint, label, ciaIndex, currentMode,
   toggle, changed, write, writeDisabled, before, after, tile, selected, onSelect, details, description, encoded }: ValueEditorProps) {
   const row = useRef<HTMLTableRowElement>(null);
-  const channel = useRef<HTMLDivElement>(null);
+  const [channel, setChannel] = useState<HTMLDivElement | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const [success, setSuccess] = useState(false);
   const [copy, setCopy] = useState("");
@@ -86,7 +87,13 @@ export function ValueEditor({ id, edit, setEdit, spec, mode, raw, data, text, re
   const meaning = description ?? (raw !== undefined ? cia402Description(ciaIndex, raw) : undefined);
   const failure = readError && `读取失败：${readReason ?? readError}`;
   const title = [pending?.error, readError || value, formatted?.decimal !== undefined && formatted.hex, meaning, hint, action].filter(Boolean).join(" · ");
-  const focusRow = () => (channel.current ?? row.current)?.focus({ preventScroll: true });
+  const focusRow = () => (channel ?? row.current)?.focus({ preventScroll: true });
+  // Splitting four channels into two per row can remount the selected channel.
+  useLayoutEffect(() => {
+    if (!selected || !channel) return;
+    if (document.activeElement === document.body) channel.focus({ preventScroll: true });
+    channel.scrollIntoView({ block: "nearest" });
+  }, [channel, selected]);
 
   function start(): CellEdit {
     const draft = raw !== undefined && spec ? formatEntryValue(raw, spec, true).decimal ?? value ?? "" : value ?? "";
@@ -204,11 +211,15 @@ export function ValueEditor({ id, edit, setEdit, spec, mode, raw, data, text, re
   const bitValue = <span className={`mono${mark}`}>{displayed === undefined ? "—" : displayed ? "1" : "0"}</span>;
   const feedback = <span className="value-feedback" aria-live="polite">
     {pending?.writing ? <CircularProgress size={13} aria-label="写入中…" /> : pending?.error
-      ? <span className="coe-read-failed" title={pending.error}>!</span> : success && !pending ? <Check aria-label="已写入" /> : null}
+      ? <span className="coe-read-failed" title={pending.error}>!</span> : success && !pending ? <CheckIcon aria-label="已写入" /> : null}
   </span>;
-  const chooser = boolean && pending && !pending.writing && <Popper open anchorEl={channel.current ?? row.current?.querySelector(".value-cell")} placement="bottom-start"
-    modifiers={[{ name: "offset", options: { offset: [0, 3] } }]} className="value-popper">
-    <Paper className="value-popup" elevation={4} onClick={event => event.stopPropagation()} onKeyDown={editorKey}>
+  const anchor = boolean && pending && !pending.writing && (channel ?? row.current?.querySelector(".value-cell"));
+  const boundary = anchor ? anchor.closest(".data-scroll") : undefined;
+  const chooser = anchor && <Popper open anchorEl={anchor} placement="bottom-start"
+    modifiers={[{ name: "offset", options: { offset: [0, 3] } },
+      { name: "flip", options: { boundary, padding: 4 } },
+      { name: "preventOverflow", options: { boundary, padding: 4, altAxis: true, tether: false } }]} className="value-popper">
+    <Paper className="value-popup" sx={{ boxShadow: tokens.shadowPop }} onClick={event => event.stopPropagation()} onKeyDown={editorKey}>
       {pending.error && <div className="value-editor-hint" data-error role="alert">{pending.error}</div>}
       <div className="value-popup-actions">
         <Button size="small" autoFocus disabled={blocked || writeDisabled} onClick={() => void submit("0")}>写 0</Button>
@@ -226,29 +237,29 @@ export function ValueEditor({ id, edit, setEdit, spec, mode, raw, data, text, re
     const current = encoded ? formatted?.hex : value;
     const binary = raw?.toString(2).padStart(bits, "0").replace(/(.)(?=(.{4})+$)/g, "$1 ");
     return <Card className="data-details" variant="outlined">
-      <IconButton className="details-close" size="small" aria-label="关闭详情" disabled={edit?.writing} onClick={details.close}><CloseRounded /></IconButton>
+      <IconButton className="details-close" size="small" aria-label="关闭详情" disabled={edit?.writing} onClick={details.close}><CloseIcon /></IconButton>
       <h3>{details.name}</h3>
       <div className="data-meta"><b className="mono">{details.address}</b>{details.meta && ` · ${details.meta}`}</div>
       <div className="register-value-well">
         <div className="data-value-actions">当前值{!pending?.error && feedback}
           {details.watch}
-          {details.refresh && <IconButton size="small" title="刷新此项" aria-label="刷新此项" disabled={details.refreshDisabled} onClick={details.refresh}><RefreshRounded /></IconButton>}
+          {details.refresh && <IconButton size="small" title="刷新此项" aria-label="刷新此项" disabled={details.refreshDisabled} onClick={details.refresh}><RefreshIcon /></IconButton>}
           <IconButton size="small" title="复制" aria-label="复制" disabled={current === undefined || Boolean(readError)}
             onClick={async () => {
               try { await navigator.clipboard.writeText(current!); setCopy("已复制"); }
               catch { setCopy("复制失败"); }
-            }}>{copy === "已复制" ? <Check color="success" /> : <ContentCopyRounded />}</IconButton>
+            }}>{copy === "已复制" ? <CheckIcon color="success" /> : <CopyIcon />}</IconButton>
         </div>
         {copy === "复制失败" && <span className="coe-read-failed">{copy}</span>}
-        {failure ? <div className="coe-read-failed" title={readError}>{failure}</div> : <div className="data-current">
+        {failure ? <div className="coe-read-failed" title={readError}>{failure}</div> : <div className="data-current" data-text={Boolean(mode)}>
           <span className="mono">{current ?? "—"}</span>
           {!encoded && meaning && <span className="value-description">{meaning}</span>}
           {boolean && toggle && switchControl}
         </div>}
-        {!failure && !boolean && <div className="data-meta-grid">
+        {!failure && !boolean && !mode && <div className="data-meta-grid">
           {encoded && formatted?.decimal && <><span>DEC</span><div className="mono">{formatted.decimal}</div></>}
           {!encoded && formatted?.hex && formatted.decimal !== undefined && <><span>HEX</span><div className="mono">{formatted.hex}</div></>}
-          {(encoded || mode) && data !== undefined ? <><span>字节</span><div className="mono">{data.match(/[^\s]{2}/g)?.join(" ").toUpperCase()}</div></>
+          {encoded && data !== undefined ? <><span>字节</span><div className="mono">{data.match(/[^\s]{2}/g)?.join(" ").toUpperCase()}</div></>
             : binary && <><span>BIN</span><div className="mono value-binary">{binary}</div></>}
         </div>}
         {failure && boolean && toggle && switchControl}
@@ -260,7 +271,7 @@ export function ValueEditor({ id, edit, setEdit, spec, mode, raw, data, text, re
         <label><input ref={input} className="mono" aria-label={`详情${label}`} value={draft} readOnly={blocked}
           onFocus={() => { if (!blocked) setEdit({ ...(pending ?? start()), inline: false }); }}
           onChange={event => change(event.target.value)} onKeyDown={editorKey} />
-          {draftRaw !== undefined && <span className="mono">{entryHex(draftRaw, bits)}</span>}
+          {draftRaw !== undefined && bits <= 32 && <span className="mono">{entryHex(draftRaw, bits)}</span>}
         </label>
         <Button size="small" variant="contained" disabled={blocked || writeDisabled} onClick={() => void submit(draft)}>{pending?.writing ? "写入中…" : "写入"}</Button>
       </div>}
@@ -286,7 +297,7 @@ export function ValueEditor({ id, edit, setEdit, spec, mode, raw, data, text, re
         })}</div>
       </>}
       {(ciaIndex === 0x6060 || ciaIndex === 0x6061) && <>
-        <h4>运行模式</h4><div className="value-mode-list">{cia402Modes.map(item => <button type="button" key={item.value}
+        <h4>运行模式{write && <small>选择后点写入</small>}</h4><div className="value-mode-list">{cia402Modes.map(item => <button type="button" key={item.value}
           aria-pressed={(write ? draftRaw : raw) === BigInt(item.value)} disabled={blocked}
           onClick={() => change(String(item.value))}>{item.value} · {item.name}</button>)}</div>
       </>}
@@ -300,15 +311,14 @@ export function ValueEditor({ id, edit, setEdit, spec, mode, raw, data, text, re
     focusRow();
   }
 
-  if (tile) return <div ref={channel} className="pdo-channel" tabIndex={0} data-selected={selected}
+  if (tile) return <div ref={setChannel} className="pdo-channel" tabIndex={0} data-selected={selected} data-entry={id}
     data-error={Boolean(pending?.error)} title={[tile, title].join(" · ")} onKeyDown={rowKey} onClick={selectRow}>
     {switchControl}{!toggle && bitValue}<span className="channel-name">{tile}</span>{feedback}{chooser}
   </div>;
 
   // A long byte string ends on a whole byte; half a byte would read as a value of its own.
   const listValue = mode !== "ascii" && value && /^([\dA-F]{2} ){11}/i.test(value) ? `${value.slice(0, 29)} …` : value;
-  const wide = mode || bits > 32 || ["REAL", "REAL32", "LREAL", "REAL64"].includes(spec?.data_type ?? "");
-  return <tr ref={row} className="data-row value-row" data-value-row="" data-selected={selected}
+  return <tr ref={row} className="data-row value-row" data-value-row="" data-selected={selected} data-entry={id}
     tabIndex={0} onKeyDown={rowKey} onClick={selectRow} onDoubleClick={event => {
       if (!boolean && !pending?.inline && !(event.target as HTMLElement).closest("input")) open();
     }}>
@@ -318,7 +328,7 @@ export function ValueEditor({ id, edit, setEdit, spec, mode, raw, data, text, re
         if ((event.target as HTMLElement).closest("input")) { event.stopPropagation(); return; }
         if (!boolean && write) { event.stopPropagation(); selectRow(); open(); }
       }}>
-      <div className="cell-value" data-format={pending?.inline || boolean || failure || wide || formatted?.decimal === undefined ? "full" : encoded ? "encoded" : "number"}>
+      <div className="cell-value" data-format={pending?.inline || boolean || failure || formatted?.decimal === undefined ? "full" : encoded ? "encoded" : "number"}>
         {pending?.inline && !boolean ? <input ref={input} autoFocus className={`value-input ${mode === "ascii" ? "" : "mono"}`}
           aria-label={label} aria-invalid={Boolean(pending.error)} value={pending.draft} readOnly={blocked} onKeyDown={editorKey}
           onFocus={event => { if (pending.select) event.target.select(); }}

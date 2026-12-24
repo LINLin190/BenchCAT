@@ -449,14 +449,14 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .process-byte-editor .MuiOutlinedInput-root { height: 30px; }
 .process-byte-cell .process-byte-editor { padding-top: 8px; }
 
-.pdo-empty { padding: 28px 16px; text-align: center; color: var(--bc-ink-3); font-size: 13px !important; }
+.pdo-empty, .data-table td.pdo-empty { padding: 28px 16px; text-align: center; color: var(--bc-ink-3); font-size: 13px !important; }
 .data-table { table-layout: fixed; width: 100%; border-spacing: 0; }
 .data-table th, .data-table td { padding: 0 12px; text-align: left; white-space: nowrap; }
 .data-scroll :is(th, td) { padding: 0 8px; overflow: hidden; text-overflow: ellipsis; }
 .data-table th:first-child, .data-table td:first-child { padding-left: 16px; }
 .data-table th { height: 32px; border-bottom: 1px solid var(--bc-line); color: var(--bc-ink-4); font-size: 12px; font-weight: 400; }
 .data-table .data-number { text-align: right; }
-.data-scroll th { position: sticky; top: 0; z-index: 2; background: var(--bc-surface); }
+.data-scroll thead { position: sticky; top: -1px; z-index: 2; background: var(--bc-surface); }
 .data-scroll th:nth-child(3) { padding-left: 14px; }
 .data-scroll .data-number { padding-right: 16px; }
 .data-table .pdo-group td { height: 28px; background: var(--bc-well); color: var(--bc-ink-2); font-weight: 600; font-size: 12px; }
@@ -473,13 +473,16 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .data-table .channel-row td { padding-right: 0; }
 .data-table .channel-row td + td { padding-left: 2px; }
 .pdo-channels { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); padding-right: 10px; }
+.pdo-table[data-details="true"] .pdo-channels { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .pdo-channel { position: relative; display: flex; align-items: center; gap: 7px; padding: 0 6px; height: 26px; border-radius: 6px; min-width: 0; font-size: 13px; color: var(--bc-ink); }
 .pdo-channel[data-selected="true"] { box-shadow: inset 0 0 0 1px var(--bc-line-strong); }
 .channel-name, .cell-value > span:not(.value-feedback) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .value-row[data-selected="true"], .pdo-channel[data-selected="true"] { background: var(--bc-selected); }
 .data-table .value-cell { color: var(--bc-ink); font-size: 13px; }
 .cell-value { position: relative; display: flex; align-items: center; gap: 8px; height: 26px; padding: 0 6px; border-radius: 6px; }
-.cell-value[data-format="number"] { display: grid; grid-template-columns: 94px 76px minmax(0, 1fr); gap: 0; }
+.cell-value[data-format="number"] { gap: 0; }
+.cell-value[data-format="number"] .value-decimal { flex: none; min-width: 94px; padding-right: 8px; }
+.cell-value[data-format="number"] .value-hex:has(+ .value-description) { flex: 0 0 76px; }
 .cell-value[data-format="encoded"] { display: grid; grid-template-columns: 86px minmax(0, 1fr); gap: 0; }
 .cell-value [data-missing="true"] { color: var(--bc-ink-4); }
 .value-cell[data-editable="true"] .cell-value { background: var(--bc-fill); }
@@ -505,7 +508,7 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .value-switch[data-missing="true"] { background: #D9D8D3; }
 .value-switch:disabled { opacity: .48; cursor: default; }
 .value-popper { z-index: 1300; }
-.value-popup.MuiPaper-root { padding: 10px 12px; min-width: 280px; max-width: min(620px, 95vw); border: 1px solid var(--bc-line-strong); display: flex; flex-direction: column; gap: 8px; font-size: 12px; }
+.value-popup.MuiPaper-root { padding: 10px 12px; max-width: 320px; border: 1px solid var(--bc-line); border-radius: 10px; display: flex; flex-direction: column; gap: 8px; font-size: 12px; overflow-wrap: anywhere; }
 .value-popup-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .value-popup-actions .MuiButton-root { height: 28px; }
 .value-mode-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px; }
@@ -526,6 +529,7 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .data-value-actions button:first-of-type { margin-left: auto; }
 .data-value-actions > :last-child { margin-right: -6px; }
 .data-current { display: flex; gap: 10px; align-items: baseline; font-size: 20px; margin-top: 2px; }
+.data-current[data-text="true"] { font-size: 13px; }
 .data-current .value-switch { align-self: center; }
 .data-current .value-description { font-size: 13px; }
 .data-meta-grid { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 5px 12px; margin-top: 6px; }
@@ -535,6 +539,7 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 /* Four groups of four per line, so 32 bits read as two halves. */
 .value-binary { max-width: 20ch; }
 .data-write { display: flex; gap: 8px; height: 30px; margin-top: 12px; }
+.data-write + .coe-read-failed { margin-top: 5px; }
 .data-write label { flex: 1; min-width: 0; display: flex; align-items: center; border: 1px solid var(--bc-line-strong); border-radius: 8px; padding: 0 10px; gap: 6px; }
 .data-write label:focus-within { border-color: var(--bc-accent); }
 .data-write input { flex: 1; min-width: 0; border: none; outline: none; font-size: 13px; color: var(--bc-ink); }
@@ -619,8 +624,10 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .coe-tools > .MuiIconButton-root:last-child { width: 30px; height: 30px; margin-right: -8px; }
 .data-value-actions .coe-watch.Mui-disabled { pointer-events: auto; cursor: default; }
 .coe-notice { margin-bottom: 12px; overflow-wrap: anywhere; }
-.coe-address-bar { padding: 10px 0 0; margin-bottom: 12px; }
-.coe-table td.pdo-empty { padding: 28px 16px; text-align: center; }
+.coe-address-bar { padding: 0; margin-bottom: 12px; }
+.coe-address-bar .label-left > .MuiInputLabel-root.MuiInputLabel-shrink { transform: none; }
+.coe-notice > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.coe-notice[role="alert"] { white-space: nowrap; }
 .coe-table .coe-index { color: var(--bc-ink); }
 .coe-table .coe-index:has(span) { color: var(--bc-ink-2); }
 .coe-index span, .data-row .coe-muted { color: var(--bc-ink-4); }
