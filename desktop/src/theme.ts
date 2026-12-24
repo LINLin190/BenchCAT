@@ -254,6 +254,8 @@ export const theme = createTheme({
           minHeight: 36, borderRadius: 8,
           "&:hover": { background: t.hover },
           "&.Mui-selected": { background: t.selected }, "&.Mui-selected:hover": { background: t.pressed },
+          // Lists scroll, so the focus ring stays inside the row instead of being cut off.
+          "&.Mui-focusVisible": { outlineOffset: -2, background: t.hover }, "&.Mui-selected.Mui-focusVisible": { background: t.pressed },
         },
       },
     },

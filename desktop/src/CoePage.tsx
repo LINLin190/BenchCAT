@@ -673,7 +673,7 @@ export function CoePage({ slave, busy, scanning, notify, run, actionsHost, cache
     return <ValueEditor key={id} {...props} before={<>
       <td className="mono coe-index">{monitor ? addressText(address) : child ? <><span>{hex(object.index)}</span>:{hex(address.subindex, 2).slice(2)}</> : hex(object.index)}</td>
       <td className="data-name" title={name}><span className={monitor ? undefined : "coe-name"} data-child={child}>{name}</span></td>
-    </>} after={!view.selected && (comparing ? <td className="mono" title={baseMeaning ? baseText : base?.hex}>{baseText}</td>
+    </>} after={!view.selected && (comparing ? <td title={baseMeaning ? baseText : base?.hex}><span className="mono">{baseMeaning ? base?.hex : baseText}</span>{baseMeaning && <> <span className="value-description">{baseMeaning}</span></>}</td>
       : <><td title={access.title}>{entry ? access.flag : "—"}</td>
         <td title={spec?.data_type}>{spec?.data_type ?? "—"}</td></>)} />;
   };
@@ -823,7 +823,7 @@ export function CoePage({ slave, busy, scanning, notify, run, actionsHost, cache
         <footer className="data-footer" aria-live="polite">
           {progress ? <span><CircularProgress size={12} color="inherit" /> 正在读取值 {progress.done} / {progress.total}</span>
             : <span>{monitor && query && !empty ? `显示 ${count} / 监视 ${watched.length}` : `${count} 项`}
-              {failedCount > 0 && <span className="coe-read-failed"> · {failedCount} 项没读到</span>}
+              {failedCount > 0 && <span className="coe-read-failed"> · {failedCount} 项读取失败</span>}
               {!monitor && !empty && dictionary && (dictionary.source === "esi" ? " · 目录来自 ESI，值从从站读取" : " · 来自从站 SDO 信息")}</span>}
           {!empty && <span>{monitor ? watching ? `监视中 · ${readTime(cache?.watchedAt)}`
             : cache?.watchedAt && `监视已暂停 · ${readTime(cache.watchedAt)}` : readTime(cache?.readAt)}</span>}

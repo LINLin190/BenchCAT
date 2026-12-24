@@ -251,13 +251,13 @@ const PdfManualViewer = memo(function PdfManualViewer({ target, open, onClose }:
       </Stack>
       <Stack direction="row" spacing={1} alignItems="center">
         <Button startIcon={<BookIcon />} aria-expanded={outlineOpen} onClick={() => setOutlineOpen((value) => !value)}>目录</Button>
-        <IconButton aria-label="上一页" disabled={disabled || numericPage <= 1} onClick={() => session.current && navigate(session.current, numericPage - 1)}><ChevronLeftIcon /></IconButton>
+        <IconButton aria-label="上一页" disabled={disabled || numericPage <= 1} onClick={() => session.current && navigate(session.current, numericPage - 1)}><ChevronLeftIcon sx={{ fontSize: 18 }} /></IconButton>
         <TextField className="label-left" label="PDF 页码" size="small" value={page} disabled={disabled} sx={{ width: 112 }}
           inputProps={{ inputMode: "numeric", "aria-label": "PDF 页码" }} onChange={(event) => setPage(event.target.value)}
           onBlur={() => { if (session.current) { navigate(session.current, Number(page)); setPage(String(session.current.viewer.currentPageNumber)); } }}
           onKeyDown={(event) => { if (event.key === "Enter" && session.current) navigate(session.current, Number(page)); }} />
         <Typography fontSize={13}>/ {count || "—"}</Typography>
-        <IconButton aria-label="下一页" disabled={disabled || numericPage >= count} onClick={() => session.current && navigate(session.current, numericPage + 1)}><ChevronRightIcon /></IconButton>
+        <IconButton aria-label="下一页" disabled={disabled || numericPage >= count} onClick={() => session.current && navigate(session.current, numericPage + 1)}><ChevronRightIcon sx={{ fontSize: 18 }} /></IconButton>
         <Select size="small" value={zoom} disabled={disabled} inputProps={{ "aria-label": "缩放" }} sx={{ minWidth: 120 }} onChange={(event) => {
           if (session.current) session.current.viewer.currentScaleValue = /^\d+$/.test(event.target.value) ? String(Number(event.target.value) / 100) : event.target.value;
         }}>

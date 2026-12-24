@@ -213,7 +213,7 @@ export function ValueEditor({ id, edit, setEdit, spec, mode, raw, data, text, re
     {pending?.writing ? <CircularProgress size={13} aria-label="写入中…" /> : pending?.error
       ? <span className="coe-read-failed" title={pending.error}>!</span> : success && !pending ? <CheckIcon aria-label="已写入" /> : null}
   </span>;
-  const anchor = boolean && pending && !pending.writing && (channel ?? row.current?.querySelector(".value-cell"));
+  const anchor = boolean && pending && !pending.writing && (channel ?? row.current?.querySelector(".cell-value"));
   const boundary = anchor ? anchor.closest(".data-scroll") : undefined;
   const chooser = anchor && <Popper open anchorEl={anchor} placement="bottom-start"
     modifiers={[{ name: "offset", options: { offset: [0, 3] } },

@@ -1,5 +1,5 @@
 import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Alert, Box, Button, IconButton, List, ListItemButton, Popover, Stack, Tab, Tabs, TextField, Tooltip, Typography } from "@mui/material";
+import { Alert, Box, Button, Fade, IconButton, List, ListItemButton, Popover, Stack, Tab, Tabs, TextField, Tooltip, Typography } from "@mui/material";
 import { CloseIcon, TrashIcon, ChevronDownIcon, FolderOpenIcon, ListIcon, RefreshIcon, StarIcon, StarFilledIcon } from "./lineIcons";
 import { BridgeRequestError, bridgeRequest, revealPath } from "./api";
 import { addFixedEsiEntry, eepromSourceIndex, fixedEsiEntries, fixedEsiKey, isBinFile, loadFixedEsiState, removeFixedEsiEntry, sameEepromSource, saveFixedEsiState, sourcePathKey, type FixedEsiEntry } from "./eepromConfig";
@@ -69,8 +69,8 @@ export const EepromSources = memo(function EepromSources({ recent, current, disa
       <EepromFileText path={entry.path} showPath={showPath} byteSize={entry.byte_size} device={entry.ordinal >= 0 ? entry.type_name || entry.device_name : undefined} productCode={entry.product_code} configData={entry.config_data} />
     </ListItemButton>
     <Stack sx={{ position: "absolute", top: 3, right: 4 }}>
-      <Tooltip title={inFixedList ? "取消收藏（不删除文件）" : "添加到收藏列表"}><span className={recentRow && inFixedList ? undefined : "eeprom-hover-action"} data-keep={!recentRow || undefined}><IconButton size="small" disabled={disabled} aria-label={`${inFixedList ? "取消收藏" : "添加到收藏列表"} ${fileName(entry.path)}`} onClick={() => setFixed(state => saveFixedEsiState(inFixedList ? removeFixedEsiEntry(state, entry, library.entries) : addFixedEsiEntry(state, favorite)))}>{inFixedList ? <StarFilledIcon fontSize="small" /> : <StarIcon fontSize="small" />}</IconButton></span></Tooltip>
-      {recentRow && <Tooltip title="删除记录（不删除文件）"><span className="eeprom-hover-action"><IconButton size="small" disabled={disabled} aria-label={`删除记录 ${fileName(entry.path)}`} onClick={() => onRemoveRecent(entry.path)}><TrashIcon fontSize="small" /></IconButton></span></Tooltip>}
+      <Tooltip title={inFixedList ? "取消收藏（不删除文件）" : "添加到收藏列表"}><span className={recentRow && inFixedList ? undefined : "eeprom-hover-action"} data-keep={!recentRow || undefined}><IconButton size="small" disabled={disabled} aria-label={`${inFixedList ? "取消收藏" : "添加到收藏列表"} ${fileName(entry.path)}`} onClick={() => setFixed(state => saveFixedEsiState(inFixedList ? removeFixedEsiEntry(state, entry, library.entries) : addFixedEsiEntry(state, favorite)))}>{inFixedList ? <StarFilledIcon sx={{ fontSize: 17 }} /> : <StarIcon sx={{ fontSize: 17 }} />}</IconButton></span></Tooltip>
+      {recentRow && <Tooltip title="删除记录（不删除文件）"><span className="eeprom-hover-action"><IconButton size="small" disabled={disabled} aria-label={`删除记录 ${fileName(entry.path)}`} onClick={() => onRemoveRecent(entry.path)}><TrashIcon sx={{ fontSize: 17 }} /></IconButton></span></Tooltip>}
     </Stack>
   </Box>;
   };
@@ -86,12 +86,13 @@ export const EepromSources = memo(function EepromSources({ recent, current, disa
   const choose = () => { setAnchor(null); onChoose(); };
 
   const listButton = <Button size="small" variant="outlined" disableRipple={false} startIcon={<ListIcon />} aria-label="XML/BIN 列表" aria-haspopup="dialog" aria-expanded={Boolean(anchor)} endIcon={<ChevronDownIcon />} disabled={disabled} onClick={event => setAnchor(event.currentTarget)} sx={{ flexShrink: 0 }}>XML/BIN 列表</Button>;
-  const revealButton = current && <Tooltip title="在文件夹中显示"><span><IconButton size="small" sx={{ mr: "-7px" }} aria-label="在文件夹中显示" title={current.path} disabled={disabled} onClick={() => void openLocation()}><FolderOpenIcon fontSize="small" /></IconButton></span></Tooltip>;
+  const revealButton = current && <Tooltip title="在文件夹中显示"><span><IconButton size="small" sx={{ mr: "-7px" }} aria-label="在文件夹中显示" title={current.path} disabled={disabled} onClick={() => void openLocation()}><FolderOpenIcon sx={{ fontSize: 17 }} /></IconButton></span></Tooltip>;
   const warning = error && !anchor && <Alert severity="warning" sx={{ mx: 2, mt: 1 }}>{error}</Alert>;
 
   return <>
     {children({ listButton, revealButton, warning })}
-    <Popover open={Boolean(anchor) && active && !disabled} anchorEl={anchor} onClose={() => setAnchor(null)} anchorOrigin={{ vertical: "bottom", horizontal: "left" }} transformOrigin={{ vertical: "top", horizontal: "left" }} slotProps={{ paper: { className: "eeprom-source-panel", role: "dialog", "aria-label": "XML/BIN 列表" } }}>
+    {/* The default zoom-in would make Tabs measure its white block too narrow. */}
+    <Popover slots={{ transition: Fade }} open={Boolean(anchor) && active && !disabled} anchorEl={anchor} onClose={() => setAnchor(null)} anchorOrigin={{ vertical: "bottom", horizontal: "left" }} transformOrigin={{ vertical: "top", horizontal: "left" }} slotProps={{ paper: { className: "eeprom-source-panel", role: "dialog", "aria-label": "XML/BIN 列表" } }}>
     {/* The list opens directly on its tabs; closing stays beside the tab strip. */}
     <Stack direction="row" alignItems="center" sx={{ p: 1, gap: 1 }}><Tabs value={tab} onChange={(_, value) => setTab(value)} variant="fullWidth" aria-label="EEPROM 文件列表" sx={{ flex: 1, minWidth: 0 }}><Tab disableRipple={false} label={`最近打开 ${recent.length}`} /><Tab disableRipple={false} label={`收藏列表 ${entries.length}`} /></Tabs><IconButton size="small" aria-label="关闭文件列表" onClick={() => setAnchor(null)}><CloseIcon fontSize="small" /></IconButton></Stack>
     <Box sx={{ px: 1 }}><TextField fullWidth size="small" placeholder={tab === 0 ? "搜索文件名、路径" : "搜索文件、设备型号、Product"} value={query} onChange={event => setQuery(event.target.value)} inputProps={{ "aria-label": "搜索 EEPROM 文件" }} InputProps={{ startAdornment: searchIcon }} /></Box>

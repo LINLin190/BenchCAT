@@ -1143,7 +1143,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
   return <ThemeProvider theme={registerTheme}><Stack className="register-workspace" sx={{ height: "100%", minHeight: 0 }}>
     {!offline && actionsHost && createPortal(<>
       <Tooltip title="刷新整个目录中可自动读取的寄存器"><span><Button size="small" variant="outlined" disabled={controlsBlocked || !catalog.length} onClick={refresh}>刷新全部</Button></span></Tooltip>
-      <Button className="text-action-end" size="small" variant="text" disabled={writing} onClick={() => { setRawOpen(true); changeView("pause"); }}>原始地址访问</Button>
+      <Button size="small" variant="outlined" disabled={writing} onClick={() => { setRawOpen(true); changeView("pause"); }}>原始地址访问</Button>
     </>, actionsHost)}
     <div className="coe-toolbar">
       <Tabs className="register-view-tabs" data-offline={offline} value={monitor ? "monitor" : view} onChange={(_, next: RegisterTab) => selectTab(next)} aria-label="寄存器列表范围">
@@ -1296,7 +1296,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
     </Box>
     <Menu anchorEl={moreAnchor} open={Boolean(moreAnchor)} onClose={() => setMoreAnchor(null)} slotProps={{ paper: { sx: { minWidth: 190 } } }}>
       {/* Keep list presentation controls alongside the optional reserved-address view. */}
-      <Box sx={{ px: 2, py: 0.75 }}><Stack direction="row" alignItems="center" justifyContent="space-between" spacing={2}>
+      <Box sx={{ px: 1.25, py: 0.75 }}><Stack direction="row" alignItems="center" justifyContent="space-between" spacing={2}>
         <Typography fontSize={12} color="text.secondary">显示格式</Typography>
         <ToggleButtonGroup size="small" exclusive value={format} onChange={(_, next: ValueFormat | null) => { if (next) setFormat(next); }} aria-label="值显示格式">
           <ToggleButton value="hex">HEX</ToggleButton><ToggleButton value="decimal">DEC</ToggleButton>

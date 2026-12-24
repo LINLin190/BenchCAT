@@ -51,7 +51,6 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .sidebar-brand { display: flex; align-items: center; gap: 10px; height: 60px; padding: 0 8px; font-size: 16px; font-weight: 600; letter-spacing: -.01em; }
 .sidebar-brand img { width: 26px; height: 26px; }
 .sidebar-item.MuiListItemButton-root { height: 34px; min-height: 0; padding: 0 10px; gap: 11px; color: var(--rail-ink-2); white-space: nowrap; }
-.sidebar-item.Mui-focusVisible { outline-offset: -2px; }
 .sidebar-item .line-icon { color: var(--rail-ink-3); }
 .sidebar-item.MuiListItemButton-root:hover { background: #EFEEEA; }
 .sidebar-item.MuiListItemButton-root.Mui-selected { background: var(--bc-pressed); color: var(--bc-ink); font-weight: 600; }
@@ -227,10 +226,9 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 
 /* Register tables: fixed narrow bit/value tracks so digits always line up. */
 .overview-data-table .MuiTableCell-root { font-size: 12px; padding: 6px 10px; }
-/* Bordered detail tables keep their compact 10 px cell inset. */
-.overview-data-table .MuiTableCell-root.MuiTableCell-root:first-of-type { padding-left: 10px; }
-.overview-data-table .MuiTableCell-root.MuiTableCell-root:last-of-type { padding-right: 10px; }
-.overview-data-table .MuiTableCell-head { background: var(--bc-well); color: var(--bc-ink-3); }
+/* No frame around these tables, so the text starts at the card's own inset, under the section title. */
+.overview-data-table .MuiTableCell-root.MuiTableCell-root:first-of-type { padding-left: 0; }
+.overview-data-table .MuiTableCell-root.MuiTableCell-root:last-of-type { padding-right: 0; }
 .ov-col-bit { width: 64px; white-space: nowrap; }
 .ov-col-num { width: 92px; text-align: right; font-variant-numeric: tabular-nums; }
 /* No width here: this is the column that must absorb the remaining space, otherwise the text
@@ -267,14 +265,13 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .ov-mapping-grid .MuiTable-root { align-self: start; border-collapse: separate; border-spacing: 0; }
 .ov-mapping-grid .MuiTableRow-root:last-child > td { border-bottom: 0; }
 .ov-mapping-grid .MuiTableCell-root { white-space: nowrap; height: 32px; padding: 4px 6px; }
-.ov-mapping-grid .MuiTableCell-root.MuiTableCell-root:first-of-type { padding-left: 0; }
 .ov-eeprom-details { display: grid; gap: 16px; }
 .ov-disclosure.MuiButton-root { min-height: 26px; padding: 2px 6px; margin-left: -6px; font-weight: 600; font-size: 12.5px; color: var(--bc-accent); }
 .ov-disclosure.MuiButton-root:hover { background: var(--bc-selected); }
 /* Label beside a text field instead of on its border. An error goes into the field as an end adornment (.field-error),
    so neither the field nor the row changes size. */
 .label-left.MuiFormControl-root { flex-direction: row; align-items: center; gap: 8px; }
-.label-left > .MuiInputLabel-root.MuiInputLabel-root { position: static; flex-shrink: 0; max-width: none; overflow: visible; transform: none; color: var(--bc-ink-3); font-size: 12px; pointer-events: auto; }
+.label-left > .MuiInputLabel-root.MuiInputLabel-root.MuiInputLabel-root { position: static; flex-shrink: 0; max-width: none; overflow: visible; transform: none; color: var(--bc-ink-3); font-size: 12px; pointer-events: auto; }
 .label-left > .MuiInputBase-root { flex: 1; min-width: 0; }
 .label-left .MuiOutlinedInput-notchedOutline { top: 0; }
 .label-left .MuiOutlinedInput-notchedOutline > legend { display: none; }
@@ -294,7 +291,6 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .coe-toolbar .register-view-tabs { flex-shrink: 0; width: 300px; }
 .register-view-tabs .MuiTab-root { flex: 1; }
 .coe-toolbar .register-search .MuiInputBase-root { height: 30px; }
-:is(.register-workspace, [aria-labelledby="raw-register-title"], [aria-labelledby="manual-viewer-title"]) .label-left > .MuiInputLabel-root.MuiInputLabel-shrink { transform: none; }
 .register-table.MuiTable-root { border-collapse: separate; }
 .register-table thead { position: sticky; top: -1px; z-index: 2; background: var(--bc-surface); }
 .register-table td.pdo-empty { padding: 28px 16px; text-align: center; color: var(--bc-ink-3); line-height: 20px; border-bottom: 0; }
@@ -625,7 +621,6 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .data-value-actions .coe-watch.Mui-disabled { pointer-events: auto; cursor: default; }
 .coe-notice { margin-bottom: 12px; overflow-wrap: anywhere; }
 .coe-address-bar { padding: 0; margin-bottom: 12px; }
-.coe-address-bar .label-left > .MuiInputLabel-root.MuiInputLabel-shrink { transform: none; }
 .coe-notice > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .coe-notice[role="alert"] { white-space: nowrap; }
 .coe-table .coe-index { color: var(--bc-ink); }

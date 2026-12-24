@@ -4,7 +4,7 @@ import GitHubIcon from "@mui/icons-material/GitHub";
 import { CloseIcon, ExternalIcon, FeedbackIcon, lineIcons } from "./lineIcons";
 import packageInfo from "../package.json";
 import type { AlStatusLanguage } from "./alStatus";
-const brandIconUrl = new URL("./assets/BenchCAT.png", import.meta.url).href;
+const brandIconUrl = new URL("../src-tauri/icons/icon.png", import.meta.url).href;
 const PROJECT_URL = "https://github.com/LINLin190/BenchCAT";
 const ISSUES_URL = `${PROJECT_URL}/issues`;
 
