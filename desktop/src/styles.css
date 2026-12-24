@@ -266,7 +266,7 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .ov-mapping-grid .MuiTableRow-root:last-child > td { border-bottom: 0; }
 .ov-mapping-grid .MuiTableCell-root { white-space: nowrap; height: 32px; padding: 4px 6px; }
 .ov-eeprom-details { display: grid; gap: 16px; }
-.ov-disclosure.MuiButton-root { min-height: 26px; padding: 2px 6px; margin-left: -6px; font-weight: 600; font-size: 12.5px; color: var(--bc-accent); }
+.ov-disclosure.MuiButton-root { min-height: 26px; padding: 2px 6px; margin-left: -6px; font-weight: 600; font-size: 12.5px; color: var(--bc-ink); }
 .ov-disclosure.MuiButton-root:hover { background: var(--bc-selected); }
 /* Label beside a text field instead of on its border. An error goes into the field as an end adornment (.field-error),
    so neither the field nor the row changes size. */

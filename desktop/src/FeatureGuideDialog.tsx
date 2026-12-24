@@ -468,8 +468,8 @@ function OverviewContent() {
       </g>;
     })}
     {[320, 600].map(x => <g key={x}>
-      <text x={x} y="469" fontSize="11" fontWeight="600" fill="var(--bc-accent)">展开详情</text>
-      <ChevronDownIcon x={x + 48} y="458" style={{ color: "var(--bc-accent)" }} width={14} height={14} />
+      <text x={x} y="469" fontSize="11" fontWeight="600" fill="var(--bc-ink)">展开详情</text>
+      <ChevronDownIcon x={x + 48} y="458" style={{ color: "var(--bc-ink)" }} width={14} height={14} />
     </g>)}
   </g>;
 }
