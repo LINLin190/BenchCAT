@@ -118,12 +118,12 @@ export function SettingsDialog({ onClose, alLanguage, onLanguageChange, opCycleP
         <div className="settings-card about-links">
           <div className="settings-row">
             <GitHubIcon sx={{ fontSize: 22 }} />
-            <div><b>GitHub 项目</b><small>源代码、使用说明和更新记录都在这里，觉得好用欢迎点个 Star</small></div>
+            <div><b>GitHub 项目</b><small>源代码、使用说明和更新记录都在这里</small></div>
             <Button variant="contained" endIcon={<ExternalIcon />} onClick={() => visit(PROJECT_URL)}>去看看</Button>
           </div>
           <div className="settings-row">
             <FeedbackIcon sx={{ width: 22, fontSize: 18, color: "var(--bc-ink-2)" }} />
-            <div><b>问题反馈</b><small>遇到问题或想要新功能，可以在 GitHub 上提出来</small></div>
+            <div><b>问题反馈</b><small>遇到问题或有新想法，欢迎提出来</small></div>
             <Button variant="outlined" endIcon={<ExternalIcon />} onClick={() => visit(ISSUES_URL)}>去反馈</Button>
           </div>
         </div>
