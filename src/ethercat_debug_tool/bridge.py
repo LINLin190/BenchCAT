@@ -2596,7 +2596,7 @@ class BridgeRuntime:
             # Reset invalidates the topology shared by all cyclic stations.
             if params.get("auto_reset") and self._cycle_positions:
                 stations = "、".join(map(str, sorted(self._cycle_positions)))
-                raise BridgePreconditionError(f"从站 {stations} 正在周期通信，请先停止周期通信，或关闭“写入后复位 ESC”")
+                raise BridgePreconditionError(f"从站 {stations} 正在周期通信，请先停止周期通信，或关闭“烧录后复位 ESC”")
         if method == "eeprom_flash":
             target, device, target_session, target_position, _ = self._get_asset(self.targets, str(params["target_id"]))
             if target_session != self.session_id or target_position not in (None, position):

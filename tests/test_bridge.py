@@ -1501,7 +1501,7 @@ def test_eeprom_reset_rejects_other_cyclic_stations_before_write(monkeypatch, me
             session_id=runtime.session_id,
         )
         assert error["operation_result"] == "failed"
-        assert error["user_message"] == "从站 1、3 正在周期通信，请先停止周期通信，或关闭“写入后复位 ESC”"
+        assert error["user_message"] == "从站 1、3 正在周期通信，请先停止周期通信，或关闭“烧录后复位 ESC”"
         assert runtime.snapshot()["cycle_positions"] == [1, 3]
     finally:
         runtime.shutdown()

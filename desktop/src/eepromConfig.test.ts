@@ -44,7 +44,7 @@ describe("EEPROM ConfigData helpers", () => {
     expect(normalizeConfigData("890e80cc88130000000000800000").formatted).toBe("89 0E 80 CC 88 13 00 00 00 00 00 80 00 00");
     expect(decodeConfigData("890e80cc88130000000000800000")?.pdiCode).toBe(0x89);
     expect(normalizeConfigData("050e0344102700").bytes).toHaveLength(7);
-    expect(normalizeConfigData("05 0").error).toContain("两个");
+    expect(normalizeConfigData("05 0").error).toBe("每个字节输入两位十六进制数");
     expect(normalizeConfigData("00".repeat(15)).error).toContain("1–14 B");
   });
 
