@@ -31,4 +31,12 @@ describe("PDO assignment", () => {
     expect(assignmentDiff(direction, [0x1602, 0x1601])).toEqual({ removed: ["Target Position"], added: ["Target Velocity"] });
     expect(assignmentDiff(direction, [0x1602])).toEqual({ removed: ["Control Word", "Target Position"], added: [] });
   });
+
+  it("distinguishes equal variables from a different variable order when changing PDOs", () => {
+    const options = { ...direction, assigned: [0x1600], pdos: [
+      pdos[0], { ...pdos[1], entries: pdos[0].entries }, { ...pdos[2], entries: [...pdos[0].entries].reverse() },
+    ] };
+    expect(assignmentDiff(options, [0x1601]).summary).toBe("0x1600 → 0x1601，变量相同");
+    expect(assignmentDiff(options, [0x1602]).summary).toBe("0x1600 → 0x1602，变量顺序改变");
+  });
 });

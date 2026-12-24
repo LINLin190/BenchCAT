@@ -1,14 +1,14 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { Button, Card, Tab, Tabs, TextField } from "@mui/material";
-import { ExpandMore } from "@mui/icons-material";
+import { ChevronDownIcon } from "./lineIcons";
 import { BridgeRequestError, bridgeRequest } from "./api";
 import { cia402Index, isCia402 } from "./cia402";
 import { cycleStore } from "./cycleStore";
 import { EmptyState, RegisterDetailsPanel, searchIcon } from "./pageShared";
-import { jumpView, matchesEntry, pdoId, useDataView, type DataNavigation } from "./dataView";
+import { jumpView, matchesEntry, pdoId, submitOnEnter, useDataView, type DataNavigation } from "./dataView";
 import { blockedDrive, PdoAssignment, usePdoAssignment, type Assign } from "./PdoAssignment";
-import { isSlaveStateUnknown } from "./slaveState";
+import { isSlaveStateHealthy, isSlaveStateUnknown } from "./slaveState";
 import { hex, slaveInCycle, stateLabel, type CoeDictionary, type PdoEntry, type PdoMapping, type SlaveInfo, type WorkbenchStatus } from "./types";
 import { entryHex, followImage, formatEntryValue, formatSdoString, littleEndianHex, littleEndianValue, parseSdoString, type StringMode } from "./valueCodec";
 import { ValueEditor, type EditorValue, type ValueEditorProps } from "./ValueEditor";
@@ -37,7 +37,7 @@ function stringMode(entry: PdoEntry): StringMode | undefined {
   return entry.data_type === "STRING" ? "ascii" : entry.data_type === "OCTET_STRING" || entry.data_type === "WSTRING" ? "octets" : undefined;
 }
 
-export function pdoRows(entries: PdoEntry[], query: string) {
+export function pdoRows(entries: PdoEntry[], query: string, details = false) {
   const rows: { entries: PdoEntry[]; channels: boolean }[] = [];
   for (let i = 0; i < entries.length;) {
     const first = entries[i++];
@@ -54,8 +54,9 @@ export function pdoRows(entries: PdoEntry[], query: string) {
     }
     // Group before filtering so a search hit keeps its channel controls.
     const visible = run.filter(entry => matchesEntry(entry.index, entry.subindex, entry.name ?? "", entry.data_type ?? "", query));
-    const width = run.length >= 4 ? 4 : 1;
-    for (let j = 0; j < visible.length; j += width) rows.push({ entries: visible.slice(j, j + width), channels: width === 4 });
+    const channels = run.length >= 4;
+    const width = channels ? (details ? 2 : 4) : 1;
+    for (let j = 0; j < visible.length; j += width) rows.push({ entries: visible.slice(j, j + width), channels });
   }
   return rows;
 }
@@ -181,7 +182,9 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navi
   const assignmentHint = !canRead ? `${knownState ? "当前为 " + stateLabel(knownState) : "从站状态未确认"}，切换到 PREOP 后才能读取 PDO 分配`
     : !mapping ? mappingMessage
     : !(mapping.rx.length || mapping.tx.length) ? "没有 PDO 映射，无法读取分配" : undefined;
-  const notice = !mapping && (knownState === 1 || knownState === 3) ? `当前为 ${stateLabel(knownState)}，切换到 PREOP 后自动读取映射，切换到 OP 后显示在线值`
+  const alError = !inCycle && knownState !== undefined && !isSlaveStateHealthy(slave);
+  const notice = alError ? `AL 状态码 ${hex(slave.al_status)}，请到概览查看原因并清除错误`
+    : !mapping && (knownState === 1 || knownState === 3) ? `当前为 ${stateLabel(knownState)}，切换到 PREOP 后自动读取映射，切换到 OP 后显示在线值`
     : !inCycle && (knownState === 2 || knownState === 4) ? (mapping && "切换到 OP 后显示在线值")
     : !inCycle ? (knownState === 1 || knownState === 3 ? `当前为 ${stateLabel(knownState)}，切换到 OP 后显示在线值` : "从站未在周期通信中")
     : inputInvalid ? "该从站输入数据无效，未显示在线值"
@@ -191,6 +194,19 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navi
   const outputBytes = output.match(/[\da-f]{2}/gi)?.length ?? 0;
   const parsedOutput = parseSdoString(output, "octets");
   const outputError = "error" in parsedOutput ? parsedOutput.error : outputBytes !== slave.output_size ? "长度不符" : "";
+  const byteCount = `已输入 ${outputBytes} / ${slave.output_size} B`;
+  const writeBlocked = Boolean(outputError || edit?.writing || bytesWriting || assignment.applying);
+  const writeBytes = async () => {
+    if (writeBlocked) return;
+    setEdit(undefined);
+    setBytesWriting(true);
+    try {
+      const successText = `从站 ${slave.position} 输出已写入`;
+      await run(() => bridgeRequest("set_output", { position: slave.position, data: output.replace(/\s+/g, "") }, { successText }), successText);
+    } finally {
+      if (mounted.current) setBytesWriting(false);
+    }
+  };
   // Otherwise writing all bytes would undo a variable written on its own in the meantime.
   useEffect(() => {
     if (!bytesExpanded || !rawOutput || rawOutput === outputBase || !("data" in parsedOutput)) return;
@@ -239,11 +255,11 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navi
   }
 
   const query = view.search.trim().toLowerCase();
-  const inputs = view.category === 2 ? [] : pdoRows(mapping?.tx ?? [], query);
-  const outputs = view.category === 1 ? [] : pdoRows(mapping?.rx ?? [], query);
+  const details = Boolean(view.selected || assigning);
+  const inputs = view.category === 2 ? [] : pdoRows(mapping?.tx ?? [], query, details);
+  const outputs = view.category === 1 ? [] : pdoRows(mapping?.rx ?? [], query, details);
   const visible = [...inputs, ...outputs].flatMap(row => row.entries);
   const selected = visible.find(entry => pdoId(entry) === view.selected);
-  const details = !!selected || assigning;
   const columns = details ? 3 : 6;
   useEffect(() => {
     if (mapping && view.selected && !selected) select();
@@ -263,7 +279,7 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navi
       text: data !== undefined && mode ? formatSdoString(data, mode) : undefined,
       selected: entry === selected, onSelect: () => { assignment.setOpen(false); select(id); }, label: `写入 ${name}`, ciaIndex,
       currentMode: ciaIndex === undefined ? undefined : modes.get(entry.index - ciaIndex),
-      toggle: outputSection, hint: outputSection && !inCycle ? "周期通信中可写入" : undefined,
+      toggle: outputSection,
       write: writable ? value => writeEntry(entry, value) : undefined,
     };
   }
@@ -273,14 +289,14 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navi
     const size = outputSection ? slave.output_size : slave.input_size;
     const image = outputSection ? outputImage : inputImage;
     const imageText = image ? Array.from(image, byte => hex(byte, 2).slice(2)).join(" ")
-      : !outputSection && inputInvalid ? "数据已失效" : "尚无周期数据";
+      : !inCycle || knownState !== 8 ? "—" : !outputSection && inputInvalid ? "数据已失效" : "尚无周期数据";
     return <tbody>
       <tr className="pdo-section"><td colSpan={columns}><div className="pdo-section-head">
         <strong>{outputSection ? "输出 · RxPDO" : "输入 · TxPDO"}</strong>
         <span className="mono process-size">{byteSize(mapping && slave.pdo_size_source !== "unknown" ? size : undefined)}</span>
         <span className="mono process-image-bytes" title={imageText}>{imageText}</span>
         {outputSection && inCycle && Boolean(slave.output_size) && <Button size="small" variant="text" className="process-byte-toggle" disabled={assignment.applying}
-          aria-expanded={bytesExpanded} endIcon={<ExpandMore />} onClick={() => {
+          aria-expanded={bytesExpanded} endIcon={<ChevronDownIcon />} onClick={() => {
             if (!bytesExpanded) {
               setOutput(formatSdoString(rawOutput ?? "", "octets"));
               setOutputBase(rawOutput ?? "");
@@ -292,23 +308,16 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navi
         <div className="process-byte-editor">
           <TextField fullWidth size="small" placeholder="例如 0F 00 00 00 …" value={output} onChange={event => setOutput(event.target.value)}
             disabled={bytesWriting} error={Boolean(outputError)}
-            helperText={`已输入 ${outputBytes} / ${slave.output_size} B${outputError ? ` · ${outputError}` : ""}`}
+            onKeyDown={event => submitOnEnter(event, writeBytes)}
+            InputProps={{ endAdornment: <span className={outputError ? "field-error" : "process-size"} title={outputError || undefined}>
+              {byteCount}{outputError && ` · ${outputError}`}
+            </span> }}
             inputProps={{ className: "mono", "aria-label": "按字节写入输出" }} />
-          <Button size="small" variant="contained" disabled={Boolean(outputError || edit?.writing || bytesWriting || assignment.applying)}
-            onClick={async () => {
-              setEdit(undefined);
-              setBytesWriting(true);
-              try {
-                const successText = `从站 ${slave.position} 输出已写入`;
-                await run(() => bridgeRequest("set_output", { position: slave.position, data: output.replace(/\s+/g, "") }, { successText }), successText);
-              } finally {
-                if (mounted.current) setBytesWriting(false);
-              }
-            }}>{bytesWriting ? "写入中…" : "写入"}</Button>
+          <Button size="small" variant="contained" disabled={writeBlocked} onClick={writeBytes}>{bytesWriting ? "写入中…" : "写入"}</Button>
         </div>
       </td></tr>}
 
-      {mappingMessage || !rows.length ? <tr><td colSpan={columns} className="pdo-empty">{mappingMessage ?? "没有映射条目"}</td></tr>
+      {!mappingMessage && !rows.length ? <tr><td colSpan={columns} className="pdo-empty">没有映射条目</td></tr>
         : rows.map(({ entries, channels }, i) => {
           const entry = entries[0];
           const last = entries[entries.length - 1];
@@ -353,25 +362,25 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navi
           onClick={() => { select(); assignment.setOpen(!assigning); }}>PDO 分配</Button>
       </span>
     </div>
-    {notice && <div className="process-notice coe-notice" data-warn={inCycle && inputInvalid}>{notice}</div>}
+    {notice && <div className="process-notice coe-notice" data-warn={alError || (inCycle && inputInvalid)}>{notice}</div>}
     <div className="data-workspace">
       <Card className="data-list" variant="outlined">
         <div ref={list} className="data-scroll">
-          <table className="data-table pdo-table">
+          <table className="data-table pdo-table" data-details={details}>
             <colgroup><col style={{ width: 106 }} /><col /><col style={{ width: 276 }} />
               {!details && <><col style={{ width: 126 }} /><col style={{ width: 86 }} /><col style={{ width: 84 }} /></>}</colgroup>
             <thead><tr><th scope="col">索引</th><th scope="col">名称</th><th scope="col">在线值</th>
               {!details && <><th scope="col">类型</th><th scope="col" className="data-number">偏移</th><th scope="col" className="data-number">大小</th></>}
             </tr></thead>
             {section(false, inputs)}{section(true, outputs)}
-            {query && !visible.length && <tbody><tr><td colSpan={columns} className="pdo-empty">{mappingMessage ?? "没有匹配的条目"}</td></tr></tbody>}
+            {(mappingMessage || (query && !visible.length)) && <tbody><tr><td colSpan={columns} className="pdo-empty">{mappingMessage ?? "没有匹配的条目"}</td></tr></tbody>}
           </table>
         </div>
         <footer className="data-footer"><span>{visible.length} 项</span>
-          <span>通信周期 {running ? period ? `${period / 1000} ms` : "—" : "未运行"}</span></footer>
+          <span>{alError ? "本站未参与周期通信" : `通信周期 ${running ? period ? `${period / 1000} ms` : "—" : "未运行"}`}</span></footer>
       </Card>
-      <RegisterDetailsPanel open={details} animate={animate}>{assigning
-        ? <PdoAssignment assignment={assignment} state={knownState} busy={busy || !mapping} {...drive} onControl={onControl} />
+      <RegisterDetailsPanel open={!!selected || assigning} animate={animate}>{assigning
+        ? <PdoAssignment assignment={assignment} state={knownState} alError={alError} busy={busy || !mapping} {...drive} onControl={onControl} />
         : selected && <ValueEditor key={pdoId(selected)} {...editor(selected)} details={{
         name: selected.name || "—", address: entryIndex(selected), close: () => select(),
         meta: `${selected.data_type || "—"} · ${selected.bit_length} 位 · ${selected.direction === "rx" ? "输出" : "输入"}`,

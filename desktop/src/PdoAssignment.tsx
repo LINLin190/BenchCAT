@@ -1,6 +1,6 @@
 import { Fragment, memo, useEffect, useState } from "react";
 import { Button, Card, IconButton } from "@mui/material";
-import { CloseRounded } from "@mui/icons-material";
+import { CloseIcon } from "./lineIcons";
 import { BridgeRequestError, bridgeRequest } from "./api";
 import { assignmentFailure } from "./bridgeHistory";
 import { cia402Description, cia402Index } from "./cia402";
@@ -71,13 +71,22 @@ function entryNames(entries: Entry[]) {
 
 export function assignmentDiff(direction: Direction, selected: number[]) {
   const entries = (ids: number[]) => ids.flatMap(index => direction.pdos.find(pdo => pdo.index === index)?.entries ?? []);
-  const added = entries(assignmentOrder(direction, selected));
-  const removed = entries(direction.assigned).filter(entry => {
+  const next = assignmentOrder(direction, selected);
+  const previous = entries(direction.assigned);
+  const added = entries(next);
+  let reordered = false;
+  const removed = previous.filter(entry => {
     const i = added.findIndex(item => item.index === entry.index && item.subindex === entry.subindex && item.bit_length === entry.bit_length);
     if (i < 0) return true;
+    if (i > 0) reordered = true;
     added.splice(i, 1);
     return false;
   });
+  if (!removed.length && !added.length && !same(direction.assigned, next)) {
+    const indexes = (ids: number[]) => ids.map(index => hex(index)).join("、") || "—";
+    const summary = `${indexes(direction.assigned)} → ${indexes(next)}，${reordered ? "变量顺序改变" : "变量相同"}`;
+    return { removed: [], added: [], summary };
+  }
   return { removed: entryNames(removed), added: entryNames(added) };
 }
 
@@ -145,8 +154,8 @@ function Names({ items }: { items: string[] }) {
 }
 
 function Difference({ direction, selected }: { direction: Direction; selected: number[] }) {
-  const { removed, added } = assignmentDiff(direction, selected);
-  if (!removed.length && !added.length) return <>不变</>;
+  const { removed, added, summary } = assignmentDiff(direction, selected);
+  if (!removed.length && !added.length) return <>{summary ?? "不变"}</>;
   return <>{removed.length > 0 && <>去掉 <Names items={removed} /></>}
     {removed.length > 0 && added.length > 0 && <br />}
     {added.length > 0 && <>新增 <Names items={added} /></>}</>;
@@ -155,8 +164,8 @@ function Difference({ direction, selected }: { direction: Direction; selected: n
 const inUse = <span className="assignment-used">使用中</span>;
 const size = (bits: number) => bits % 8 ? `${bits} 位` : `${bits / 8} B`;
 
-export const PdoAssignment = memo(function PdoAssignment({ assignment, state, busy, driveState, controlIndex, onControl }: {
-  assignment: ReturnType<typeof usePdoAssignment>; state?: number; busy: boolean;
+export const PdoAssignment = memo(function PdoAssignment({ assignment, state, busy, alError, driveState, controlIndex, onControl }: {
+  assignment: ReturnType<typeof usePdoAssignment>; state?: number; busy: boolean; alError: boolean;
   driveState?: string; controlIndex?: number; onControl: (index: number) => void;
 }) {
   const { options, draft, choose, apply, applying, failure, readingError, reload, setOpen } = assignment;
@@ -177,7 +186,7 @@ export const PdoAssignment = memo(function PdoAssignment({ assignment, state, bu
 
   return <Card variant="outlined" className="data-details assignment">
     <div className="assignment-head">
-      <IconButton className="details-close" size="small" aria-label="关闭 PDO 分配" onClick={() => setOpen(false)}><CloseRounded /></IconButton>
+      <IconButton className="details-close" size="small" aria-label="关闭 PDO 分配" onClick={() => setOpen(false)}><CloseIcon /></IconButton>
       <h3>PDO 分配</h3><div className="data-meta">{fixed ? "该从站的分配固定，不能修改" : "选择从站收发哪些变量"}</div>
     </div>
     {!options || !selected ? <div className="assignment-info" role="status">
@@ -243,9 +252,9 @@ export const PdoAssignment = memo(function PdoAssignment({ assignment, state, bu
           <span>{labels[key]}</span><span><Difference direction={options[key]} selected={selected[key]} /></span>
         </Fragment>)}</div>}
         <div className="assignment-actions">
-          <span>{state === 8 ? "会短暂退出 OP，输出清零" : state === 4 ? "应用时先退到 PREOP" : ""}</span>
+          <span>{alError ? "有 AL 错误，不能应用" : state === 8 ? "会短暂退出 OP，输出清零" : state === 4 ? "应用时先退到 PREOP" : ""}</span>
           <Button size="small" variant="outlined" disabled={locked || !changed} onClick={() => choose()}>还原</Button>
-          <Button size="small" variant="contained" disabled={busy || locked || !changed || !!invalid || !!driveState}
+          <Button size="small" variant="contained" disabled={busy || alError || locked || !changed || !!invalid || !!driveState}
             onClick={() => void apply(selected)}>{applying ? "应用中…" : "应用"}</Button>
         </div>
       </div>}
