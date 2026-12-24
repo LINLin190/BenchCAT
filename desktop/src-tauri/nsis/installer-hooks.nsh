@@ -30,6 +30,8 @@
     ReadRegStr $0 HKLM "SYSTEM\CurrentControlSet\Services\BenchCATNetworkHelper" "ImagePath"
     IfErrors nethelper_uninstall_done
       IfFileExists "$INSTDIR\bridge\benchcat-nethelper.exe" 0 nethelper_uninstall_failed
+      ; The helper cannot be removed while BenchCAT holds the adapter, so close it before the UAC prompt.
+      !insertmacro CheckIfAppIsRunning "${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
       ; Run the packaged copy so the service executable can be deleted after it exits.
       ClearErrors
       ExecShellWait "runas" "$INSTDIR\bridge\benchcat-nethelper.exe" "uninstall" SW_HIDE
@@ -38,7 +40,10 @@
       ReadRegStr $0 HKLM "SYSTEM\CurrentControlSet\Services\BenchCATNetworkHelper" "ImagePath"
       IfErrors nethelper_uninstall_done
     nethelper_uninstall_failed:
-      Abort
+      ${If} $PassiveMode <> 1
+        MessageBox MB_OK|MB_ICONEXCLAMATION "网卡助手没有卸载，BenchCAT 已保留。$\n请重新卸载，并在管理员授权窗口点“是”。" /SD IDOK
+      ${EndIf}
+      Abort "网卡助手没有卸载，BenchCAT 已保留"
     nethelper_uninstall_done:
   ${EndIf}
 !macroend

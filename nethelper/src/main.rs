@@ -117,7 +117,12 @@ fn uninstall() -> Result<(), String> {
     let bin = storage::folder(&FOLDERID_ProgramFiles)?;
     storage::secure_dir(&dir, false)?;
     storage::secure_dir(&bin, false)?;
-    stop(&service)?;
+    // After BenchCAT exits, the service refuses to stop until it has restored the adapter.
+    let until = Instant::now() + Duration::from_secs(15);
+    while let Err(reason) = stop(&service) {
+        if reason != storage::IN_USE || Instant::now() >= until { return Err(reason) }
+        std::thread::sleep(Duration::from_millis(200));
+    }
     let restore = (|| -> Result<(), String> {
         for item in storage::records(&dir)? {
             if item.owner()?.is_some() { return Err(storage::IN_USE.into()) }
