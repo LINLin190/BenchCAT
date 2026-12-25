@@ -594,6 +594,56 @@ def test_eeprom_exclusive_rejects_other_hardware_without_waiting(monkeypatch) ->
         runtime.shutdown()
 
 
+@pytest.mark.parametrize("method", ["eeprom_flash", "eeprom_restore", "eeprom_read", "eeprom_backup"])
+def test_queued_eeprom_cancel_survives_command_lock(method, tmp_path, monkeypatch):
+    writer = RecordingWriter()
+    runtime = BridgeRuntime(writer, backend_factory=MockBackend, audit_path=tmp_path / "audit.jsonl")
+    queued = threading.Event()
+    lock = runtime._command_lock
+    writes = []
+
+    class QueueLock:
+        acquire = lock.acquire
+        release = lock.release
+
+        def __enter__(self):
+            queued.set()
+            lock.acquire()
+
+        def __exit__(self, *_args):
+            lock.release()
+
+    try:
+        runtime.dispatch("auto_scan", {"preferred_adapter": "demo0"})
+        source = tmp_path / "image.bin"
+        source.write_bytes(b"\xaa\x55")
+        target = runtime.dispatch("eeprom_bin_load", {"path": str(source), "position": 1})
+        monkeypatch.setattr(runtime, "_command_lock", QueueLock())
+        monkeypatch.setattr(MockBackend, "eeprom_write", lambda *args: writes.append(args))
+        request = {"id": 1, "protocol": runtime.registry.protocol_version, "method": method,
+                   "params": {"position": 1, "target_id": target["target_id"], "path": str(source),
+                              "directory": str(tmp_path), "capacity": 2}}
+        # Desktop requests can wait in the hardware pool before dispatch starts.
+        runtime._accept_eeprom()
+        runtime.dispatch("cancel", {})
+        _handle_request(runtime, writer, {**request, "_eeprom_received": True})
+        assert writer.messages[-1]["error"]["code"] == "CANCELLED"
+        queued.clear()
+        with lock:
+            task = threading.Thread(target=_handle_request, args=(runtime, writer, request), daemon=True)
+            task.start()
+            assert queued.wait(1)
+            assert runtime.dispatch("cancel", {}) == {"cancelled": True}
+        task.join(timeout=1)
+        assert not task.is_alive()
+        assert not writes
+        assert writer.messages[-1]["error"]["code"] == "CANCELLED"
+        assert writer.messages[-1]["error"]["user_message"] == "操作已取消"
+        assert runtime.dispatch("eeprom_read", {"position": 1, "capacity": 2})["size"] == 2
+    finally:
+        runtime.shutdown()
+
+
 def test_expired_hardware_request_never_reaches_worker() -> None:
     runtime = BridgeRuntime(RecordingWriter(), backend_factory=MockBackend)  # type: ignore[arg-type]
     try:

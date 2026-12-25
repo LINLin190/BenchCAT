@@ -93,6 +93,7 @@ MAX_STORED_WRITE_PLANS = 64
 MAX_STORED_LIBRARY_SOURCES = 256
 PROCESS_DATA_UI_INTERVAL_S = 0.1
 EEPROM_PROGRESS_UI_INTERVAL_S = 0.1
+CANCELLABLE_EEPROM_COMMANDS = {"eeprom_flash", "eeprom_restore", "eeprom_read", "eeprom_backup"}
 MANUAL_STATE_REQUEST_TIMEOUT_US = 2_000_000
 RUST_STOP_FOR_SAFE_OP = "请先将该从站切换到 SAFEOP"
 RUST_WHOLE_CYCLE_FAULT = "周期通信已中断，请刷新状态"
@@ -1574,9 +1575,14 @@ class BridgeRuntime:
             "error": frame_error,
         }
 
+    def _accept_eeprom(self) -> None:
+        with self._admission_lock:
+            if not self._eeprom_exclusive:
+                self.cancel.clear()
+
     def dispatch(
         self, method: str, params: dict[str, Any], *, deadline_at_ms: int | None = None,
-        session_id: int | None = None,
+        session_id: int | None = None, eeprom_received: bool = False,
     ) -> Any:
         spec = self.registry.require(method)
         if deadline_at_ms is not None and time.time_ns() // 1_000_000 >= deadline_at_ms:
@@ -1608,6 +1614,9 @@ class BridgeRuntime:
         admitted_session = self.session_id
         if session_id is not None and session_id != admitted_session:
             raise StaleMasterSession("从站列表已更新，请重新操作")
+        # Direct callers bypass the desktop request queue.
+        if method in CANCELLABLE_EEPROM_COMMANDS and not eeprom_received:
+            self._accept_eeprom()
         exclusive_owner = method in {"eeprom_flash", "eeprom_restore"}
         with self._admission_lock:
             if method in {"disconnect", "scan", "auto_scan"}:
@@ -2366,7 +2375,6 @@ class BridgeRuntime:
         if method == "eeprom_read":
             position = int(params["position"])
             self._require_rust_station_out_of_cycle(position)
-            self.cancel.clear()
             try:
                 raw = self._submit(
                     lambda backend: EepromService(backend).read_full(
@@ -2442,7 +2450,6 @@ class BridgeRuntime:
         if method == "eeprom_backup":
             position = int(params["position"])
             self._require_rust_station_out_of_cycle(position)
-            self.cancel.clear()
             return self._submit(
                 lambda backend: EepromService(backend).backup(
                     position,
@@ -2601,7 +2608,6 @@ class BridgeRuntime:
             target, device, target_session, target_position, _ = self._get_asset(self.targets, str(params["target_id"]))
             if target_session != self.session_id or target_position not in (None, position):
                 raise RuntimeError("烧录失败：从站或连接已变化，请重试")
-            self.cancel.clear()
             details = {
                 "position": position,
                 "initial_state": slave.state.name,
@@ -2647,7 +2653,6 @@ class BridgeRuntime:
             self._after_programming(position, result)
             return {"success": result.image_success, "result": result, "slaves": self.slaves}
         if method == "eeprom_restore":
-            self.cancel.clear()
             path = Path(params["path"])
             details = {"position": position, "path": str(path), "initial_state": slave.state.name}
             try:
@@ -2716,6 +2721,7 @@ def _handle_request(
             result = runtime.dispatch(
                 method,
                 dict(request.get("params") or {}),
+                eeprom_received=request.get("_eeprom_received", False),
                 session_id=int(request_session) if spec.lane == "hardware" and request_session is not None else None,
                 deadline_at_ms=int(request["deadline_at_ms"])
                 if request.get("deadline_at_ms") is not None
@@ -2886,6 +2892,10 @@ def main() -> int:
                 continue
             if spec.lane == "hardware" and spec.mutating and request.get("session_id") is None:
                 request["session_id"] = runtime.session_id
+            # Cancellation can arrive before a hardware pool thread is available.
+            if method in CANCELLABLE_EEPROM_COMMANDS:
+                runtime._accept_eeprom()
+                request["_eeprom_received"] = True
             writer.send({"type": "accepted", "id": int(request.get("id", 0)), "lane": spec.lane})
             if method == "shutdown":
                 _handle_request(runtime, writer, request, lane_slots)
