@@ -129,7 +129,7 @@ export const MessageHistoryPanel = memo(function MessageHistoryPanel({ messages,
 
   return <>
     {triggerHost && createPortal(<Button ref={trigger} className="message-trigger" variant="text" aria-label={unread ? `消息历史，${unread} 条未读` : undefined} aria-expanded={open} aria-controls="message-history-panel"
-      data-unread={!unread ? undefined : unreadErrors ? "error" : "true"} onClick={() => open ? close() : setOpen(true)} onKeyDown={event => { if (open && event.key === "Escape") close(); }}>{lineIcons.bell}消息历史</Button>, triggerHost)}
+      data-unread={!unread ? undefined : unreadErrors ? "error" : "true"} onClick={() => open ? close() : setOpen(true)} onKeyDown={event => { if (open && event.key === "Escape") { event.stopPropagation(); close(); } }}>{lineIcons.bell}消息历史</Button>, triggerHost)}
     <section id="message-history-panel" className="message-history" ref={panel} data-open={open} inert={!open} aria-labelledby="message-history-title" tabIndex={-1}
       onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); close(); } }}>
       <div className="message-history-card">

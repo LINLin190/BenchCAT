@@ -72,13 +72,13 @@ import {
   subscribeBusSnapshot,
   type AdapterInfo,
 } from "./api";
-import { busStateSummary } from "./busState";
+import { busSlaveStatus, busStateSummary } from "./busState";
 import { operationStore } from "./operationStore";
 import { cycleStore, type DcStatus, type ProcessDataSnapshot } from "./cycleStore";
-import { currentAlCode, isSlaveStateHealthy, isSlaveStateUnknown, slaveListStateLabel, slaveStateLabel } from "./slaveState";
+import { currentAlCode, isSlaveStateHealthy, isSlaveStateUnknown, slaveStateLabel } from "./slaveState";
 import { messageHistory } from "./messageHistory";
 import { MessageHistoryPanel } from "./MessageHistoryPanel";
-import { CloseIcon, ErrorIcon, lineIcons } from "./lineIcons";
+import { ChipIcon, CloseIcon, ErrorIcon, lineIcons } from "./lineIcons";
 import { cycleFaultHistory } from "./bridgeHistory";
 import { createBridgeStartup } from "./bridgeStartup";
 import { loadEepromAutoReset, saveEepromAutoReset, type FixedEsiEntry } from "./eepromConfig";
@@ -104,6 +104,7 @@ const appIconUrl = new URL("../src-tauri/icons/icon.png", import.meta.url).href;
 type PageKey = "bus" | "overview" | "registers" | "eeprom" | "process" | "coe";
 type Run = <T>(operation: () => Promise<T>, success?: string | ((result: T) => string | undefined), statePositions?: number[]) => Promise<T | undefined>;
 interface ToastMessage { text: string; severity: "success" | "error" | "info" | "warning"; record?: boolean; id?: number; historyId?: number }
+const SIDEBAR_WIDTH_KEY = "benchcat.sidebar-width";
 const PREFERRED_ADAPTER_KEY = "benchcat.preferred-adapter";
 const AL_LANGUAGE_KEY = "benchcat.al-language";
 const OP_CYCLE_PERIOD_KEY = "benchcat.op-cycle-period-ms";
@@ -337,7 +338,7 @@ const OverviewPage = memo(function OverviewPage({ slave, status, busy, stateRequ
                   ["Product Code", slave.identity_valid === false ? "—" : hex(slave.identity.product_code, 8)],
                   ["Revision", slave.identity_valid === false ? "—" : hex(slave.identity.revision, 8)],
                   ["类型", slave.product_type || "—"],
-                ] as const).map(([label, value]) => <Box className="kv-identity" key={label}><Typography className="section-label">{label}</Typography><Typography variant="body2" className="mono ov-strong">{value}</Typography></Box>)}
+                ] as const).map(([label, value]) => <Box className="kv-identity" key={label}><Typography className="section-label">{label}</Typography><Typography variant="body2" className="mono ov-strong" noWrap title={value}>{value}</Typography></Box>)}
               </Box>
                 <Divider sx={{ my: 1.5 }} />
               </>}
@@ -385,6 +386,7 @@ function CycleStatus({ running, slaves, positions, busy, onStop, onOpenBus }: { 
   const label = !running ? "周期通信未运行" : wkcMismatch ? "WKC 不符" : live ? "周期通信" : "周期通信运行中";
   const metric = (name: string, value: ReactNode, error: boolean, onClick: (event: ReactMouseEvent<HTMLElement>) => void, dialog = false) =>
     <button type="button" className="cycle-metric" disabled={!live} aria-haspopup={dialog ? "dialog" : undefined} onClick={onClick}>{name}<b data-error={error}>{live ? value : "—"}</b></button>;
+  const wkcOpen = Boolean(live && anchor);
   const openWkc = (event: ReactMouseEvent<HTMLElement>) => setAnchor(anchor ? null : event.currentTarget.closest<HTMLElement>(".link-card"));
   return <>
     <div className="link-line">
@@ -393,7 +395,9 @@ function CycleStatus({ running, slaves, positions, busy, onStop, onOpenBus }: { 
         <span><Button size="small" variant="text" disabled={busy} onClick={onStop}>停止</Button></span>
       </Tooltip>}
     </div>
-    <div className="cycle-metrics" onKeyDown={event => { if (event.key === "Escape") setAnchor(null); }}>
+    <div className="cycle-metrics" onKeyDown={event => {
+      if (wkcOpen && event.key === "Escape") { event.stopPropagation(); setAnchor(null); }
+    }}>
       {metric("WKC", live && `${live.actual_wkc}/${live.expected_wkc}`, Boolean(wkcMismatch), openWkc, true)}
       {metric("丢帧", live?.lost_frames, Boolean(live?.lost_frames), onOpenBus)}
       {metric("WKC 错误", live?.wkc_error_count, Boolean(live?.wkc_error_count), openWkc, true)}
@@ -401,7 +405,7 @@ function CycleStatus({ running, slaves, positions, busy, onStop, onOpenBus }: { 
       {!!live?.missed_ticks && metric("漏发", live.missed_ticks, true, onOpenBus)}
     </div>
     {/* Beside the card and without a backdrop, so stop stays visible and takes one click. */}
-    <Popper open={Boolean(running && snapshot && anchor)} anchorEl={anchor} placement="right-end" modifiers={[{ name: "offset", options: { offset: [0, 20] } }]} sx={{ zIndex: "popover" }}>
+    <Popper open={wkcOpen} anchorEl={anchor} placement="right-end" modifiers={[{ name: "offset", options: { offset: [0, 20] } }]} sx={{ zIndex: "popover" }}>
       <ClickAwayListener onClickAway={event => { if (!(event.target as HTMLElement).closest(".cycle-metric[aria-haspopup]")) setAnchor(null); }}>
       <Paper className="wkc-popover" role="dialog" aria-label="各从站 WKC">
       <div className="wkc-popover-title">各从站 WKC</div>
@@ -426,7 +430,13 @@ function CycleStatus({ running, slaves, positions, busy, onStop, onOpenBus }: { 
 /** "Intel(R) Ethernet Connection I219-LM" fits the sidebar as "Intel Ethernet I219-LM"; the tooltip has the full name. */
 const shortAdapterName = (name: string) => name.replace(/\((R|TM)\)| Connection| Family| Controller/g, "");
 
+function restoreSidebarWidth(sidebar: HTMLElement | null) {
+  const width = localStorage.getItem(SIDEBAR_WIDTH_KEY);
+  if (width) sidebar?.style.setProperty("--sidebar-width", width);
+}
+
 export default function App() {
+  const sidebarOffset = useRef(0);
   const reloadAdaptersRef = useRef<() => void>(() => undefined);
   const requestedPage = new URLSearchParams(window.location.search).get("page") as PageKey | null;
   const [page, setPage] = useState<PageKey>(pages.some((item) => item.key === requestedPage) ? requestedPage! : "bus");
@@ -597,6 +607,8 @@ export default function App() {
     ? "EEPROM 操作进行中，完成后可更新"
     : hardwareBusy || stateRequestBusy || isolationBusy ? "从站操作进行中，完成后可更新" : "";
   const { state: busState, counts: busStateCounts, summary: mixedStates } = busStateSummary(status.slaves);
+  const singleSlave = status.slaves.length === 1;
+  const stateControlLabel = singleSlave ? "从站 1 状态控制" : "全部从站状态控制";
   const linkDisconnected = status.slaves.some((item) => item.state_error_kind === "link_disconnected");
   // Counts from before isolation are mostly Windows frames, so an isolated connect starts from zero.
   // Earlier non-zero values are kept in the message history.
@@ -1061,7 +1073,7 @@ export default function App() {
         if (!ignored && autoCheckUpdatesRef.current) {
           setPendingUpdateReminder(true);
         } else if (!ignored) {
-          setMessage({ text: `发现新版本 v${update.version}，可在“设置 → 关于”查看`, severity: "info" });
+          setMessage({ text: `发现新版本 v${update.version}，可在“设置 → 通用”查看`, severity: "info" });
         }
       } else {
         setUpdateDialogOpen(true);
@@ -1179,7 +1191,6 @@ export default function App() {
   const openSlaveContextMenu = (event: ReactMouseEvent, position: number) => {
     event.preventDefault();
     if (updating) return;
-    setSelectedPosition(position);
     setSlaveContextMenu({ mouseX: event.clientX + 2, mouseY: event.clientY - 6, position });
   };
 
@@ -1333,12 +1344,42 @@ export default function App() {
   const fillPage = (page === "eeprom" && hasSlaves) || page === "registers" || page === "process" || page === "coe";
   const scanningNow = bridgeStarting || adaptersLoading || scanning || (connecting && !disconnecting);
   const showScanState = !hasSlaves && page !== "registers";
-  const scanState = showScanState && (scanningNow || (bridgeAvailable && !adapterLoadError && displayedAdapter)) &&
+  const [adapterErrorTitle, ...adapterErrorDetails] = adapterLoadError?.split("，") ?? [];
+  const scanState = bridgeAvailable && adapterLoadError ? <div className="empty-state scan-empty" role="alert">
+    <ChipIcon />
+    <strong>{adapterErrorTitle}</strong>
+    <span>{adapterErrorDetails.join("，") || "请重新加载网卡"}</span>
+    <Button variant="contained" size="small" disabled={adaptersLoading || eepromExclusive || busy} onClick={() => reloadAdaptersRef.current()}>重新加载网卡</Button>
+  </div> : (scanningNow || (bridgeAvailable && displayedAdapter)) &&
     <ScanEmptyState status={status} adapter={displayedAdapter} adapters={adapters} attempts={scanAttempts}
       scanning={scanningNow} disabled={busy || eepromExclusive || status.cycle_running} onConnect={connect} onScan={scan} />;
 
   return <Box sx={{ display: "flex", height: "100vh", bgcolor: "background.default" }}>
-    <Box component="aside" className="app-sidebar">
+    <Box component="aside" className="app-sidebar" ref={restoreSidebarWidth}>
+      <div className="sidebar-divider"
+        onPointerDown={event => {
+          if (!event.isPrimary || event.button !== 0) return;
+          event.preventDefault();
+          const grip = event.currentTarget;
+          sidebarOffset.current = event.clientX - grip.parentElement!.offsetWidth;
+          grip.setPointerCapture(event.pointerId);
+        }}
+        onPointerMove={event => {
+          if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+            event.currentTarget.parentElement!.style.setProperty("--sidebar-width", `${event.clientX - sidebarOffset.current}px`);
+          }
+        }}
+        onLostPointerCapture={event => {
+          // Keep the clamped width even if the pointer was released outside the window.
+          const sidebar = event.currentTarget.parentElement!;
+          const width = `${sidebar.offsetWidth}px`;
+          sidebar.style.setProperty("--sidebar-width", width);
+          localStorage.setItem(SIDEBAR_WIDTH_KEY, width);
+        }}
+        onDoubleClick={event => {
+          event.currentTarget.parentElement!.style.removeProperty("--sidebar-width");
+          localStorage.removeItem(SIDEBAR_WIDTH_KEY);
+        }} />
       <div className="sidebar-brand"><img src={appIconUrl} alt="" />BenchCAT{previewMode && <Chip size="small" variant="outlined" label="预览" />}</div>
       <List component="nav" aria-label="页面" disablePadding>{pages.map(item => <ListItemButton key={item.key} className="sidebar-item" selected={page === item.key}
         disabled={(updateState === "preparing" && item.key !== page) || (eepromExclusive && item.key !== "eeprom")} onClick={() => navigate(item.key)}>
@@ -1352,18 +1393,17 @@ export default function App() {
             <IconButton aria-label="扫描" size="small" disabled={!bridgeAvailable || adaptersLoading || busy || status.cycle_running} onClick={scan}>{lineIcons.scan}</IconButton>
           </span></Tooltip>}
       </div>
-      {status.connected && status.slaves.length > 1 && <Tooltip placement="right" title={busStateBlockedReason || `全部从站状态控制 · 当前 ${mixedStates || (busState === undefined ? "未知状态" : stateLabel(busState))}`}>
+      {status.connected && hasSlaves && <Tooltip placement="right" title={busStateBlockedReason || `${stateControlLabel} · 当前 ${mixedStates || (busState === undefined ? "未知状态" : stateLabel(busState))}`}>
         <span className="sidebar-states">
-          <StateSelector key={status.session_id} state={busState} counts={busStateCounts} disabled={Boolean(busStateBlockedReason)} onRequest={requestBusState} label="全部从站状态控制" />
+          <StateSelector key={status.session_id} state={busState} counts={busStateCounts} disabled={Boolean(busStateBlockedReason)} onRequest={singleSlave ? requestSlaveState : requestBusState} label={stateControlLabel} />
         </span>
       </Tooltip>}
       <List className="slave-list" aria-label="从站" disablePadding data-compact={status.slaves.length > 8}>{status.slaves.map((item) => {
         const eepromWarning = item.eeprom_status != null && (item.eeprom_status & 0x1000) ? eepromDiagnostics(item).warning : "";
-        const shortState = slaveListStateLabel(item);
-        const stateTone = ((item.raw_state ?? item.state) & 0x10) || item.al_status ? "err" : shortState === "未知" ? "warn" : undefined;
+        const { shortState, stateTone } = busSlaveStatus(item);
         const name = slaveDisplayName(item);
         const branchLevel = branchLevels.get(item.position) ?? 0;
-        return <ListItemButton className="sidebar-item slave-item" style={branchLevel ? { paddingLeft: 10 + 12 * branchLevel } : undefined} disabled={eepromExclusive} key={item.position} selected={item.position === selectedPosition} onClick={() => page === "bus" ? openBusSlave(item.position) : setSelectedPosition(item.position)} onContextMenu={(event) => openSlaveContextMenu(event, item.position)}>
+        return <ListItemButton className="sidebar-item slave-item" data-menu-target={slaveContextMenu?.position === item.position || undefined} style={branchLevel ? { paddingLeft: 10 + 12 * branchLevel } : undefined} disabled={eepromExclusive} key={item.position} selected={item.position === selectedPosition} onClick={() => page === "bus" ? openBusSlave(item.position) : setSelectedPosition(item.position)} onContextMenu={(event) => openSlaveContextMenu(event, item.position)}>
           <span className="mono slave-item-position">{item.position}</span>
           <EsiIcon icon={slaveIcon(item)} />
           <span className="sidebar-item-name" title={name}>{name}</span>
@@ -1405,7 +1445,7 @@ export default function App() {
       <Box className="page-header">
         <Typography component="h1" className="page-header-title">{pageTitles[page]}</Typography>
         {page !== "bus" && slave && <>
-          <Typography noWrap className="page-header-slave" onContextMenu={(event) => openSlaveContextMenu(event, slave.position)} title={slaveDisplayName(slave)}><EsiIcon icon={slaveIcon(slave)} />从站 {slave.position} · {slaveDisplayName(slave)}</Typography>
+          <Typography noWrap className="page-header-slave" onContextMenu={(event) => openSlaveContextMenu(event, slave.position)} title={slaveDisplayName(slave)}><EsiIcon icon={slaveIcon(slave)} /><span className="sidebar-item-name">从站 {slave.position} · {slaveDisplayName(slave)}</span></Typography>
           {page !== "overview" && (isSlaveStateUnknown(slave) ? <UnknownStateChip /> : page === "registers" && slave.state === 1 ? null : <StateChip state={slave.state} error={Boolean((slave.raw_state ?? slave.state) & 0x10)} />)}
         </>}
         {page === "registers" && !slave && <Typography className="page-header-slave">未连接从站 · 只能查看说明</Typography>}
@@ -1415,7 +1455,7 @@ export default function App() {
         </Box>}
       </Box>
       <Box className="page-alerts">
-        {bridgeAvailable && adapterLoadError && <Alert severity="error" action={<Button color="inherit" size="small" disabled={!bridgeAvailable || adaptersLoading || eepromExclusive || busy} onClick={() => reloadAdaptersRef.current()}>重新加载网卡</Button>}>{adapterLoadError}</Alert>}
+        {bridgeAvailable && adapterLoadError && !showScanState && <Alert severity="error" action={<Button color="inherit" size="small" disabled={!bridgeAvailable || adaptersLoading || eepromExclusive || busy} onClick={() => reloadAdaptersRef.current()}>重新加载网卡</Button>}>{adapterLoadError}</Alert>}
         {bridgeAvailable && linkDisconnected && <Alert severity="error">网卡没有链路，请检查网线和从站电源</Alert>}
         {bridgeAvailable && networkIsolation && !isolationDismissed && !status.isolated
           && ((status.connected && isolationInfo?.enabled && (!isolationInfo.installed || !isolationInfo.authorized)) || (isolationRetry && isolationRetry === adapter)) &&
@@ -1448,7 +1488,7 @@ export default function App() {
     >
       <MenuItem onClick={openSlaveEeprom}>
         <ListItemIcon>{lineIcons.eeprom}</ListItemIcon>
-        <ListItemText primary="烧录 EEPROM" />
+        <ListItemText primary={slaveContextMenu && `烧录从站 ${slaveContextMenu.position} 的 EEPROM`} />
       </MenuItem>
     </Menu>
     <QuickEepromFlashDialog open={quickFlashOpen} onFlashStart={() => { setSelectedEepromReadResult(undefined); setEepromResult(undefined); }} slave={slave} onSelectSlave={setSelectedPosition} initialSource={quickFlashSource} onInitialSourceConsumed={consumeQuickFlashSource} onBusyChange={setQuickFlashBusy} status={status} progress={progress} autoResetEsc={eepromAutoReset} setProgress={setProgress} requestState={requestSlaveState} stateRequestBlocked={busy || stateRequestBusy} onClose={() => { setQuickFlashOpen(false); setQuickFlashSource(undefined); }} onOpenDetails={(selection) => { setQuickFlashOpen(false); setEepromDetailSelection(selection); navigate("eeprom"); }} />

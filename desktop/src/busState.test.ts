@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 
-import { busStateSummary } from "./busState";
+import { busSlaveStatus, busStateSummary } from "./busState";
+
+it("only marks an active AL error in the sidebar and bus views", () => {
+  const slave = { position: 1, name: "test", state: 4, al_status: 0x001B, input_size: 0, output_size: 0,
+    chip_model: "ET1100", register_family: "ET1100", identity: { vendor_id: 1, product_code: 2, revision: 1, serial_number: 0 } };
+  expect(busSlaveStatus({ ...slave, raw_state: 0x14 })).toEqual({ shortState: "SAFEOP", stateTone: "err", alCode: 0x001B });
+  expect(busSlaveStatus({ ...slave, raw_state: 4 })).toEqual({ shortState: "SAFEOP", stateTone: undefined, alCode: undefined });
+  expect(busSlaveStatus({ ...slave, raw_state: 0x14, al_status: 0 }).stateTone).toBe("err");
+  expect(busSlaveStatus({ ...slave, state_error: "lost" }).stateTone).toBe("warn");
+});
 
 describe("bus state summary", () => {
   it("groups mixed states without choosing a button", () => {

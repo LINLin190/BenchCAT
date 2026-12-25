@@ -57,7 +57,7 @@ export function createBridgeStartup(handlers: StartupHandlers) {
       if (!isCurrent()) return;
       if (reloadAdapters && stage === "读取设备状态") messageHistory.append({ operation: "重新加载网卡", result: "error", text: error instanceof Error ? error.message : "网卡列表刷新未完成" });
       console.error("Bridge device initialization failed", { stage, expectedGeneration, receivedGeneration, error });
-      handlers.onError(error instanceof BridgeRequestError && error.code === "ISOLATION_FAILED"
+      handlers.onError(error instanceof BridgeRequestError && (error.code === "ISOLATION_FAILED" || error.code === "NPCAP_MISSING")
         ? error.message : "无法加载网卡，请重试或重启软件");
     } finally {
       inFlight = false;

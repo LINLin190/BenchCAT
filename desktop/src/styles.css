@@ -46,12 +46,15 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 
 /* ---------- Application shell ---------- */
 .line-icon { width: 18px; height: 18px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-.app-sidebar { --rail-ink-2: #4A4D53; --rail-ink-3: #74787E; display: flex; flex-direction: column; width: 272px; flex-shrink: 0; padding: 0 12px 10px; background: #F6F5F2; border-right: 1px solid #E4E4DF; color: var(--bc-ink); font-size: 13px; line-height: 20px; }
+.app-sidebar { position: relative; --rail-ink-2: #4A4D53; --rail-ink-3: #74787E; display: flex; flex-direction: column; width: clamp(250px, var(--sidebar-width, 272px), min(400px, max(320px, 100vw - 908px))); flex-shrink: 0; padding: 0 12px 10px; background: #F6F5F2; border-right: 1px solid #E4E4DF; color: var(--bc-ink); font-size: 13px; line-height: 20px; }
 .app-sidebar > * { flex-shrink: 0; }
+.sidebar-divider { position: absolute; inset: 0 -4px 0 auto; width: 8px; z-index: 1; cursor: col-resize; user-select: none; touch-action: none; }
+.app-sidebar:has(.sidebar-divider:hover, .sidebar-divider:active) { border-right-color: var(--bc-ink-3); }
 .sidebar-brand { display: flex; align-items: center; gap: 10px; height: 60px; padding: 0 8px; font-size: 16px; font-weight: 600; letter-spacing: -.01em; }
 .sidebar-brand img { width: 26px; height: 26px; }
 .sidebar-item.MuiListItemButton-root { height: 34px; min-height: 0; padding: 0 10px; gap: 11px; color: var(--rail-ink-2); white-space: nowrap; }
 .sidebar-item .line-icon { color: var(--rail-ink-3); }
+.slave-list .sidebar-item.MuiListItemButton-root[data-menu-target],
 .sidebar-item.MuiListItemButton-root:hover { background: #EFEEEA; }
 .sidebar-item.MuiListItemButton-root.Mui-selected { background: var(--bc-pressed); color: var(--bc-ink); font-weight: 600; }
 .sidebar-item.Mui-selected > .line-icon { color: var(--bc-ink); }
@@ -93,14 +96,14 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .link-note { padding: 0 0 4px 15px; color: var(--rail-ink-3); font-size: 12px; line-height: 18px; }
 .link-card .MuiInputBase-root { height: 32px; margin: 4px 0 8px; }
 .link-card .MuiButton-fullWidth { height: 32px; margin-bottom: 2px; }
-.cycle-metrics { display: grid; grid-template-columns: 54px 46px 1fr minmax(48px, max-content); row-gap: 4px; margin: 6px 0 8px; padding-bottom: 9px; border-bottom: 1px solid #E7E7E3; }
+.cycle-metrics { display: grid; grid-template-columns: 48px 40px 1fr minmax(48px, max-content); gap: 4px; margin: 6px 0 8px; padding-bottom: 9px; border-bottom: 1px solid #E7E7E3; }
 .cycle-metric { min-width: 0; padding: 0; border: 0; background: none; color: var(--rail-ink-3); font: inherit; font-size: 11px; line-height: 16px; text-align: left; white-space: nowrap; }
 .cycle-metric b { display: block; color: var(--bc-ink); font: 600 12px/18px var(--bc-mono); }
 .cycle-metric:disabled b { color: var(--bc-ink-4); font-weight: 400; }
 .cycle-metric b[data-error="true"] { color: var(--bc-err); }
 .cycle-metric:enabled { cursor: pointer; }
 .cycle-metric:enabled:hover { color: var(--bc-ink); }
-.cycle-metric:focus-visible { outline: 2px solid var(--bc-accent); outline-offset: 2px; border-radius: 2px; }
+.cycle-metric:focus-visible { outline: 2px solid var(--bc-accent); outline-offset: 0; border-radius: 2px; }
 .sidebar-foot { display: flex; justify-content: space-between; margin-top: 8px; padding: 0 4px; }
 .sidebar-foot .MuiButton-root { min-width: 0; height: 30px; padding: 0 6px; gap: 7px; font-size: 12px; font-weight: 400; color: var(--rail-ink-3); }
 .sidebar-foot .MuiButton-root:hover { background: #EFEEEA; color: var(--bc-ink); }
@@ -603,7 +606,8 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .assignment-message { margin-bottom: 8px; color: var(--bc-ink-2); }
 .assignment-message strong { display: block; font-weight: 600; color: var(--bc-warn); }
 .assignment-message[role="alert"] strong { color: var(--bc-err); }
-.assignment-message .data-link { margin: 0; }
+.assignment-message .data-link, .raw-register-link.data-link { margin: 0; }
+.raw-register-link:disabled { color: var(--bc-ink-4); cursor: default; text-decoration: none; }
 .assignment-actions { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
 .assignment-actions > span { margin-right: auto; }
 .assignment-actions .MuiButton-outlined:enabled { color: var(--bc-ink-3); border-color: var(--bc-line); }
@@ -646,7 +650,7 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .bus-topology-card { margin-bottom: 12px; }
 .bus-master-card { margin-bottom: 12px; }
 /* Two tables side by side with the same row height, so their row lines meet; spare width stays on the right. */
-.bus-master-grid { display: grid; grid-template-columns: 304px 240px; gap: 48px; padding: 4px 16px 12px; align-items: start; }
+.bus-master-grid { display: grid; grid-template-columns: 352px 240px; gap: 48px; padding: 4px 16px 12px; align-items: start; }
 .bus-master-table { width: 100%; }
 .bus-master-table th:first-child, .bus-master-table td:first-child { padding-left: 0; }
 .bus-master-table td { color: var(--bc-ink-2); }
@@ -690,6 +694,7 @@ button.bus-topology-node:focus-visible { outline: 2px solid var(--bc-accent); ou
 .bus-slave-actions [data-tone="warn"] { color: var(--bc-warn); }
 .bus-slave-actions [data-tone="err"] { color: var(--bc-err); }
 /* Rules and the selected row run to the card edges, as in every other list. */
+.bus-slaves-card { container-type: inline-size; }
 .bus-table { table-layout: auto; }
 .bus-table th, .bus-table td { padding: 0 6px; }
 .bus-table th:first-child, .bus-table td:first-child { padding: 0 0 0 16px; }
@@ -704,7 +709,9 @@ button.bus-topology-node:focus-visible { outline: 2px solid var(--bc-accent); ou
 .bus-slave-row[data-selected="true"] { background: var(--bc-selected); }
 .bus-table td.bus-name { color: var(--bc-ink); font-size: 13px; }
 /* Name and state reserve the width of the port sub-rows, so expanding a slave does not shift the columns. */
-.bus-name-content { display: flex; align-items: center; width: max-content; min-width: 150px; max-width: 198px; }
+/* Reserve the other columns and let only names shrink in a narrow card. */
+.bus-name-content, .bus-port-name { width: max-content; min-width: 150px; max-width: min(198px, 100cqw - 718px); }
+.bus-name-content { display: flex; align-items: center; }
 .bus-name-text { min-width: 0; max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
 .bus-branch { flex-shrink: 0; margin-right: 4px; color: var(--bc-ink-4); font-size: 12px; }
 .bus-entry { min-width: 0; margin-left: 8px; color: var(--bc-warn); font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
@@ -715,7 +722,7 @@ button.bus-topology-node:focus-visible { outline: 2px solid var(--bc-accent); ou
 .bus-table .data-row[data-open="true"] td { border-bottom-color: transparent; }
 .bus-port-row td { height: 28px; color: var(--bc-ink-3); font-size: 12px; }
 .bus-port-row:hover { background: transparent; }
-.bus-port-name { display: block; width: max-content; min-width: 150px; max-width: 198px; overflow: hidden; text-overflow: ellipsis; }
+.bus-port-name { display: block; overflow: hidden; text-overflow: ellipsis; }
 /* LEDs sit at the left of each slot so the first one lines up with the column header text. */
 .bus-port-slot { display: inline-flex; align-items: center; width: 18px; vertical-align: middle; }
 .bus-port { display: flex; align-items: center; gap: 6px; color: var(--bc-ink-2); }

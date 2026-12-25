@@ -6,7 +6,8 @@ import { alStatusInfo, type AlStatusLanguage } from "./alStatus";
 import { cycleStore } from "./cycleStore";
 import { layoutTopology } from "./layoutTopology";
 import { slaveDisplayName } from "./pageShared";
-import { currentAlCode, slaveListStateLabel, slaveStateLabel } from "./slaveState";
+import { busSlaveStatus } from "./busState";
+import { slaveStateLabel } from "./slaveState";
 import { BUS_COUNTER_MAX, connectedPort, findSuspiciousLinks, isBranchPort, isLinkSaturated, linkCounters, useBusCounters, type busPortConnections, type CounterIncrement } from "./useBusCounters";
 import { useFrameStats } from "./useFrameStats";
 import { hex, type BusCounterSlave, type BusPort, type BusPortCounters, type BusTopology, type BusTopologySlave, type FrameStats, type SlaveInfo } from "./types";
@@ -36,7 +37,7 @@ function portTone(port: BusPort, index: number, dlStatus?: number) {
   return link ? !loopClosed && communication ? "ok" : "warn" : undefined;
 }
 
-function PortLed({ tone }: { tone?: "ok" | "warn" }) {
+function PortLed({ tone }: { tone?: "ok" | "warn" | "err" }) {
   return <span className="led bus-led" data-tone={tone} aria-hidden="true" />;
 }
 
@@ -106,7 +107,7 @@ function BusLinkStatus({ topology, topologyError, counters, links, slaveCount }:
 }) {
   const { readings, increments, ready, error } = counters;
   const status = (text: string, tone?: "ok" | "warn" | "err", title = text) => <span className="status-text" data-tone={tone} title={title}>
-    {tone === "ok" && <PortLed tone="ok" />}<span>{text}</span>
+    {tone && <PortLed tone={tone} />}<span>{text}</span>
   </span>;
   if (topology?.warning) return status(`无法确定完整拓扑：${topology.warning}`, "warn");
   if (topologyError !== undefined) return null;
@@ -151,10 +152,6 @@ const nodeHeight = 56;
 const gap = 40;
 const columnWidth = nodeWidth + gap;
 const rowHeight = nodeHeight + 32;
-
-function stateTone(slave: SlaveInfo, shortState: string) {
-  return ((slave.raw_state ?? slave.state) & 0x10) || slave.al_status ? "err" : shortState === "未知" ? "warn" : undefined;
-}
 
 function TopologyCycleStatus({ running }: { running: boolean }) {
   const periodUs = useSyncExternalStore(cycleStore.subscribe, () => cycleStore.snapshot()?.period_us);
@@ -284,10 +281,9 @@ function TopologyGraph({ topology, slaves, connections, links, readings, adapter
         const slave = slavesByPosition.get(position);
         if (!slave) return null;
         const name = slaveDisplayName(slave);
-        const shortState = slaveListStateLabel(slave);
-        const alCode = currentAlCode(slave);
+        const { shortState, stateTone, alCode } = busSlaveStatus(slave);
         return <button key={position} type="button" className="bus-topology-node" aria-pressed={selectedPosition === position}
-          data-error={Boolean((slave.raw_state ?? slave.state) & 0x10)}
+          data-error={stateTone === "err"}
           style={{ left: column * columnWidth, top: row * rowHeight, width: nodeWidth, height: nodeHeight }} title={name}
           onClick={() => onSelect(position)} onDoubleClick={() => onOpenOverview(position)}
           onKeyDown={event => {
@@ -295,7 +291,7 @@ function TopologyGraph({ topology, slaves, connections, links, readings, adapter
           }}>
           <span className="bus-topology-name"><span className="mono">{position}</span> <span>{name}</span></span>
           <span className="bus-topology-state">
-            <span className={shortState === "未知" ? "slave-item-state" : "mono slave-item-state"} data-tone={stateTone(slave, shortState)}>{shortState}</span>
+            <span className={shortState === "未知" ? "slave-item-state" : "mono slave-item-state"} data-tone={stateTone}>{shortState}</span>
             {!!alCode && <span className="bus-al"> · <span className="mono">{hex(alCode)}</span></span>}
           </span>
         </button>;
@@ -338,7 +334,7 @@ function MasterStatsCard({ enabled, busy, running, onClear }: {
     <div className="bus-master-grid">
       <table className="data-table bus-master-table" aria-label="主站帧统计">
         {/* Like TwinCAT: a narrow middle column holds the "/" between the transmit and receive error counts. */}
-        <colgroup><col style={{ width: 120 }} /><col style={{ width: 80 }} /><col style={{ width: 24 }} /><col style={{ width: 80 }} /></colgroup>
+        <colgroup><col style={{ width: 120 }} /><col style={{ width: 104 }} /><col style={{ width: 24 }} /><col style={{ width: 104 }} /></colgroup>
         <thead><tr><th>帧统计</th><th className="data-number">周期帧</th><th /><th className="data-number">非周期帧</th></tr></thead>
         <tbody>
           {frameRows.map(row => <tr className="data-row" key={row.label}>
@@ -391,10 +387,17 @@ export function BusPage({ view, session, slaves, topology, topologyError, connec
   useEffect(() => { view.expanded = expanded; }, [expanded]);
   useLayoutEffect(() => {
     const page = document.querySelector("main")!;
-    page.scrollTop = view.scrollTop;
     const remember = () => { view.scrollTop = page.scrollTop; };
-    page.addEventListener("scroll", remember);
-    return () => { page.removeEventListener("scroll", remember); page.scrollTop = 0; };
+    // Restore after the topology has measured its width and wrapped onto its final rows.
+    const frame = requestAnimationFrame(() => {
+      page.scrollTop = view.scrollTop;
+      page.addEventListener("scroll", remember);
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      page.removeEventListener("scroll", remember);
+      page.scrollTop = 0;
+    };
   }, []);
   const topologyByPosition = useMemo(() => new Map(topology?.slaves.map(slave => [slave.position, slave])), [topology]);
   const expandablePositions = slaves.filter(slave => topologyByPosition.has(slave.position)).map(slave => slave.position);
@@ -431,7 +434,7 @@ export function BusPage({ view, session, slaves, topology, topologyError, connec
             onSelect={onSelect} onOpenOverview={onOpenOverview} />}
       </Card>
       <MasterStatsCard enabled={enabled} busy={busy} running={running} onClear={onClearFrameStats} />
-      <Card className="bus-card">
+      <Card className="bus-card bus-slaves-card">
         <div className="panel-head"><Typography className="panel-head-title">从站</Typography>
           <div className="bus-slave-actions">
             {anySaturated && <span className="bus-saturated-hint">部分计数已满，请清零</span>}
@@ -457,8 +460,7 @@ export function BusPage({ view, session, slaves, topology, topologyError, connec
               const error = counters.error ?? (reading && "error" in reading ? reading.error : undefined);
               const delta = counters.increments.get(slave.position);
               const name = slaveDisplayName(slave);
-              const shortState = slaveListStateLabel(slave);
-              const alCode = currentAlCode(slave);
+              const { shortState, stateTone, alCode } = busSlaveStatus(slave);
               const alName = alCode ? alStatusInfo(alCode, alLanguage).name : undefined;
               const nameIndent = Math.min(levels.get(slave.position) ?? 0, 3) * 16;
               const isExpanded = expanded.has(slave.position);
@@ -486,7 +488,7 @@ export function BusPage({ view, session, slaves, topology, topologyError, connec
                 </td>
                 <td title={`${slaveStateLabel(slave)}${alCode ? ` · ${hex(alCode)} ${alName}` : ""}`}>
                   <span className="bus-state-content">
-                    <span className={shortState === "未知" ? "slave-item-state" : "mono slave-item-state"} data-tone={stateTone(slave, shortState)}>{shortState}</span>
+                    <span className={shortState === "未知" ? "slave-item-state" : "mono slave-item-state"} data-tone={stateTone}>{shortState}</span>
                     {/* Code only, as in the topology card; the cell title carries the error name. */}
                     {!!alCode && <span className="bus-al"> · <span className="mono">{hex(alCode)}</span></span>}
                   </span>

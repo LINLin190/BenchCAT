@@ -1,4 +1,13 @@
 import { stateLabel, type SlaveInfo } from "./types";
+import { currentAlCode, slaveListStateLabel } from "./slaveState";
+
+// Some slaves retain the previous AL code after the ERROR bit clears.
+export function busSlaveStatus(slave: SlaveInfo) {
+  const shortState = slaveListStateLabel(slave);
+  const error = (slave.raw_state ?? slave.state) & 0x10;
+  return { shortState, stateTone: error ? "err" : shortState === "未知" ? "warn" : undefined,
+    alCode: error ? currentAlCode(slave) : undefined };
+}
 
 export function busStateSummary(slaves: Pick<SlaveInfo, "state" | "state_error">[]) {
   const counts = new Map<number, number>();

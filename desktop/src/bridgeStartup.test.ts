@@ -129,6 +129,22 @@ describe("device initialization", () => {
     });
   });
 
+  it("shows the Npcap installation instructions on startup and adapter reload", async () => {
+    const user_message = "未检测到 Npcap，请从 npcap.com 下载安装，再点“重新加载网卡”";
+    native.invoke.mockImplementation(async (_command, args) => {
+      if (args.method === "status") return response(args.method);
+      throw { code: "NPCAP_MISSING", message: "Npcap not found", user_message };
+    });
+    const { createBridgeStartup } = await import("./bridgeStartup");
+    const callbacks = handlers();
+    const startup = createBridgeStartup(callbacks);
+    startup.ready(1); startup.subscribed();
+    await vi.waitFor(() => expect(callbacks.onError).toHaveBeenLastCalledWith(user_message));
+    startup.reloadAdapters();
+    await vi.waitFor(() => expect(callbacks.onError).toHaveBeenLastCalledWith(user_message));
+    expect(methods()).toEqual(["status", "auto_scan", "status", "enumerate_adapters"]);
+  });
+
   it("keeps scan failure details in diagnostics and offers explicit adapter reload without repeating scan", async () => {
     native.invoke.mockImplementation(async (_command, args) => {
       if (args.method === "auto_scan") throw { code: "HARDWARE", message: "adapter open failed", user_message: "无法打开网卡" };
