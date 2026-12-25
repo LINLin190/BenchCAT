@@ -75,7 +75,7 @@ export function OverviewEeprom({ slave, profile, disabled, onFlash, onReset }: {
     <Collapse className="ov-details" in={disclosure.expanded} id={disclosure.controls} unmountOnExit>
       <Card variant="outlined"><CardContent className="ov-eeprom-details">
         {prefix && <section>
-          <Typography className="ov-section-title">配置区 · 前 16 字节</Typography>
+          <Typography className="ov-section-title">配置区 · 前 16 B</Typography>
           <TableContainer>
             <Table size="small" className="overview-data-table ov-detail-table">
               <colgroup><col style={{ width: 148 }} /><col style={{ width: 180 }} /><col /></colgroup>

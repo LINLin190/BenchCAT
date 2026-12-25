@@ -518,7 +518,7 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
         {!operationInProgress && backupPath && <Button size="small" sx={{ alignSelf: "flex-start" }} title={backupPath} onClick={() => void run(() => revealPath(backupPath))}>打开导出位置</Button>}
         {!operationInProgress && operationResult && <Alert severity={operationResult.severity} sx={{ py: 0 }} action={<Button size="small" color="inherit" onClick={() => setDetailsOpen(true)}>详情</Button>}>{operationResult.title}{operationResult.error ? `：${operationResult.error}` : ""}</Alert>}
       </Stack>}
-      <EepromDataView read={readResult} targetId={flashTarget?.target_id} fullRead={fullSiiRead} readBlocker={readBlocker}
+      <EepromDataView configEditing={configEditing} read={readResult} targetId={flashTarget?.target_id} fullRead={fullSiiRead} readBlocker={readBlocker}
         switchToSafeOp={switchToSafeOp} stateError={stateError} stateRequestBlocked={stateRequestBlocked || operationInProgress || configSaving} />
       </Box>
     </>}

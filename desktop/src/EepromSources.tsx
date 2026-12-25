@@ -86,7 +86,7 @@ export const EepromSources = memo(function EepromSources({ recent, current, disa
   const choose = () => { setAnchor(null); onChoose(); };
 
   const listButton = <Button size="small" variant="outlined" disableRipple={false} startIcon={<ListIcon />} aria-label="XML/BIN 列表" aria-haspopup="dialog" aria-expanded={Boolean(anchor)} endIcon={<ChevronDownIcon />} disabled={disabled} onClick={event => setAnchor(event.currentTarget)} sx={{ flexShrink: 0 }}>XML/BIN 列表</Button>;
-  const revealButton = current && <Tooltip title="在文件夹中显示"><span><IconButton size="small" sx={{ mr: "-7px" }} aria-label="在文件夹中显示" title={current.path} disabled={disabled} onClick={() => void openLocation()}><FolderOpenIcon sx={{ fontSize: 17 }} /></IconButton></span></Tooltip>;
+  const revealButton = current && <Tooltip title="在文件夹中显示"><span><IconButton size="small" sx={{ mr: "-7px", width: 28, height: 28 }} aria-label="在文件夹中显示" title={current.path} disabled={disabled} onClick={() => void openLocation()}><FolderOpenIcon sx={{ fontSize: 17 }} /></IconButton></span></Tooltip>;
   const warning = error && !anchor && <Alert severity="warning" sx={{ mx: 2, mt: 1 }}>{error}</Alert>;
 
   return <>
@@ -95,7 +95,7 @@ export const EepromSources = memo(function EepromSources({ recent, current, disa
     <Popover slots={{ transition: Fade }} open={Boolean(anchor) && active && !disabled} anchorEl={anchor} onClose={() => setAnchor(null)} anchorOrigin={{ vertical: "bottom", horizontal: "left" }} transformOrigin={{ vertical: "top", horizontal: "left" }} slotProps={{ paper: { className: "eeprom-source-panel", role: "dialog", "aria-label": "XML/BIN 列表" } }}>
     {/* The list opens directly on its tabs; closing stays beside the tab strip. */}
     <Stack direction="row" alignItems="center" sx={{ p: 1, gap: 1 }}><Tabs value={tab} onChange={(_, value) => setTab(value)} variant="fullWidth" aria-label="EEPROM 文件列表" sx={{ flex: 1, minWidth: 0 }}><Tab disableRipple={false} label={`最近打开 ${recent.length}`} /><Tab disableRipple={false} label={`收藏列表 ${entries.length}`} /></Tabs><IconButton size="small" aria-label="关闭文件列表" onClick={() => setAnchor(null)}><CloseIcon fontSize="small" /></IconButton></Stack>
-    <Box sx={{ px: 1 }}><TextField fullWidth size="small" placeholder={tab === 0 ? "搜索文件名、路径" : "搜索文件、设备型号、Product"} value={query} onChange={event => setQuery(event.target.value)} inputProps={{ "aria-label": "搜索 EEPROM 文件" }} InputProps={{ startAdornment: searchIcon }} /></Box>
+    <Box sx={{ px: 1 }}><TextField fullWidth size="small" placeholder={tab === 0 ? "搜索文件名、路径" : "搜索文件、设备型号、Product Code"} value={query} onChange={event => setQuery(event.target.value)} inputProps={{ "aria-label": "搜索 EEPROM 文件" }} InputProps={{ startAdornment: searchIcon }} /></Box>
     <List dense className="eeprom-source-list">
       {tab === 0 ? filteredRecent.map(path => renderEntry(recentEntry(path), true)) : filteredFixed.slice(0, visibleCount).map(entry => renderEntry(entry, false))}
       {tab === 1 && filteredFixed.length > visibleCount && <Button fullWidth size="small" onClick={() => setVisibleCount(count => count + 50)}>显示更多（{visibleCount} / {filteredFixed.length}）</Button>}

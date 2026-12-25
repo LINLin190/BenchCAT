@@ -8,8 +8,8 @@ import { messageTime } from "./messageHistory";
 type ReadSnapshot = ImageSnapshot & { read_at: string; sii_valid: boolean; category_count?: number; sii_error?: string };
 
 // Keep target bytes attached to the frozen image without issuing another device read.
-export const EepromDataView = memo(function EepromDataView({ read, targetId, fullRead, readBlocker, switchToSafeOp, stateError, stateRequestBlocked }: {
-  read?: ReadSnapshot; targetId?: string; fullRead: boolean; readBlocker: string;
+export const EepromDataView = memo(function EepromDataView({ read, targetId, configEditing, fullRead, readBlocker, switchToSafeOp, stateError, stateRequestBlocked }: {
+  read?: ReadSnapshot; targetId?: string; configEditing: boolean; fullRead: boolean; readBlocker: string;
   switchToSafeOp?: () => void; stateError?: string; stateRequestBlocked?: boolean;
 }) {
   const [source, setSource] = useState<"read" | "target">("read");
@@ -44,7 +44,7 @@ export const EepromDataView = memo(function EepromDataView({ read, targetId, ful
       {displayed?.data && stateNotice}
       {displayed && <Typography variant="caption" color="text.secondary" noWrap sx={{ ml: displayed.data && stateNotice ? 0 : "auto" }}>{source === "read" && read
         ? `${read.size} B · 读取于 ${messageTime(Date.parse(read.read_at))} · ${read.sii_valid ? `${read.category_count ?? 0} 个 SII 类别` : fullRead ? "SII 无法解析" : "SII 在当前范围内未解析"}`
-        : `${target?.size} B · 当前待写入镜像`}</Typography>}
+        : `${target?.size} B · ${configEditing ? "编辑前的镜像" : "当前待写入镜像"}`}</Typography>}
     </Stack>
     {targetError && <Alert severity="error">{targetError}</Alert>}
     {/* Only target bytes receive difference colors; unread device bytes stay unclassified. */}

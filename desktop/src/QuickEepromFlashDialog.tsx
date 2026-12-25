@@ -649,7 +649,7 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
             <Tab disableRipple={false} icon={<HistoryIcon sx={{ fontSize: 18 }} />} iconPosition="start" label={`最近烧录 ${history.length || ""}`} />
             <Tab disableRipple={false} icon={<StarIcon sx={{ fontSize: 18 }} />} iconPosition="start" label={`收藏列表 ${fixedEntries.length || ""}`} />
           </Tabs>
-          <Box sx={{ px: 1, pb: 1 }}><TextField fullWidth size="small" placeholder="搜索文件、设备型号、Product" value={query} onChange={(event) => setQuery(event.target.value)} InputProps={{ startAdornment: searchIcon }} sx={{ "& .MuiInputBase-input": { py: 0.8, fontSize: 12.5 } }} /></Box>
+          <Box sx={{ px: 1, pb: 1 }}><TextField fullWidth size="small" placeholder="搜索文件、设备型号、Product Code" value={query} onChange={(event) => setQuery(event.target.value)} InputProps={{ startAdornment: searchIcon }} sx={{ "& .MuiInputBase-input": { py: 0.8, fontSize: 12.5 } }} /></Box>
           <List dense sx={{ px: 1, pb: 1, overflow: "auto", flex: 1 }}>
             {sourceRows}
             {tab === 1 && filteredLibrary.length > visibleCount && <Button fullWidth size="small" onClick={() => setVisibleCount(count => count + 50)}>显示更多（{visibleCount} / {filteredLibrary.length}）</Button>}
@@ -684,9 +684,9 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
                 </TextField>
               </SummaryRow>
               <SummaryRow label="ESC 型号">{slave?.chip_model || "—"}</SummaryRow>
-              <SummaryRow label="Vendor ID">{identity ? hex(identity.vendor_id, 8) : "未知"}</SummaryRow>
-              <SummaryRow label="Product Code">{identity ? hex(identity.product_code, 8) : "未知"}</SummaryRow>
-              <SummaryRow label="Revision">{identity ? hex(identity.revision, 8) : "未知"}</SummaryRow>
+              <SummaryRow label="Vendor ID">{identity ? hex(identity.vendor_id, 8) : "—"}</SummaryRow>
+              <SummaryRow label="Product Code">{identity ? hex(identity.product_code, 8) : "—"}</SummaryRow>
+              <SummaryRow label="Revision">{identity ? hex(identity.revision, 8) : "—"}</SummaryRow>
             </Card>
             <Card className="eeprom-summary" variant="outlined" sx={dragOver ? { borderColor: "var(--bc-action)", bgcolor: "var(--bc-selected)" } : undefined}>
               <div className="eeprom-summary-head">待烧录目标{target && <span>XML · {target.size} B</span>}</div>
@@ -743,7 +743,9 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
     </DialogContent>
     <Divider />
     <DialogActions sx={{ px: 2, py: 1, justifyContent: "space-between" }}>
-      <Button className="text-action-start" disabled={(!bin && (!esi || ordinal < 0 || (Boolean(parsedConfig.error) && configData !== originalConfigData))) || operationInProgress || loading || configSaving} onClick={() => onOpenDetails({ path: bin?.path ?? esi!.path, ordinal: bin ? -1 : ordinal, configData: bin ? "" : configData })}>进入 EEPROM 详情</Button>
+      <Tooltip title={!bin && !esi && !loading ? "请先选择 XML/BIN 文件" : ""}><span>
+        <Button className="text-action-start" disabled={(!bin && (!esi || ordinal < 0 || (Boolean(parsedConfig.error) && configData !== originalConfigData))) || operationInProgress || loading || configSaving} onClick={() => onOpenDetails({ path: bin?.path ?? esi!.path, ordinal: bin ? -1 : ordinal, configData: bin ? "" : configData })}>进入 EEPROM 详情</Button>
+      </span></Tooltip>
       <Stack direction="row" gap={1} alignItems="center">
         <Typography variant="caption" color={stateError ? "error" : "text.secondary"} role={stateError ? "alert" : undefined} sx={{ maxWidth: 420, textAlign: "right" }}>{stateError || blocker || (autoResetEsc ? "烧录后复位 ESC" : "烧录后不复位 ESC")}</Typography>
         {switchToSafeOp && <Button size="small" variant="outlined" className="quick-flash-safeop" disabled={stateRequestBlocked || operationInProgress || configSaving} onClick={switchToSafeOp}>切换到 SAFEOP</Button>}

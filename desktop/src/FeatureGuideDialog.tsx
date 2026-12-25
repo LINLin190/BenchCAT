@@ -15,10 +15,10 @@ const guides = {
     title: "从站右键烧录",
     subtitle: "在 BenchCAT 中直接打开快速烧录窗口",
     steps: [
-      ["右键目标从站", "在左侧从站列表中，找到并右键需要烧录的从站。"],
-      ["选择“烧录 EEPROM”", "点击右键菜单中的“烧录 EEPROM”，打开快速烧录窗口。"],
-      ["选择烧录文件", "点击“选择 XML/BIN”，也可以将文件拖入快速烧录窗口。"],
-      ["确认从站与设备型号", "对照当前从站和待烧录目标；XML 包含多个设备型号时，选择所需型号。"],
+      ["右键目标从站", "在左侧从站列表中，找到并右键需要烧录的从站"],
+      ["选择“烧录从站 1 的 EEPROM”", "确认菜单中的从站编号，点击后打开快速烧录窗口"],
+      ["选择烧录文件", "点击“选择 XML/BIN”，也可以将文件拖入快速烧录窗口"],
+      ["确认从站与设备型号", "对照当前从站和待烧录目标；XML 包含多个设备型号时，选择所需型号"],
       ["准备好后点击“烧录”", "确认目标和配置后点击“烧录”。也可以点击左下角的“进入 EEPROM 详情”查看数据。"],
     ],
   },
@@ -26,9 +26,9 @@ const guides = {
     title: "XML 右键烧录",
     subtitle: "从 Windows 资源管理器把 XML 交给 BenchCAT",
     steps: [
-      ["找到设备 XML", "在 Windows 资源管理器中找到准备使用的 EtherCAT ESI XML 文件。"],
+      ["找到设备 XML", "在 Windows 资源管理器中找到准备使用的 EtherCAT ESI XML 文件"],
       ["右键 XML 文件", "安装 BenchCAT 后，XML 右键菜单会增加“烧录EEPROM”。Windows 11 中若未看到，可展开“显示更多选项”。"],
-      ["选择“烧录EEPROM”", "菜单会打开 BenchCAT 并带入该 XML；软件已运行时，会交给现有窗口。"],
+      ["选择“烧录EEPROM”", "菜单会打开 BenchCAT 并带入该 XML；软件已运行时，会交给现有窗口"],
       ["确认目标从站与设备型号", "文件已自动带入。连接并扫描从站后，确认要烧录的从站和设备型号。"],
       ["准备好后点击“烧录”", "确认目标和配置后点击“烧录”。XML 右键入口只带入文件，不会自动烧录。"],
     ],
@@ -38,11 +38,11 @@ const guides = {
     subtitle: "EEPROM 页面和快速烧录窗口都支持拖入 XML/BIN",
     steps: [
       ["进入 EEPROM 页面", "选择目标从站，点击左侧“EEPROM”。XML 和 BIN 都可直接拖入此页面，也可拖入快速烧录窗口。"],
-      ["按住 XML 文件", "在资源管理器中，用鼠标左键按住 XML 文件。"],
-      ["拖到 EEPROM 页面", "按住鼠标，将 XML 文件拖入 EEPROM 页面；待烧录目标区会提示“松开以加载 XML/BIN”。"],
+      ["按住 XML 文件", "在资源管理器中，用鼠标左键按住 XML 文件"],
+      ["拖到 EEPROM 页面", "按住鼠标，将 XML 文件拖入 EEPROM 页面；待烧录目标区会提示“松开以加载 XML/BIN”"],
       ["松开鼠标，加载 XML", "EEPROM 页面会显示待烧录目标和 XML 配置。确认当前从站，并选择需要烧录的设备型号。"],
-      ["快速烧录窗口同样支持拖入", "右键从站，点击“烧录 EEPROM”，将 XML 或 BIN 拖入快速烧录窗口。下面以 BIN 为例。"],
-      ["将 BIN 拖入快速烧录窗口", "按住 BIN 文件，将它拖入快速烧录窗口，再松开鼠标。"],
+      ["快速烧录窗口同样支持拖入", "右键从站 1，点击“烧录从站 1 的 EEPROM”，将 XML 或 BIN 拖入快速烧录窗口。下面以 BIN 为例。"],
+      ["将 BIN 拖入快速烧录窗口", "按住 BIN 文件，将它拖入快速烧录窗口，再松开鼠标"],
       ["查看 BIN 原始数据目标", "松开后显示 BIN 文件信息。BIN 按文件原始内容写入，确认目标后再点击“烧录”。"],
     ],
   },
@@ -50,11 +50,11 @@ const guides = {
     title: "寄存器参考手册",
     subtitle: "从寄存器详情直接打开对应参考手册",
     steps: [
-      ["打开寄存器页面", "选择从站后，点击左侧“寄存器”入口。"],
-      ["选择需要了解的寄存器", "可按名称或地址搜索，点击寄存器行，在右侧查看详情。"],
-      ["点击“参考手册”中的文件链接", "向下滚动寄存器详情，找到“参考手册”，点击所需文档的文件名。"],
-      ["在软件内阅读对应内容", "手册在内置阅读窗口中打开；有页码索引时，会定位到对应寄存器页面。"],
-      ["使用目录、页码和搜索", "可以展开目录、调整 PDF 页码和缩放，也可以搜索寄存器名称或地址。"],
+      ["打开寄存器页面", "选择从站后，点击左侧“寄存器”入口"],
+      ["选择需要了解的寄存器", "可按名称或地址搜索，点击寄存器行，在右侧查看详情"],
+      ["点击“参考手册”中的文件链接", "向下滚动寄存器详情，找到“参考手册”，点击所需文档的文件名"],
+      ["在软件内阅读对应内容", "手册在内置阅读窗口中打开；有页码索引时，会定位到对应寄存器页面"],
+      ["使用目录、页码和搜索", "可以展开目录、调整 PDF 页码和缩放，也可以搜索寄存器名称或地址"],
     ],
   },
 };
@@ -72,7 +72,7 @@ function cursorPosition(topic: GuideTopic, step: number) {
   if (topic === "manual") return [[110, 134], [472, 182], [881, 358], [560, 240], [648, 103]][step];
   const explorer = topic === "xml";
   if (step >= (explorer ? 3 : 2)) return step === 2 ? [257, 412] : step === 3 ? [766, 151] : [793, 467];
-  return explorer ? step === 2 ? [476, 277] : [356, 176] : step === 1 ? [304, 350] : [170, 326];
+  return explorer ? step === 2 ? [476, 277] : [356, 176] : step === 1 ? [352, 350] : [170, 326];
 }
 
 type NavId = "bus" | "coe" | "overview" | "registers" | "eeprom" | "process";
@@ -97,6 +97,7 @@ function WorkbenchShell({
   activeNav,
   pageTitle,
   showStateTag = false,
+  menuOpen = false,
   headerAction,
   compact = false,
   children,
@@ -108,6 +109,7 @@ function WorkbenchShell({
   activeNav: NavId;
   pageTitle: string;
   showStateTag?: boolean;
+  menuOpen?: boolean;
   headerAction?: string;
   compact?: boolean;
   children: ReactNode;
@@ -163,7 +165,7 @@ function WorkbenchShell({
     {[1, 2].map((pos, i) => {
       const cy = listY + itemH * (i + 0.5);
       return <g key={pos}>
-        {i === 0 && <rect x={left} y={cy - itemH / 2} width={innerW} height={itemH} rx={compact ? 6 : 8} fill="var(--bc-pressed)" />}
+        {i === 0 && <rect x={left} y={cy - itemH / 2} width={innerW} height={itemH} rx={compact ? 6 : 8} fill={menuOpen ? "var(--bc-hover)" : "var(--bc-pressed)"} />}
         <text className="guide-mono" x={left + (compact ? 14 : 18)} y={cy + 4} textAnchor="middle" fontSize={compact ? 9 : 11} fill="var(--bc-ink-4)">{pos}</text>
         <EsiBadge x={left + (compact ? 26 : 36)} y={cy - 7} />
         <text x={left + (compact ? 50 : 62)} y={cy + 4} fontSize={compact ? 10 : 12} fontWeight={i === 0 ? 600 : 400} fill={i === 0 ? "var(--bc-ink)" : "var(--bc-ink-2)"}>示例从站</text>
@@ -231,7 +233,7 @@ function QuickFlashModal({
 }) {
   const headH = 34;
   const footH = 42;
-  const leftW = width > 720 ? 224 : 192;
+  const leftW = 224;
   const footY = y + height - footH;
   const pickerY = footY - 54;
   const rightX = x + leftW;
@@ -293,7 +295,7 @@ function QuickFlashModal({
 
     <rect x={x + 10} y={y + headH + 42} width={leftW - 20} height="26" rx="6" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
     <SearchIcon x={x + 15} y={y + headH + 48} width={14} height={14} />
-    <text x={x + 33} y={y + headH + 59} fontSize="10.5" fill="var(--bc-ink-4)">搜索文件、设备型号、Product</text>
+    <text x={x + 33} y={y + headH + 59} fontSize="10.5" fill="var(--bc-ink-4)">搜索文件、设备型号、Product Code</text>
 
     {loaded ? files.map(([name, metadata, pdi], i) => {
       const rowY = y + headH + 76 + i * 62;
@@ -775,21 +777,21 @@ function DemoScene({ topic, step }: { topic: GuideTopic; step: number }) {
       <text x="268" y="232" fontSize="13" fill="var(--bc-ink-2)">Device-backup.bin</text>
       <text x="648" y="232" fontSize="12" fill="var(--bc-ink-3)">BIN 文件</text>
       <text x="224" y="484" fontSize="11.5" fill="var(--bc-ink-3)">2 个项目　·　已选择 1 个项目</text>
-    </g> : <WorkbenchShell activeNav="overview" pageTitle="概览" headerAction="刷新状态">
+    </g> : <WorkbenchShell activeNav="overview" pageTitle="概览" headerAction="刷新状态" menuOpen={menuOpen}>
       <OverviewContent />
     </WorkbenchShell>}
 
     {menuOpen && <g className="guide-appear" key={`${topic}-menu`}>
-      <rect x={explorer ? 340 : 170} y={explorer ? 214 : 328} width={explorer ? 220 : 176} height={explorer ? 164 : 44} rx="6" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
+      <rect x={explorer ? 340 : 170} y={explorer ? 214 : 328} width={explorer ? 220 : 210} height={explorer ? 164 : 44} rx="6" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
       {explorer && <>
         <text x="358" y="238" fontSize="12.5" fill="var(--bc-ink-2)">打开</text>
         <path d="M348 250H552M348 304H552" stroke="var(--bc-line-soft)" />
         <text x="358" y="328" fontSize="12.5" fill="var(--bc-ink-2)">复制</text>
         <text x="358" y="358" fontSize="12.5" fill="var(--bc-ink-2)">属性</text>
       </>}
-      <rect x={explorer ? 346 : 176} y={explorer ? 260 : 334} width={explorer ? 208 : 164} height="32" rx="4" fill="var(--bc-selected)" />
+      <rect x={explorer ? 346 : 176} y={explorer ? 260 : 334} width={explorer ? 208 : 198} height="32" rx="4" fill="var(--bc-selected)" />
       <Glyph kind="eeprom" x={explorer ? 354 : 184} y={explorer ? 268 : 342} color="var(--bc-ink)" />
-      <text x={explorer ? 378 : 208} y={explorer ? 281 : 355} fontSize="12.5" fontWeight="600">{explorer ? "烧录EEPROM" : "烧录 EEPROM"}</text>
+      <text x={explorer ? 378 : 208} y={explorer ? 281 : 355} fontSize="12.5" fontWeight="600">{explorer ? "烧录EEPROM" : "烧录从站 1 的 EEPROM"}</text>
     </g>}
 
     {flashOpen && <g className="guide-appear" key={`${topic}-flash`}>
