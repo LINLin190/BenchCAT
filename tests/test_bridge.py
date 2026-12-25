@@ -1560,6 +1560,29 @@ def test_rust_stop_with_missing_station_stops_frames_and_preserves_worker(monkey
         runtime.shutdown()
 
 
+@pytest.mark.parametrize("fails", [False, True])
+def test_exit_leaves_op_before_the_worker_stops(monkeypatch, fails):
+    runtime = _rust_test_runtime(monkeypatch, RecordingWriter(), _rust_test_slaves(2, EtherCatState.OP))
+    runtime.worker.wait_ready(5)
+    calls = []
+    submit, stop_worker = runtime._submit, runtime.worker.shutdown
+
+    def record(operation, *args, **kwargs):
+        if operation != "request_state":
+            return submit(operation, *args, **kwargs)
+        calls.append((args[0], args[1], args[2]))
+        if fails:
+            raise TimeoutError("no answer")
+        return runtime.slaves
+
+    monkeypatch.setattr(runtime, "_submit", record)
+    monkeypatch.setattr(runtime.worker, "shutdown", lambda *a, **k: (calls.append("closed"), stop_worker(*a, **k)))
+    runtime._apply_worker_events([WorkerEvent("cycle_members", {"positions": [1, 2]}, runtime.session_id)])
+    runtime.dispatch("shutdown", {})
+    safe_op = [(p, EtherCatState.SAFE_OP, 500_000) for p in (1, 2)]
+    assert calls == [*(safe_op[:1] if fails else safe_op), "closed"]
+
+
 @pytest.mark.parametrize("method", ["auto_scan", "enumerate_adapters"])
 @pytest.mark.parametrize("installed", [False, True])
 def test_adapter_list_only_reports_missing_npcap_when_dll_absent(tmp_path, monkeypatch, method, installed):

@@ -95,6 +95,8 @@ PROCESS_DATA_UI_INTERVAL_S = 0.1
 EEPROM_PROGRESS_UI_INTERVAL_S = 0.1
 CANCELLABLE_EEPROM_COMMANDS = {"eeprom_flash", "eeprom_restore", "eeprom_read", "eeprom_backup"}
 MANUAL_STATE_REQUEST_TIMEOUT_US = 2_000_000
+# The host allows 5 s for a clean exit.
+EXIT_STATE_REQUEST_TIMEOUT_US = 500_000
 RUST_STOP_FOR_SAFE_OP = "请先将该从站切换到 SAFEOP"
 RUST_WHOLE_CYCLE_FAULT = "周期通信已中断，请刷新状态"
 _WHOLE_CYCLE_FAULTS = {
@@ -1668,7 +1670,7 @@ class BridgeRuntime:
         if position in self._cycle_positions:
             raise RuntimeError(message)
 
-    def _stop_rust_cycle(self) -> list[SlaveInfo]:
+    def _stop_rust_cycle(self, timeout_us: int = MANUAL_STATE_REQUEST_TIMEOUT_US) -> list[SlaveInfo]:
         positions = sorted(self._cycle_positions)
         if not positions:
             self._drain_rust_events()
@@ -1679,7 +1681,7 @@ class BridgeRuntime:
             try:
                 slaves = list(self._submit(
                     "request_state", target_position, EtherCatState.SAFE_OP,
-                    MANUAL_STATE_REQUEST_TIMEOUT_US, timeout=60,
+                    timeout_us, timeout=60,
                     cycle_period_ms=20, write_position=target_position,
                 ))
             except (StaleMasterSession, TimeoutError):
@@ -1694,7 +1696,7 @@ class BridgeRuntime:
             self._drain_rust_events()
         if failed:
             slaves, failed = self._submit(
-                "force_stop_cycle", failed, topology_errors, MANUAL_STATE_REQUEST_TIMEOUT_US, bind_write=True,
+                "force_stop_cycle", failed, topology_errors, timeout_us, bind_write=True,
             )
             self.master_state.states_updated(slaves)
         self._cycle_positions.difference_update(positions)
@@ -2707,6 +2709,14 @@ class BridgeRuntime:
     def shutdown(self) -> None:
         if self._stopped.is_set():
             return
+        # Leave OP before the frames stop, so slaves do not end in a watchdog error.
+        if self._cycle_positions and not self._worker_stalled and self._command_lock.acquire(timeout=1):
+            try:
+                self._stop_rust_cycle(EXIT_STATE_REQUEST_TIMEOUT_US)
+            except Exception as exc:
+                logger.warning("Stopping the cycle on exit failed: %s", exc)
+            finally:
+                self._command_lock.release()
         self._stopped.set()
         self._events_ready.set()
         with self._worker_lock:

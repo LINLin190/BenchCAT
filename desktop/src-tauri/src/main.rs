@@ -1402,7 +1402,7 @@ impl Bridge {
                 "shutdown".into(),
                 Value::Object(Default::default()),
                 None,
-                Some(2_000),
+                Some(5_000),
                 0,
             );
         }
