@@ -74,6 +74,14 @@ function syncDetail(raw: unknown): string | undefined {
 }
 interface HistoryError { message: string; code: string; failure?: BridgeFailure }
 
+type RequestMessage = MessageInput & { outputTarget?: string };
+
+export function isSuccessfulRetry(failed: RequestMessage, next: RequestMessage) {
+  if (next.result !== "success" || next.operation !== failed.operation || next.context !== failed.context) return false;
+  return failed.operation !== operations.set_output_entry
+    || (failed.outputTarget !== undefined && failed.outputTarget === next.outputTarget);
+}
+
 export function assignmentFailure(failure?: BridgeFailure) {
   const details = failure?.details;
   const result = details && "assignment_result" in details ? details.assignment_result : "unknown";
@@ -106,8 +114,12 @@ export function createHistoryRequest(method: string, params: Data, before?: Work
     options.profileChange ? `ESC 型号：${options.profileChange.from} → ${options.profileChange.to}` : undefined,
   ].filter((item): item is string => Boolean(item));
   const repeatKey = options.automatic ? `${before?.host_generation}:${before?.session_id}:${method}:${position}:${path}:${params.ordinal}` : undefined;
+  // Several variables on the same station share one visible message context.
+  const outputTarget = method === "set_output_entry" && before && position > 0
+    && typeof params.bit_offset === "number" && typeof params.bit_length === "number"
+    ? { outputTarget: [before.host_generation, before.session_id, position, params.bit_offset, params.bit_length].join(":") } : {};
   const record = (input: Omit<MessageInput, "operation" | "context">, finalContext = context) => messageHistory.append({
-    operation, context: finalContext, repeatKey, ...input,
+    operation, context: finalContext, repeatKey, ...outputTarget, ...input,
     reason: finalContext && input.reason?.startsWith(`${finalContext} · `) ? input.reason.slice(finalContext.length + 3) : input.reason,
     details: [...new Set([...baseDetails, ...(input.reason && input.reason.length > 60 ? [input.reason] : []), ...(input.details ?? [])])]
       .filter(detail => detail !== input.reason || detail.length > 60),
@@ -158,7 +170,11 @@ export function createHistoryRequest(method: string, params: Data, before?: Work
           }
           if (isSlaveStateUnknown(slave)) unknown.push(item);
           else if (!isSlaveStateHealthy(slave) || slave.state !== target) missed.push(item);
-          else { reached.push(item); return []; }
+          else {
+            reached.push(item);
+            if (slave.al_status) baseDetails.push(...alReadings(slave));
+            return [];
+          }
           return [stateText(slave), ...alReadings(slave)];
         });
         if (error || failures.length) {
@@ -203,6 +219,9 @@ export function createHistoryRequest(method: string, params: Data, before?: Work
         const attempts = array(value.attempts).map(object);
         const failed = attempts.filter(attempt => !attempt.probe_only && (attempt.error || attempt.disconnect_error));
         const abnormal = slaves.filter(slave => !isSlaveStateHealthy(slave) || slave.scan_errors?.length);
+        for (const slave of slaves) {
+          if (slave.al_status && isSlaveStateHealthy(slave)) baseDetails.push(...alReadings(slave));
+        }
         const unhealthy = abnormal.filter(slave => !isSlaveStateHealthy(slave));
         const incomplete = abnormal.filter(slave => slave.scan_errors?.length);
         if (failed.length || abnormal.length) {
@@ -324,6 +343,7 @@ export function createHistoryRequest(method: string, params: Data, before?: Work
             reason: observed ? stateText(observed) : "无法读取从站状态", details: observed ? alReadings(observed) : [] });
           return;
         }
+        if (observed.al_status) baseDetails.push(...alReadings(observed));
         if (method === "reconfig" && options.profileChange && options.profileChange.from !== options.profileChange.to) {
           record({ result: "warning", text: `ESC 型号切换为 ${options.profileChange.to}`,
             reason: `已完成重新配置 · 原型号 ${options.profileChange.from}` });

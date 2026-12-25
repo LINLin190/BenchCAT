@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Box, Button, IconButton, LinearProgress, Paper, Portal, Typography, useTheme } from "@mui/material";
 import { CloseIcon, ErrorIcon, InfoIcon, SuccessIcon, WarningIcon } from "./lineIcons";
 import { tokens } from "./theme";
+import { isSuccessfulRetry } from "./bridgeHistory";
 import type { HistoryMessage } from "./messageHistory";
 
 type Severity = "success" | "error" | "info" | "warning";
@@ -83,7 +84,7 @@ export function MessageDock({ entries, messages, onMessagesConsumed, progress, h
     // The same operation on the same target has succeeded since: its failure gives way at once.
     const overtaken = (id?: number) => {
       const failed = entries.find(entry => entry.id === id && entry.result === "error");
-      return Boolean(failed && incoming.some(entry => entry.result === "success" && entry.operation === failed.operation && entry.context === failed.context));
+      return Boolean(failed && incoming.some(entry => isSuccessfulRetry(failed, entry)));
     };
     if (overtaken(previous.notice?.historyId)) setNotice(current => current && { ...current, overtaken: true });
     setPending(queue => queue.some(item => overtaken(item.historyId)) ? queue.filter(item => !overtaken(item.historyId)) : queue);

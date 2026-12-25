@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createHistoryRequest, cycleFaultHistory } from "./bridgeHistory";
+import { createHistoryRequest, cycleFaultHistory, isSuccessfulRetry } from "./bridgeHistory";
 import { copyMessage, createMessageHistory, HISTORY_LIMIT, messageHistory } from "./messageHistory";
 import type { SlaveInfo, WorkbenchStatus } from "./types";
 
@@ -78,6 +78,39 @@ describe("session message history", () => {
 });
 
 describe("operation faults", () => {
+  it("keeps a retained AL code in details without turning a reached state into a failure", () => {
+    const reached = slave(1, { state: 8, raw_state: 8, al_status: 0x1D });
+    const code = "从站 1：AL 状态码 0x0134 = 0x001D";
+    createHistoryRequest("scan", {})?.finish([reached]);
+    createHistoryRequest("auto_scan", {})?.finish({ adapters: [{ name: "a" }], slaves: [reached] });
+    expect(messageHistory.snapshot().entries).toHaveLength(0);
+    for (const method of ["request_state", "clear_error"]) {
+      createHistoryRequest(method, { position: 1, state: 8 }, status([slave(1)]), { successText: "已完成" })?.finish([reached]);
+      expect(messageHistory.snapshot().entries[0].result).toBe("success");
+      expect(messageHistory.snapshot().entries[0].details).toContain(code);
+    }
+    createHistoryRequest("request_state", { position: 0, state: 8 }, status([slave(1), slave(2)]))
+      ?.finish([reached, slave(2, { state: 8, raw_state: 0x18 })]);
+    const result = messageHistory.snapshot().entries[0];
+    expect(result.reason).toBe("从站 2 未到 OP · 其余 1 个已到 OP");
+    expect(result.details).toContain(code);
+  });
+
+  it("only replaces an output failure after the same variable succeeds in the same session", () => {
+    const before = status([slave(1)]);
+    const target = { position: 1, bit_offset: 0, bit_length: 16 };
+    createHistoryRequest("set_output_entry", target, before)?.finish(undefined, { code: "VALIDATION", message: "写入失败" });
+    const failed = messageHistory.snapshot().entries[0];
+    const retry = (params = target, snapshot = before) => {
+      createHistoryRequest("set_output_entry", params, snapshot, { successText: "已写入" })?.finish({ applied: true });
+      return isSuccessfulRetry(failed, messageHistory.snapshot().entries[0]);
+    };
+    expect(retry({ ...target, bit_offset: 16 })).toBe(false);
+    expect(retry({ ...target, bit_length: 8 })).toBe(false);
+    expect(retry(target, { ...before, session_id: 2 })).toBe(false);
+    expect(retry()).toBe(true);
+  });
+
   it("records an ESC profile change as a warning even when reconfiguration succeeds", () => {
     createHistoryRequest("reconfig", { position: 1 }, status([slave(1)]), { profileChange: { from: "ET1100", to: "LAN9252" } })
       ?.finish({ succeeded: true }, undefined, status([slave(1, { state: 2, raw_state: 2 })]));

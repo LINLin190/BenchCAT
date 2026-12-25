@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { normalizeBridgeFailure } from "./operationStore";
-import { currentAlCode, slaveStateLabel } from "./slaveState";
+import { currentAlCode, isSlaveStateHealthy, slaveStateLabel } from "./slaveState";
 import type { SlaveInfo } from "./types";
 
 const slave: SlaveInfo = {
@@ -10,6 +10,13 @@ const slave: SlaveInfo = {
 };
 
 describe("slave state observations", () => {
+  it("uses the confirmed state and ERROR flag even when the AL code is retained", () => {
+    expect(isSlaveStateHealthy(slave)).toBe(true);
+    expect(isSlaveStateHealthy({ ...slave, raw_state: 0x12, al_status: 0 })).toBe(false);
+    expect(isSlaveStateHealthy({ ...slave, state_error: "无响应" })).toBe(false);
+    expect(isSlaveStateHealthy({ ...slave, state: 0 })).toBe(false);
+  });
+
   it("shows invalid responding data separately from the cached PREOP state", () => {
     const invalid: SlaveInfo = { ...slave, raw_state: 0x1600, observed_al_status: 0x1600,
       state_error: "AL 状态值无效", state_error_kind: "invalid_state", last_confirmed_state: 2 };

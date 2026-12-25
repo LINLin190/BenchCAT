@@ -7,7 +7,8 @@ export function isSlaveStateUnknown(slave: SlaveInfo): boolean {
 }
 
 export function isSlaveStateHealthy(slave: SlaveInfo): boolean {
-  return !isSlaveStateUnknown(slave) && !slave.al_status && !((slave.raw_state ?? slave.state) & 0x10);
+  // A slave may retain the previous AL status code after clearing ERROR.
+  return !isSlaveStateUnknown(slave) && !((slave.raw_state ?? slave.state) & 0x10);
 }
 
 export function slaveStateLabel(slave: SlaveInfo): string {
