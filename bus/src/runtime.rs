@@ -414,17 +414,7 @@ fn run(
                 Command::CycleStop(epoch, done) => {
                     cycle_epoch = cycle_epoch.max(epoch);
                     if let Some((link, _)) = &mut link {
-                        if epoch != u64::MAX && link.cycle.as_ref().is_some_and(|cycle| cycle.dc.is_some()) {
-                            let cycle = link.cycle.as_mut().unwrap();
-                            cycle.clear_pdo();
-                            // Retire pending PDO replies before touching their membership.
-                            for wire in std::mem::take(&mut link.cyclic).into_iter().filter_map(|frame| frame.wire) {
-                                link.retire(wire, true);
-                            }
-                            events(empty_members());
-                        } else {
-                            link.stop_cycle(&mut events);
-                        }
+                        link.stop_cycle(&mut events);
                     } else {
                         events(empty_members());
                     }
@@ -457,17 +447,7 @@ fn run(
                     let _ = done.send(member.map(|member| { member.confirmed = true; }).ok_or_else(|| not_in_cycle(position)));
                 }
                 Command::DcDetach(position, done) => {
-                    if let Some((cycle, lost_frames)) = link.as_mut().and_then(|(link, _)| {
-                        link.cycle.as_mut().map(|cycle| (cycle, link.frame_stats.cyclic_lost))
-                    }) {
-                        if let Some(dc) = &mut cycle.dc {
-                            dc.members.remove(&position);
-                            if dc.members.is_empty() {
-                                cycle.dc = None;
-                                events(CycleEvent::Snapshot(cycle.snapshot(lost_frames)));
-                            }
-                        }
-                    }
+                    if let Some((link, _)) = &mut link { link.detach_dc(position, &mut events); }
                     let _ = done.send(Ok(()));
                 }
                 Command::DcInvalidate(done) => {
@@ -620,6 +600,23 @@ impl<T: PacketIo> Link<T> {
         let dc = cycle.dc.as_mut().filter(|dc| !dc.lost).ok_or_else(|| not_in_cycle(station.position))?;
         dc.members.insert(station.position, DcMember { station, confirmed: false, difference: None });
         Ok(dc.grid())
+    }
+
+    fn detach_dc(&mut self, position: i64, events: &mut impl FnMut(CycleEvent)) {
+        let Some(cycle) = &mut self.cycle else { return };
+        let Some(dc) = &mut cycle.dc else { return };
+        dc.members.remove(&position);
+        if !dc.members.is_empty() { return }
+        cycle.dc = None;
+        self.dc_diff.clear();
+        events(CycleEvent::Snapshot(cycle.snapshot(self.frame_stats.cyclic_lost)));
+        // An idle cycle has no next tick to retire its frames or release its period.
+        if !cycle.has_traffic() && cycle.pending.is_none() {
+            self.cycle = None;
+            for wire in std::mem::take(&mut self.cyclic).into_iter().filter_map(|frame| frame.wire) {
+                self.retire(wire, true);
+            }
+        }
     }
 
     fn lose_dc(&mut self, can_write: bool, events: &mut impl FnMut(CycleEvent)) {
@@ -1036,10 +1033,15 @@ impl<T: PacketIo> Link<T> {
         self.frame_stats.rx_errors += 1;
         self.fault_cycle(link_reason(&error), events);
         if let Some(flight) = self.acyclic.take() {
-            self.complete_acyclic(flight.done, Err(TransportError::pcap(
-                error,
-                flight.request.receive_context(),
-            )), events);
+            let first = &flight.request.datagrams[0];
+            // Link loss after sending S is different from a rejected send.
+            let failure = if matches!(error, NpcapError::MediaDisconnected)
+                && first.cmd == 5 && first.ado == 0x0040 && first.data == b"S" {
+                flight.request.timeout_error()
+            } else {
+                TransportError::pcap(error, flight.request.receive_context())
+            };
+            self.complete_acyclic(flight.done, Err(failure), events);
         }
         if let Some((_, done)) = self.pending.take() {
             let _ = done.send(Err(TransportError::not_sent()));
@@ -1260,6 +1262,64 @@ mod tests {
         }
         assert_eq!(link.dc_down.len(), 1);
         assert!(!link.cycle.as_ref().unwrap().has_traffic());
+    }
+
+    #[test]
+    fn last_dc_detach_retires_inflight_frame_and_releases_period_for_reset_and_rejoin() {
+        let station = Station { position: 1, address: 0x1001 };
+        let base = Timebase {
+            reference: station, reference_64: true, followers: vec![],
+            sample: dc::Sample { time: 10, sent: Instant::now() },
+        };
+        let mut link = Link::new(FakeLink::default());
+        link.attach_dc(station, Duration::from_millis(20), Some(base.clone())).unwrap();
+        let old = tick(&mut link, &mut |_| {});
+        assert_eq!(link.io.sent[old][16], 0x0e);
+        link.detach_dc(1, &mut |_| {});
+        assert!(link.cycle.is_none() && link.cyclic.is_empty());
+        link.io.received = Some(link.io.sent[old].clone());
+        assert!(link.receive(&mut |_| {}).unwrap());
+        link.io.received = None;
+        for byte in b"RES" {
+            let (done, result) = mpsc::channel();
+            let deadline = Instant::now() + Duration::from_secs(1);
+            link.pending = Some((Exchange {
+                datagrams: vec![Datagram { cmd: 5, adp: station.address, ado: 0x0040, data: vec![*byte] }],
+                timeout: Duration::from_millis(60), deadline, send_by: deadline,
+                many: false, cleanup: false, cycle_epoch: None,
+            }, done));
+            link.schedule(false, 0, &mut |_| {});
+            let mut packet = link.io.sent.last().unwrap().clone();
+            packet[27] = 1;
+            link.io.received = Some(packet);
+            assert!(link.receive(&mut |_| {}).unwrap());
+            link.io.received = None;
+            assert_eq!(result.try_recv().unwrap().unwrap()[0].wkc, 1);
+        }
+        assert_eq!(link.io.sent[old + 1..].iter().map(|p| p[26]).collect::<Vec<_>>(), b"RES");
+        link.attach_dc(station, Duration::from_millis(4), Some(base)).unwrap();
+        assert_eq!(link.cycle.as_ref().unwrap().period, Duration::from_millis(4));
+        link.detach_dc(1, &mut |_| {});
+        let _ = join(&mut link, 1, 4);
+        let sent = tick(&mut link, &mut |_| {});
+        assert_eq!(link.io.sent[sent][16], 0x0c);
+        assert_eq!(link.cycle.as_ref().unwrap().period, Duration::from_millis(50));
+    }
+
+    #[test]
+    fn reset_link_loss_after_send_is_unconfirmed_not_a_send_failure() {
+        let mut link = Link::new(FakeLink::default());
+        let (done, result) = mpsc::channel();
+        let deadline = Instant::now() + Duration::from_secs(1);
+        link.pending = Some((Exchange {
+            datagrams: vec![Datagram { cmd: 5, adp: 0x1001, ado: 0x0040, data: vec![b'S'] }],
+            timeout: Duration::from_millis(60), deadline, send_by: deadline,
+            many: false, cleanup: false, cycle_epoch: None,
+        }, done));
+        link.schedule(false, 0, &mut |_| {});
+        assert_eq!(link.io.sent.len(), 1);
+        link.receive_error(NpcapError::MediaDisconnected, &mut |_| {});
+        assert_eq!(result.try_recv().unwrap().unwrap_err().kind, "unconfirmed");
     }
 
     #[test]

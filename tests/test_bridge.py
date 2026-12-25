@@ -23,6 +23,7 @@ from ethercat_debug_tool.backends.ethercat_backend import (
     _StateRequest,
 )
 from ethercat_debug_tool.backends.mock import MockBackend
+from ethercat_debug_tool.backends.passive_discovery import PassiveDiscoveryError
 from ethercat_debug_tool.backends.rust_bus import (
     RustBusTransport,
     RustIsolationError,
@@ -1497,6 +1498,93 @@ def test_rust_bridge_stop_cycle_stops_only_cycle_members(monkeypatch) -> None:
         assert [(call[1][0], call[1][1]) for call in calls if call[0] == "request_state"] == [
             (2, EtherCatState.SAFE_OP), (3, EtherCatState.SAFE_OP),
         ]
+    finally:
+        runtime.shutdown()
+
+
+@pytest.mark.parametrize("method", ["stop_cycle", "disconnect"])
+@pytest.mark.parametrize("lost_topology", [False, True])
+def test_rust_stop_with_missing_station_stops_frames_and_preserves_worker(monkeypatch, method, lost_topology):
+    writer = RecordingWriter()
+    slaves = _rust_test_slaves(3, EtherCatState.OP)
+    runtime = _rust_test_runtime(monkeypatch, writer, slaves)
+    runtime.worker.wait_ready(5)
+    backend = runtime.worker._backend
+    channel = RustBusTransport("offline")
+    backend._passive = channel
+    backend._connected = True
+    backend._slaves = list(slaves)
+    backend._sync_rust_slaves()
+    calls = []
+
+    def check(position):
+        if lost_topology:
+            raise TopologyChangedError("missing station")
+
+    def request(position, state, *_args, **_kwargs):
+        calls.append(("request", position))
+        if position == 2:
+            raise StateTransitionTimeoutError("no AL response")
+        backend._apply_rust_state_result(position, {"al_status": int(state), "al_code": 0}, None)
+        return list(backend._slaves)
+
+    def stop_station(position, _timeout):
+        calls.append(("confirm", position))
+        if position == 2:
+            raise bridge.RustStationAddressError("WKC=0")
+        return {"al_status": 4, "al_code": 0}
+
+    monkeypatch.setattr(backend, "request_state", request)
+    monkeypatch.setattr(channel, "check_write_topology", check)
+    monkeypatch.setattr(channel, "stop_station", stop_station)
+    monkeypatch.setattr(channel, "cycle_stop", lambda: calls.append(("stop", None)))
+    monkeypatch.setattr(channel, "close", lambda: {"restored": True})
+    runtime._apply_worker_events([WorkerEvent("cycle_members", {"positions": [1, 2, 3]}, runtime.session_id)])
+    try:
+        result = runtime.dispatch(method, {})
+        if lost_topology:
+            assert calls == [("stop", None), ("confirm", 1), ("confirm", 2), ("confirm", 3)]
+        else:
+            assert calls == [("request", 1), ("request", 2), ("request", 3), ("stop", None)]
+        assert runtime.snapshot()["worker_healthy"] and not runtime.cycle_running
+        assert not any(kind == "worker_stalled" for kind, _ in writer.events)
+        fault = next(data for kind, data in writer.events if kind == "cycle_fault")
+        assert fault["positions"] == [2] and "从站 2" in fault["message"]
+        if method == "disconnect":
+            assert result == {"connected": False, "restored": True}
+            assert not runtime.connected
+        else:
+            assert result["slaves"][1].state_error_kind == "no_response"
+            assert [result["slaves"][i].state for i in (0, 2)] == [EtherCatState.SAFE_OP] * 2
+    finally:
+        runtime.shutdown()
+
+
+@pytest.mark.parametrize("method", ["auto_scan", "enumerate_adapters"])
+@pytest.mark.parametrize("installed", [False, True])
+def test_adapter_list_only_reports_missing_npcap_when_dll_absent(tmp_path, monkeypatch, method, installed):
+    monkeypatch.setenv("SystemRoot", str(tmp_path))
+    if installed:
+        dll = tmp_path / "System32" / "Npcap" / "wpcap.dll"
+        dll.parent.mkdir(parents=True)
+        dll.touch()
+
+    def fail_list():
+        raise PassiveDiscoveryError("enumeration failed")
+
+    monkeypatch.setattr(RustBusTransport, "list_adapters", fail_list)
+    writer = RecordingWriter()
+    runtime = BridgeRuntime(writer, audit_path=None)
+    try:
+        _handle_request(runtime, writer, {
+            "id": 1, "protocol": runtime.registry.protocol_version, "method": method, "params": {},
+        })
+        error = writer.messages[-1]["error"]
+        if installed:
+            assert error["code"] == "COMMUNICATION"
+        else:
+            assert error["code"] == "NPCAP_MISSING"
+            assert error["user_message"] == "未检测到 Npcap，请从 npcap.com 下载安装，再点“重新加载网卡”"
     finally:
         runtime.shutdown()
 

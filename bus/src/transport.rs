@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 mod topology;
 mod dc;
 pub use topology::BusTopology;
+pub(crate) use topology::Fingerprint;
 use topology::Topology;
 
 const SINGLE_TIMEOUT: Duration = Duration::from_millis(60);
@@ -376,8 +377,10 @@ impl<T: FrameExchange> Transport<T> {
         self.invalidate_topology();
         // The ESC resets as soon as S arrives, so its returning frame may be lost.
         match self.write(cmd, adp, 0x0040, b"S", None) {
-            Err(error) if error.kind == "not_sent" => Err(error),
-            _ => Ok(()),
+            Ok(1) => Ok(()),
+            Ok(wkc) => Err(TransportError::failed(format!("写入 0x0040 失败（WKC={wkc}）"))),
+            Err(error) if error.kind == "unconfirmed" => Ok(()),
+            Err(error) => Err(error),
         }
     }
 
@@ -893,6 +896,8 @@ mod tests {
         script: VecDeque<Step>,
         repeat_busy: bool,
         lost: bool,
+        reset_send_error: bool,
+        reset_reply_lost: bool,
         sent: Vec<([u8; 6], u8)>,
         packet: Vec<u8>,
         ready: bool,
@@ -922,6 +927,15 @@ mod tests {
                 assert_eq!(frame[offset + 2..offset + 4], step.adp.to_le_bytes());
                 assert_eq!(frame[offset + 4..offset + 6], step.ado.to_le_bytes());
                 assert_eq!(frame[data..end], step.request);
+                if step.ado == 0x0040 && step.request == b"S" {
+                    if self.reset_send_error {
+                        self.ready = false;
+                        return Err(NpcapError::MediaDisconnected);
+                    }
+                    if self.reset_reply_lost {
+                        self.ready = false;
+                    }
+                }
                 self.packet[data..end].copy_from_slice(&step.response);
                 self.packet[end..end + 2].copy_from_slice(&step.wkc.to_le_bytes());
                 if matches!(step.cmd, APRD | APWR | BRD) {
@@ -1260,6 +1274,66 @@ mod tests {
         channel.aprd(2, 0x0130, 2, None).unwrap();
         channel.station_read(2, 0x0130, 2, None).unwrap();
         assert!(channel.exchange.io.script.is_empty());
+    }
+
+    #[test]
+    fn reset_rejects_failed_s_but_allows_a_lost_return_frame() {
+        for (wkc, send_error, lost, expected) in [
+            (0, false, false, Some("WKC=0")),
+            (1, true, false, Some("网卡没有链路")),
+            (1, false, true, None),
+        ] {
+            let mut channel = modeled();
+            let io = &mut channel.exchange.io;
+            io.reset_send_error = send_error;
+            io.reset_reply_lost = lost;
+            io.script.extend(write_check(2, 2, 0x1002));
+            io.script.extend(fixed_check(0x1002, 2));
+            io.script.extend([
+                fp_write(0x1002, 0x0040, b"R"), fp_write(0x1002, 0x0040, b"E"),
+                Step { wkc, ..fp_write(0x1002, 0x0040, b"S") },
+            ]);
+            let result = channel.esc_reset(2);
+            if let Some(reason) = expected {
+                assert!(result.unwrap_err().message.contains(reason));
+            } else {
+                result.unwrap();
+            }
+            assert!(channel.exchange.io.script.is_empty());
+        }
+    }
+
+    #[test]
+    fn stop_checks_both_addresses_after_downstream_loss() {
+        let mut channel = modeled();
+        let fingerprint = channel.station_fingerprint(1).unwrap();
+        channel.exchange.io.traversed = 1;
+        channel.exchange.io.script.push_back(brd_count(1));
+        assert!(channel.check_write_topology(Some(1)).is_err());
+        let ap = || [position_read(1, 0x0010, &[1, 0x10]), position_read(1, 0, &[0x11, 1])];
+        let status = |state| [
+            fp_read(0x1001, 0x0130, &[state, 0]), fp_read(0x1001, 0x0134, &[0, 0]),
+            fp_read(0x1001, 0x0141, &[0]), fp_read(0x1001, 0x0220, &[0, 0]),
+        ];
+        let script = &mut channel.exchange.io.script;
+        script.extend(ap());
+        script.extend(fixed_check(0x1001, 1));
+        script.extend(status(8));
+        script.extend(ap());
+        script.extend(fixed_check(0x1001, 1));
+        script.push_back(fp_write(0x1001, 0x0120, &[4, 0]));
+        script.extend(status(4));
+        let deadline = Instant::now() + Duration::from_secs(1);
+        assert_eq!(channel.stop_configured_station(1, 0x1001, &fingerprint, deadline).unwrap(), (4, 0));
+        assert!(channel.topology.is_none());
+        for wkc in [0, 2] {
+            channel.exchange.io.script.extend(ap());
+            let mut fp = fixed_check(0x1001, 1);
+            fp[0].wkc = wkc;
+            channel.exchange.io.script.extend(fp);
+            assert!(channel.stop_configured_station(1, 0x1001, &fingerprint, deadline).is_err());
+            assert!(channel.exchange.io.script.is_empty());
+        }
     }
 
     #[test]

@@ -145,6 +145,7 @@ class RustBusTransport:
         self._pending: dict[int, Future[dict[str, Any]]] = {}
         self._slaves: list[SlaveInfo] = []
         self._positions: tuple[int, ...] = ()
+        self._cycle_positions: tuple[int, ...] = ()
         self._event_session_id: int | None = None
         self._events: deque[tuple[str, Any, int | None]] = deque()
         self._latest_snapshot: tuple[ProcessDataSnapshot, int | None] | None = None
@@ -172,7 +173,8 @@ class RustBusTransport:
 
     def set_slaves(self, slaves: list[SlaveInfo]) -> None:
         with self._lock:
-            self._slaves = list(slaves)
+            # Commands and asynchronous fault readbacks must update the same station records.
+            self._slaves = slaves
             self._positions = tuple(sorted(slave.position for slave in self._slaves))
 
     def set_event_session(self, session_id: int | None) -> None:
@@ -246,28 +248,28 @@ class RustBusTransport:
     def _member_slaves(self, positions: list[int]) -> list[SlaveInfo]:
         return [self._slave_info(position) for position in positions]
 
-    def _apply_slave_changes(self, updates: list[dict[str, Any]]) -> list[SlaveInfo]:
-        by_position = {info.position: info for info in self._slaves}
+    def _apply_slave_changes(self, updates: list[dict[str, Any]]) -> None:
+        slots = {info.position: index for index, info in enumerate(self._slaves)}
         for item in updates:
             position = int(item["position"])
-            old = by_position.get(position)
+            if position not in slots:
+                continue
+            slot = slots[position]
+            old = self._slaves[slot]
             raw_value = item.get("al_status")
             code_value = item.get("al_code")
-            raw_state = int(raw_value) if raw_value is not None else (
-                old.raw_state if old is not None and old.raw_state is not None else 0
-            )
-            al_code = int(code_value) if code_value is not None else (
-                old.al_status if old is not None else 0
-            )
-            low = raw_state & 0x0F
-            state = EtherCatState(low) if low in {1, 2, 3, 4, 8} else (
-                old.state if old is not None else EtherCatState.NONE
-            )
-            if old is None:
-                old = SlaveInfo(
-                    position, f"Slave {position}", SlaveIdentity(0, 0, 0, 0), state, al_code, None, None,
+            if raw_value is None or code_value is None or int(raw_value) & 0x0F not in {1, 2, 3, 4, 8}:
+                self._slaves[slot] = replace(
+                    old, state=EtherCatState.NONE, raw_state=None, observed_al_status=None,
+                    state_error=f"从站 {position} 状态未确认", state_error_kind="no_response",
+                    last_confirmed_state=old.last_confirmed_state if old.state_error else old.state,
+                    last_confirmed_raw_state=old.last_confirmed_raw_state if old.state_error else old.raw_state,
+                    last_confirmed_al_status=old.last_confirmed_al_status if old.state_error else old.al_status,
                 )
-            by_position[position] = replace(
+                continue
+            raw_state, al_code = int(raw_value), int(code_value)
+            state = EtherCatState(raw_state & 0x0F)
+            self._slaves[slot] = replace(
                 old,
                 state=state,
                 raw_state=raw_state,
@@ -279,15 +281,6 @@ class RustBusTransport:
                 last_confirmed_raw_state=raw_state,
                 last_confirmed_al_status=al_code,
             )
-        positions = self._positions or tuple(sorted(by_position))
-        for position in positions:
-            if position not in by_position:
-                by_position[position] = SlaveInfo(
-                    position, f"Slave {position}", SlaveIdentity(0, 0, 0, 0),
-                    EtherCatState.NONE, 0, None, None,
-                )
-        self._slaves = [by_position[position] for position in positions if position in by_position]
-        return list(self._slaves)
 
     def _record_event(self, message: dict[str, Any]) -> None:
         kind, data = message["event"], message["data"]
@@ -300,15 +293,22 @@ class RustBusTransport:
             self._events.append(("cycle_fault", {
                 "reason": str(data.get("reason", "")), "positions": positions,
             }, session))
+            # The follow-up AL read reports only the stations that answered.
+            affected = positions or self._cycle_positions
+            if affected:
+                self._apply_slave_changes([{"position": position} for position in affected])
+                self._events.append(("slaves_changed", None, session))
         elif kind == "cycle_members":
             positions = [int(position) for position in data.get("positions", [])]
+            self._cycle_positions = tuple(positions)
             if positions:
                 self._events.append(("cycle_started", self._member_slaves(positions), session))
             else:
                 self._latest_snapshot = None
                 self._events.append(("cycle_stopped", [], session))
         elif kind == "slaves_changed":
-            self._events.append(("slaves_changed", self._apply_slave_changes(data.get("slaves", [])), session))
+            self._apply_slave_changes(data.get("slaves", []))
+            self._events.append(("slaves_changed", None, session))
         else:
             self._events.append((kind, data, session))
         if self.events_ready is not None:
@@ -410,11 +410,15 @@ class RustBusTransport:
             with self._lock:
                 self._events.clear()
                 self._latest_snapshot = None
+                self._cycle_positions = ()
                 self._event_session_id = None
             return result
 
     def cycle_stop(self) -> None:
         self._request("cycle_stop")
+
+    def stop_station(self, position: int, timeout_us: int) -> dict[str, Any]:
+        return self._request("stop_station", position=position, timeout_us=timeout_us)
 
     def frame_stats(self) -> dict[str, Any]:
         return self._request("frame_stats")
@@ -455,7 +459,11 @@ class RustBusTransport:
 
     def poll_events_with_session(self, limit: int = 100) -> list[tuple[str, Any, int | None]]:
         with self._lock:
-            events = [self._events.popleft() for _ in range(min(limit, len(self._events)))]
+            events = []
+            for _ in range(min(limit, len(self._events))):
+                kind, payload, session = self._events.popleft()
+                # A queued readback must not undo a later command on another station.
+                events.append((kind, list(self._slaves) if kind == "slaves_changed" else payload, session))
             if len(events) < limit and self._latest_snapshot is not None:
                 snapshot, session = self._latest_snapshot
                 self._latest_snapshot = None

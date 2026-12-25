@@ -43,6 +43,7 @@ enum Request {
     SmExpectations { position: i64, mailbox_ready: bool },
     EscReset { position: i64 },
     CycleStop {},
+    StopStation { position: i64, timeout_us: u64 },
     InvalidateTopology {},
     BuildTopology { fingerprints: Vec<Vec<(u16, String)>> },
     CheckWriteTopology { position: Option<i64> },
@@ -259,10 +260,10 @@ fn dispatch(
             return Ok(json!({"isolated": lease.is_some()}));
         }
         Request::Close {} => {
-            let cleanup = channel.as_mut().map_or(Ok(()), |channel| {
+            if let Some(channel) = channel.as_mut() {
                 channel.begin_request(arrival, None);
-                process.clear_dc(channel, bus)
-            });
+                process.clear_disconnected_dc(channel, bus);
+            }
             *channel = None;
             sessions.clear();
             process.invalidate();
@@ -274,7 +275,6 @@ fn dispatch(
                 },
                 None => Value::Null,
             };
-            cleanup?;
             return Ok(result);
         }
         request => request,
@@ -286,6 +286,7 @@ fn dispatch(
         Request::ReadMailboxSmConfig { timeout_us, .. } => {
             Some(arrival + Duration::from_micros((*timeout_us).max(0) as u64))
         }
+        Request::StopStation { timeout_us, .. } => Some(arrival + Duration::from_micros(*timeout_us)),
         _ => None,
     };
     channel.begin_request(arrival, deadline);
@@ -317,6 +318,8 @@ fn dispatch(
         Request::RequestState { position, state, period_ms, timeout_us, sync } => process.request_state(
             channel, sessions, bus, StateRequest { position, state, period_ms, timeout_us, sync }, arrival, epoch,
         ).map(|status| json!(status)),
+        Request::StopStation { position, .. } =>
+            process.stop_station(channel, position, deadline.unwrap()).map(|status| json!(status)),
         Request::SetOutput { position, data } => bus.set_output(position, unhex(&data)?, epoch)
             .map(|cycle_count| json!({"cycle_count": cycle_count})),
         Request::SetOutputEntry { position, bit_offset, bit_length, value } => bus
@@ -385,6 +388,8 @@ fn dispatch(
             .station_write(position, ado as u16, &unhex(&data)?, timeout_us)
             .map(|()| Value::Null),
         Request::EscReset { position } => {
+            // SAFEOP may still be sending DC frames. Reset will invalidate the clock group.
+            process.clear_dc(channel, bus)?;
             process.invalidate_sii(position);
             channel.esc_reset(position).map(|()| Value::Null)
         }

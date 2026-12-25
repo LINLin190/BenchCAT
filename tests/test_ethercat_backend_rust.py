@@ -929,9 +929,38 @@ def test_rust_bus_converts_events_to_worker_payloads():
 
     channel._record_event({"event": "process_data", "data": {**data, "cycle_count": 7}})
     channel._record_event({"event": "cycle_fault", "data": {"reason": "timeout", "positions": [2]}})
-    assert channel.poll_events_with_session() == [
-        ("cycle_fault", {"reason": "timeout", "positions": [2]}, 9),
+    fault, unknown = channel.poll_events_with_session()
+    assert fault == ("cycle_fault", {"reason": "timeout", "positions": [2]}, 9)
+    assert unknown[0] == "slaves_changed" and unknown[2] == 9
+    assert unknown[1][1].state_error_kind == "no_response"
+    assert unknown[1][1].last_confirmed_raw_state == 0x14
+
+
+@pytest.mark.parametrize("readback", [[], [{"position": 2, "al_status": 0x14, "al_code": 0x1B}]])
+def test_cycle_dropout_survives_other_station_state_changes(readback):
+    device = ethercat_backend.EthercatBackend()
+    channel = RustBusTransport("offline")
+    device._passive = channel
+    device._slaves = [
+        SlaveInfo(p, str(p), SlaveIdentity(1, 2, 3, p), EtherCatState.OP, 0, 2, 2, raw_state=8)
+        for p in (1, 2)
     ]
+    device._sync_rust_slaves()
+    channel._record_event({"event": "cycle_members", "data": {"positions": [1, 2]}})
+    channel._record_event({"event": "cycle_fault", "data": {"reason": "al_state", "positions": [2]}})
+    channel._record_event({"event": "cycle_members", "data": {"positions": [1]}})
+    channel._record_event({"event": "slaves_changed", "data": {"slaves": readback}})
+    device._apply_rust_state_result(1, {"al_status": 4, "al_code": 0}, None)
+    second = device._slaves[1]
+    delivered = channel.poll_events()[-1][1]
+    assert delivered[0].state == EtherCatState.SAFE_OP
+    assert second == channel._slaves[1] == delivered[1]
+    if readback:
+        assert (second.state, second.raw_state, second.al_status) == (EtherCatState.SAFE_OP, 0x14, 0x1B)
+        assert second.state_error is None
+    else:
+        assert second.raw_state is None and second.state_error_kind == "no_response"
+        assert second.last_confirmed_state == EtherCatState.OP
 
 
 def test_rust_bus_exposes_state_output_and_layout_rpc(monkeypatch):
@@ -1020,7 +1049,8 @@ def test_rust_request_state_routes_by_target_and_station_state():
             self.requests.append((position, state, period_ms))
             self.sync_requests.append(kwargs)
             self.states[position] = EtherCatState(state)
-            return {"al_status": state, "al_code": 0}
+            sizes = {"input_size": 6, "output_size": 2 if state == 4 else 4} if state in (4, 8) else {}
+            return {"al_status": state, "al_code": 0, **sizes}
 
     channel = FakeRust()
     device = ethercat_backend.EthercatBackend()
@@ -1035,6 +1065,7 @@ def test_rust_request_state_routes_by_target_and_station_state():
     assert channel.requests == [(1, 4, 20)]
     assert (1, 0x0120, b"\x02\x00") in channel.writes
     assert states[0].state is EtherCatState.SAFE_OP and states[1].state is EtherCatState.SAFE_OP
+    assert (states[0].input_size, states[0].output_size, states[0].pdo_size_source) == (6, 2, "mapped")
 
     writes = list(channel.writes)
     states = device.request_state(2, EtherCatState.PRE_OP, 2_000_000)
@@ -1044,6 +1075,7 @@ def test_rust_request_state_routes_by_target_and_station_state():
 
     config = {"mode": "dc", "shift_us": 50, "assign_activate": 0x0300}
     device.request_state(None, EtherCatState.OP, 8_000_000, cycle_period_ms=4, sync={"1": config})
+    assert [(s.input_size, s.output_size) for s in device._slaves] == [(6, 4), (6, 4)]
     assert channel.requests[-2:] == [(1, 8, 4), (2, 8, 4)]
     assert channel.sync_requests[-2:] == [{"sync": config}, {}]
 

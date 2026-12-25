@@ -31,6 +31,10 @@ const OBJECT_NOT_FOUND: u32 = 0x06020000;
 pub struct AlStatus {
     al_status: u16,
     al_code: u16,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    input_size: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    output_size: Option<u16>,
 }
 
 impl AlStatus {
@@ -67,6 +71,7 @@ fn entries(direction: Option<&DirectionLayout>) -> LayoutEntries<'_> {
 
 struct Configured {
     address: u16,
+    fingerprint: crate::transport::Fingerprint,
     revision: u64,
     layout: SlaveLayout,
     source: &'static str,
@@ -204,6 +209,17 @@ impl ProcessDataSession {
             expected_wkc: configured.layout.expected_wkc(),
             outputs: entries(configured.layout.output.as_ref()),
             inputs: entries(configured.layout.input.as_ref()),
+        })
+    }
+
+    pub fn stop_station(
+        &self, channel: &mut Transport, position: i64, deadline: Instant,
+    ) -> Result<AlStatus, TransportError> {
+        let entry = self.stations.get(&position).filter(|entry| entry.ready)
+            .ok_or_else(|| TransportError::failed(format!("从站 {position} 未配置过程数据")))?;
+        let (al_status, al_code) = channel.stop_configured_station(position, entry.address, &entry.fingerprint, deadline)?;
+        Ok(AlStatus {
+            al_status, al_code, input_size: Some(entry.segment.input_length), output_size: Some(entry.segment.output_length),
         })
     }
 
@@ -371,7 +387,14 @@ impl ProcessDataSession {
             let _ = bus.cycle_transition(position, false, epoch);
             result
         })();
-        result.map_err(|mut error| {
+        result.map(|mut status| {
+            if matches!(target, SAFE_OP | OP) {
+                let segment = self.stations[&position].segment;
+                status.input_size = Some(segment.input_length);
+                status.output_size = Some(segment.output_length);
+            }
+            status
+        }).map_err(|mut error| {
             error.state = Some(details);
             error
         })
@@ -594,6 +617,7 @@ impl ProcessDataSession {
             Configured {
                 dc: None,
                 address: station.address,
+                fingerprint: channel.station_fingerprint(position)?,
                 revision: 0,
                 layout,
                 source,
@@ -853,6 +877,8 @@ impl<T: FrameExchange> Transition<'_, T> {
         AlStatus {
             al_status: self.details.al_status.unwrap(),
             al_code: self.details.al_code.unwrap(),
+            input_size: None,
+            output_size: None,
         }
     }
 
@@ -1041,6 +1067,7 @@ mod tests {
         session.stations.insert(1, Configured {
             dc: None,
             address: 0x1001,
+            fingerprint: channel.station_fingerprint(1).unwrap(),
             revision: 1,
             layout: SlaveLayout { output: None, input: None, diagnostics: vec![] },
             source: "sii",

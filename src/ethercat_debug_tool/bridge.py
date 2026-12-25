@@ -577,7 +577,10 @@ def _structured_error(
     session_id: int,
     snapshot: Any | None = None,
 ) -> dict[str, Any]:
-    if isinstance(exc, RustIsolationError):
+    if (method in {"auto_scan", "enumerate_adapters"} and isinstance(exc, EnvironmentError)
+            and not (Path(os.environ["SystemRoot"]) / "System32" / "Npcap" / "wpcap.dll").exists()):
+        code = "NPCAP_MISSING"
+    elif isinstance(exc, RustIsolationError):
         code = "ISOLATION_FAILED"
     elif isinstance(exc, BridgePreconditionError):
         code = "PRECONDITION"
@@ -629,6 +632,8 @@ def _structured_error(
         "method": method,
         "session_id": session_id,
     }
+    if code == "NPCAP_MISSING":
+        error["user_message"] = "未检测到 Npcap，请从 npcap.com 下载安装，再点“重新加载网卡”"
     if isinstance(exc, RustIsolationError):
         error["adapter_label"] = exc.adapter_label
     if isinstance(exc, StateRequestDisplayError):
@@ -1668,8 +1673,8 @@ class BridgeRuntime:
         if not positions:
             self._drain_rust_events()
             return self.slaves
-        first_error: BaseException | None = None
-        stopped: set[int] = set()
+        failed: list[int] = []
+        topology_errors: set[int] = set()
         for target_position in positions:
             try:
                 slaves = list(self._submit(
@@ -1677,21 +1682,30 @@ class BridgeRuntime:
                     MANUAL_STATE_REQUEST_TIMEOUT_US, timeout=60,
                     cycle_period_ms=20, write_position=target_position,
                 ))
-            except StaleMasterSession:
+            except (StaleMasterSession, TimeoutError):
                 raise
-            except BaseException as exc:
-                if first_error is None:
-                    first_error = exc
+            except Exception as exc:
+                logger.warning("Stopping slave %d: %s", target_position, exc)
+                failed.append(target_position)
+                if isinstance(exc, TopologyChangedError):
+                    topology_errors.add(target_position)
                 continue
-            stopped.add(target_position)
             self.master_state.states_updated(slaves)
             self._drain_rust_events()
-        self._cycle_positions.difference_update(stopped)
+        if failed:
+            slaves, failed = self._submit(
+                "force_stop_cycle", failed, topology_errors, MANUAL_STATE_REQUEST_TIMEOUT_US, bind_write=True,
+            )
+            self.master_state.states_updated(slaves)
+        self._cycle_positions.difference_update(positions)
         self._drain_rust_events()
-        if first_error is not None:
-            raise first_error
         if not self._cycle_positions and self.master_state.snapshot().cycle_running:
             self.master_state.cycle_stopped(self.slaves)
+        if failed:
+            stations = "、".join(map(str, failed))
+            message = f"周期通信已停止，未确认从站 {stations} 已切换到 SAFEOP，请检查连接"
+            self.master_state.cycle_error(message)
+            self.writer.event("cycle_fault", {"message": message, "positions": failed}, self.session_id)
         return self.slaves
 
     def _update_eeprom_info(self, position: int, **changes: Any) -> None:
@@ -1781,9 +1795,10 @@ class BridgeRuntime:
             if self._cycle_positions:
                 try:
                     self._stop_rust_cycle()
-                except BaseException as exc:
-                    self._fault_worker(f"断开前无法安全停止周期通信：{exc}")
-                    raise
+                except Exception as exc:
+                    if self._worker_stalled:
+                        raise
+                    failure = exc
             try:
                 result = self._submit("disconnect", timeout=90 if self._isolated else 15)
             except BaseException as exc:
@@ -2149,11 +2164,7 @@ class BridgeRuntime:
             )
             return {"applied": True, "data": data}
         if method == "stop_cycle":
-            try:
-                self._stop_rust_cycle()
-            except BaseException as exc:
-                self._fault_worker(f"周期通信无法安全停止：{exc}")
-                raise
+            self._stop_rust_cycle()
             self._publish_snapshot()
             return {"running": False, "slaves": self.slaves}
         if method == "bus_topology":

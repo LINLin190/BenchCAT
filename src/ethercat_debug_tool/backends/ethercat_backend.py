@@ -659,6 +659,9 @@ class EthercatBackend:
             state = EtherCatState(low) if low in {1, 2, 3, 4, 8} else info.state
             self._slaves[index] = replace(
                 info,
+                input_size=result.get("input_size", info.input_size),
+                output_size=result.get("output_size", info.output_size),
+                pdo_size_source="mapped" if "output_size" in result else info.pdo_size_source,
                 state=state,
                 raw_state=raw,
                 al_status=code,
@@ -776,6 +779,31 @@ class EthercatBackend:
             raise
         except Exception as exc:
             raise StateRequestFailure(request, exc) from exc
+
+    def force_stop_cycle(
+        self, failed: list[int], topology_errors: set[int], timeout_us: int,
+    ) -> tuple[list[SlaveInfo], list[int]]:
+        channel = self._passive
+        assert channel is not None
+        channel.cycle_stop()
+        unconfirmed = []
+        for position in failed:
+            if position in topology_errors:
+                try:
+                    status = channel.stop_station(position, timeout_us)
+                except PassiveDiscoveryError as exc:
+                    logger.warning("Unable to confirm SAFEOP for slave %d: %s", position, exc)
+                else:
+                    self._apply_rust_state_result(position, status, None)
+                    if not al_state_reached(status["al_status"], EtherCatState.SAFE_OP):
+                        unconfirmed.append(position)
+                    continue
+            info = self._slaves[position - 1]
+            self._slaves[position - 1] = _state_observation(
+                info, None, None, PassiveNoResponse(f"从站 {position} 状态未确认"),
+            )
+            unconfirmed.append(position)
+        return list(self._slaves), unconfirmed
 
     def clear_error(self, position: int, timeout_us: int) -> list[SlaveInfo]:
         if self._passive is None or not self._slaves:
@@ -964,7 +992,7 @@ class EthercatBackend:
         return result
 
     def _invalidate_mapping(self) -> None:
-        self._slaves = [
+        self._slaves[:] = [
             replace(info, pdo_size_source="cache")
             if info.pdo_size_source == "mapped" else info
             for info in self._slaves

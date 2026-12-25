@@ -11,7 +11,7 @@ const FMMU_COUNT: u16 = 0x0004;
 const FMMU_SIZE: usize = 16;
 const MAX_FMMUS: u8 = 16;
 
-type Fingerprint = Vec<(u16, Vec<u8>)>;
+pub(crate) type Fingerprint = Vec<(u16, Vec<u8>)>;
 
 #[derive(Clone)]
 struct Slave {
@@ -156,6 +156,47 @@ impl<T: FrameExchange> Transport<T> {
             Address::Position(_) => unreachable!(),
         }
     }
+
+    pub(crate) fn station_fingerprint(&self, position: i64) -> Result<Fingerprint, TransportError> {
+        self.topology.as_ref().and_then(|model| model.get(position))
+            .map(|slave| slave.fingerprint.clone()).ok_or_else(|| address_error(position))
+    }
+
+    // A missing downstream station invalidates the bus count. Allow only an
+    // OP -> SAFEOP write to a configured station still verified by AP and FP.
+    pub(crate) fn stop_configured_station(
+        &mut self, position: i64, adp: u16, fingerprint: &Fingerprint, deadline: Instant,
+    ) -> Result<(u16, u16), TransportError> {
+        let address = Address::Station { position, adp };
+        self.check_fingerprint(Address::Position(position), fingerprint)?;
+        self.check_fingerprint(address, fingerprint)?;
+        let mut requested = false;
+        loop {
+            let replies = self.read_many(FPRD, adp, &[(0x0130, 2), (0x0134, 2), (0x0141, 1), (0x0220, 2)], 60_000)?;
+            if replies.iter().any(|reply| reply.wkc != 1) {
+                return Err(address_error(position));
+            }
+            let status = u16::from_le_bytes(replies[0].data.as_slice().try_into().unwrap());
+            let code = u16::from_le_bytes(replies[1].data.as_slice().try_into().unwrap());
+            if !matches!(status & 0x0f, 1 | 2 | 3 | 4 | 8) {
+                return Err(TransportError::failed(format!("从站 {position} AL 状态无效（0x{status:04X}）")));
+            }
+            if status & 0x1f != 8 {
+                return Ok((status, code));
+            }
+            if Instant::now() >= deadline {
+                return Err(crate::runtime::cycle::transition_timeout(position));
+            }
+            if !requested && (replies[2].data[0] & 1 != 0 || replies[3].data[0] & 1 == 0) {
+                self.check_fingerprint(Address::Position(position), fingerprint)?;
+                self.check_fingerprint(address, fingerprint)?;
+                self.write_checked(address, 0x0120, &4u16.to_le_bytes(), None)?;
+                requested = true;
+            }
+            sleep(Duration::from_millis(1));
+        }
+    }
+
     pub fn invalidate_topology(&mut self) {
         self.topology = None;
         self.topology_generation += 1;
