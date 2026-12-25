@@ -158,14 +158,14 @@ function documentationText(text?: string): string {
     .replace(/读出值不保证。/g, "")
     .replace(/Read clears the EEE wake error counter\./gi, "读取会清除 EEE 唤醒错误计数器。")
     .replace(/write 0 unless the register-specific description explicitly requires another behavior; ignore reserved read values/gi, "除字段另有说明外，保留位写入为 0；不解释读出值。")
-    .replace(/LSB at lower ESC address for multi-byte ESC registers; coherent\/latch behavior is register-specific/gi, "小端字节序：低地址存放低字节。多字节一致性／锁存条件见具体寄存器说明。")
-    .replace(/System CSRs are DWORD-oriented; HBI\/SPI bridge performs documented byte\/word assembly\/disassembly/gi, "本地系统 CSR 按 DWORD 定义；HBI/SPI 的字节／字访问按接口规则组装。")
-    .replace(/16-bit PHY register semantics; access through MII\/MMD management path/gi, "16 位 PHY 寄存器，通过 MII/MMD 管理路径访问。")
-    .replace(/LSB at lower ESC address; multi-byte transaction ordering is register-specific/gi, "低地址存放低字节；多字节访问顺序见具体寄存器说明。")
-    .replace(/LSB at lower (?:ESC|EtherCAT Core) address/gi, "低地址存放低字节。")
-    .replace(/Read low byte\/low part first; this latches upper bits for a consistent 64-bit snapshot\./gi, "先读取低字节／低半部，锁存高位以取得一致的 64 位快照。")
-    .replace(/for registers with snapshot-latch semantics, read the low byte\/low part first\./gi, "对具有快照锁存语义的寄存器，先读取低字节／低半部。")
-    .replace(/byte-addressed memory; (?:EtherCAT\/PDI application endianness is protocol-specific|application data endianness is protocol\/application-defined)/gi, "按字节寻址；应用数据字节序由协议／应用定义。")
+    .replace(/LSB at lower ESC address for multi-byte ESC registers; coherent\/latch behavior is register-specific/gi, "小端字节序：低地址存放低字节。多字节一致性 / 锁存条件见具体寄存器说明。")
+    .replace(/System CSRs are DWORD-oriented; HBI\/SPI bridge performs documented byte\/word assembly\/disassembly/gi, "本地系统 CSR 按 DWORD 定义；HBI / SPI 的字节 / 字访问按接口规则组装")
+    .replace(/16-bit PHY register semantics; access through MII\/MMD management path/gi, "16 位 PHY 寄存器，通过 MII / MMD 管理路径访问")
+    .replace(/LSB at lower ESC address; multi-byte transaction ordering is register-specific/gi, "低地址存放低字节；多字节访问顺序见具体寄存器说明")
+    .replace(/LSB at lower (?:ESC|EtherCAT Core) address/gi, "低地址存放低字节")
+    .replace(/Read low byte\/low part first; this latches upper bits for a consistent 64-bit snapshot\./gi, "先读取低字节 / 低半部，锁存高位以取得一致的 64 位快照")
+    .replace(/for registers with snapshot-latch semantics, read the low byte\/low part first\./gi, "对具有快照锁存语义的寄存器，先读取低字节 / 低半部")
+    .replace(/byte-addressed memory; (?:EtherCAT\/PDI application endianness is protocol-specific|application data endianness is protocol\/application-defined)/gi, "按字节寻址；应用数据字节序由协议 / 应用定义")
     .replace(/^field-defined$/i, "按各字段定义").replace(/^EEPROM-configurable$/i, "可由 EEPROM 配置")
     .replace(/Configuration registers with r\/\(w\) are writable only while this SyncManager is disabled \(\+0x6\[0\]=0\)\./gi, "仅在对应 SyncManager 通道禁用（激活寄存器 bit0=0）时允许修改配置。");
 }
@@ -177,7 +177,7 @@ function canRead(definition: RegisterDefinition): boolean {
 
 /** Use actionable messages for failed register operations. */
 function failureText(error: unknown): string {
-  return error instanceof BridgeRequestError ? error.message : "操作未完成，请检查从站连接。";
+  return error instanceof BridgeRequestError ? error.message : "操作未完成，请检查连接后重试";
 }
 
 /** Secondary information stays available without filling the default workspace. */
@@ -1319,19 +1319,19 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
         <Stack direction="row" useFlexGap spacing={1} alignItems="flex-start">
           <TextField className="label-left" label="地址（HEX）" size="small" value={rawAddress} disabled={controlsBlocked} error={rawNumericAddress === undefined}
             slotProps={{ input: { endAdornment: rawNumericAddress === undefined && <span className="field-error">请输入 0000–FFFF</span> } }}
-            onChange={(event) => { setRawAddress(event.target.value); setRawResult(undefined); setRawError(""); setRawWriteWkc(undefined); setRawReadWkc(undefined); }}
+            onChange={(event) => { setRawAddress(event.target.value); setRawWriteInput(""); setRawResult(undefined); setRawError(""); setRawWriteWkc(undefined); setRawReadWkc(undefined); }}
             onKeyDown={(event) => { if (event.key === "Enter") void readRaw(); }} inputProps={{ className: "mono" }} sx={{ flex: 1 }} />
           <TextField className="label-left" label="长度（B）" size="small" type="number" value={rawSize || ""} disabled={controlsBlocked} error={Boolean(rawSizeError)}
             slotProps={{ input: { endAdornment: rawSizeError && <span className="field-error" title="须为 1–256 B，地址不能越界">{rawSizeError}</span> } }}
-            onChange={(event) => { setRawSize(Number(event.target.value)); setRawResult(undefined); setRawError(""); setRawWriteWkc(undefined); setRawReadWkc(undefined); }} inputProps={{ min: 1, max: 256, step: 1 }} sx={{ width: 164, "& .MuiInputBase-adornedEnd": { pr: 0.75 }, "& input": { pr: 0.5 } }} />
+            onChange={(event) => { setRawSize(Number(event.target.value)); setRawWriteInput(""); setRawResult(undefined); setRawError(""); setRawWriteWkc(undefined); setRawReadWkc(undefined); }} inputProps={{ min: 1, max: 256, step: 1 }} sx={{ width: 164, "& .MuiInputBase-adornedEnd": { pr: 0.75 }, "& input": { pr: 0.5 } }} />
         </Stack>
         <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={1} sx={{ minHeight: 28 }}>
           <Typography noWrap fontSize={11} color="text.secondary">{rawDefinition ? registerDisplayName(rawDefinition) : "ESC 直接读写"}</Typography>
-          {rawDefinition && <Button className="text-action-end" size="small" sx={{ flexShrink: 0 }} disabled={controlsBlocked} onClick={() => {
+          {rawDefinition && <button type="button" className="data-link raw-register-link" disabled={controlsBlocked} onClick={() => {
             setRawOpen(false); changeView("all"); setGroup(referenceGroups.includes(functionGroup(rawDefinition)) ? functionGroup(rawDefinition) : ""); setQuery(hex(rawDefinition.address));
             if (rawDefinition.is_reserved) setShowReservedAddresses(true);
             setAnimateDetails(true); void selectDefinition(rawDefinition);
-          }}>打开此寄存器</Button>}
+          }}>打开此寄存器</button>}
         </Stack>
         <Stack direction="row" spacing={1.25} alignItems="flex-start">
           <TextField className="label-left" label="读取值" size="small" multiline maxRows={4} value={rawResult ? spaceHexValue(formatRawValue(rawResult.data, rawFormat)) : ""} placeholder="—" InputLabelProps={{ shrink: true }}
@@ -1351,12 +1351,12 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
           {(rawError || rawHint) && <Typography noWrap role={rawError ? "alert" : undefined} title={rawError} fontSize={11} color={rawError ? "error.main" : "text.secondary"} sx={{ gridArea: "1 / 1" }}>{rawError || rawHint}</Typography>}
         </Box>
         <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1} sx={{ pt: 1.25, borderTop: 1, borderColor: "divider" }}>
-          <Typography fontSize={11} color="text.secondary">Enter 写入 · 写入后自动读取一次</Typography>
+          <Typography fontSize={11} color="text.secondary">地址框按 Enter 读取，写入框按 Enter 写入并回读</Typography>
           {(rawWriteWkc !== undefined || rawReadWkc !== undefined) && <Typography fontSize={11} color="text.secondary" className="mono">{rawWriteWkc !== undefined ? `写入 WKC：${rawWriteWkc ?? "—"} · ` : ""}读取 WKC：{rawReadWkc ?? "—"}</Typography>}
         </Stack>
       </Stack></DialogContent>
     </Dialog>
-    <Dialog open={Boolean(watchConfirm)} onClose={() => setWatchConfirm(undefined)} fullWidth maxWidth="xs"><DialogTitle>加入监视</DialogTitle><DialogContent><Typography fontSize={13}>{watchConfirm && `${registerDisplayName(watchConfirm)}：${readDescription(watchConfirm)}`} 开始监视后会按所选周期重复读取。</Typography></DialogContent><DialogActions><Button onClick={() => setWatchConfirm(undefined)}>取消</Button><Button variant="contained" onClick={() => { if (watchConfirm && canRead(watchConfirm)) setPinned((current) => current.some((item) => definitionKey(item) === definitionKey(watchConfirm)) ? current : [...current, watchConfirm]); setWatchConfirm(undefined); }}>加入监视</Button></DialogActions></Dialog>
+    <Dialog open={Boolean(watchConfirm)} onClose={() => setWatchConfirm(undefined)} fullWidth maxWidth="xs"><DialogTitle>加入监视</DialogTitle><DialogContent><Typography fontSize={13}>{watchConfirm && `${registerDisplayName(watchConfirm)}：${readDescription(watchConfirm)}`} 开始监视后会按所选周期重复读取</Typography></DialogContent><DialogActions><Button onClick={() => setWatchConfirm(undefined)}>取消</Button><Button variant="contained" onClick={() => { if (watchConfirm && canRead(watchConfirm)) setPinned((current) => current.some((item) => definitionKey(item) === definitionKey(watchConfirm)) ? current : [...current, watchConfirm]); setWatchConfirm(undefined); }}>加入监视</Button></DialogActions></Dialog>
     <Dialog open={resetConfirm} onClose={() => { if (!writing) setResetConfirm(false); }}><DialogTitle>复位 ESC</DialogTitle><DialogContent><Alert severity="warning">复位会中断该从站及其后从站的通信，完成后自动重新扫描。从站程序的 ESC 设置会被清除，之后进不了 OP 时请重启从站</Alert></DialogContent><DialogActions><Button disabled={writing} onClick={() => setResetConfirm(false)}>取消</Button><Button color="error" variant="contained" disabled={controlsBlocked} onClick={async () => {
       if (!slave) return;
       const requestedContext = context; setWriting(true); changeView("pause");

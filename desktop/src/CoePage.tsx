@@ -802,7 +802,7 @@ export function CoePage({ slave, busy, scanning, notify, run, actionsHost, cache
       <Card className="data-list" variant="outlined">
         <div className="data-scroll" ref={list}>
           {empty ? <div className="pdo-empty">{empty}
-            {bit !== undefined && cache?.dictionaryError && <div><Button size="small" variant="text" onClick={loadDictionary}>重试</Button></div>}
+            {bit !== undefined && cache?.dictionaryError && <div><Button size="small" variant="outlined" sx={{ mt: 1.5 }} onClick={loadDictionary}>重试</Button></div>}
           </div> : <table className="data-table coe-table" data-details={Boolean(view.selected)}>
             <colgroup><col style={{ width: monitor || view.selected ? 98 : 106 }} /><col /><col style={{ width: monitor && view.selected ? 248 : 276 }} />
               {!view.selected && (comparing ? <col style={{ width: 316 }} /> : <><col style={{ width: 80 }} /><col style={{ width: 116 }} /></>)}</colgroup>
@@ -816,7 +816,10 @@ export function CoePage({ slave, busy, scanning, notify, run, actionsHost, cache
             </tr></thead>
             <tbody>{rows.length ? rows : <tr><td className="pdo-empty" colSpan={view.selected ? 3 : comparing ? 4 : 5}>
               {monitor && !watched.length ? "在对象详情中加入监视"
-                : comparing && !differences.size && !failed.size && !query ? comparisonResult(baselineIds, displayedValues) : "没有匹配的对象"}
+                : comparing && differences.size > 0 && (category !== 0 || query) ? <>
+                  当前筛选下没有差异
+                  <div><button type="button" className="data-link" onClick={() => setView({ ...view, category: 0, search: "", collapsed: new Set() })}>查看全部差异</button></div>
+                </> : comparing && !differences.size && !failed.size && !query ? comparisonResult(baselineIds, displayedValues) : "没有匹配的对象"}
             </td></tr>}</tbody>
           </table>}
         </div>
