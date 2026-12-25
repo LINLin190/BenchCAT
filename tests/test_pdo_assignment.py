@@ -7,7 +7,7 @@ from ethercat_debug_tool.backends.mock import MockBackend
 from ethercat_debug_tool.backends.passive_discovery import PassiveMediaDisconnected
 from ethercat_debug_tool.backends.rust_bus import RustCoeInfoUnavailable, RustNotSent, RustSdoAbort
 from ethercat_debug_tool.bridge import BridgeRuntime, _json_value, _structured_error
-from ethercat_debug_tool.esi import EsiParser
+from ethercat_debug_tool.esi import EsiParser, EsiPdo
 from ethercat_debug_tool.master_state import StaleMasterSession
 from ethercat_debug_tool.models import EtherCatState
 
@@ -104,6 +104,22 @@ def test_slot_presets_and_live_mappings_without_sdo_info(runtime, servo_esi, mon
     assert result["rx"]["assigned"] == [0x1600, 0x1610]
     error = failure(app, expected_rx=[0x1600, 0x1610])
     assert "状态字" in error["user_message"] and error["details"]["blocked"] == "drive"
+    assert not backend.events
+
+
+def test_revision_fallback_keeps_names_but_checks_live_pdo_conflicts(runtime, monkeypatch):
+    app, backend = runtime
+    objects = backend.read_coe_dictionary(1)
+    next(obj for obj in objects if obj["index"] == 0x1600)["name"] = ""
+    monkeypatch.setattr(backend, "read_coe_dictionary", lambda _: objects)
+    device = Mock(slots=(), objects=(), tx_pdos=(), rx_pdos=(EsiPdo(0x1600, "Old Rx", 2, (), flags=1),))
+    monkeypatch.setattr(app, "_matching_esi_device_with_exact", lambda _: (device, False))
+    options = app.dispatch("pdo_options", {"position": 1})
+    assert not options["exclusions_known"]
+    assert options["rx"]["pdos"][0]["name"] == "Old Rx"
+    assert [pdo["excludes"] for pdo in options["rx"]["pdos"]] == [[0x1601], [0x1600]]
+    assert not options["rx"]["pdos"][0]["mandatory"]
+    assert "不能同时" in failure(app, rx=[0x1600, 0x1601])["user_message"]
     assert not backend.events
 
 

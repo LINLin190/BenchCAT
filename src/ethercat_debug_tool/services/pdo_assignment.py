@@ -81,7 +81,7 @@ def _direction(
             raise PdoError(f"无法读取已分配的 PDO 0x{index:04X}")
 
     conflicts = {i: set() for i in mappings}
-    if device is None:
+    if not exact:
         # Some slaves accept alternatives of the same data together and then compute a wrong length.
         contents = {i: {value >> 8 for value in mapping if value >> 16} for i, mapping in mappings.items()}
         for index, content in contents.items():
@@ -94,7 +94,7 @@ def _direction(
             definitions.extend(group)
             others = indices - {pdo.index for pdo in group}
             for pdo in group:
-                if pdo.index in mappings:
+                if exact and pdo.index in mappings:
                     conflicts[pdo.index].update(others & mappings.keys())
     definitions.extend(direct)
     mandatory = set()
@@ -102,7 +102,7 @@ def _direction(
     entry_names = {}
     by_object = {}
     for pdo in definitions:
-        if pdo.index in mappings:
+        if exact and pdo.index in mappings:
             if pdo.flags & 1:
                 mandatory.add(pdo.index)
             for other in pdo.excludes:
@@ -163,7 +163,7 @@ def read_options(
                 preset = {key: [p.index for p in getattr(module, key)] for key in ASSIGNMENT}
                 if any(preset.values()) and all(set(preset[k]) <= available[k] for k in ASSIGNMENT):
                     presets.append({"name": module.name, **preset})
-    return {**options, "presets": presets, "exclusions_known": device is not None}
+    return {**options, "presets": presets, "exclusions_known": exact}
 
 
 def validate_changes(options: dict[str, Any], params: dict[str, Any]) -> dict[int, list[int]]:
