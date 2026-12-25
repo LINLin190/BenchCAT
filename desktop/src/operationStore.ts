@@ -106,8 +106,9 @@ export const operationStore = {
   },
   nextPage() {
     pageGeneration += 1;
-    // The topology belongs to the bus session and is shared by several pages.
-    this.invalidate("PAGE_CHANGED", "页面已切换，当前操作已停止", (op) => !op.mutating && op.pageGeneration < pageGeneration && op.method !== "bus_topology");
+    // Adapter discovery and topology belong to the bus, not the current page.
+    this.invalidate("PAGE_CHANGED", "页面已切换，当前操作已停止", (op) => !op.mutating && op.pageGeneration < pageGeneration
+      && !["bus_topology", "scan", "auto_scan", "enumerate_adapters"].includes(op.method));
   },
   begin(method: string, watch = false) {
     const spec = specs[method];

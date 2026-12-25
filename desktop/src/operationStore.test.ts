@@ -45,6 +45,14 @@ describe("operation store lifecycle boundaries", () => {
     expect(operationStore.get(scan.id)?.phase).toBe("failed");
   });
 
+  it.each(["scan", "auto_scan", "enumerate_adapters"])("keeps %s active when changing pages", method => {
+    const request = operationStore.begin(method);
+    operationStore.transition(request.id, "running");
+    operationStore.nextPage();
+    expect(operationStore.get(request.id)?.phase).toBe("running");
+    expect(operationStore.activitySnapshot()).toMatchObject({ hardwareBusy: true, scanning: method !== "enumerate_adapters" });
+  });
+
   it("invalidates the old page request but not a request started after navigation", () => {
     const oldRequest = operationStore.begin("register_catalog");
     operationStore.transition(oldRequest.id, "running");
