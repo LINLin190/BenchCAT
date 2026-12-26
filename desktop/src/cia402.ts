@@ -56,7 +56,7 @@ export function cia402BitNames(index?: number, mode?: number): string[] | undefi
     return names;
   }
   if (index === 0x6041) {
-    const names = ["准备开启", "已开启", "运行使能", "故障", "电压使能", "快速停止",
+    const names = ["准备开启", "已开启", "运行使能", "故障", "电压使能", "快速停止（0 有效）",
       "开启禁止", "警告", "厂商定义", "远程", "目标到达", "内部限位",
       "模式相关", "模式相关", "厂商定义", "厂商定义"];
     if (mode === 1) names.splice(12, 2, "设定点确认", "跟随误差");

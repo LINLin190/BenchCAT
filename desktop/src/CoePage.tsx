@@ -249,7 +249,7 @@ function AddressAccess({ blocked, write, read }: {
       disabled={busy} error={sub === undefined} onKeyDown={event => submitOnEnter(event, () => request(false))}
       InputProps={{ startAdornment: prefix, endAdornment: sub === undefined && <span className="field-error" title="输入 1–2 位十六进制数">1–2 位</span> }}
       onChange={event => { setSubindex(event.target.value.trim().replace(/^0x/i, "")); setData(""); }} inputProps={{ className: "mono" }} />
-    <TextField className="label-left" label="数据（十六进制）" size="small" fullWidth value={data} disabled={busy}
+    <TextField className="label-left" label="原始字节（HEX）" size="small" fullWidth value={data} disabled={busy}
       error={Boolean(dataError)} onKeyDown={event => submitOnEnter(event, () => request(true))}
       InputProps={{ endAdornment: dataError && <span className="field-error" title={dataError}>{dataError}</span> }}
       onChange={event => setData(event.target.value)} inputProps={{ className: "mono" }} />
