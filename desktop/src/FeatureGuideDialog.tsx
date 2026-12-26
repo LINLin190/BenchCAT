@@ -450,16 +450,16 @@ function OverviewContent() {
     <text x="600" y="285" fontSize="12.5" fontWeight="600">EEPROM 诊断</text>
     {[
       ["EEPROM 读取", "正常", "0x0502 = 0x0081"],
-      ["CRC 校验", "正确", "0x9D"],
       ["EEPROM 加载", "已加载", "0x0110 = 0x5A37"],
       ["XML 设备信息", "正常", "声明容量 2048 B"],
+      ["CRC 校验", "正确", "0x9D"],
     ].map(([name, result, detail], i) => {
       const ry = 321 + i * 27.6;
       return <g key={name}>
         <text x="600" y={ry} fontSize="11" fill="var(--bc-ink-3)">{name}</text>
         <circle cx="758" cy={ry - 4} r="3.2" fill="var(--bc-ok-led)" />
         <text x="767" y={ry} fontSize="11">{result}</text>
-        <text className={i === 3 ? undefined : "guide-mono"} x="834" y={ry} fontSize="10" fill="var(--bc-ink-3)">{detail}</text>
+        <text className={i === 2 ? undefined : "guide-mono"} x="834" y={ry} fontSize="10" fill="var(--bc-ink-3)">{detail}</text>
         {i < 3 && <path d={`M600 ${ry + 9.5}H932`} stroke="var(--bc-line-soft)" />}
       </g>;
     })}

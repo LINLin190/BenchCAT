@@ -25,7 +25,7 @@ export function OverviewEeprom({ slave, profile, disabled, onFlash, onReset }: {
   const { family, prefix, type, read, crc, load, info, rows, tag, action } = eepromDiagnostics(slave, profile);
   const status = decodeEepromStatus(slave.eeprom_status, family);
   const disclosure = useDisclosure("详情", "eeprom-details");
-  const checks = { "EEPROM 类型": type, "EEPROM 读取": read, "CRC 校验": crc, "EEPROM 加载": load, "XML 设备信息": info };
+  const checks = { "EEPROM 类型": type, "EEPROM 读取": read, "EEPROM 加载": load, "XML 设备信息": info, "CRC 校验": crc };
 
   return <>
     <Card variant="outlined" className="ov-diagnostic-card">
