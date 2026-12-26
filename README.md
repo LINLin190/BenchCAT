@@ -95,7 +95,7 @@ pnpm dev
 | 操作系统 | Windows 10/11 x64 |
 | Node.js | 20 或更新版本，配合 pnpm 或 Corepack |
 | Python | 3.11 或更新版本 |
-| Rust | MSVC 工具链 |
+| Rust | MSVC 工具链；打包还需要 32 位目标：`rustup target add i686-pc-windows-msvc` |
 | WebView | Windows WebView2 |
 | Npcap | 1.88 或更新版本，并启用 **WinPcap API-compatible Mode** |
 | 网卡建议 | 使用不承载普通网络业务的独立 EtherCAT 网卡 |

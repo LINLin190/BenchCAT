@@ -28,6 +28,7 @@
   },
   "bundle": {
     "active": true,
+    "publisher": "BenchCAT",
     "createUpdaterArtifacts": true,
     "targets": ["nsis"],
     "resources": {
@@ -42,7 +43,9 @@
     "windows": {
       "nsis": {
         "installerIcon": "icons/windows_desktop_shortcut.ico",
+        "template": "nsis/installer.nsi",
         "installerHooks": "nsis/installer-hooks.nsh",
+        "customLanguageFiles": { "SimpChinese": "nsis/SimpChinese.nsh" },
         "languages": ["SimpChinese"],
         "displayLanguageSelector": false
       }

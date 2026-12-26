@@ -32,7 +32,7 @@ Open **Settings → General** to configure communication and display preferences
 Hardware communication requires:
 
 - Windows 10/11 x64;
-- Node.js 20 or newer, pnpm/Corepack, Rust MSVC, and WebView2 for source builds;
+- Node.js 20 or newer, pnpm/Corepack, Rust MSVC (packaging also needs `rustup target add i686-pc-windows-msvc`), and WebView2 for source builds;
 - Python 3.11 or newer;
 - Npcap 1.88 or newer with **WinPcap API-compatible Mode** enabled;
 - administrator/raw-packet access to the selected adapter;
