@@ -38,8 +38,16 @@ it("groups continuous channels before filtering without crossing gaps, PDOs or i
     changed[3] = { ...changed[3], ...split };
     const rows = pdoRows(changed, "");
     expect(rows.every(row => !row.channels)).toBe(true);
-    expect(rows).toHaveLength(split.index === 0 ? 6 : 7);
+    expect(rows).toHaveLength(7);
   }
+});
+
+it("lists padding as its own row and leaves it out of a search", () => {
+  const entry: PdoEntry = { direction: "tx", pdo_index: 0x1A00, index: 0x6061, subindex: 0, name: "Mode", data_type: "SINT", bit_offset: 80, bit_length: 8 };
+  const padding: PdoEntry = { ...entry, index: 0, name: "", data_type: "", bit_offset: 88 };
+  expect(pdoRows([entry, padding], "")).toEqual([{ entries: [entry], channels: false }, { entries: [padding], channels: false }]);
+  expect(pdoRows([entry, padding], "mode")).toEqual([{ entries: [entry], channels: false }]);
+  expect(pdoRows([padding], "0")).toEqual([]);
 });
 
 it("decodes the index, subindex and length including zero and padding", () => {

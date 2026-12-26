@@ -472,6 +472,8 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .value-row:focus-visible, .pdo-channel:focus-visible { outline: 1px solid var(--bc-accent); outline-offset: -1px; }
 .data-row .data-name { color: var(--bc-ink); font-size: 13px; }
 .data-row .pdo-index { color: var(--bc-ink); }
+.pdo-padding td, .pdo-padding:hover { background: none; }
+.data-row.pdo-padding td { color: var(--bc-ink-4); }
 .data-table .channel-row td { padding-right: 0; }
 .data-table .channel-row td + td { padding-left: 2px; }
 .pdo-channels { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); padding-right: 10px; }

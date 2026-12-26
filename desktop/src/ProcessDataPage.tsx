@@ -37,11 +37,15 @@ function stringMode(entry: PdoEntry): StringMode | undefined {
   return entry.data_type === "STRING" ? "ascii" : entry.data_type === "OCTET_STRING" || entry.data_type === "WSTRING" ? "octets" : undefined;
 }
 
+/** Padding (index 0) keeps its place in the full list; a search leaves it out. */
 export function pdoRows(entries: PdoEntry[], query: string, details = false) {
   const rows: { entries: PdoEntry[]; channels: boolean }[] = [];
   for (let i = 0; i < entries.length;) {
     const first = entries[i++];
-    if (!first.index) continue;
+    if (!first.index) {
+      if (!query) rows.push({ entries: [first], channels: false });
+      continue;
+    }
     const run = [first];
     if (first.bit_length === 1) {
       while (i < entries.length) {
@@ -266,7 +270,7 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navi
   const details = Boolean(view.selected || assigning);
   const inputs = view.category === 2 ? [] : pdoRows(mapping?.tx ?? [], query, details);
   const outputs = view.category === 1 ? [] : pdoRows(mapping?.rx ?? [], query, details);
-  const visible = [...inputs, ...outputs].flatMap(row => row.entries);
+  const visible = [...inputs, ...outputs].flatMap(row => row.entries).filter(entry => entry.index);
   const selected = visible.find(entry => pdoId(entry) === view.selected);
   const columns = details ? 3 : 6;
   useEffect(() => {
@@ -337,6 +341,10 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navi
               <td className="mono pdo-index">{entryIndex(entry)}{last !== entry && `–${hex(last.subindex, 2).slice(2)}`}</td>
               <td colSpan={columns - 1}><div className="pdo-channels">{entries.map(item =>
                 <ValueEditor key={pdoId(item)} {...editor(item)} tile={item.name || entryIndex(item)} />)}</div></td>
+            </tr> : !entry.index ? <tr className="data-row pdo-padding">
+              <td /><td>填充</td><td />
+              {!details && <><td /><td className="mono data-number">{byteBits(entry.bit_offset)}</td>
+                <td className="data-number">{entry.bit_length} 位</td></>}
             </tr> : <ValueEditor {...editor(entry)}
               before={<><td className="mono pdo-index">{entryIndex(entry)}</td>
                 <td className="data-name" title={entry.name}>{entry.name || "—"}</td></>}
@@ -385,7 +393,7 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navi
           </table>
         </div>
         <footer className="data-footer"><span>{visible.length} 项</span>
-          <span>{alError ? "本站未参与周期通信" : `通信周期 ${running ? period ? `${period / 1000} ms` : "—" : "未运行"}`}</span></footer>
+          <span>{inCycle ? `通信周期 ${period ? `${period / 1000} ms` : "—"}` : !running && "周期通信未运行"}</span></footer>
       </Card>
       <RegisterDetailsPanel open={!!selected || assigning} animate={animate}>{assigning
         ? <PdoAssignment assignment={assignment} state={knownState} alError={alError} busy={busy || !mapping} {...drive} onControl={onControl} />
