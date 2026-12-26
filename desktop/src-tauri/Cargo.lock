@@ -124,6 +124,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "tauri-winres",
  "windows",
  "windows-sys 0.59.0",
 ]
