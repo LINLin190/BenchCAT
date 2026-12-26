@@ -1653,9 +1653,10 @@ def test_eeprom_reset_rejects_other_cyclic_stations_before_write(monkeypatch, me
     runtime._apply_worker_events([
         WorkerEvent("cycle_members", {"period_ms": 10, "positions": [3, 1]}, runtime.session_id),
     ])
-    monkeypatch.setattr(runtime, "_submit", lambda *args, **kwargs: pytest.fail("Unexpected hardware request"))
     try:
-        with pytest.raises(bridge.BridgePreconditionError) as caught:
+        # Only the rejected command must stay silent; closing the runtime still leaves OP.
+        with monkeypatch.context() as patch, pytest.raises(bridge.BridgePreconditionError) as caught:
+            patch.setattr(runtime, "_submit", lambda *args, **kwargs: pytest.fail("Unexpected hardware request"))
             runtime.dispatch(method, {"position": 2, "auto_reset": True})
         error = _structured_error(
             caught.value, request_id=1, method=method, spec=load_command_registry().require(method),
