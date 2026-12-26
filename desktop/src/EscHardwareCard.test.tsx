@@ -18,8 +18,10 @@ describe("hardware scan snapshot card", () => {
 
   it("shows F28P65 capabilities without decoding ET1100 pins", () => {
     expandDetails();
-    const html = renderToStaticMarkup(<EscHardwareCard slave={{ ...slave, chip_model: "F28P65", esc_hardware: "01 00 00 00 00 00 00 00" }} profile="F28P65" />);
-    expect(html).toContain("0x0000000000000001");
+    const html = renderToStaticMarkup(<EscHardwareCard slave={{ ...slave, chip_model: "F28P65", esc_info: "91 00 00 00 08 08 10 0F CC 01", esc_hardware: "01 00 00 00 00 00 00 00" }} profile="F28P65" />);
+    expect(html).toContain("0x0001");
+    expect(html).not.toContain("0x0000000000000001");
+    for (const value of ["F28P65 内置 ESC", "过程数据 RAM 16 KB", "端口 0 · 1：MII；端口 2 · 3：未实现", "0x01CC"]) expect(html).toContain(value);
     expect(html).toContain("ESC IP 核产品标识");
     expect(html).toContain("端口 0 · 1");
     expect(html).toContain("MII");
@@ -64,6 +66,13 @@ describe("hardware scan snapshot card", () => {
     expect(html.indexOf(">Chip ID<")).toBeLessThan(html.indexOf(">芯片版本<"));
   });
 
+  it("still lists the ESC information when the hardware ID could not be read", () => {
+    expandDetails();
+    const html = renderToStaticMarkup(<EscHardwareCard slave={{ ...slave, esc_info: "C0 02 00 00 03 04 04 0F CC 01", esc_hardware: null, esc_hardware_error: "timeout" }} profile="LAN9253" />);
+    expect(html).toContain("无法读取硬件信息");
+    expect(html).toContain("Microchip LAN925x");
+    expect(html).toContain("过程数据 RAM 4 KB");
+  });
   it("keeps failures and unavailable scan data distinct from zero", () => {
     const html = renderToStaticMarkup(<EscHardwareCard slave={{ ...slave, esc_hardware: null, esc_hardware_error: "timeout" }} profile="LAN9253" />);
     expect(html).toContain("无法读取硬件信息");

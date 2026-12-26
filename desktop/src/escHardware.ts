@@ -17,6 +17,33 @@ export interface HardwareField {
   reserved: boolean;
 }
 
+/** ESC information 0x0000–0x0009, read at scan. Sources: Beckhoff Section II §2.1; Microchip DS00001909C §12.14.1–8. */
+export function decodeEscInfo(raw: string | null | undefined): HardwareField[] {
+  const bytes = raw?.trim().split(/\s+/).map(part => parseInt(part, 16)) ?? [];
+  if (bytes.length !== 10 || bytes.some(Number.isNaN)) return [];
+  const hex = (value: number, digits = 2) => `0x${value.toString(16).toUpperCase().padStart(digits, "0")}`;
+  const [type, revision, , , fmmus, sms, ram, descriptor] = bytes;
+  const features = bytes[8] | (bytes[9] << 8);
+  const has = (bit: number) => Boolean(features & (1 << bit));
+  const ports = ["未实现", "未配置", "EBUS", "MII"].map((name, kind) => {
+    const list = [0, 1, 2, 3].filter(port => ((descriptor >> (port * 2)) & 3) === kind);
+    return list.length ? `端口 ${list.join(" · ")}：${name}` : "";
+  }).filter(Boolean).reverse().join("；");
+  const supported = [has(2) ? `${has(3) ? 64 : 32} 位 DC` : "无 DC", has(5) && "EBUS 增强链路检测", has(6) && "MII 增强链路检测",
+    has(7) && "FCS 错误单独计数", has(8) && "增强 SYNC 激活", has(9) && "不支持 LRW", has(10) && "不支持 BRW / APRW / FPRW",
+    has(11) && "FMMU / SM 固定配置"].filter(Boolean).join(" · ");
+  return [
+    ["0x0000", "Type", hex(type), ({ 0x11: "ET1100", 0x91: "F28P65 内置 ESC", 0xC0: "Microchip LAN925x" } as Record<number, string>)[type] ?? "ESC 类型"],
+    ["0x0001", "Revision", hex(revision), "修订版本"],
+    ["0x0002–0x0003", "Build", hex(bytes[2] | (bytes[3] << 8), 4), "构建版本"],
+    ["0x0004", "FMMUs supported", `${fmmus}`, "FMMU 数量"],
+    ["0x0005", "SyncManagers supported", `${sms}`, "SM 数量"],
+    ["0x0006", "RAM Size", `${ram}`, `过程数据 RAM ${ram} KB`],
+    ["0x0007", "Port Descriptor", hex(descriptor), ports],
+    ["0x0008–0x0009", "ESC Features", hex(features, 4), supported],
+  ].map(([location, name, value, meaning]) => ({ location, name, value, meaning, reserved: false }));
+}
+
 /** Shared with ProfileRegistry. Sources: Beckhoff Section II §2.50.2;
  * Microchip DS00001909C §7.1/12.14.94, DS00003421B §3.2/11.16.95.
  * CHIPMODE selects ports, not the PDI. Never coerce the whole ID to Number. */
@@ -30,8 +57,9 @@ export function decodeEscHardware(profile: string, raw: string) {
   // Beckhoff Section II §2.16.4.1 defines one 64-bit ID, without revision or strap subfields.
   if (family === "F28P65") {
     const field = definitions.F28P65[0];
-    return { family, bytes: parts.map(part => part.toUpperCase()), value, mismatch: false,
-      fields: [{ location: "0x0E00–0x0E07", name: field.name, value, meaning: field.description, reserved: field.reserved }] };
+    const id = `0x${value.slice(2).replace(/^0+/, "").padStart(4, "0")}`;
+    return { family, bytes: parts.map(part => part.toUpperCase()), value: id, mismatch: false,
+      fields: [{ location: "0x0E00–0x0E07", name: field.name, value: id, meaning: field.description, reserved: field.reserved }] };
   }
   const bytes = parts.map((part) => parseInt(part, 16));
   const numeric = BigInt(value);

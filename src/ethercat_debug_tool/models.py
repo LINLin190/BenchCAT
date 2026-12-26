@@ -62,6 +62,7 @@ class SlaveInfo:
     raw_state: int | None = None
     pdi_type: int | None = None
     pdo_size_source: str = "mapped"
+    esc_info: str | None = None
     esc_hardware: str | None = None
     esc_hardware_error: str | None = None
     eeprom_status: int | None = None

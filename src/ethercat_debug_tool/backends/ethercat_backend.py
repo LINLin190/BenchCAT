@@ -388,6 +388,7 @@ class EthercatBackend:
             raw_state=item.state,
             pdi_type=item.pdi_type,
             pdo_size_source="sm" if item.sm_input_size is not None or item.sm_output_size is not None else "unknown",
+            esc_info=item.esc_info.hex(" ").upper() if item.esc_info else None,
             esc_hardware=item.esc_hardware.hex(" ").upper() if item.esc_hardware else None,
             eeprom_status=item.eeprom_status,
             eeprom_prefix=item.eeprom_prefix.hex(" ").upper() if item.eeprom_prefix else None,

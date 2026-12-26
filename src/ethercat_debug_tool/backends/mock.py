@@ -66,7 +66,8 @@ class MockBackend:
         self._registers = [bytearray(0x10000) for _ in self._slaves]
         for i, slave in enumerate(self._slaves):
             # Advertise the same channel capabilities used by the demo profile.
-            self._registers[i][0x04:0x06] = bytes([(8, 3, 8)[i], (8, 4, 8)[i]])
+            self._registers[i][0x00:0x0A] = bytes(
+                [(0x11, 0xC0, 0xC0)[i], 0, 0, 0, (8, 3, 8)[i], (8, 4, 8)[i], (8, 4, 8)[i], 0x0F, 0xCC, 0x01])
             self._registers[i][0x10:0x12] = slave.configured_address.to_bytes(2, "little")
             self._registers[i][0x130:0x132] = int(slave.state).to_bytes(2, "little")
             self._registers[i][0x134:0x136] = b"\x00\x00"
@@ -156,7 +157,8 @@ class MockBackend:
         self._check()
         headers = [inspect_sii_header(bytes(raw[:128])) for raw in self._eeprom]
         self._slaves = [
-            replace(info, esc_hardware=bytes(self._registers[i][0x0E00:0x0E08]).hex(" ").upper(),
+            replace(info, esc_info=bytes(self._registers[i][0x0000:0x000A]).hex(" ").upper(),
+                    esc_hardware=bytes(self._registers[i][0x0E00:0x0E08]).hex(" ").upper(),
                     eeprom_written=False, **self._eeprom_registers(i),
                     eeprom_prefix=bytes(self._eeprom[i][:16]).hex(" ").upper(),
                     identity=SlaveIdentity(*struct.unpack_from("<IIII", self._eeprom[i], 0x10))

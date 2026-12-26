@@ -51,6 +51,7 @@ class PassiveSlave:
     dl_status: int | None = None
     esc_config: int | None = None
     sync_latch_config: int | None = None
+    esc_info: bytes = b""
 
 
 def _u16(data: bytes, offset: int = 0) -> int:
@@ -155,7 +156,9 @@ def discover(*, transport: Any) -> list[PassiveSlave]:
                 errors.append(detail)
                 return b""
 
-        esc_type = read(0x0000, 2, required=True)
+        # Type, revision, build, FMMU / SM count, RAM size, port descriptor and features.
+        esc_info = read(0x0000, 10, required=True)
+        esc_type = esc_info[:2]
         state_data = read(0x0130, 2)
         if state_data and (_u16(state_data) & 0x0F) not in (1, 2, 3, 4, 8):
             errors.append(f"AL 状态值无效：0x{_u16(state_data):04X}")
@@ -166,9 +169,9 @@ def discover(*, transport: Any) -> list[PassiveSlave]:
         pdi_config = read(0x0150, 2)
         chip_id = read(0x0E02, 2) if esc_type[0] not in (0x11, 0x91) else b""
         hardware = read(0x0E00, 8)
-        sm_count = read(0x0005, 1)
-        sm_data = read(0x0800, min(sm_count[0], 16) * 8) if sm_count and sm_count[0] else b""
-        sm_input_size, sm_output_size = (0, 0) if sm_count == b"\x00" else _sm_sizes(sm_data)
+        sm_count = esc_info[5]
+        sm_data = read(0x0800, min(sm_count, 16) * 8) if sm_count else b""
+        sm_input_size, sm_output_size = _sm_sizes(sm_data) if sm_count else (0, 0)
         product_type = None
         product_model = None
         eeprom_prefix = None
@@ -198,8 +201,10 @@ def discover(*, transport: Any) -> list[PassiveSlave]:
                 if len(categories) != category_words * 2:
                     raise PassiveDiscoveryError("SII 类别读取不完整")
                 product_type, product_model = _sii_summary(categories, capacity)
-        except (PassiveDiscoveryError, ValueError) as exc:
-            sii_status, sii_error = "invalid", f"SII 类别读取 / 解析失败：{exc}"
+        except PassiveDiscoveryError as exc:
+            sii_status, sii_error = "unreadable", str(exc)
+        except ValueError as exc:
+            sii_status, sii_error = "invalid", str(exc)
         eeprom_status_data = read(0x0502, 2)
         result.append(
             PassiveSlave(
@@ -229,6 +234,7 @@ def discover(*, transport: Any) -> list[PassiveSlave]:
                 _u16(dl_status) if dl_status else None,
                 pdi[1] if pdi else None,
                 pdi_config[1] if pdi_config else None,
+                esc_info,
             )
         )
     return result

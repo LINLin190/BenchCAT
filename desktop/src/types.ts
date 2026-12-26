@@ -34,6 +34,7 @@ export interface SlaveInfo {
   eeprom_written?: boolean;
   diagnostic_profile?: string;
   pdo_size_source?: "mapped" | "cache" | "sii" | "sm" | "unknown";
+  esc_info?: string | null;
   esc_hardware?: string | null;
   esc_hardware_error?: string | null;
   eeprom_status?: number | null;

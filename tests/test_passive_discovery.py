@@ -19,8 +19,8 @@ class DiscoveryTransport:
         self.eeprom_reads = []
         self.failed_address = None
         self.registers = {
-            0x0000: b"\x11\x00", 0x0130: b"\x08\x00", 0x0134: bytes(2),
-            0x0010: bytes(2), 0x0140: b"\x05\x0e", 0x0005: b"\x03", 0x0502: b"\xC0\x00",
+            0x0000: b"\x11\x00\x02\x00\x08\x03\x08\x0f\xcc\x00", 0x0130: b"\x08\x00", 0x0134: bytes(2),
+            0x0010: bytes(2), 0x0140: b"\x05\x0e", 0x0502: b"\xC0\x00",
             0x0110: b"\x01\x10", 0x0150: b"\x03\x44",
             0x0E00: b"\x4C\x24" + bytes(6),
             # Nonstandard placement/direction: SM0 IN, SM1 OUT, SM2 mailbox.
@@ -54,6 +54,8 @@ def test_discovery_uses_live_sm_and_never_writes_al_or_configuration(sample_esi)
     assert info.eeprom_capacity == 2048
     assert 0x0E02 not in channel.reads and 0x0E00 in channel.reads
     assert info.esc_hardware == b"\x4C\x24" + bytes(6)
+    assert info.esc_type == b"\x11\x00" and info.esc_info.hex() == "110002000803080fcc00"
+    assert channel.reads.count(0x0000) == 1 and 0x0005 not in channel.reads
     assert channel.eeprom_reads == [(0, 64), (0x40, 256)]
 
 
@@ -89,6 +91,16 @@ def test_partial_fixed_area_still_preserves_successful_prefix():
     info, = discover(transport=DiscoveryTransport(bytes(range(16))))
     assert info.eeprom_prefix == bytes(range(16)) and info.eeprom_prefix_error is None
     assert info.sii_status == "unreadable" and info.sii_error
+
+
+def test_category_read_failure_is_not_reported_as_invalid_content(sample_esi):
+    image = SiiGenerator().generate(sample_esi.devices[0]).image
+    info, = discover(transport=DiscoveryTransport(image[:0x90]))
+    assert info.sii_status == "unreadable" and info.sii_error == "SII 类别读取不完整"
+    broken = bytearray(image)
+    broken[0x80:0x84] = struct.pack("<HH", 10, 0xFFFF)
+    info, = discover(transport=DiscoveryTransport(bytes(broken)))
+    assert info.sii_status == "invalid" and "超出声明容量" in info.sii_error
 
 
 def test_link_failure_is_not_an_empty_success(monkeypatch):

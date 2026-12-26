@@ -1,5 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { decodeEscHardware, defaultRegisterProfile, registerProfiles } from "./escHardware";
+import { decodeEscHardware, decodeEscInfo, defaultRegisterProfile, registerProfiles } from "./escHardware";
+
+describe("ESC information 0x0000–0x0009", () => {
+  it("decodes ports and features and rejects incomplete data", () => {
+    const rows = decodeEscInfo("11 00 02 00 08 08 08 BE CC 00");
+    expect(rows.map(row => row.value)).toEqual(["0x11", "0x00", "0x0002", "8", "8", "8", "0xBE", "0x00CC"]);
+    expect(rows[6].meaning).toBe("端口 1 · 2：MII；端口 0 · 3：EBUS");
+    expect(rows[7].meaning).toBe("64 位 DC · MII 增强链路检测 · FCS 错误单独计数");
+    expect(decodeEscInfo("01 00 00 00 02 02 01 05 00 06")[7].meaning).toBe("无 DC · 不支持 LRW · 不支持 BRW / APRW / FPRW");
+    for (const raw of [undefined, null, "", "11 00", "GG 00 02 00 08 08 08 BE CC 00"]) expect(decodeEscInfo(raw)).toEqual([]);
+  });
+});
 
 describe("ESC power-on decoding", () => {
   it("selects F28P65 online and offline and preserves the complete IP core product ID", () => {
@@ -8,6 +19,8 @@ describe("ESC power-on decoding", () => {
     const result = decodeEscHardware("F28P65", "01 00 52 92 00 00 00 FF")!;
     expect(result.value).toBe("0xFF00000092520001");
     expect(result.fields).toEqual([expect.objectContaining({ name: "Product ID", value: result.value })]);
+    expect(decodeEscHardware("F28P65", "01 00 00 00 00 00 00 00")!.value).toBe("0x0001");
+    expect(decodeEscHardware("F28P65", "00 00 00 00 00 00 00 00")!.value).toBe("0x0000");
     expect(result.chipId).toBeUndefined();
     expect(result.revision).toBeUndefined();
     expect(result.strap).toBeUndefined();
