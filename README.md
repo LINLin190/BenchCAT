@@ -65,7 +65,7 @@ BenchCAT 是一款基于 **Tauri 2、Rust、React、TypeScript、Material UI 和
 
 ### 安装与启动
 
-当前发布版本使用 Tauri 2 Windows bundle 流程，仅生成简体中文界面的 NSIS（`.exe`）安装包，不再生成或发布 MSI。安装包内含独立的 Python Bridge、Python 运行时、Rust 总线进程 `benchcat-bus.exe` 和网卡助手 `benchcat-nethelper.exe`，目标电脑无需另装 Python。Npcap 不随安装包捆绑，硬件通信仍要求单独安装 Npcap 并启用 WinPcap API-compatible Mode。
+当前发布版本使用 Tauri 2 Windows bundle 流程，仅生成简体中文界面的 NSIS（`.exe`）安装包，不再生成或发布 MSI。安装包内含独立的 Python Bridge、Python 运行时、Rust 总线进程 `benchcat-bus.exe` 和网卡隔离服务 `benchcat-nethelper.exe`，目标电脑无需另装 Python。Npcap 不随安装包捆绑，硬件通信仍要求单独安装 Npcap 并启用 WinPcap API-compatible Mode。
 
 在 PowerShell 中执行：
 

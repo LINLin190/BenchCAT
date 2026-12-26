@@ -69,7 +69,7 @@ export function SettingsDialog({ onClose, alLanguage, onLanguageChange, opCycleP
             </FormControl>
           </div>
           <div className="settings-row">
-            <div><b>网卡隔离</b><small data-warning={Boolean(isolationNotice)}>{isolationNotice === "missing" ? "网卡助手未安装，连接时不会隔离" : isolationNotice === "unauthorized" ? "这张网卡未授权，连接时不会隔离" : "连接时关闭网卡上的 Windows 协议，断开或退出时恢复"}</small></div>
+            <div><b>网卡隔离</b><small data-warning={Boolean(isolationNotice)}>{isolationNotice === "missing" ? "网卡隔离服务未安装，连接时不会隔离" : isolationNotice === "unauthorized" ? "这张网卡未授权，连接时不会隔离" : "连接时关闭网卡上的 Windows 协议，断开或退出时恢复"}</small></div>
             <Stack direction="row" alignItems="center" gap={1}>
               {isolationNotice && <Tooltip title={isolationActionHint}><span>
                 <Button variant="outlined" disabled={isolationActionDisabled} onClick={onAuthorizeIsolation}>

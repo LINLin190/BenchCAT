@@ -1032,7 +1032,7 @@ export default function App() {
       const result = await bridgeRequest<{ isolated: boolean }>("connect", { adapter: target, allow_isolation: true });
       if (!result.isolated) {
         setIsolationRetry(undefined);
-        throw new Error("网卡助手未启用，请检查服务状态");
+        throw new Error("网卡隔离服务未启用，请检查服务状态");
       }
       setIsolationRetry(undefined);
       setIsolationInfo(undefined);
@@ -1464,7 +1464,7 @@ export default function App() {
               <Button color="inherit" size="small" disabled={busy || disconnectBusy || eepromExclusive || status.cycle_running} onClick={() => void autoIsolate()}>{isolationBusy ? "隔离中…" : "自动隔离"}</Button>
             </span></Tooltip>
             <IconButton color="inherit" size="small" aria-label="关闭" onClick={() => setIsolationDismissed(true)}><CloseIcon fontSize="small" /></IconButton>
-          </Stack>}>Windows 协议会干扰 EtherCAT，可自动隔离，会重新连接一次</Alert>}
+          </Stack>}>Windows 协议会干扰 EtherCAT，可自动隔离（{isolationRetry === adapter ? "" : "需要管理员授权，"}会重新连接一次）</Alert>}
         {!bridgeStarting && !bridgeAvailable && <Alert severity="error">{bridgeExit ? "通信服务已停止" : "通信服务不可用"}，请重启软件</Alert>}
       </Box>
       <Box component="main" sx={{ flex: 1, minWidth: 0, minHeight: 0, overflow: fillPage ? "hidden" : "auto", p: "4px 16px 16px" }}><Box sx={{ width: "100%", maxWidth: 1840, mx: "auto", ...(fillPage ? { height: "100%", minHeight: 0, display: "flex", flexDirection: "column" } : {}) }}>{showScanState ? scanState : content}</Box></Box>

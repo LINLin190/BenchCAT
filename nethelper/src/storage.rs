@@ -15,7 +15,7 @@ use windows_sys::Win32::{
 };
 
 const DIR: &str = "BenchCAT Network Helper";
-const STORAGE: &str = "无法访问网卡助手配置";
+const STORAGE: &str = "无法访问网卡隔离服务的配置";
 const RESTORE: &str = "无法读取网卡恢复记录";
 pub const IN_USE: &str = "网卡被其他 BenchCAT 占用";
 

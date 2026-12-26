@@ -16,8 +16,8 @@ use windows_sys::Win32::{
     UI::Shell::FOLDERID_ProgramFiles,
 };
 
-const INSTALL: &str = "无法安装网卡助手";
-const REMOVE: &str = "无法卸载网卡助手";
+const INSTALL: &str = "无法安装网卡隔离服务";
+const REMOVE: &str = "无法卸载网卡隔离服务";
 const EXE: &str = "benchcat-nethelper.exe";
 
 fn wait_state(service: &Service, goal: u32) -> Result<(), String> {
@@ -25,7 +25,7 @@ fn wait_state(service: &Service, goal: u32) -> Result<(), String> {
     loop {
         let state = service.query()?.dwCurrentState;
         if state == goal { return Ok(()) }
-        if state == SERVICE_STOPPED || Instant::now() >= until { return Err("网卡助手未响应".into()) }
+        if state == SERVICE_STOPPED || Instant::now() >= until { return Err("网卡隔离服务未响应".into()) }
         std::thread::sleep(Duration::from_millis(100));
     }
 }
@@ -86,7 +86,7 @@ fn authorize(guid: &str, sid: &str) -> Result<(), String> {
         Some(service) => service,
         None => unsafe {
             let command = wide(&format!("\"{}\" service", target.display()));
-            let handle = CreateServiceW(manager.0, NAME, w!("BenchCAT 网卡助手"),
+            let handle = CreateServiceW(manager.0, NAME, w!("BenchCAT 网卡隔离服务"),
                 SERVICE_ALL_ACCESS, SERVICE_WIN32_OWN_PROCESS, SERVICE_AUTO_START,
                 SERVICE_ERROR_NORMAL, command.as_ptr(), null(), null_mut(), null(), null(), null());
             if handle.is_null() { return Err(INSTALL.into()) }
@@ -101,6 +101,11 @@ fn authorize(guid: &str, sid: &str) -> Result<(), String> {
         };
         if unsafe { ChangeServiceConfig2W(service.0, SERVICE_CONFIG_FAILURE_ACTIONS,
             (&actions as *const SERVICE_FAILURE_ACTIONSW).cast()) } == 0 { return Err(INSTALL.into()) }
+        // Shown in the Windows service list.
+        let mut text = wide("连接 EtherCAT 时关闭所选网卡上的 Windows 协议，断开后恢复。随 BenchCAT 一起卸载。");
+        let description = SERVICE_DESCRIPTIONW { lpDescription: text.as_mut_ptr() };
+        if unsafe { ChangeServiceConfig2W(service.0, SERVICE_CONFIG_DESCRIPTION,
+            (&description as *const SERVICE_DESCRIPTIONW).cast()) } == 0 { return Err(INSTALL.into()) }
     }
     grants.version = VERSION;
     grants.users.entry(sid.into()).or_default().insert(guid.into());
@@ -156,7 +161,7 @@ fn main() -> std::process::ExitCode {
         [action] if action == "service" => service::run(),
         [action, guid, sid] if action == "authorize" => authorize(guid, sid),
         [action] if action == "uninstall" => uninstall(),
-        _ => Err("网卡助手参数无效".into()),
+        _ => Err("网卡隔离服务参数无效".into()),
     };
     match result {
         Ok(()) => std::process::ExitCode::SUCCESS,

@@ -42,7 +42,7 @@ The application reports actionable errors when Npcap/wpcap is missing, permissio
 
 ### Install and run
 
-Release builds use the Tauri 2 Windows bundle flow and produce only an NSIS (`.exe`) installer with a Simplified Chinese installer and uninstaller UI; MSI packages are no longer built or published. The installer includes a standalone Python bridge, the Python runtime, the Rust bus process `benchcat-bus.exe`, and the network helper `benchcat-nethelper.exe`, so target computers do not need a separate Python installation. Npcap is not bundled; hardware communication still requires a separate Npcap installation with WinPcap API-compatible Mode enabled. Run in PowerShell:
+Release builds use the Tauri 2 Windows bundle flow and produce only an NSIS (`.exe`) installer with a Simplified Chinese installer and uninstaller UI; MSI packages are no longer built or published. The installer includes a standalone Python bridge, the Python runtime, the Rust bus process `benchcat-bus.exe`, and the network isolation service `benchcat-nethelper.exe`, so target computers do not need a separate Python installation. Npcap is not bundled; hardware communication still requires a separate Npcap installation with WinPcap API-compatible Mode enabled. Run in PowerShell:
 
 ```powershell
 git clone https://github.com/LINLin190/BenchCAT.git

@@ -392,7 +392,7 @@ fn network_helper_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     {
         app.path()
             .resolve("bridge/benchcat-nethelper.exe", tauri::path::BaseDirectory::Resource)
-            .map_err(|error| format!("无法定位网卡助手：{error}"))
+            .map_err(|error| format!("找不到网卡隔离服务的程序：{error}"))
     }
 }
 
@@ -418,10 +418,10 @@ fn run_network_helper_as_admin(executable: &Path, arguments: &str) -> Result<boo
         if error == ERROR_CANCELLED {
             return Ok(false);
         }
-        return Err(format!("无法启动网卡助手（错误码 {error}）"));
+        return Err(format!("无法启动网卡隔离服务的安装（错误码 {error}）"));
     }
     if info.hProcess.is_null() {
-        return Err("无法等待网卡助手完成".into());
+        return Err("无法等待网卡隔离授权完成".into());
     }
     let waited = unsafe { WaitForSingleObject(info.hProcess, INFINITE) };
     let mut exit_code = 1;
@@ -429,10 +429,10 @@ fn run_network_helper_as_admin(executable: &Path, arguments: &str) -> Result<boo
     unsafe { CloseHandle(info.hProcess) };
     if waited != 0 || queried == 0 || exit_code != 0 {
         if waited == 0 && queried != 0 && exit_code == 1 {
-            return Err("网卡助手未完成授权，请检查服务状态".into());
+            return Err("网卡隔离服务未完成授权，请检查服务状态".into());
         }
         return Err(format!(
-            "网卡助手执行失败（等待结果 {waited}，查询结果 {queried}，退出码 {exit_code}）"
+            "网卡隔离授权失败（等待结果 {waited}，查询结果 {queried}，退出码 {exit_code}）"
         ));
     }
     Ok(true)
