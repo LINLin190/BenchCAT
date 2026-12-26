@@ -386,7 +386,7 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .quick-flash-raw input.mono { padding: 0 10px; }
 .quick-flash-safeop.MuiButton-root { flex-shrink: 0; height: 30px; min-height: 30px; padding-block: 0; }
 .quick-flash-table { width: 100%; table-layout: fixed; border-collapse: collapse; border-top: 1px solid var(--bc-line); }
-.quick-flash-table th, .quick-flash-table td { height: 30px; padding: 0 8px; text-align: left; font-size: 12.5px; font-weight: 400; border-bottom: 1px solid var(--bc-line-soft); }
+.quick-flash-table th, .quick-flash-table td { height: 30px; line-height: 29px; vertical-align: baseline; padding: 0 8px; text-align: left; font-size: 12.5px; font-weight: 400; border-bottom: 1px solid var(--bc-line-soft); }
 .quick-flash-table th, .quick-flash-table td:first-child, .quick-flash-table td:last-child { font-size: 12px; color: var(--bc-ink-3); }
 .quick-flash-table th { height: 32px; }
 .quick-flash-table :is(th, td):first-child { padding-left: 16px; }
@@ -465,7 +465,7 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 /* The index takes the width of the index column, so the PDO name starts with the variable names. */
 .pdo-group .mono { display: inline-block; width: 98px; }
 .pdo-group-name { color: var(--bc-ink-3); font-weight: 400; }
-.data-row td { height: 30px; border-bottom: 1px solid var(--bc-line-soft); color: var(--bc-ink-3); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; }
+.data-row td { height: 30px; line-height: 20px; border-bottom: 1px solid var(--bc-line-soft); color: var(--bc-ink-3); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; }
 .data-row:hover, .pdo-channel:hover { background: var(--bc-hover); }
 .data-row:focus-visible { outline: 2px solid var(--bc-accent); outline-offset: -2px; }
 .value-row, .pdo-channel { cursor: pointer; }
