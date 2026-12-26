@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
-  Button, Card, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, FormControl,
-  IconButton, InputAdornment, Menu, MenuItem, Select, Tab, Tabs, TextField, Typography,
+  Button, Card, CircularProgress, FormControl, IconButton, InputAdornment, Menu, MenuItem, Select, Tab, Tabs, TextField,
 } from "@mui/material";
 import { ChevronRightIcon, MoreIcon, ListAddIcon, ListRemoveIcon } from "./lineIcons";
 import { BridgeRequestError, bridgeRequest } from "./api";
@@ -21,7 +20,6 @@ type SdoValue = { data: string; readAt?: number } | { error: string; reason?: st
 type SdoWrite = { verified: boolean; readback: string } | { verified: null; readback: null; read_error: string };
 type Run = <T>(operation: () => Promise<T>, success?: string | ((result: T) => string | undefined)) => Promise<T | undefined>;
 type Address = { index: number; subindex: number };
-type Baseline = { savedAt: number; values: Record<string, string> };
 
 export interface CoeCache {
   dictionary?: CoeDictionary;
@@ -93,13 +91,6 @@ export function planCoeRead(dictionary: CoeDictionary, bit: number, round: Recor
 
 const normalized = (data: string) => data.replace(/\s+/g, "").toUpperCase();
 
-export function coeDifferences(before: Baseline["values"], current: Record<string, SdoValue>) {
-  return new Set(Object.keys(current).filter(id => {
-    const value = current[id];
-    return before[id] !== undefined && "data" in value && normalized(before[id]) !== normalized(value.data);
-  }));
-}
-
 export function changedCoeValues(before: Record<string, SdoValue>, after: Record<string, SdoValue>) {
   return Object.keys(after).filter(key => {
     const old = before[key], current = after[key];
@@ -131,23 +122,6 @@ function accessInfo(access: number) {
 
 const addressText = ({ index, subindex }: Address) => `${hex(index)}:${hex(subindex, 2).slice(2)}`;
 const readTime = (time?: number) => time ? new Date(time).toLocaleTimeString("zh-CN", { hour12: false }) : "—";
-
-function comparisonResult(ids: string[], values: Record<string, SdoValue> | undefined) {
-  let first = Infinity, last = 0, unread = 0;
-  for (const id of ids) {
-    const value = values?.[id];
-    if (!value || !("data" in value)) { unread++; continue; }
-    if (value.readAt) {
-      first = Math.min(first, value.readAt);
-      last = Math.max(last, value.readAt);
-    }
-  }
-  if (unread === ids.length) return "还没读到基准里的对象";
-  if (unread) return `已读到的值没有差异，另有 ${unread} 项没读到`;
-  if (!last) return "上次读取时与基准一致";
-  const time = readTime(first) === readTime(last) ? readTime(last) : `${readTime(first)}–${readTime(last)}`;
-  return `${time} 读取时与基准一致`;
-}
 
 export function decodeMapping(raw: bigint) {
   const value = Number(raw);
@@ -197,10 +171,8 @@ function coeDisplay(entry: CoeEntry, data: string) {
 }
 
 export function coeTable(groups: { object: CoeObject; entries: CoeEntry[]; group: boolean }[],
-  values: Record<string, SdoValue>, objects: Map<number, CoeObject>, cia402: boolean, baseline?: Baseline["values"]) {
-  const header = ["索引", "名称", "类型", "权限", "值", "HEX", "说明"];
-  if (baseline) header.push("基准");
-  const rows = [header];
+  values: Record<string, SdoValue>, objects: Map<number, CoeObject>, cia402: boolean) {
+  const rows = [["索引", "名称", "类型", "权限", "值", "HEX", "说明"]];
   for (const { object, entries, group } of groups) {
     for (const entry of entries) {
       const address = { index: object.index, subindex: entry.subindex };
@@ -211,10 +183,8 @@ export function coeTable(groups: { object: CoeObject; entries: CoeEntry[]; group
       const raw = display?.raw;
       const description = raw === undefined ? undefined : describeCoe(address, valueSpec(entry), raw, objects).description
         ?? cia402Description(cia402Index(object.index, entry.subindex, cia402), raw);
-      const row = [addressText(address), fullName(object, entry, group), typeName(entry), accessInfo(entry.access).flag,
-        value, display?.hex ?? "", description ?? ""];
-      if (baseline) row.push(baseline[id] === undefined ? "" : coeDisplay(entry, baseline[id]).value);
-      rows.push(row);
+      rows.push([addressText(address), fullName(object, entry, group), typeName(entry), accessInfo(entry.access).flag,
+        value, display?.hex ?? "", description ?? ""]);
     }
   }
   return { count: rows.length - 1, text: rows.map(row => row.map(cell => cell.replace(/\r\n|[\t\r\n]/g, " ")).join("\t")).join("\r\n") };
@@ -317,11 +287,6 @@ export function CoePage({ slave, busy, scanning, notify, run, actionsHost, cache
   const search = monitor ? view.watchSearch ?? "" : view.search;
   const identity = slave?.identity;
   const model = `${identity?.vendor_id}:${identity?.product_code}`;
-  const baselineKey = `benchcat-coe-baseline:${model}:${identity?.revision}:${identity?.serial_number}:${position}`;
-  const [baseline, setBaseline] = useState(() => stored<Baseline>(baselineKey));
-  const [confirm, setConfirm] = useState<"更新基准" | "清除基准">();
-  const baselineTime = baseline && new Date(baseline.savedAt).toLocaleString("sv-SE").slice(0, 16);
-  const comparing = Boolean(baseline && view.differencesOnly && !monitor);
   const watchKey = `benchcat-coe-watch:${model}`;
   const [watch, setWatch] = useState(() => {
     const saved = stored<{ ids: string[]; intervalMs: number }>(watchKey);
@@ -444,14 +409,7 @@ export function CoePage({ slave, busy, scanning, notify, run, actionsHost, cache
   }, [position, bit, readAttempts, cacheKey, dictionary, cache, loadDictionary, progress, round, update]);
 
   const displayedValues = bit === undefined ? undefined : progress ? { ...cache?.values, ...progress.completed } : cache?.values;
-  const differences = coeDifferences(baseline?.values ?? {}, displayedValues ?? {});
-  const baselineIds = Object.keys(baseline?.values ?? {});
-  const failed = new Set(baselineIds.filter(id => {
-    const value = displayedValues?.[id];
-    return value && "error" in value;
-  }));
-  const compareRow = (id: string) => differences.has(id) || failed.has(id);
-  const filteredOut = view.selected && (comparing && !compareRow(view.selected) || monitor && !watchIds.has(view.selected));
+  const filteredOut = view.selected && monitor && !watchIds.has(view.selected);
   // A jump can name an object that the dictionary turns out not to contain.
   useEffect(() => {
     if (!dictionary || !view.selected) return;
@@ -460,25 +418,6 @@ export function CoePage({ slave, busy, scanning, notify, run, actionsHost, cache
     if (filteredOut || !object || (object.entries.length > 0 && !object.entries.some(entry => entry.subindex === subindex))) select();
   }, [dictionary, view.selected, filteredOut, edit?.writing]);
 
-  const saveDisabled = Boolean(round) || !Object.values(displayedValues ?? {}).some(value => "data" in value);
-  const changeBaseline = (clear: boolean) => {
-    setConfirm(undefined);
-    try {
-      if (clear) {
-        localStorage.removeItem(baselineKey);
-        setBaseline(undefined);
-        setView({ ...view, differencesOnly: false });
-      } else {
-        const values = Object.fromEntries(Object.entries(cache?.values ?? {}).flatMap(([id, result]) =>
-          "data" in result ? [[id, result.data]] : []));
-        const next = { savedAt: Date.now(), values };
-        localStorage.setItem(baselineKey, JSON.stringify(next));
-        setBaseline(next);
-      }
-    } catch {
-      notify({ text: clear ? "基准清除失败" : "基准保存失败", severity: "error", record: false });
-    }
-  };
   const query = search.trim().toLowerCase();
   const range = categories[category] ?? categories[0];
 
@@ -618,10 +557,6 @@ export function CoePage({ slave, busy, scanning, notify, run, actionsHost, cache
     const actualMode = ciaIndex === undefined ? undefined : cachedRaw(address.index - ciaIndex + 0x6061, 8);
 
     const { encoded, decoded, target, destination, targetEntry, mapped, description } = describeCoe(address, spec, raw, objects);
-    const base = entry && baseline && compareRow(id) ? coeDisplay(entry, baseline.values[id]) : undefined;
-    // Mapping entries compare as encoded objects, not as decimal numbers.
-    const baseMeaning = base?.raw !== undefined && encoded ? describeCoe(address, spec, base.raw, objects).description : undefined;
-    const baseText = base && (baseMeaning ? `${base.hex} ${baseMeaning}` : base.value);
     const props: ValueEditorProps = {
       id, edit, setEdit, spec: domain ? undefined : spec, mode, raw, data, text, label: `写入 ${name}`, readError,
       readReason: value && "error" in value ? value.reason : undefined, hint: blocked, description, encoded,
@@ -641,7 +576,6 @@ export function CoePage({ slave, busy, scanning, notify, run, actionsHost, cache
         meta: [spec?.data_type, spec?.bit_length && `${spec.bit_length} 位`, access.flag !== "—" && access.flag].filter(Boolean).join(" · "),
         refresh: () => void read(address),
         refreshDisabled: !readable || busy || Boolean(progress || edit?.writing),
-        baseline: base && { value: baseText!, hex: base.hex },
         watch: <IconButton className="coe-watch" size="small" title={watchLabel} aria-label={watchLabel}
           disabled={!access.read || domain || full || edit?.writing} onClick={() => {
             saveWatch({ ...watch, ids: pinned ? watch.ids.filter(key => key !== id) : [...watch.ids, id] });
@@ -673,20 +607,18 @@ export function CoePage({ slave, busy, scanning, notify, run, actionsHost, cache
     return <ValueEditor key={id} {...props} before={<>
       <td className="mono coe-index">{monitor ? addressText(address) : child ? <><span>{hex(object.index)}</span>:{hex(address.subindex, 2).slice(2)}</> : hex(object.index)}</td>
       <td className="data-name" title={name}><span className={monitor ? undefined : "coe-name"} data-child={child}>{name}</span></td>
-    </>} after={!view.selected && (comparing ? <td title={baseMeaning ? baseText : base?.hex}><span className="mono">{baseMeaning ? base?.hex : baseText}</span>{baseMeaning && <> <span className="value-description">{baseMeaning}</span></>}</td>
-      : <><td title={access.title}>{entry ? access.flag : "—"}</td>
-        <td title={spec?.data_type}>{spec?.data_type ?? "—"}</td></>)} />;
+    </>} after={!view.selected && <><td title={access.title}>{entry ? access.flag : "—"}</td>
+      <td title={spec?.data_type}>{spec?.data_type ?? "—"}</td></>} />;
   };
 
   const visibleObjects = (empty ? [] : dictionary?.objects ?? []).filter(object => object.index >= range.from && object.index <= range.to).flatMap(object => {
     const parentMatches = !query || object.name.toLowerCase().includes(query) || matchesIndex(object.index, query);
     const group = object.entries.length > 0 && (object.object_code === 8 || object.object_code === 9 || object.entries.length > 1);
     const entries = object.entries.filter(entry => (!monitor || watchIds.has(`${object.index}:${entry.subindex}`))
-      && (!comparing || compareRow(`${object.index}:${entry.subindex}`))
       && (parentMatches || matchesEntry(object.index, entry.subindex, entry.name, typeName(entry), query)));
-    if (!entries.length && (monitor || comparing || object.entries.length || !parentMatches)) return [];
+    if (!entries.length && (monitor || object.entries.length || !parentMatches)) return [];
     const hits = Boolean(query) && entries.some(entry => matchesEntry(object.index, entry.subindex, entry.name, typeName(entry), query));
-    return [{ object, entries, group, open: expanded.has(object.index) || ((comparing || hits) && !collapsed.has(object.index)) }];
+    return [{ object, entries, group, open: expanded.has(object.index) || (hits && !collapsed.has(object.index)) }];
   });
   let count = 0, failedCount = 0;
   for (const { object, entries } of visibleObjects) {
@@ -699,7 +631,7 @@ export function CoePage({ slave, busy, scanning, notify, run, actionsHost, cache
   const copyTable = async () => {
     setMore(null);
     try {
-      const table = coeTable(visibleObjects, displayedValues ?? {}, objects, cia402, baseline?.values);
+      const table = coeTable(visibleObjects, displayedValues ?? {}, objects, cia402);
       await navigator.clipboard.writeText(table.text);
       notify({ text: `已复制 ${table.count} 项`, severity: "success", record: false });
     } catch {
@@ -730,8 +662,8 @@ export function CoePage({ slave, busy, scanning, notify, run, actionsHost, cache
       <td className="data-name"><button type="button" className="coe-expand" aria-expanded={open} onClick={toggle} title={object.name} disabled={edit?.writing}>
         <span className="coe-chevron"><ChevronRightIcon /></span><span>{object.name || "—"}</span>
       </button></td>
-      <td className="coe-muted value-cell"><div className="cell-value">{comparing ? entries.length : object.max_subindex} 项</div></td>
-      {!view.selected && (comparing ? <td /> : <><td /><td /></>)}
+      <td className="coe-muted value-cell"><div className="cell-value">{object.max_subindex} 项</div></td>
+      {!view.selected && <><td /><td /></>}
     </tr>, ...(open ? entries.map(entry => entryRow(object, entry, true)) : [])];
   });
   return <>
@@ -757,11 +689,6 @@ export function CoePage({ slave, busy, scanning, notify, run, actionsHost, cache
             {watchIntervals.map(ms => <MenuItem key={ms} value={ms}>{ms / 1000} 秒</MenuItem>)}
           </Select></FormControl>
         </>}
-        {!monitor && baseline && <Button size="small" variant="outlined" aria-pressed={comparing} title={`基准：${baselineTime}`}
-          disabled={edit?.writing || !!empty} onClick={() => {
-            setEdit(undefined);
-            setView({ ...view, differencesOnly: !comparing, selected: undefined, collapsed: new Set() });
-          }}>只看差异 {differences.size}</Button>}
         <IconButton size="small" aria-label="更多操作" onClick={event => setMore(event.currentTarget)}>
           <MoreIcon sx={{ fontSize: 21 }} />
         </IconButton>
@@ -770,27 +697,12 @@ export function CoePage({ slave, busy, scanning, notify, run, actionsHost, cache
     <Menu anchorEl={more} open={Boolean(more)} onClose={() => setMore(null)}
       anchorOrigin={{ vertical: "bottom", horizontal: "right" }} transformOrigin={{ vertical: "top", horizontal: "right" }}
       slotProps={{ paper: { sx: { minWidth: 156 } } }}>
-      <MenuItem disabled={saveDisabled} onClick={() => {
-        setMore(null);
-        if (baseline) setConfirm("更新基准");
-        else changeBaseline(false);
-      }}>{baseline ? "更新基准" : "设为基准"}</MenuItem>
-      {baseline && <MenuItem onClick={() => { setMore(null); setConfirm("清除基准"); }}>清除基准</MenuItem>}
       <MenuItem disabled={!visibleObjects.length} onClick={copyTable}>复制表格</MenuItem>
       {monitor && watched.length > 0 && <MenuItem disabled={edit?.writing} onClick={() => {
         setMore(null); setWatching(false); setWatchError(""); select();
         saveWatch({ ...watch, ids: watch.ids.filter(id => !watchIds.has(id)) });
       }}>清空监视</MenuItem>}
     </Menu>
-    <Dialog open={Boolean(confirm)} onClose={() => setConfirm(undefined)} fullWidth maxWidth="xs">
-      <DialogTitle>{confirm}</DialogTitle>
-      <DialogContent><Typography fontSize={13}>{baselineTime} 保存的基准将被{confirm === "更新基准" ? "当前已读到的值替换" : "清除"}，无法恢复</Typography></DialogContent>
-      <DialogActions>
-        <Button onClick={() => setConfirm(undefined)}>取消</Button>
-        <Button variant="contained" disabled={confirm === "更新基准" && saveDisabled}
-          onClick={() => changeBaseline(confirm === "清除基准")}>{confirm}</Button>
-      </DialogActions>
-    </Dialog>
     {monitor && watchError && <div className="process-notice coe-notice" data-warn role="alert" title={watchError}>
       <span>监视已暂停：{watchError}</span>，请点“开始监视”
     </div>}
@@ -805,21 +717,17 @@ export function CoePage({ slave, busy, scanning, notify, run, actionsHost, cache
             {bit !== undefined && cache?.dictionaryError && <div><Button size="small" variant="outlined" sx={{ mt: 1.5 }} onClick={loadDictionary}>重试</Button></div>}
           </div> : <table className="data-table coe-table" data-details={Boolean(view.selected)}>
             <colgroup><col style={{ width: monitor || view.selected ? 98 : 106 }} /><col /><col style={{ width: monitor && view.selected ? 248 : 276 }} />
-              {!view.selected && (comparing ? <col style={{ width: 316 }} /> : <><col style={{ width: 80 }} /><col style={{ width: 116 }} /></>)}</colgroup>
+              {!view.selected && <><col style={{ width: 80 }} /><col style={{ width: 116 }} /></>}</colgroup>
             <thead><tr>
               <th scope="col">索引</th><th scope="col"><div className="coe-name-head">
                 {!monitor && <button type="button" className="coe-chevron bus-chevron" title={allExpanded ? "收起全部" : "展开全部"}
                   aria-label={allExpanded ? "收起全部" : "展开全部"} aria-expanded={allExpanded} disabled={!groupIndexes.length || edit?.writing}
                   onClick={toggleAll}><ChevronRightIcon /></button>}名称
               </div></th><th scope="col">值</th>
-              {!view.selected && (comparing ? <th scope="col">基准</th> : <><th scope="col">权限</th><th scope="col">类型</th></>)}
+              {!view.selected && <><th scope="col">权限</th><th scope="col">类型</th></>}
             </tr></thead>
-            <tbody>{rows.length ? rows : <tr><td className="pdo-empty" colSpan={view.selected ? 3 : comparing ? 4 : 5}>
-              {monitor && !watched.length ? "在对象详情中加入监视"
-                : comparing && differences.size > 0 && (category !== 0 || query) ? <>
-                  当前筛选下没有差异
-                  <div><button type="button" className="data-link" onClick={() => setView({ ...view, category: 0, search: "", collapsed: new Set() })}>查看全部差异</button></div>
-                </> : comparing && !differences.size && !failed.size && !query ? comparisonResult(baselineIds, displayedValues) : "没有匹配的对象"}
+            <tbody>{rows.length ? rows : <tr><td className="pdo-empty" colSpan={view.selected ? 3 : 5}>
+              {monitor && !watched.length ? "在对象详情中加入监视" : "没有匹配的对象"}
             </td></tr>}</tbody>
           </table>}
         </div>

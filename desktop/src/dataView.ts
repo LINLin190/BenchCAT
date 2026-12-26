@@ -4,7 +4,7 @@ import type { PdoEntry } from "./types";
 
 type View = {
   category: number; search: string; watchSearch?: string; expanded: Set<number>; collapsed: Set<number>;
-  selected?: string; scrollTop: number; reveal?: boolean; differencesOnly?: boolean;
+  selected?: string; scrollTop: number; reveal?: boolean;
 };
 export type ViewMemory = Map<string, View>;
 export type DataNavigation = {

@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
 import {
-  changedCoeValues, type CoeCache, coeDifferences, coeTable, coeWatchItems,
+  changedCoeValues, type CoeCache, coeTable, coeWatchItems,
   decodeMapping, isPdoMappingIndex, parseCoeAddress, planCoeRead, validCoeData,
 } from "./CoePage";
 import { matchesEntry } from "./dataView";
@@ -118,17 +118,7 @@ it("resumes only unfinished readable addresses and compares both sides of a page
   expect(changedCoeValues(before, { ...resumed.completed, "123:32": { data: "01" } })).toEqual(["123:1", "123:32"]);
 });
 
-it("compares only baseline addresses with a successful current read", () => {
-  const baseline = { a: "aB 00", b: "01", c: "02", d: "FF" };
-  const current = { a: { data: "AB00" }, b: { error: "读取失败" }, c: { data: "03" }, e: { data: "04" }, f: { error: "中止" } };
-  expect([...coeDifferences(baseline, current)]).toEqual(["c"]);
-});
-
-it("does not count an SDO failure as a difference when all other reads match", () => {
-  expect(coeDifferences({ a: "01", b: "02" }, { a: { data: "01" }, b: { error: "读取失败" } }).size).toBe(0);
-});
-
-it("copies all filtered children with values, descriptions, errors and optional baseline as TSV", () => {
+it("copies all filtered children with values, descriptions and errors as TSV", () => {
   const entries = [2, 6].map(subindex => ({
     subindex, name: subindex === 2 ? "Cycle\tTime" : "Calc\r\nTime", bit_length: 32, data_type: 7, access: 7,
   }));
@@ -136,12 +126,11 @@ it("copies all filtered children with values, descriptions, errors and optional 
   const groups = [{ object, entries, group: true }];
   const values = { "7218:2": { data: "40 42 0F 00" }, "7218:6": { error: "中止", reason: "对象不存在" } };
   const objects = new Map([[object.index, object]]);
-  expect(coeTable(groups, values, objects, false, { "7218:2": "80841E00" })).toEqual({ count: 2, text: [
-    "索引\t名称\t类型\t权限\t值\tHEX\t说明\t基准",
-    "0x1C32:02\tSM Output · Cycle Time\tUDINT\tRO\t1000000\t0x000F4240\t1 ms\t2000000",
-    "0x1C32:06\tSM Output · Calc Time\tUDINT\tRO\t读取失败：对象不存在\t\t\t",
+  expect(coeTable(groups, values, objects, false)).toEqual({ count: 2, text: [
+    "索引\t名称\t类型\t权限\t值\tHEX\t说明",
+    "0x1C32:02\tSM Output · Cycle Time\tUDINT\tRO\t1000000\t0x000F4240\t1 ms",
+    "0x1C32:06\tSM Output · Calc Time\tUDINT\tRO\t读取失败：对象不存在\t\t",
   ].join("\r\n") });
-  expect(coeTable(groups, values, objects, false).text.split("\r\n")[0]).not.toContain("基准");
 });
 
 it("keeps unavailable watch addresses stored but excludes missing, domain and write-only entries", () => {
