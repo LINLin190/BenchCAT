@@ -4,17 +4,17 @@
   --bc-ink-2: #3C3F45;
   --bc-ink-3: #666A70;
   --bc-ink-4: #7B7F86;
-  --bc-line: #E8E7E3;
-  --bc-line-strong: #D6D6D1;
-  --bc-line-soft: #F0F0ED;
-  --bc-canvas: #FCFCFA;
+  --bc-line: #E8E7E5;
+  --bc-line-strong: #D6D5D2;
+  --bc-line-soft: #F1F0EE;
+  --bc-canvas: #FCFCFB;
   --bc-surface: #FFFFFF;
-  --bc-well: #F7F7F5;
-  --bc-hover: #F4F4F1;
-  --bc-pressed: #EAE9E5;
-  --bc-selected: #F1F1EE;
-  --bc-track: #EFEEEB;
-  --bc-fill: #F4F3F0;
+  --bc-well: #F8F7F6;
+  --bc-hover: #F5F4F2;
+  --bc-pressed: #EBEAE8;
+  --bc-selected: #F2F1EF;
+  --bc-track: #EFEEEC;
+  --bc-fill: #F4F3F1;
   --bc-action: #1C1D20;
   --bc-accent: #005FB8;
   --bc-ok: #3B6B52;
@@ -46,7 +46,7 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 
 /* ---------- Application shell ---------- */
 .line-icon { width: 18px; height: 18px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-.app-sidebar { position: relative; --rail-ink-2: #4A4D53; --rail-ink-3: #74787E; display: flex; flex-direction: column; width: clamp(250px, var(--sidebar-width, 272px), min(400px, max(320px, 100vw - 908px))); flex-shrink: 0; padding: 0 12px 10px; background: #F6F5F2; border-right: 1px solid #E4E4DF; color: var(--bc-ink); font-size: 13px; line-height: 20px; }
+.app-sidebar { position: relative; --rail-ink-2: #4A4D53; --rail-ink-3: #74787E; display: flex; flex-direction: column; width: clamp(220px, var(--sidebar-width, 272px), min(400px, max(320px, 100vw - 908px))); flex-shrink: 0; padding: 0 12px 10px; background: #F7F6F4; border-right: 1px solid #E4E3E0; color: var(--bc-ink); font-size: 13px; line-height: 20px; }
 .app-sidebar > * { flex-shrink: 0; }
 .sidebar-divider { position: absolute; inset: 0 -4px 0 auto; width: 8px; z-index: 1; cursor: col-resize; user-select: none; touch-action: none; }
 .app-sidebar:has(.sidebar-divider:hover, .sidebar-divider:active) { border-right-color: var(--bc-ink-3); }
@@ -55,7 +55,7 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .sidebar-item.MuiListItemButton-root { height: 34px; min-height: 0; padding: 0 10px; gap: 11px; color: var(--rail-ink-2); white-space: nowrap; }
 .sidebar-item .line-icon { color: var(--rail-ink-3); }
 .slave-list .sidebar-item.MuiListItemButton-root[data-menu-target],
-.sidebar-item.MuiListItemButton-root:hover { background: #EFEEEA; }
+.sidebar-item.MuiListItemButton-root:hover { background: #F0EFED; }
 .sidebar-item.MuiListItemButton-root.Mui-selected { background: var(--bc-pressed); color: var(--bc-ink); font-weight: 600; }
 .sidebar-item.Mui-selected > .line-icon { color: var(--bc-ink); }
 .sidebar-item-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -86,7 +86,7 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .sidebar-note { padding: 4px 10px; color: var(--rail-ink-3); font-size: 12px; line-height: 18px; list-style: none; }
 
 /* Cyclic communication and the adapter; stop and disconnect are text actions in the same column. */
-.link-card { padding: 11px 12px 10px; border: 1px solid #E7E7E3; border-radius: 12px; background: var(--bc-surface); box-shadow: 0 1px 2px rgba(26,27,30,.04); }
+.link-card { padding: 11px 12px 10px; border: 1px solid #E7E6E4; border-radius: 12px; background: var(--bc-surface); box-shadow: 0 1px 2px rgba(26,27,30,.04); }
 .link-line { display: flex; align-items: center; gap: 8px; height: 24px; }
 .link-line > span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .link-line .led { width: 7px; height: 7px; margin-right: 8px; vertical-align: 1px; }
@@ -96,17 +96,19 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .link-note { padding: 0 0 4px 15px; color: var(--rail-ink-3); font-size: 12px; line-height: 18px; }
 .link-card .MuiInputBase-root { height: 32px; margin: 4px 0 8px; }
 .link-card .MuiButton-fullWidth { height: 32px; margin-bottom: 2px; }
-.cycle-metrics { display: grid; grid-template-columns: 48px 40px 1fr minmax(48px, max-content); gap: 4px; margin: 6px 0 8px; padding-bottom: 9px; border-bottom: 1px solid #E7E7E3; }
-.cycle-metric { min-width: 0; padding: 0; border: 0; background: none; color: var(--rail-ink-3); font: inherit; font-size: 11px; line-height: 16px; text-align: left; white-space: nowrap; }
-.cycle-metric b { display: block; color: var(--bc-ink); font: 600 12px/18px var(--bc-mono); }
+/* The adapter line, divided from the cycle above it. */
+.link-line ~ .link-line { height: 33px; margin-top: 8px; padding-top: 8px; border-top: 1px solid #E7E6E4; }
+.cycle-metrics { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; margin-top: 4px; }
+.cycle-metric { display: flex; align-items: center; justify-content: space-between; min-width: 0; height: 22px; padding: 0; border: 0; background: none; color: var(--rail-ink-3); font: inherit; font-size: 12px; white-space: nowrap; }
+.cycle-metric b { color: var(--bc-ink); font: 600 12px/18px var(--bc-mono); }
 .cycle-metric:disabled b { color: var(--bc-ink-4); font-weight: 400; }
 .cycle-metric b[data-error="true"] { color: var(--bc-err); }
 .cycle-metric:enabled { cursor: pointer; }
 .cycle-metric:enabled:hover { color: var(--bc-ink); }
 .cycle-metric:focus-visible { outline: 2px solid var(--bc-accent); outline-offset: 0; border-radius: 2px; }
-.sidebar-foot { display: flex; justify-content: space-between; margin-top: 8px; padding: 0 4px; }
-.sidebar-foot .MuiButton-root { min-width: 0; height: 30px; padding: 0 6px; gap: 7px; font-size: 12px; font-weight: 400; color: var(--rail-ink-3); }
-.sidebar-foot .MuiButton-root:hover { background: #EFEEEA; color: var(--bc-ink); }
+.sidebar-foot { display: flex; justify-content: space-between; margin-top: 8px; padding: 0 6px; }
+.sidebar-foot .MuiButton-root { min-width: 0; height: 30px; padding: 0 4px; gap: 5px; font-size: 12px; font-weight: 400; color: var(--rail-ink-3); }
+.sidebar-foot .MuiButton-root:hover { background: #F0EFED; color: var(--bc-ink); }
 
 .page-header { display: flex; align-items: center; gap: 12px; height: 60px; padding: 0 16px; flex-shrink: 0; }
 .page-header-title { font-size: 19px !important; font-weight: 600 !important; letter-spacing: -.01em; white-space: nowrap; }
@@ -254,7 +256,7 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .ov-check.kv-identity { grid-template-columns: 166px 88px minmax(0, 1fr); }
 .ov-config.kv-identity { grid-template-columns: 166px 88px 84px minmax(0, 1fr); }
 .ov-config small { color: var(--bc-ink-4); font-size: 11px; }
-.ov-config > span:last-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ov-check > span:last-child, .ov-config > span:last-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ov-result { display: inline-flex; align-items: center; gap: 6px; line-height: 20px; vertical-align: middle; font-size: 12.5px; color: var(--bc-ink); }
 .ov-diagnostic-card span[data-tone="err"], .ov-mapping .ov-result[data-tone="err"] { color: var(--bc-err); }
 .ov-diagnostic-card span[data-tone="warn"] { color: var(--bc-warn); }
@@ -744,7 +746,7 @@ button.bus-topology-node:focus-visible { outline: 2px solid var(--bc-accent); ou
 .wkc-popover .data-row[data-error="true"] td { color: var(--bc-err); }
 .message-trigger.MuiButton-root { position: relative; }
 .message-trigger.MuiButton-root[aria-expanded="true"] { background: var(--bc-pressed); color: var(--bc-ink); }
-.message-trigger[data-unread]::after { content: ""; position: absolute; top: 5px; left: 16px; box-sizing: content-box; width: 6px; height: 6px; border: 1.5px solid #F6F5F2; border-radius: 50%; background: var(--bc-warn-led); }
+.message-trigger[data-unread]::after { content: ""; position: absolute; top: 5px; left: 16px; box-sizing: content-box; width: 6px; height: 6px; border: 1.5px solid #F7F6F4; border-radius: 50%; background: var(--bc-warn-led); }
 .message-trigger[data-unread="error"]::after { background: var(--bc-err-led); }
 
 /* The page gives up its space at once and the card rises into it; on closing the card leaves first. */

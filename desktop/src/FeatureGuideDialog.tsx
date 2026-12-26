@@ -129,7 +129,7 @@ function WorkbenchShell({
   const segH = compact ? 22 : 26;
   const listY = segY + segH + 7;
   const itemH = compact ? 26 : 32;
-  const cardH = compact ? 78 : 92;
+  const cardH = compact ? 56 : 66;
   const cardY = y + height - (compact ? 34 : 40) - cardH;
   const footCy = y + height - (compact ? 17 : 21);
   const cardLeft = left + (compact ? 9 : 12);
@@ -140,7 +140,7 @@ function WorkbenchShell({
 
   return <g>
     <rect x={x} y={y} width={width} height={height} rx={compact ? 8 : 0} fill="var(--bc-canvas)" />
-    <path d={compact ? `M${contentX} ${y}H${x + 8}a8 8 0 0 0 -8 8V${y + height - 8}a8 8 0 0 0 8 8H${contentX}Z` : `M${x} ${y}H${contentX}V${y + height}H${x}Z`} fill="#F6F5F2" />
+    <path d={compact ? `M${contentX} ${y}H${x + 8}a8 8 0 0 0 -8 8V${y + height - 8}a8 8 0 0 0 8 8H${contentX}Z` : `M${x} ${y}H${contentX}V${y + height}H${x}Z`} fill="#F7F6F4" />
     <path d={`M${contentX} ${y}V${y + height}`} stroke="var(--bc-line)" />
 
     {/* Brand and pages */}
@@ -177,13 +177,9 @@ function WorkbenchShell({
     <rect x={left} y={cardY} width={innerW} height={cardH} rx={compact ? 8 : 12} fill="var(--bc-surface)" stroke="var(--bc-line)" />
     <circle cx={cardLeft + 3.5} cy={cardY + (compact ? 14 : 17)} r="3" fill="none" stroke="var(--bc-ink-4)" strokeWidth="1.3" />
     <text x={cardLeft + 13} y={cardY + (compact ? 18 : 21)} fontSize={small}>周期通信未运行</text>
-    {["WKC", "丢帧", "WKC 错误", "抖动"].map((label, i) => <g key={label}>
-      <text x={cardLeft + (cardRight - cardLeft) * [0, 0.25, 0.46, 0.8][i]} y={cardY + (compact ? 32 : 38)} fontSize={compact ? 8 : 9.5} fill="var(--bc-ink-4)">{label}</text>
-      <text x={cardLeft + (cardRight - cardLeft) * [0, 0.25, 0.46, 0.8][i]} y={cardY + (compact ? 43 : 51)} fontSize={small} fill="var(--bc-ink-4)">—</text>
-    </g>)}
-    <path d={`M${cardLeft} ${cardY + (compact ? 50 : 60)}H${cardRight}`} stroke="var(--bc-line)" />
-    <text x={cardLeft} y={cardY + (compact ? 68 : 80)} fontSize={small}>Realtek PCIe GbE</text>
-    <text x={cardRight} y={cardY + (compact ? 68 : 80)} textAnchor="end" fontSize={compact ? 9 : 10.5} fontWeight="600" fill="var(--bc-ink-2)">断开</text>
+    <path d={`M${cardLeft} ${cardY + (compact ? 28 : 34)}H${cardRight}`} stroke="var(--bc-line)" />
+    <text x={cardLeft} y={cardY + (compact ? 46 : 54)} fontSize={small}>Realtek PCIe GbE</text>
+    <text x={cardRight} y={cardY + (compact ? 46 : 54)} textAnchor="end" fontSize={compact ? 9 : 10.5} fontWeight="600" fill="var(--bc-ink-2)">断开</text>
     {([["settings", "设置", 0], ["guide", "导览", 0.34], ["bell", "消息历史", 0.67]] as const).map(([kind, label, offset]) => <g key={kind}>
       <Glyph kind={kind} x={left + (compact ? 6 : 10) + innerW * offset} y={footCy - (compact ? 6 : 7)} size={compact ? 12 : 14} color="var(--bc-ink-4)" />
       <text x={left + (compact ? 21 : 30) + innerW * offset} y={footCy + 4} fontSize={compact ? 9 : 10.5} fill="var(--bc-ink-4)">{label}</text>
@@ -452,13 +448,11 @@ function OverviewContent() {
     {/* Bottom-right: EEPROM Diagnostics card */}
     <rect x="584" y="262" width="364" height="220" rx="10" fill="var(--bc-surface)" stroke="var(--bc-line)" />
     <text x="600" y="285" fontSize="12.5" fontWeight="600">EEPROM 诊断</text>
-    <circle cx="892" cy="280.5" r="3.2" fill="var(--bc-ok-led)" />
-    <text x="932" y="284.5" textAnchor="end" fontSize="10.5" fill="var(--bc-ink-2)">已加载</text>
     {[
-      ["读取", "已读取", "0x0502 = 0x0081"],
-      ["校验", "正确", "CRC 0x9D"],
-      ["加载", "已加载", "0x0110 = 0x5A37"],
-      ["配置", "一致", "4 项一致"],
+      ["EEPROM 读取", "正常", "0x0502 = 0x0081"],
+      ["CRC 校验", "正确", "0x9D"],
+      ["EEPROM 加载", "已加载", "0x0110 = 0x5A37"],
+      ["XML 设备信息", "正常", "声明容量 2048 B"],
     ].map(([name, result, detail], i) => {
       const ry = 321 + i * 27.6;
       return <g key={name}>

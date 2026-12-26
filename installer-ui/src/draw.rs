@@ -1,11 +1,11 @@
 use super::*;
 use windows_sys::Win32::Graphics::GdiPlus::*;
 
-pub const PAGE: u32 = 0xfcfcfa;
+pub const PAGE: u32 = 0xfcfcfb;
 pub const TEXT: u32 = 0x1a1b1e;
-const FOOT: u32 = 0xf7f7f5;
+const FOOT: u32 = 0xf8f7f6;
 const INK: u32 = 0x1c1d20;
-const BORDER: u32 = 0xd6d6d1;
+const BORDER: u32 = 0xd6d5d2;
 const BLUE: u32 = 0x005fb8;
 const WHITE: u32 = 0xffffff;
 
@@ -266,9 +266,9 @@ unsafe fn face(dc: HDC, h: HWND, mut r: RECT, kind: usize) {
     let hover = PtInRect(&r, pt) != 0;
     let down = SendMessageW(h, BM_GETSTATE, 0, 0) & BST_PUSHED as isize != 0;
     let (bg, border, fg) = if !enabled && kind == PRIMARY {
-        (0xefeeeb, 0xefeeeb, disabled_text)
+        (0xefeeec, 0xefeeec, disabled_text)
     } else if !enabled {
-        (WHITE, 0xe8e7e3, disabled_text)
+        (WHITE, 0xe8e7e5, disabled_text)
     } else if kind == PRIMARY {
         let c = if down {
             0x0e0f11
@@ -279,9 +279,9 @@ unsafe fn face(dc: HDC, h: HWND, mut r: RECT, kind: usize) {
         };
         (c, c, WHITE)
     } else if down {
-        (0xeae9e5, 0xbdbdb7, TEXT)
+        (0xebeae8, 0xbdbdb7, TEXT)
     } else if hover {
-        (0xf4f4f1, 0xbdbdb7, TEXT)
+        (0xf5f4f2, 0xbdbdb7, TEXT)
     } else {
         (WHITE, BORDER, TEXT)
     };
@@ -343,7 +343,7 @@ pub unsafe fn paint(h: HWND, target: HDC, kind: usize, data: usize) {
                 foot.top = px(197);
                 fill(dc, foot, FOOT);
                 foot.bottom = foot.top + px(1);
-                fill(dc, foot, 0xf0f0ed);
+                fill(dc, foot, 0xf1f0ee);
                 focus_ring(dc, h, true);
             }
         }
@@ -354,7 +354,7 @@ pub unsafe fn paint(h: HWND, target: HDC, kind: usize, data: usize) {
         }
         FACE => face(dc, GetParent(h), r, data),
         BAR => {
-            rounded(dc, r, px(2), 0xefeeeb);
+            rounded(dc, r, px(2), 0xefeeec);
             let mut done = r;
             done.right = (r.right as f32 * window::fraction(h)).round() as i32;
             rounded(dc, done, px(2), INK);

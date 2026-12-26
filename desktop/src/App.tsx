@@ -395,15 +395,15 @@ function CycleStatus({ running, slaves, positions, busy, onStop, onOpenBus }: { 
         <span><Button size="small" variant="text" disabled={busy} onClick={onStop}>停止</Button></span>
       </Tooltip>}
     </div>
-    <div className="cycle-metrics" onKeyDown={event => {
+    {running && <div className="cycle-metrics" onKeyDown={event => {
       if (wkcOpen && event.key === "Escape") { event.stopPropagation(); setAnchor(null); }
     }}>
       {metric("WKC", live && `${live.actual_wkc}/${live.expected_wkc}`, Boolean(wkcMismatch), openWkc, true)}
-      {metric("丢帧", live?.lost_frames, Boolean(live?.lost_frames), onOpenBus)}
       {metric("WKC 错误", live?.wkc_error_count, Boolean(live?.wkc_error_count), openWkc, true)}
+      {metric("丢帧", live?.lost_frames, Boolean(live?.lost_frames), onOpenBus)}
       <Tooltip describeChild placement="right" title={live ? "最近 5 秒内发送间隔与周期的最大偏差" : ""}>{metric("抖动", live?.max_jitter_us != null ? `${live.max_jitter_us} µs` : "—", false, onOpenBus)}</Tooltip>
       {!!live?.missed_ticks && metric("漏发", live.missed_ticks, true, onOpenBus)}
-    </div>
+    </div>}
     {/* Beside the card and without a backdrop, so stop stays visible and takes one click. */}
     <Popper open={wkcOpen} anchorEl={anchor} placement="right-end" modifiers={[{ name: "offset", options: { offset: [0, 20] } }]} sx={{ zIndex: "popover" }}>
       <ClickAwayListener onClickAway={event => { if (!(event.target as HTMLElement).closest(".cycle-metric[aria-haspopup]")) setAnchor(null); }}>
