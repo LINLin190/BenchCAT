@@ -22,10 +22,10 @@ export function EepromTag({ slave }: { slave: SlaveInfo }) {
 export function OverviewEeprom({ slave, profile, disabled, onFlash, onReset }: {
   slave: SlaveInfo; profile: string; disabled?: boolean; onFlash?: () => void; onReset?: () => void;
 }) {
-  const { family, prefix, type, read, crc, load, config, rows, tag, action } = eepromDiagnostics(slave, profile);
+  const { family, prefix, type, read, crc, load, info, rows, tag, action } = eepromDiagnostics(slave, profile);
   const status = decodeEepromStatus(slave.eeprom_status, family);
   const disclosure = useDisclosure("详情", "eeprom-details");
-  const checks = { "EEPROM 类型": type, "读取": read, "校验": crc, "加载": load, "配置": config };
+  const checks = { "EEPROM 类型": type, "EEPROM 读取": read, "CRC 校验": crc, "EEPROM 加载": load, "XML 设备信息": info };
 
   return <>
     <Card variant="outlined" className="ov-diagnostic-card">
@@ -33,7 +33,8 @@ export function OverviewEeprom({ slave, profile, disabled, onFlash, onReset }: {
         <div className="ov-card-summary">
           <Box className="panel-head ov-eeprom-head">
             <Typography variant="h6" className="panel-head-title">EEPROM 诊断</Typography>
-            <span className="status-text" data-tone={tag.tone}><span className="led" data-tone={tag.tone} />{tag.text}</span>
+            {/* The checks below already say so when everything is fine. */}
+            {tag.tone !== "ok" && <span className="status-text" data-tone={tag.tone}><span className="led" data-tone={tag.tone} />{tag.text}</span>}
             {action && <Button size="small" variant="outlined" disabled={action === "复位 ESC" && disabled}
               onClick={action === "复位 ESC" ? onReset : onFlash}>{action}</Button>}
           </Box>
@@ -44,13 +45,13 @@ export function OverviewEeprom({ slave, profile, disabled, onFlash, onReset }: {
               <span className="ov-result" data-tone={check.tone}>
                 {check !== type && check.text !== "—" && <i className="led" data-tone={check.tone} />}{check.text}
               </span>
-              <span className={check.note?.match(/^(CRC|0x)/) ? "mono" : undefined} data-tone={check.tone === "ok" ? undefined : check.tone}>{check.note}</span>
+              <span className={check.note?.startsWith("0x") ? "mono" : undefined} data-tone={check.tone === "ok" ? undefined : check.tone} title={check.note}>{check.note}</span>
             </div>)}
           </div>
           <Divider sx={{ my: 1.5 }} />
           <Typography className="ov-section-title">配置对照</Typography>
           <div>
-            <div className="kv-identity ov-config">{["配置", "EEPROM", "芯片当前值", "说明"].map(label => <span key={label}>{label}</span>)}</div>
+            <div className="kv-identity ov-config">{["配置", "EEPROM", "寄存器值", "说明"].map(label => <span key={label}>{label}</span>)}</div>
             {rows.map(row => <div className="kv-identity ov-config" key={row.address}>
               <span className="section-label">{row.name} <small className="mono">{row.address}</small></span>
               <span className="mono ov-strong">{row.value}</span>

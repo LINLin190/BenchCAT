@@ -124,12 +124,13 @@ const station = {
   state: 2, al_status: 0, input_size: 0, output_size: 0, chip_model: "E252", register_family: "LAN9252",
   eeprom_status: 0x81, dl_status: 0x5a37, eeprom_prefix: PREFIX,
   pdi_type: 0x8d, esc_config: 2, pdi_config: 0, sync_latch_config: 0x44,
+  sii_status: "header_valid" as const, eeprom_capacity: 2048,
 };
 
 describe("EEPROM diagnostics", () => {
   it("requires both registers, distinguishes contradictions and only treats busy reload as loading", () => {
-    expect(eepromDiagnostics(station).config.note).toBe("4 项一致");
-    expect(eepromDiagnostics({ ...station, pdi_config: null }).config).toEqual({ text: "—", note: "3 项一致，1 项未对照" });
+    expect(eepromDiagnostics(station).rows.every(row => !row.different && row.note !== "未对照")).toBe(true);
+    expect(eepromDiagnostics({ ...station, pdi_config: null }).rows[2].note).toBe("未对照");
     expect(eepromDiagnostics({ ...station, dl_status: null }).tag).toEqual({ text: "未确认", note: "0x0502 = 0x0081 · 0x0110 = —" });
     expect(eepromDiagnostics({ ...station, dl_status: 0 }).tag).toMatchObject({ text: "加载未确认", tone: "warn" });
     expect(eepromDiagnostics({ ...station, eeprom_status: 0x8400 }).tag.text).toBe("加载中");
@@ -138,7 +139,7 @@ describe("EEPROM diagnostics", () => {
   });
   it("uses real data, rather than bit 13, and avoids wiring advice for PDI emulation", () => {
     const failed = { ...station, eeprom_prefix_error: "error", eeprom_status: 0x2000 };
-    expect(eepromDiagnostics(failed).read.text).toBe("已读取");
+    expect(eepromDiagnostics(failed).read.text).toBe("正常");
     const unread = eepromDiagnostics({ ...failed, eeprom_prefix: null });
     expect(unread.tag.text).toBe("已加载");
     expect(unread.read.text).toBe("无应答");
@@ -150,12 +151,25 @@ describe("EEPROM diagnostics", () => {
     const bad = eepromDiagnostics({ ...station, eeprom_prefix: PREFIX.replace("E4", "E5") });
     expect(bad.crc.note).toBe("应为 0xE4，实际 0xE5");
     expect(bad.tag.text).toBe("校验错误");
-    expect(bad.config.text).toBe("—");
+    expect(bad.rows.some(row => row.different)).toBe(false);
+    expect(bad.info.text).toBe("—");
     for (const value of ["FF", "00"]) {
       const blank = { ...station, eeprom_prefix: Array(16).fill(value).join(" ") };
       expect(eepromDiagnostics(blank).tag).toEqual({ text: "配置区空白", tone: "warn" });
       expect(eepromDiagnostics({ ...blank, dl_status: 0, eeprom_status: 0x1000 }).tag).toEqual({ text: "配置区空白", tone: "err" });
     }
+  });
+  it("reports the device information behind the checksummed area", () => {
+    expect(eepromDiagnostics(station).info).toEqual({ text: "正常", tone: "ok", note: "声明容量 2048 B" });
+    const invalid = eepromDiagnostics({ ...station, sii_status: "invalid", sii_error: "SII 设备身份无效" });
+    expect(invalid.info).toEqual({ text: "无效", tone: "err", note: "SII 设备身份无效" });
+    expect(invalid.tag).toEqual({ text: "设备信息无效", tone: "warn" });
+    expect(invalid.action).toBe("去烧录");
+    const unread = eepromDiagnostics({ ...station, sii_status: "unreadable", sii_error: "WKC=0" });
+    expect(unread.info).toEqual({ text: "读取失败", tone: "err", note: "可重新扫描" });
+    expect(unread.tag.text).toBe("已加载");
+    // The scan result describes the old content once new content has been written.
+    expect(eepromDiagnostics({ ...station, sii_status: "invalid", eeprom_written: true }).info.text).toBe("—");
   });
   it("uses variant masks, recognizes fixed values and requires a write before offering reset", () => {
     const changed = { ...station, pdi_config: 4 };
@@ -164,9 +178,9 @@ describe("EEPROM diagnostics", () => {
     const unloaded = { ...station, eeprom_status: 0x1880, dl_status: 0x5a30 };
     expect(eepromDiagnostics(unloaded).action).toBe("复位 ESC");
     expect(eepromDiagnostics({ ...unloaded, eeprom_prefix: PREFIX.replace("E4", "E5") }).action).toBe("去烧录");
-    expect(eepromDiagnostics({ ...changed, esc_config: 0x0e }, "F28P65").config.note).toBe("1 项一致 · 3 项由芯片固定");
+    expect(eepromDiagnostics({ ...changed, esc_config: 0x0e }, "F28P65").rows.map(row => row.note)).toEqual(["芯片固定", "", "芯片固定", "芯片固定"]);
     const spi = { ...station, eeprom_prefix: "05 0E 03 44 10 27 00 00 00 00 00 00 00 00 3C 00", pdi_type: 5, pdi_config: 7 };
-    expect(eepromDiagnostics(spi, "LAN9253").config.text).toBe("一致");
+    expect(eepromDiagnostics(spi, "LAN9253").rows.every(row => !row.different && row.note !== "未对照")).toBe(true);
     expect(eepromDiagnostics(spi, "ET1100").rows[2].different).toBe(true);
     expect(eepromDiagnostics({ ...station, pdi_type: 0x81 }).rows[2].note).toBe("未对照");
   });

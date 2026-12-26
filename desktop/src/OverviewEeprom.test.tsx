@@ -26,8 +26,14 @@ describe("overview EEPROM card", () => {
   });
 
   it("shows the checks, comparison and byte range together", () => {
-    const html = renderToStaticMarkup(<OverviewEeprom slave={slave} profile="LAN9252" />);
-    for (const value of ["已加载", "4 项一致", "CRC 0xE4", "0x0000–0x000F", "0x0141", "0x0151"]) expect(html).toContain(value);
+    const html = renderToStaticMarkup(<OverviewEeprom slave={{ ...slave, sii_status: "header_valid", eeprom_capacity: 2048 }} profile="LAN9252" />);
+    for (const value of ["EEPROM 类型", "2 B 地址（32 Kbit–4 Mbit）", "EEPROM 读取", "CRC 校验", "0xE4", "EEPROM 加载", "XML 设备信息", "声明容量 2048 B",
+      "寄存器值", "0x0000–0x000F", "0x0141", "0x0151"]) expect(html).toContain(value);
+  });
+
+  it("puts a summary in the header only when something is wrong", () => {
+    expect(renderToStaticMarkup(<OverviewEeprom slave={slave} profile="LAN9252" />).match(/已加载/g)).toHaveLength(1);
+    expect(renderToStaticMarkup(<OverviewEeprom slave={{ ...slave, sync_latch_config: 0 }} profile="LAN9252" />)).toContain("配置不一致");
   });
 
   it("renders collapsed by default with a single card-level disclosure", () => {

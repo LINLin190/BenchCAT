@@ -225,7 +225,7 @@ function checksum(bytes?: number[]): Check {
     crc ^= byte;
     for (let i = 0; i < 8; i++) crc = ((crc << 1) ^ ((crc & 0x80) ? 7 : 0)) & 0xff;
   }
-  return crc === bytes[14] ? { text: "正确", tone: "ok", note: `CRC ${byteHex(crc)}` }
+  return crc === bytes[14] ? { text: "正确", tone: "ok", note: byteHex(crc) }
     : { text: "错误", tone: "err", note: `应为 ${byteHex(crc)}，实际 ${byteHex(bytes[14])}` };
 }
 
@@ -239,12 +239,12 @@ export function eepromDiagnostics(slave: SlaveInfo, profile = slave.diagnostic_p
   const rawStatus = register("0x0502", status), rawDl = register("0x0110", dl);
   const emulated = Boolean((status ?? 0) & 0x20);
   const type: Check = status == null ? { text: "—" } : {
-    text: emulated ? "PDI 模拟" : "物理 I²C", note: status & 0x80 ? "2 B 地址" : "1 B 地址",
+    text: emulated ? "PDI 模拟" : "物理 I²C", note: status & 0x80 ? "2 B 地址（32 Kbit–4 Mbit）" : "1 B 地址（1–16 Kbit）",
   };
   const failed = !unavailable && !bytes && Boolean(slave.eeprom_prefix_error);
   const nack = failed && Boolean((status ?? 0) & 0x2000);
   const inspect = emulated ? "请检查从站程序的 EEPROM 模拟功能" : "请检查 EEPROM 芯片、接线和容量引脚";
-  const read: Check = bytes ? { text: "已读取", tone: "ok", note: rawStatus }
+  const read: Check = bytes ? { text: "正常", tone: "ok", note: rawStatus }
     : nack ? { text: "无应答", tone: "err", note: inspect }
     : failed ? { text: "读取失败", tone: "err", note: rawStatus } : { text: "—" };
   const crc = checksum(bytes);
@@ -254,6 +254,15 @@ export function eepromDiagnostics(slave: SlaveInfo, profile = slave.diagnostic_p
     else if (!(status & 0x1000) && (dl & 1)) load = { text: "已加载", tone: "ok", note: rawDl };
     else if ((status & 0x1000) && !(dl & 1)) load = { text: "未加载", tone: "err", note: rawDl };
     else load.tone = "warn";
+  }
+
+  // The checksum covers only the configuration area; the scan also parses the device information behind it.
+  let info: Check = { text: "—" };
+  if (crc.text === "正确") {
+    if (slave.eeprom_written) info = { text: "—", note: "重新扫描后显示" };
+    else if (slave.sii_status === "header_valid") info = { text: "正常", tone: "ok", note: `声明容量 ${slave.eeprom_capacity} B` };
+    else if (slave.sii_status === "invalid") info = { text: "无效", tone: "err", note: slave.sii_error ?? undefined };
+    else if (slave.sii_status === "unreadable") info = { text: "读取失败", tone: "err", note: "可重新扫描" };
   }
 
   const fixed = family === "F28P65";
@@ -268,19 +277,10 @@ export function eepromDiagnostics(slave: SlaveInfo, profile = slave.diagnostic_p
     const note = constant ? "芯片固定" : i === 0 && current != null ? pdiMeaning(current)
       : !compare ? "" : mask == null || current == null ? "未对照" : different ? "不一致" : "";
     return { name, address: ["0x0140", "0x0141", "0x0150", "0x0151"][i], note,
-      value: byteHex(bytes?.[i]), current: byteHex(current), checked, different };
+      value: byteHex(bytes?.[i]), current: byteHex(current), different };
   });
-  const checked = rows.filter(row => row.checked).length;
   const differences = rows.filter(row => row.different).length;
   const pending = differences > 0 && slave.eeprom_written;
-  let config: Check = { text: "—" };
-  if (differences) config = { text: pending ? "待复位" : "不一致", tone: "warn",
-    note: `${differences} 项不一致${pending ? "，复位后重新加载" : ""}` };
-  else if (checked) {
-    const unchecked = (fixed ? 1 : rows.length) - checked;
-    config = unchecked ? { text: "—", note: `${checked} 项一致，${unchecked} 项未对照` }
-      : { text: "一致", tone: "ok", note: `${checked} 项一致${fixed ? " · 3 项由芯片固定" : ""}` };
-  }
 
   let tag: Check = load;
   if (load.tone === "warn") tag = { text: "加载未确认", tone: "warn" };
@@ -289,6 +289,7 @@ export function eepromDiagnostics(slave: SlaveInfo, profile = slave.diagnostic_p
     if (crc.text === "错误") tag = { text: "校验错误", tone: "warn" };
     else if (crc.text === "空白") tag = { text: "配置区空白", tone: "warn" };
     else if (differences) tag = { text: pending ? "待复位" : "配置不一致", tone: "warn" };
+    else if (info.text === "无效") tag = { text: "设备信息无效", tone: "warn" };
   }
   const reason = nack ? "EEPROM 无应答" : crc.text === "空白" ? "配置区空白"
     : crc.text === "错误" ? "配置区校验错误" : "";
@@ -298,6 +299,6 @@ export function eepromDiagnostics(slave: SlaveInfo, profile = slave.diagnostic_p
     ? !bytes && !nack ? "未读到 EEPROM 内容，请到 EEPROM 页重新读取"
       : [reason, nack ? inspect : "请核对 EEPROM 内容后重新烧录"].filter(Boolean).join("，") : "";
   const action = !bytes ? undefined : pending || reload ? "复位 ESC"
-    : ["未加载", "配置区空白", "校验错误"].includes(tag.text) ? "去烧录" : undefined;
-  return { family, prefix, type, read, crc, load, config, rows, tag, warning, action };
+    : ["未加载", "配置区空白", "校验错误", "设备信息无效"].includes(tag.text) ? "去烧录" : undefined;
+  return { family, prefix, type, read, crc, load, info, rows, tag, warning, action };
 }
