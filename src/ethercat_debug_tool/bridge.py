@@ -1640,6 +1640,8 @@ class BridgeRuntime:
                 # Reserve exclusivity before waiting for the serial command lock so
                 # requests admitted afterwards never sit behind a long EEPROM write.
                 self._eeprom_exclusive = True
+                if "position" in params and admitted_session != self.session_id:
+                    raise StaleMasterSession("从站列表已更新，请重新操作")
         try:
             with self._command_lock:
                 if not exclusive_owner:

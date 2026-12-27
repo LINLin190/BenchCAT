@@ -882,7 +882,8 @@ def test_reconfig_bridge_checks_raw_target_and_returns_notice(monkeypatch, raw):
 
 
 @pytest.mark.parametrize("include_session", [False, True])
-def test_queued_sdo_write_is_rejected_after_rescan(monkeypatch, include_session):
+@pytest.mark.parametrize("method", ["sdo_write", "eeprom_read", "eeprom_backup"])
+def test_queued_station_command_is_rejected_after_rescan(monkeypatch, tmp_path, include_session, method):
     writer = RecordingWriter()
     runtime = BridgeRuntime(writer, backend_factory=MockBackend)
     queued = threading.Event()
@@ -904,8 +905,18 @@ def test_queued_sdo_write_is_rejected_after_rescan(monkeypatch, include_session)
         runtime.dispatch("auto_scan", {"preferred_adapter": "demo0"})
         monkeypatch.setattr(runtime, "_command_lock", QueueLock())
         monkeypatch.setattr(MockBackend, "sdo_write", lambda *args: writes.append(args))
-        request = {"id": 1, "protocol": runtime.registry.protocol_version, "method": "sdo_write",
-                   "params": {"position": 1, "index": 0x2000, "subindex": 0, "data": "01"}}
+        reads = []
+        read = MockBackend.eeprom_read_block
+
+        def record_read(*args):
+            reads.append(args)
+            return read(*args)
+
+        monkeypatch.setattr(MockBackend, "eeprom_read_block", record_read)
+        params = ({"index": 0x2000, "subindex": 0, "data": "01"} if method == "sdo_write"
+                  else {"capacity": 2, "directory": str(tmp_path)})
+        request = {"id": 1, "protocol": runtime.registry.protocol_version, "method": method,
+                   "params": {"position": 1, **params}}
         if include_session:
             request["session_id"] = runtime.session_id
         with lock:
@@ -919,6 +930,7 @@ def test_queued_sdo_write_is_rejected_after_rescan(monkeypatch, include_session)
         error = writer.messages[-1]["error"]
         assert error["code"] == "SESSION_CHANGED"
         assert error["user_message"] == "从站列表已更新，请重新操作"
+        assert not reads and not list(tmp_path.glob("*.bin"))
         assert error["operation_result"] == "failed"
     finally:
         runtime.shutdown()
