@@ -525,7 +525,8 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .value-mode-list button[aria-pressed="true"] { font-weight: 600; }
 .value-mode-list button:disabled { cursor: default; opacity: .65; }
 .value-editor-hint { color: var(--bc-err); font-size: 12px; white-space: normal; }
-.data-details.MuiCard-root { height: 100%; overflow: auto; scrollbar-width: thin; padding: 16px; color: var(--bc-ink); font-size: 12px; overflow-wrap: anywhere; }
+/* The scrollbar keeps its place inside the padding, so opening a section does not push the content aside. */
+.data-details.MuiCard-root { height: 100%; overflow: auto; scrollbar-gutter: stable; padding: 16px 6px 16px 16px; color: var(--bc-ink); font-size: 12px; overflow-wrap: anywhere; }
 .data-details .MuiIconButton-root { padding: 3px; color: var(--bc-ink-2); }
 .data-details .MuiSvgIcon-root { font-size: 16px; }
 .data-details .details-close { float: right; margin: -2px -7px 0 4px; }
@@ -583,7 +584,7 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 /* PDO assignment */
 .assignment-open { margin-left: auto; }
 .assignment-open .MuiButton-root, .assignment-actions .MuiButton-root { height: 30px; white-space: nowrap; }
-.data-details.assignment { display: flex; flex-direction: column; overflow: hidden; padding: 0; }
+.data-details.assignment { display: flex; flex-direction: column; overflow: hidden; scrollbar-gutter: auto; padding: 0; }
 .assignment-head, .assignment-info { padding: 16px 16px 12px; border-bottom: 1px solid var(--bc-line-soft); }
 .assignment-info { color: var(--bc-ink-2); }
 .assignment-body { flex: 1; min-height: 0; overflow: auto; scrollbar-width: thin; }

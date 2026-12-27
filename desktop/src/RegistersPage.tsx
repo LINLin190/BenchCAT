@@ -1190,7 +1190,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
           </Typography>}
         </footer>
       </Card>
-      <RegisterDetailsPanel open={Boolean(selected)} animate={animateDetails}>{selected && <Card variant="outlined" sx={{ height: "100%", minWidth: 0, overflow: "auto", p: 2 }}>
+      <RegisterDetailsPanel open={Boolean(selected)} animate={animateDetails}>{selected && <Card variant="outlined" sx={{ height: "100%", minWidth: 0, overflow: "auto", scrollbarGutter: "stable", p: "16px 6px 16px 16px" }}>
         <Box className="data-details">
           <IconButton className="details-close" size="small" aria-label="关闭寄存器详情" disabled={writing} onClick={dismissDetails}><CloseIcon /></IconButton>
           <Box>
