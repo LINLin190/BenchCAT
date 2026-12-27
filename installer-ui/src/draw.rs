@@ -368,9 +368,9 @@ pub unsafe fn paint(h: HWND, target: HDC, kind: usize, data: usize) {
                 HINT => 0x3c3f45,
                 ERROR_TEXT => {
                     let dot = RECT { left: 0, top: px(6), right: px(8), bottom: px(14) };
-                    rounded(dc, dot, px(4), 0xe5483a);
+                    rounded(dc, dot, px(4), 0xd94f43);
                     area.left = px(16);
-                    0xc42b1c
+                    TEXT
                 }
                 _ => TEXT,
             };

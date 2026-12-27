@@ -384,8 +384,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
         transition: "background-color 120ms ease-out, color 120ms ease-out, border-color 120ms ease-out, box-shadow 120ms ease-out",
         "&:active:not(.Mui-disabled)": { backgroundColor: tokens.pressed },
         "&.MuiButton-contained:active:not(.Mui-disabled)": { backgroundColor: tokens.actionPressed, boxShadow: "inset 0 2px 3px #10121630" },
-        "&.MuiButton-containedError:active:not(.Mui-disabled)": { backgroundColor: "#A32416" },
-        "&.MuiButton-outlinedError:active:not(.Mui-disabled)": { backgroundColor: "var(--bc-err-soft)" },
+        "&.MuiButton-containedError:active:not(.Mui-disabled)": { backgroundColor: "#963025" },
       } } },
       MuiIconButton: { styleOverrides: { root: {
         transition: "background-color 120ms ease-out, color 120ms ease-out",

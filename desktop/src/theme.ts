@@ -27,7 +27,7 @@ export const tokens = {
   accentPressed: "#004C94",
   ok: "#3B6B52",
   warn: "#905300",
-  err: "#C42B1C",
+  err: "#B23A2E",
   font: '"Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif',
   mono: '"BenchCAT Mono", "Cascadia Mono", Consolas, "Microsoft YaHei UI", monospace',
   shadowPop: "0 8px 24px rgba(16,18,22,.12), 0 1px 3px rgba(16,18,22,.06)",
