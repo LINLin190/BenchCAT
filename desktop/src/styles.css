@@ -191,6 +191,8 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .overview-diagnostics > .ov-diagnostic-card:first-child { grid-column: 1; }
 .overview-diagnostics > .ov-diagnostic-card ~ .ov-diagnostic-card { grid-column: 2; }
 .ov-details { grid-column: 1 / -1; min-width: 0; }
+/* The gap above is part of the collapsing height; a grid gap would appear and vanish in one step. */
+.ov-details .MuiCollapse-wrapperInner { padding-top: 12px; }
 .ov-card-summary { min-width: 0; display: flex; flex-direction: column; }
 .ov-runtime { grid-column: 1 / -1; }
 .ov-runtime-facts { display: grid; grid-template-columns: max-content max-content max-content minmax(0, 1fr) max-content; align-content: center; align-items: baseline; gap: 8px 14px; min-height: 30px; }
@@ -274,6 +276,8 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .ov-eeprom-details { display: grid; gap: 16px; }
 .ov-disclosure.MuiButton-root { min-height: 26px; padding: 2px 6px; margin-left: -6px; font-weight: 600; font-size: 12.5px; color: var(--bc-ink); }
 .ov-disclosure.MuiButton-root:hover { background: var(--bc-selected); }
+.ov-disclosure .MuiSvgIcon-root { transition: transform 200ms ease-out; }
+.ov-disclosure[aria-expanded="true"] .MuiSvgIcon-root { transform: rotate(180deg); }
 /* Label beside a text field instead of on its border. An error goes into the field as an end adornment (.field-error),
    so neither the field nor the row changes size. */
 .label-left.MuiFormControl-root { flex-direction: row; align-items: center; gap: 8px; }

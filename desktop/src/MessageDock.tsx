@@ -110,7 +110,9 @@ export function MessageDock({ entries, messages, onMessagesConsumed, progress, h
     if (current.current.notice?.historyId) setShowNotice(false);
     setPending(queue => queue.filter(item => !item.historyId));
   };
-  useEffect(() => { if (historyOpen) dropRecorded(); }, [historyOpen, viewing]);
+  // Raised together with dropping recorded toasts, so those fade out in place.
+  const [raised, setRaised] = useState(historyOpen);
+  useEffect(() => { if (historyOpen) dropRecorded(); setRaised(historyOpen); }, [historyOpen, viewing]);
   const visibleProgress = progress && dismissedProgress !== progress.key ? progress : undefined;
   // Queued notifications take their turn; progress resumes when they finish.
   const showingProgress = Boolean(visibleProgress && (!showNotice || !notice));
@@ -235,7 +237,7 @@ export function MessageDock({ entries, messages, onMessagesConsumed, progress, h
   };
 
   return <Portal>
-    <Paper className="message-dock" data-open={expanded} data-raised={historyOpen} inert={!expanded} aria-hidden={!expanded} elevation={0}
+    <Paper className="message-dock" data-open={expanded} data-raised={raised} inert={!expanded} aria-hidden={!expanded} elevation={0}
       onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}
       onFocus={() => setFocused(true)} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false); }}
       sx={{ width: displayed?.width ?? noticeSize.minWidth, height: displayed?.progress ? noticeSize.progressHeight : noticeSize.noticeHeight,
