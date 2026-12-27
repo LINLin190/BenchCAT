@@ -468,6 +468,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
   const snapshotRequest = useRef<string | undefined>(undefined);
   const persistedPinned = useRef(preferences.pinned);
   const requestSequence = useRef(0);
+  const pendingKey = useRef("");
   const mounted = useRef(true);
   const busyRef = useRef(false);
   const drainRef = useRef<() => Promise<void>>(async () => {});
@@ -510,7 +511,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
     catalogVersion.current = saved?.catalogVersion ?? ""; queue.current = []; queued.current.clear(); attempted.current.clear();
     automaticPaused.current = false; fullReadQueued.current = false; fullReadNotify.current = false; initialReadDone.current = Boolean(saved?.snapshot);
     defaultSelectionDone.current = false;
-    dirtyRef.current = false; requestSequence.current += 1;
+    dirtyRef.current = false; cancelSelection();
     setCatalog(saved?.catalog ?? []); setSelected(undefined); setPinned([]);
     setValues(saved?.values ?? {}); valuesRef.current = saved?.values ?? {}; setErrors(saved?.errors ?? {});
     setChanges({}); setSnapshotInfo(saved?.snapshot); setReadbackKeys(new Set());
@@ -669,9 +670,9 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
       cache.current = new Map(); resolvedDefinitions.current = new Map();
       // 首次读取可能按实际通道数换目录；选中的寄存器还在就保留，否则详情会自己关掉。
       const current = selectedRef.current && definitionKey(selectedRef.current);
-      if (current && !definitions.some((item) => definitionKey(item) === current)) {
-        requestSequence.current += 1; setSelected(undefined); setWriteContext(undefined);
-      }
+      const keys = new Set(definitions.map(definitionKey));
+      if (pendingKey.current && !keys.has(pendingKey.current)) cancelSelection();
+      if (current && !keys.has(current)) { setSelected(undefined); setWriteContext(undefined); }
     }
     catalogVersion.current = version ?? "";
     setCatalog(definitions);
@@ -792,24 +793,29 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
     }
   }, [catalog, slave, deviceOperationsBlocked, writing, rawOpen]);
 
+  /** Drop a selection whose definition is still loading. */
+  const cancelSelection = () => { requestSequence.current += 1; pendingKey.current = ""; };
+
   /** Selecting a register fetches missing values without requiring a second button. */
   const selectDefinition = async (definition: RegisterDefinition) => {
     if (writing || (slave && deviceOperationsBlocked)) return;
+    cancelSelection();
     // Open the RAM category without loading a definition or reading memory.
     if (isMemoryOverview(definition)) {
-      requestSequence.current += 1;
       setGroup(definition.group); setQuery(""); setSelected(undefined); setWriteContext(undefined);
       return;
     }
     // Re-selecting the current row preserves its editor and avoids redundant state updates.
     if (selectedKey === definitionKey(definition) && !detailError) return;
-    const sequence = ++requestSequence.current, requestedContext = context;
+    const sequence = requestSequence.current, requestedContext = context;
     // The definition takes a few ms. Showing the row before it arrives would flash wrong field text and then shift the panel.
     let detail = resolvedDefinitions.current.get(definitionKey(definition)), failure = "";
     if (!detail) {
+      pendingKey.current = definitionKey(definition);
       try { detail = await loadDefinition(definition); }
       catch (error) { failure = failureText(error); }
       if (!mounted.current || contextRef.current !== requestedContext || sequence !== requestSequence.current) return;
+      pendingKey.current = "";
     }
     dirtyRef.current = false; setSelected(detail ?? definition); setWriteContext(undefined); setWriteInput("");
     setWriteError(""); setWriteMessage(""); setDetailError(failure);
@@ -953,7 +959,8 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
 
   /** Writes retain declared semantics and reject a changed editing baseline. */
   const executeWrite = async () => {
-    if (!slave || !writeContext || !writeBytes || editorBlocked || busyRef.current || operationStore.activeHardware()) return;
+    // While another register is loading, the editor still belongs to the previous one.
+    if (!slave || !writeContext || !writeBytes || editorBlocked || pendingKey.current || busyRef.current || operationStore.activeHardware()) return;
     const target = writeContext, requestedContext = context;
     busyRef.current = true; setWriting(true); changeView("pause"); setWriteError(""); setWriteMessage("");
     try {
@@ -1101,7 +1108,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
   const selectRow = useCallback((definition: RegisterDefinition) => { setAnimateDetails(true); void rowActions.current.select(definition); }, []);
   const focusSelectedRow = useRef<() => void>(null);
   const dismissDetails = () => { focusSelectedRow.current?.(); closeDetails(); };
-  const closeDetails = () => { requestSequence.current += 1; setSelected(undefined); setWriteContext(undefined); };
+  const closeDetails = () => { cancelSelection(); setSelected(undefined); setWriteContext(undefined); };
   // 和过程数据、CoE 一样：Esc 先还原没写入的输入，再按一次才关闭详情。
   useEffect(() => {
     if (!selected || writing) return;
