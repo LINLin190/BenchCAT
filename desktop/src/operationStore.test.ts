@@ -53,6 +53,13 @@ describe("operation store lifecycle boundaries", () => {
     expect(operationStore.activitySnapshot()).toMatchObject({ hardwareBusy: true, scanning: method !== "enumerate_adapters" });
   });
 
+  it("keeps the startup status request when the first page change comes early", () => {
+    const status = operationStore.begin("status");
+    operationStore.transition(status.id, "running");
+    operationStore.nextPage();
+    expect(operationStore.get(status.id)?.phase).toBe("running");
+  });
+
   it("invalidates the old page request but not a request started after navigation", () => {
     const oldRequest = operationStore.begin("register_catalog");
     operationStore.transition(oldRequest.id, "running");
