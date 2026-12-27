@@ -669,7 +669,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
       cache.current = new Map(); resolvedDefinitions.current = new Map();
       // 首次读取可能按实际通道数换目录；选中的寄存器还在就保留，否则详情会自己关掉。
       const current = selectedRef.current && definitionKey(selectedRef.current);
-      if (!definitions.some((item) => definitionKey(item) === current)) {
+      if (current && !definitions.some((item) => definitionKey(item) === current)) {
         requestSequence.current += 1; setSelected(undefined); setWriteContext(undefined);
       }
     }
