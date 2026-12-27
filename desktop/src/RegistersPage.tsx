@@ -97,7 +97,7 @@ const referenceGroups = ["phy", "lan925x_system_csr", "hbi_local"];
 const disclosureSx = {
   borderTop: 1, borderColor: "divider", "&:before": { display: "none" },
   "& .MuiAccordionSummary-root, & .MuiAccordionSummary-root.Mui-expanded": { px: 0, minHeight: 40 },
-  "& .MuiAccordionSummary-expandIconWrapper": { mr: "-4px", transitionDuration: "200ms" },
+  "& .MuiAccordionSummary-expandIconWrapper": { mr: "-4px", transitionDuration: "240ms" },
   "& .MuiAccordionDetails-root": { px: 0, pt: 0, pb: 1.5 },
 };
 
@@ -188,7 +188,7 @@ function failureText(error: unknown): string {
 function Disclosure({ title, children, defaultExpanded = false }: { title: string; children: ReactNode; defaultExpanded?: boolean }) {
   const [expanded, setExpanded] = useState(defaultExpanded);
   return <Accordion square expanded={expanded} onChange={(_, value) => setExpanded(value)} disableGutters elevation={0} sx={disclosureSx}
-    slotProps={{ transition: { timeout: 200, unmountOnExit: true } }}>
+    slotProps={{ transition: { timeout: 240, unmountOnExit: true } }}>
     <AccordionSummary expandIcon={<ChevronDownIcon sx={{ fontSize: 17 }} />}><Typography fontSize={12}>{title}</Typography></AccordionSummary>
     <AccordionDetails>{children}</AccordionDetails>
   </Accordion>;

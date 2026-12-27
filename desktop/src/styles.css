@@ -276,7 +276,7 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .ov-eeprom-details { display: grid; gap: 16px; }
 .ov-disclosure.MuiButton-root { min-height: 26px; padding: 2px 6px; margin-left: -6px; font-weight: 600; font-size: 12.5px; color: var(--bc-ink); }
 .ov-disclosure.MuiButton-root:hover { background: var(--bc-selected); }
-.ov-disclosure .MuiSvgIcon-root { transition: transform 200ms ease-out; }
+:is(.ov-disclosure, .process-byte-toggle, .message-details-toggle, .register-bit-name button) .MuiSvgIcon-root { transition: transform 240ms ease; }
 .ov-disclosure[aria-expanded="true"] .MuiSvgIcon-root { transform: rotate(180deg); }
 /* Label beside a text field instead of on its border. An error goes into the field as an end adornment (.field-error),
    so neither the field nor the row changes size. */

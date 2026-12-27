@@ -252,7 +252,11 @@ export const theme = createTheme({
         },
       },
     },
-    MuiCollapse: { defaultProps: { timeout: 200 } },
+    // The content fades at the pace of the height in both directions, so no empty box is left closing.
+    MuiCollapse: {
+      defaultProps: { timeout: 240 },
+      styleOverrides: { wrapper: ({ ownerState }) => ({ opacity: ownerState.state === "entering" || ownerState.state === "entered" ? 1 : 0, transition: "opacity 240ms ease" }) },
+    },
     MuiAccordion: { styleOverrides: { root: { background: "transparent", boxShadow: "none" } } },
     MuiAccordionSummary: { styleOverrides: { root: { minHeight: 40, "&.Mui-expanded": { minHeight: 40 } }, content: { margin: "8px 0", "&.Mui-expanded": { margin: "8px 0" } } } },
     MuiListItemButton: {
