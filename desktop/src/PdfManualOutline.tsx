@@ -36,12 +36,19 @@ export const PdfManualOutline = memo(function PdfManualOutline({ outline, target
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [selected, setSelected] = useState("");
   const activeBookmark = useRef<HTMLButtonElement>(null);
+  // Set by a new target only: opening or closing a chapter by hand must not scroll away from it.
+  const reveal = useRef(false);
   useEffect(() => {
     const path = target.manual.section ? sectionPath(nodes, target.manual.section) : undefined;
     setExpanded(new Set(path?.slice(0, -1)));
     setSelected(path?.at(-1) ?? "");
+    reveal.current = true;
   }, [nodes, target]);
-  useLayoutEffect(() => { activeBookmark.current?.scrollIntoView({ block: "nearest" }); }, [expanded, selected]);
+  useLayoutEffect(() => {
+    if (!reveal.current) return;
+    reveal.current = false;
+    activeBookmark.current?.scrollIntoView({ block: "nearest" });
+  }, [expanded, selected]);
 
   /** Collapsed descendants are not traversed or built as React elements. */
   const render = (items: Bookmark[], level = 0): ReactNode => items.map((item) => <Box key={item.key}>
