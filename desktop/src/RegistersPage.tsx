@@ -422,6 +422,8 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
   // A stable callback lets the PDF viewer ignore register acquisition updates.
   const closeManual = useCallback(() => setManualOpen(false), []);
   const [watchConfirm, setWatchConfirm] = useState<RegisterDefinition>();
+  // Separate from its register, so the text stays while the dialog fades out.
+  const [watchConfirmOpen, setWatchConfirmOpen] = useState(false);
   const [moreAnchor, setMoreAnchor] = useState<HTMLElement | null>(null);
   const [rawOpen, setRawOpen] = useState(false);
   const [rawAddress, setRawAddress] = useState("0x0000");
@@ -513,7 +515,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
     setValues(saved?.values ?? {}); valuesRef.current = saved?.values ?? {}; setErrors(saved?.errors ?? {});
     setChanges({}); setSnapshotInfo(saved?.snapshot); setReadbackKeys(new Set());
     setReading(false);
-    setPageError(""); setDetailError(""); setManualOpen(false); setWriteContext(undefined); setWatchConfirm(undefined);
+    setPageError(""); setDetailError(""); setManualOpen(false); setWriteContext(undefined); setWatchConfirmOpen(false);
     setRawOpen(false); setRawResult(undefined); setRawError(""); setRawWriteInput(""); setRawWriteWkc(undefined); setRawReadWkc(undefined); setResetConfirm(false); changeView(view);
     setCatalogLoading(true);
     bridgeRequest<RegisterCatalog>("register_catalog", { position: slave?.position, profile: registerProfile, catalog_version: catalogVersion.current })
@@ -840,7 +842,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
   /** Explicit monitoring presents the actual reason that default acquisition is manual. */
   const addWatch = (definition: RegisterDefinition) => {
     if (!canRead(definition)) return;
-    if (requiresManualRead(definition)) { setWatchConfirm(definition); return; }
+    if (requiresManualRead(definition)) { setWatchConfirm(definition); setWatchConfirmOpen(true); return; }
     setPinned((current) => current.some((item) => definitionKey(item) === definitionKey(definition)) ? current : [...current, definition]);
   };
   const pollKey = pinned.map(definitionKey).join("|");
@@ -1356,7 +1358,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
         </Stack>
       </Stack></DialogContent>
     </Dialog>
-    <Dialog open={Boolean(watchConfirm)} onClose={() => setWatchConfirm(undefined)} fullWidth maxWidth="xs"><DialogTitle>加入监视</DialogTitle><DialogContent><Typography fontSize={13}>{watchConfirm && `${registerDisplayName(watchConfirm)}：${readDescription(watchConfirm)}`} 开始监视后会按所选周期重复读取</Typography></DialogContent><DialogActions><Button onClick={() => setWatchConfirm(undefined)}>取消</Button><Button variant="contained" onClick={() => { if (watchConfirm && canRead(watchConfirm)) setPinned((current) => current.some((item) => definitionKey(item) === definitionKey(watchConfirm)) ? current : [...current, watchConfirm]); setWatchConfirm(undefined); }}>加入监视</Button></DialogActions></Dialog>
+    <Dialog open={watchConfirmOpen} onClose={() => setWatchConfirmOpen(false)} fullWidth maxWidth="xs"><DialogTitle>加入监视</DialogTitle><DialogContent><Typography fontSize={13}>{watchConfirm && `${registerDisplayName(watchConfirm)}：${readDescription(watchConfirm)}`} 开始监视后会按所选周期重复读取</Typography></DialogContent><DialogActions><Button onClick={() => setWatchConfirmOpen(false)}>取消</Button><Button variant="contained" onClick={() => { if (watchConfirm && canRead(watchConfirm)) setPinned((current) => current.some((item) => definitionKey(item) === definitionKey(watchConfirm)) ? current : [...current, watchConfirm]); setWatchConfirmOpen(false); }}>加入监视</Button></DialogActions></Dialog>
     <Dialog open={resetConfirm} onClose={() => { if (!writing) setResetConfirm(false); }}><DialogTitle>复位 ESC</DialogTitle><DialogContent><Alert severity="warning">复位会中断该从站及其后从站的通信，完成后自动重新扫描。从站程序的 ESC 设置会被清除，之后进不了 OP 时请重启从站</Alert></DialogContent><DialogActions><Button disabled={writing} onClick={() => setResetConfirm(false)}>取消</Button><Button color="error" variant="contained" disabled={controlsBlocked} onClick={async () => {
       if (!slave) return;
       const requestedContext = context; setWriting(true); changeView("pause");

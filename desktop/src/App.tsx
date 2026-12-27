@@ -529,6 +529,8 @@ export default function App() {
   const autoCheckUpdatesRef = useRef(autoCheckUpdates);
   autoCheckUpdatesRef.current = autoCheckUpdates;
   const [slaveContextMenu, setSlaveContextMenu] = useState<SlaveContextMenu>();
+  // Separate from its slave, so the text stays while the menu fades out.
+  const [slaveMenuOpen, setSlaveMenuOpen] = useState(false);
   const [quickFlashOpen, setQuickFlashOpen] = useState(() => Boolean(startupEepromPath));
   const [quickFlashSource, setQuickFlashSource] = useState<EepromLaunchSource | undefined>(() => startupEepromPath ? { path: startupEepromPath } : undefined);
   const [pendingFlashSource, setPendingFlashSource] = useState<EepromLaunchSource>();
@@ -1125,7 +1127,7 @@ export default function App() {
     setUpdateState("preparing");
     setUpdateDialogOpen(true);
     setQuickFlashOpen(false);
-    setSlaveContextMenu(undefined);
+    setSlaveMenuOpen(false);
     let stage: UpdateStage = "preparing";
     try {
       const current = await bridgeRequest<WorkbenchStatus>("status");
@@ -1193,11 +1195,12 @@ export default function App() {
     event.preventDefault();
     if (updating) return;
     setSlaveContextMenu({ mouseX: event.clientX + 2, mouseY: event.clientY - 6, position });
+    setSlaveMenuOpen(true);
   };
 
   const openSlaveEeprom = () => {
     if (slaveContextMenu) setSelectedPosition(slaveContextMenu.position);
-    setSlaveContextMenu(undefined);
+    setSlaveMenuOpen(false);
     setQuickFlashOpen(true);
   };
 
@@ -1404,7 +1407,7 @@ export default function App() {
         const { shortState, stateTone } = busSlaveStatus(item);
         const name = slaveDisplayName(item);
         const branchLevel = branchLevels.get(item.position) ?? 0;
-        return <ListItemButton className="sidebar-item slave-item" data-menu-target={slaveContextMenu?.position === item.position || undefined} style={branchLevel ? { paddingLeft: 10 + 12 * branchLevel } : undefined} disabled={eepromExclusive} key={item.position} selected={item.position === selectedPosition} onClick={() => page === "bus" ? openBusSlave(item.position) : setSelectedPosition(item.position)} onContextMenu={(event) => openSlaveContextMenu(event, item.position)}>
+        return <ListItemButton className="sidebar-item slave-item" data-menu-target={slaveMenuOpen && slaveContextMenu?.position === item.position || undefined} style={branchLevel ? { paddingLeft: 10 + 12 * branchLevel } : undefined} disabled={eepromExclusive} key={item.position} selected={item.position === selectedPosition} onClick={() => page === "bus" ? openBusSlave(item.position) : setSelectedPosition(item.position)} onContextMenu={(event) => openSlaveContextMenu(event, item.position)}>
           <span className="mono slave-item-position">{item.position}</span>
           <EsiIcon icon={slaveIcon(item)} />
           <span className="sidebar-item-name" title={name}>{name}</span>
@@ -1481,8 +1484,8 @@ export default function App() {
       } : undefined} />
     </Box>
     <Menu
-      open={Boolean(slaveContextMenu)}
-      onClose={() => setSlaveContextMenu(undefined)}
+      open={slaveMenuOpen}
+      onClose={() => setSlaveMenuOpen(false)}
       anchorReference="anchorPosition"
       anchorPosition={slaveContextMenu ? { top: slaveContextMenu.mouseY, left: slaveContextMenu.mouseX } : undefined}
       slotProps={{ paper: { sx: { minWidth: 210 } } }}
