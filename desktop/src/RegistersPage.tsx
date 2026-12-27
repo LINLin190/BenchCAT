@@ -405,7 +405,6 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
   const [selected, setSelected] = useState<RegisterDefinition>();
   const [expandedField, setExpandedField] = useState<string>();
   const [fieldVariant, setFieldVariant] = useState("");
-  const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState("");
   const preferences = useMemo(() => registerPreferences(registerProfile), [registerProfile]);
   const [favorites, setFavorites] = useState<Set<string>>(() => new Set(preferences.favorites));
@@ -513,7 +512,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
     setCatalog(saved?.catalog ?? []); setSelected(undefined); setPinned([]);
     setValues(saved?.values ?? {}); valuesRef.current = saved?.values ?? {}; setErrors(saved?.errors ?? {});
     setChanges({}); setSnapshotInfo(saved?.snapshot); setReadbackKeys(new Set());
-    setReading(false); setDetailLoading(false);
+    setReading(false);
     setPageError(""); setDetailError(""); setManualOpen(false); setWriteContext(undefined); setWatchConfirm(undefined);
     setRawOpen(false); setRawResult(undefined); setRawError(""); setRawWriteInput(""); setRawWriteWkc(undefined); setRawReadWkc(undefined); setResetConfirm(false); changeView(view);
     setCatalogLoading(true);
@@ -655,11 +654,11 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
     : undefined);
   const fieldData = fieldEditing || offline ? targetData : selectedValue?.data;
   const selectedFields = parsedDefinition && fieldData && (!selected?.field_variants?.length || variantFields) ? decodeRegisterFields(parsedDefinition, fieldData) : [];
-  const editorBlocked = (!offline && controlsBlocked) || detailLoading || Boolean(detailError) || !writeContext || writeContext.conflict === true;
+  const editorBlocked = (!offline && controlsBlocked) || Boolean(detailError) || !writeContext || writeContext.conflict === true;
   const needsCurrent = !offline && fieldEditing && selected && canRead(selected) && !["W1C", "W1S"].includes(selected.access)
     && (!writeContext?.current || selectedValue?.wkc !== 1 || Boolean(errors[selectedKey]));
   const fieldsBlocked = editorBlocked || needsCurrent;
-  const writeDisabledReason = deviceOperationsBlocked ? "当前不可操作从站" : writing ? "正在写入" : reading ? "正在读取" : detailError ? "寄存器详情加载失败" : detailLoading || !writeContext ? "正在加载寄存器" : !writeInput ? "请输入写入值" : "";
+  const writeDisabledReason = deviceOperationsBlocked ? "当前不可操作从站" : writing ? "正在写入" : reading ? "正在读取" : detailError ? "寄存器详情加载失败" : !writeContext ? "正在加载寄存器" : !writeInput ? "请输入写入值" : "";
 
   /** Replace catalogs only when capabilities change, invalidating stale detail requests. */
   const acceptCatalog = (definitions: RegisterDefinition[] | null | undefined, version?: string) => {
@@ -669,7 +668,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
       // 首次读取可能按实际通道数换目录；选中的寄存器还在就保留，否则详情会自己关掉。
       const current = selectedRef.current && definitionKey(selectedRef.current);
       if (!definitions.some((item) => definitionKey(item) === current)) {
-        requestSequence.current += 1; setSelected(undefined); setWriteContext(undefined); setDetailLoading(false);
+        requestSequence.current += 1; setSelected(undefined); setWriteContext(undefined);
       }
     }
     catalogVersion.current = version ?? "";
@@ -803,24 +802,16 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
     // Re-selecting the current row preserves its editor and avoids redundant state updates.
     if (selectedKey === definitionKey(definition) && !detailError) return;
     const sequence = ++requestSequence.current, requestedContext = context;
-    const cached = resolvedDefinitions.current.get(definitionKey(definition));
-    dirtyRef.current = false; setSelected(cached ?? definition); setWriteContext(undefined); setWriteInput("");
-    setWriteError(""); setWriteMessage(""); setDetailLoading(!cached); setDetailError("");
-    // Cached definitions appear synchronously, without a loading-state round trip.
-    if (cached) {
-      if (!valuesRef.current[definitionKey(cached)] && cached.automatic_read_allowed !== false && !requiresManualRead(cached)) enqueueReads([cached], true);
-      return;
-    }
-    try {
-      const detail = await loadDefinition(definition);
+    // The definition takes a few ms. Showing the row before it arrives would flash wrong field text and then shift the panel.
+    let detail = resolvedDefinitions.current.get(definitionKey(definition)), failure = "";
+    if (!detail) {
+      try { detail = await loadDefinition(definition); }
+      catch (error) { failure = failureText(error); }
       if (!mounted.current || contextRef.current !== requestedContext || sequence !== requestSequence.current) return;
-      setSelected(detail);
-      if (!valuesRef.current[definitionKey(detail)] && detail.automatic_read_allowed !== false && !requiresManualRead(detail)) enqueueReads([detail], true);
-    } catch (error) {
-      if (mounted.current && contextRef.current === requestedContext && sequence === requestSequence.current) setDetailError(failureText(error));
-    } finally {
-      if (mounted.current && contextRef.current === requestedContext && sequence === requestSequence.current) setDetailLoading(false);
     }
+    dirtyRef.current = false; setSelected(detail ?? definition); setWriteContext(undefined); setWriteInput("");
+    setWriteError(""); setWriteMessage(""); setDetailError(failure);
+    if (detail && !valuesRef.current[definitionKey(detail)] && detail.automatic_read_allowed !== false && !requiresManualRead(detail)) enqueueReads([detail], true);
   };
 
   /** Preserve user edits while keeping an untouched editor in step with current values. */
@@ -831,10 +822,11 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
     setWriteInput(offline || ["WAC", "W1C", "W1S"].includes(target.access) ? nextFormat === "bytes" ? "00".repeat(target.width) : "0" : target.current ? formatRegisterValue(target.current, nextFormat) : "");
     setWriteContext(target);
   };
-  useEffect(() => {
-    if (!selected || !editorVisible || detailLoading || detailError || rawOpen || dirtyRef.current) return;
+  // Before paint, so the write row never shows its empty state first.
+  useLayoutEffect(() => {
+    if (!selected || !editorVisible || detailError || rawOpen || dirtyRef.current) return;
     initializeEditor({ definition: selected, address: selected.address, width: registerWidth(selected), access: selected.access, name: selected.name, current: selectedValue?.data });
-  }, [selected, selectedValue, editorVisible, detailLoading, detailError, rawOpen]);
+  }, [selected, selectedValue, editorVisible, detailError, rawOpen]);
 
   /** Refresh all always targets the full safe catalog, regardless of list filters. */
   const refresh = () => {
@@ -1208,11 +1200,11 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
           {!offline && <Box className="register-value-well">
             <div className="data-value-actions">
               <Box sx={{ flex: 1 }}>{errors[selectedKey] ? "上次读取值" : "当前值"}</Box>
-              <Tooltip title="加入监视"><span><IconButton size="small" aria-label="加入监视" disabled={writing || !canRead(selected) || detailLoading || Boolean(detailError)} onClick={() => pinned.some((item) => definitionKey(item) === selectedKey) ? selectTab("monitor") : addWatch(selected)}><ListAddIcon /></IconButton></span></Tooltip>
-              <Tooltip title={readHint(selected) || "刷新此寄存器"}><span><IconButton size="small" aria-label="刷新此寄存器" disabled={controlsBlocked || !canRead(selected) || detailLoading || Boolean(detailError) || selected.is_reserved} onClick={() => { changeView("pause"); setWriteError(""); setWriteMessage(""); enqueueReads([selected]); }}><RefreshIcon /></IconButton></span></Tooltip>
+              <Tooltip title="加入监视"><span><IconButton size="small" aria-label="加入监视" disabled={writing || !canRead(selected) || Boolean(detailError)} onClick={() => pinned.some((item) => definitionKey(item) === selectedKey) ? selectTab("monitor") : addWatch(selected)}><ListAddIcon /></IconButton></span></Tooltip>
+              <Tooltip title={readHint(selected) || "刷新此寄存器"}><span><IconButton size="small" aria-label="刷新此寄存器" disabled={controlsBlocked || !canRead(selected) || Boolean(detailError) || selected.is_reserved} onClick={() => { changeView("pause"); setWriteError(""); setWriteMessage(""); enqueueReads([selected]); }}><RefreshIcon /></IconButton></span></Tooltip>
               <Tooltip title={copied ? "已复制" : "复制值"}><span><IconButton size="small" aria-label="复制寄存器值" disabled={!selectedValue} onClick={() => void copyValue()}>{copied ? <CheckIcon className="register-copy-confirmed" color="success" /> : <CopyIcon />}</IconButton></span></Tooltip>
             </div>
-            <Typography className="mono" fontSize={20} sx={{ overflowWrap: "anywhere", mt: 0.25 }}>{selectedValue ? formatRegisterValue(selectedValue.data, format) : detailLoading || reading ? "…" : "—"}</Typography>
+            <Typography className="mono" fontSize={20} sx={{ overflowWrap: "anywhere", mt: 0.25 }}>{selectedValue ? formatRegisterValue(selectedValue.data, format) : reading ? "…" : "—"}</Typography>
             {registerWidth(selected) <= 8 && <div className="data-meta-grid">
               <span>BIN</span><div className="mono value-binary">{selectedValue ? formatRegisterBinary(selectedValue.data, registerWidth(selected)) : "—"}</div>
             </div>}
@@ -1223,7 +1215,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
         <Box sx={{ mt: offline ? 2.25 : 1.5 }}>
           {editorVisible && renderEditorInput()}
           {/* Registers without documented fields (e.g. RAM windows) show no empty field section. */}
-          {(detailLoading || selected.fields?.length || selected.field_variants?.length) ? <Disclosure key={`${selectedKey}-fields`} title="位字段解析" defaultExpanded={offline || writable || [0x0110, 0x0130, 0x0134, 0x0440].includes(selected.address)}><Stack spacing={1}>
+          {(selected.fields?.length || selected.field_variants?.length) ? <Disclosure key={`${selectedKey}-fields`} title="位字段解析" defaultExpanded={offline || writable || [0x0110, 0x0130, 0x0134, 0x0440].includes(selected.address)}><Stack spacing={1}>
             {Boolean(selected.field_variants?.length) && <TextField select className="label-left" size="small" label="字段适用条件" value={fieldVariant} onChange={(event) => setFieldVariant(event.target.value)}>
               <MenuItem value="">请选择实际 PDI 模式 / 操作</MenuItem>
               {selected.field_variants?.map((variant) => <MenuItem key={variant.name} value={variant.name}>{variant.name}</MenuItem>)}
@@ -1289,7 +1281,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
             {/* Selectable filenames preserve document names when copying the reference text. */}
             <DocumentationSection title="参考手册">
               {registerManuals(selected).map((manual) => <Link key={manual.filename} component="button" type="button" title={`${manual.title}${manual.section ? ` · 章节 ${manual.section}` : ""}`}
-                  disabled={detailLoading || Boolean(detailError)}
+                  disabled={Boolean(detailError)}
                   sx={{ display: "block", alignSelf: "flex-start", maxWidth: "100%", color: "primary.main", fontSize: 11, lineHeight: 1.7, textAlign: "left", overflowWrap: "anywhere", userSelect: "text", "&:disabled": { color: "text.disabled", cursor: "default" } }}
                   onClick={() => openManual(manual)}>{manual.filename}{manual.pdf_page ? ` · PDF 第 ${manual.pdf_page} 页` : ""}</Link>)}
             </DocumentationSection>
