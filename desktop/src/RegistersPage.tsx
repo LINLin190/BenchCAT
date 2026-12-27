@@ -129,18 +129,22 @@ function unavailableReason(definition: RegisterDefinition): string {
   return documentationText(definition.hardware_condition) || "当前芯片不支持或主站不可直接访问";
 }
 
+/** What reading the register may change in the slave. */
+function readEffect(definition: RegisterDefinition): string {
+  if (definition.address_space === "process_ram") return "读取已配置的 SyncManager 缓冲区可能影响事件或缓冲区状态";
+  if (definition.address_space !== "esc_core") return "";
+  if (definition.address === 0x0440) return "读取会清除过程数据看门狗事件";
+  return [0x09B0, 0x09B8, 0x09C0, 0x09C8].includes(definition.address) ? "读取可能确认对应 LATCH 事件，取决于锁存单元控制权配置" : "";
+}
+
 /** Manual acquisition policy is distinct from event acknowledgement and buffer access. */
 function readDescription(definition: RegisterDefinition): string {
   if (isMemoryOverview(definition)) return `进入 ${groupLabels[definition.group] ?? definition.group} 分类`;
   if (!ecatAccessible(definition)) return unavailableReason(definition);
   if (!requiresManualRead(definition)) return "";
   if (definition.address_space === "user_ram") return "不自动刷新";
-  if (definition.address_space === "process_ram") return "不自动刷新，读取已配置的 SyncManager 缓冲区可能影响事件或缓冲区状态";
-  if (definition.address_space === "esc_core") {
-    if (definition.address === 0x0440) return "读取会清除过程数据看门狗事件";
-    if ([0x09B0, 0x09B8, 0x09C0, 0x09C8].includes(definition.address)) return "读取可能确认对应 LATCH 事件，取决于锁存单元控制权配置";
-  }
-  return definition.read_side_effects?.map(documentationText).filter(Boolean).join(" ") || "不自动刷新，具体读取行为见操作说明";
+  if (definition.address_space === "process_ram") return `不自动刷新，${readEffect(definition)}`;
+  return readEffect(definition) || definition.read_side_effects?.map(documentationText).filter(Boolean).join(" ") || "不自动刷新，具体读取行为见操作说明";
 }
 
 /** Read hints are shared by the value cell, refresh control, and detail panel. */
@@ -633,6 +637,10 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
   const rawSizeError = !Number.isInteger(rawSize) || rawSize < 1 || rawSize > 256 ? "1–256 B"
     : rawNumericAddress !== undefined && rawNumericAddress + rawSize > 0x10000 ? "越界" : "";
   const rawValid = rawNumericAddress !== undefined && !rawSizeError;
+  // Any register inside the range counts, whatever length the user typed.
+  const rawEffect = rawOpen && rawValid ? catalog.filter(item => item.address < rawNumericAddress + rawSize && item.address + registerWidth(item) > rawNumericAddress)
+    .map(readEffect).find(Boolean) : undefined;
+  const rawLabel = rawDefinition ? registerDisplayName(rawDefinition) : "ESC 直接读写";
   const rawWriteBytes = encodeRegisterInput(rawWriteInput, rawSize, rawFormat);
   const rawInputError = rawWriteInput && !rawWriteBytes && !rawSizeError
     ? `${rawSize} B ${rawFormat === "hex" ? "十六" : "十"}进制无符号整数` : "";
@@ -1307,7 +1315,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
     </Menu>
     <Dialog open={rawOpen} aria-labelledby="raw-register-title" onClose={() => { if (!controlsBlocked) setRawOpen(false); }} fullWidth maxWidth="sm" slotProps={{ paper: { sx: { maxWidth: 540, borderRadius: 1.5 } } }}>
       <DialogTitle id="raw-register-header" sx={{ px: 2.5, pt: 2, pb: 1.5 }}><Stack direction="row" alignItems="center" justifyContent="space-between" spacing={2}>
-        <Typography id="raw-register-title" component="span" fontSize={15} fontWeight={600}>原始地址访问</Typography>
+        <Typography id="raw-register-title" component="span" fontSize={15} fontWeight={600}>原始地址访问{slave && ` · 从站 ${slave.position}`}</Typography>
         <Stack direction="row" alignItems="center" spacing={1}>
           <ToggleButtonGroup size="small" exclusive value={rawFormat} disabled={controlsBlocked} onChange={(_, next: RawFormat | null) => changeRawFormat(next)} aria-label="原始读写数值格式">
             <ToggleButton value="hex">HEX</ToggleButton><ToggleButton value="decimal">DEC</ToggleButton>
@@ -1326,7 +1334,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
             onChange={(event) => { setRawSize(Number(event.target.value)); setRawWriteInput(""); setRawResult(undefined); setRawError(""); setRawWriteWkc(undefined); setRawReadWkc(undefined); }} inputProps={{ min: 1, max: 256, step: 1 }} sx={{ width: 164, "& .MuiInputBase-adornedEnd": { pr: 0.75 }, "& input": { pr: 0.5 } }} />
         </Stack>
         <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={1} sx={{ minHeight: 28 }}>
-          <Typography noWrap fontSize={11} color="text.secondary">{rawDefinition ? registerDisplayName(rawDefinition) : "ESC 直接读写"}</Typography>
+          <Typography noWrap fontSize={11} color="text.secondary" title={rawEffect}>{rawLabel}{rawEffect && <Box component="span" sx={{ color: "var(--bc-warn)" }}> · {rawEffect}</Box>}</Typography>
           {rawDefinition && <button type="button" className="data-link raw-register-link" disabled={controlsBlocked} onClick={() => {
             setRawOpen(false); changeView("all"); setGroup(referenceGroups.includes(functionGroup(rawDefinition)) ? functionGroup(rawDefinition) : ""); setQuery(hex(rawDefinition.address));
             if (rawDefinition.is_reserved) setShowReservedAddresses(true);
