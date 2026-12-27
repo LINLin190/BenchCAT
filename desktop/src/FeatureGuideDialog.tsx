@@ -140,7 +140,7 @@ function WorkbenchShell({
 
   return <g>
     <rect x={x} y={y} width={width} height={height} rx={compact ? 8 : 0} fill="var(--bc-canvas)" />
-    <path d={compact ? `M${contentX} ${y}H${x + 8}a8 8 0 0 0 -8 8V${y + height - 8}a8 8 0 0 0 8 8H${contentX}Z` : `M${x} ${y}H${contentX}V${y + height}H${x}Z`} fill="#F7F6F4" />
+    <path d={compact ? `M${contentX} ${y}H${x + 8}a8 8 0 0 0 -8 8V${y + height - 8}a8 8 0 0 0 8 8H${contentX}Z` : `M${x} ${y}H${contentX}V${y + height}H${x}Z`} fill="var(--bc-rail)" />
     <path d={`M${contentX} ${y}V${y + height}`} stroke="var(--bc-line)" />
 
     {/* Brand and pages */}
@@ -150,7 +150,7 @@ function WorkbenchShell({
       const cy = y + headerH + navH * (i + 0.5);
       const selected = activeNav === id;
       return <g key={id}>
-        {selected && <rect x={left} y={cy - navH / 2} width={innerW} height={navH} rx={compact ? 6 : 8} fill="var(--bc-pressed)" />}
+        {selected && <rect x={left} y={cy - navH / 2} width={innerW} height={navH} rx={compact ? 6 : 8} fill="var(--bc-rail-selected)" />}
         <Glyph kind={id} x={left + (compact ? 8 : 10)} y={cy - navSize / 2} size={navSize} color={selected ? "var(--bc-ink)" : "var(--bc-ink-4)"} />
         <text x={left + (compact ? 29 : 37)} y={cy + 4} fontSize={compact ? 10 : 12} fontWeight={selected ? "600" : undefined} fill={selected ? "var(--bc-ink)" : "var(--bc-ink-2)"}>{label}</text>
       </g>;
@@ -159,13 +159,13 @@ function WorkbenchShell({
     {/* Slaves */}
     <text x={left + (compact ? 8 : 10)} y={groupCy + 4} fontSize={compact ? 9 : 11} fill="var(--bc-ink-4)">全部从站（2）</text>
     <Glyph kind="scan" x={right - (compact ? 20 : 25)} y={groupCy - (compact ? 6 : 7)} size={compact ? 12 : 14} color="var(--bc-ink-4)" />
-    <rect x={left} y={segY} width={innerW} height={segH} rx={compact ? 6 : 8} fill="var(--bc-pressed)" />
+    <rect x={left} y={segY} width={innerW} height={segH} rx={compact ? 6 : 8} fill="var(--bc-rail-selected)" />
     <rect x={left + 3} y={segY + 3} width={(innerW - 6) / 4} height={segH - 6} rx={compact ? 4 : 6} fill="var(--bc-surface)" />
     {["INIT", "PREOP", "SAFEOP", "OP"].map((state, i) => <text key={state} className="guide-mono" x={left + 3 + (innerW - 6) * (i + 0.5) / 4} y={segY + segH / 2 + 3.5} textAnchor="middle" fontSize={compact ? 8 : 9.8} fontWeight="600" fill={i === 0 ? "var(--bc-ink)" : "var(--bc-ink-4)"}>{state}</text>)}
     {[1, 2].map((pos, i) => {
       const cy = listY + itemH * (i + 0.5);
       return <g key={pos}>
-        {i === 0 && <rect x={left} y={cy - itemH / 2} width={innerW} height={itemH} rx={compact ? 6 : 8} fill={menuOpen ? "var(--bc-hover)" : "var(--bc-pressed)"} />}
+        {i === 0 && <rect x={left} y={cy - itemH / 2} width={innerW} height={itemH} rx={compact ? 6 : 8} fill={menuOpen ? "var(--bc-rail-hover)" : "var(--bc-rail-selected)"} />}
         <text className="guide-mono" x={left + (compact ? 14 : 18)} y={cy + 4} textAnchor="middle" fontSize={compact ? 9 : 11} fill="var(--bc-ink-4)">{pos}</text>
         <EsiBadge x={left + (compact ? 26 : 36)} y={cy - 7} />
         <text x={left + (compact ? 50 : 62)} y={cy + 4} fontSize={compact ? 10 : 12} fontWeight={i === 0 ? 600 : 400} fill={i === 0 ? "var(--bc-ink)" : "var(--bc-ink-2)"}>示例从站</text>
