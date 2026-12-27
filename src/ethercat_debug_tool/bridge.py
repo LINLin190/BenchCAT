@@ -65,7 +65,7 @@ from .infrastructure import AuditLogger, default_audit_path
 from .infrastructure.frame_capture import trace_directory
 from .infrastructure.library_index import LibraryIndex, default_library_index_path
 from .master_state import MasterStateMachine, StaleMasterSession
-from .models import AccessSemantics, EtherCatState, OperationProgress, PdoDirection, PdoEntry, SlaveInfo
+from .models import AccessSemantics, EtherCatState, OperationProgress, PdoDirection, PdoEntry, ProcessDataSnapshot, SlaveInfo
 from .services.eeprom_service import EepromReadbackError, EepromService, EepromWriteError, compare_images
 from .services.pdo_assignment import (
     ASSIGNMENT,
@@ -710,6 +710,7 @@ class BridgeRuntime:
         self._worker_stalled = False
         self._isolated = False
         self._last_scan: dict[str, Any] | None = None
+        self._closing = threading.Event()
         self._stopped = threading.Event()
         self._events = threading.Thread(target=self._event_loop, name="Bridge events", daemon=True)
         self._events.start()
@@ -795,18 +796,18 @@ class BridgeRuntime:
             self._events_ready.clear()
             if self._stopped.is_set():
                 return
-            while not self._stopped.is_set() and self._drain_rust_events():
-                pass
+            self._drain_rust_events()
 
-    def _drain_rust_events(self) -> bool:
+    def _drain_rust_events(self) -> None:
         limit = 100
         with self._worker_lock:
             worker = self.worker
         with self._event_apply_lock:
-            events = worker.poll_events(limit)
-            if events:
+            while not self._stopped.is_set():
+                events = worker.poll_events(limit)
                 self._apply_worker_events(events)
-            return len(events) == limit
+                if len(events) < limit:
+                    break
 
     @staticmethod
     def _event_positions(event: WorkerEvent) -> set[int]:
@@ -905,7 +906,7 @@ class BridgeRuntime:
             self.master_state.state_read_failed(str(exc), expected_session=expected_session)
 
     def _idle_monitor_loop(self) -> None:
-        while not self._stopped.wait(0.5):
+        while not self._closing.wait(0.5):
             try:
                 self._probe_idle_bus()
             except Exception:
@@ -917,7 +918,7 @@ class BridgeRuntime:
             return
         try:
             before = self.master_state.snapshot()
-            if (self._stopped.is_set() or self._worker_stalled or self._eeprom_exclusive
+            if (self._closing.is_set() or self._worker_stalled or self._eeprom_exclusive
                     or self.worker.state is not WorkerState.READY or self.worker.queue_depth
                     or not before.connected or before.cycle_running or not before.slaves):
                 return
@@ -1613,9 +1614,6 @@ class BridgeRuntime:
             # blocked. It never receives a backend/Master reference.
             return self._dispatch_serial(method, params)
         if method == "shutdown":
-            with self._admission_lock:
-                for job in self._register_jobs.values():
-                    job.set()
             self.shutdown()
             return {"stopped": True}
         admitted_session = self.session_id
@@ -1640,10 +1638,12 @@ class BridgeRuntime:
                 # Reserve exclusivity before waiting for the serial command lock so
                 # requests admitted afterwards never sit behind a long EEPROM write.
                 self._eeprom_exclusive = True
-                if "position" in params and admitted_session != self.session_id:
-                    raise StaleMasterSession("从站列表已更新，请重新操作")
         try:
             with self._command_lock:
+                if self._closing.is_set():
+                    raise RuntimeError("软件正在退出")
+                if "position" in params and admitted_session != self.session_id:
+                    raise StaleMasterSession("从站列表已更新，请重新操作")
                 if not exclusive_owner:
                     # Close the race where this request passed admission immediately
                     # before an EEPROM request reserved exclusivity.
@@ -1672,44 +1672,76 @@ class BridgeRuntime:
         if position in self._cycle_positions:
             raise RuntimeError(message)
 
-    def _stop_rust_cycle(self, timeout_us: int = MANUAL_STATE_REQUEST_TIMEOUT_US) -> list[SlaveInfo]:
+    def _stop_rust_cycle(
+        self, timeout_us: int = MANUAL_STATE_REQUEST_TIMEOUT_US, *, deadline: float | None = None,
+    ) -> list[SlaveInfo]:
+        self._drain_rust_events()
         positions = sorted(self._cycle_positions)
         if not positions:
-            self._drain_rust_events()
             return self.slaves
-        failed: list[int] = []
-        topology_errors: set[int] = set()
-        for target_position in positions:
+        failed: dict[int, Exception] = {}
+        for index, target_position in enumerate(positions):
+            self._drain_rust_events()
+            if target_position not in self._cycle_positions:
+                continue
+            remaining = 60 if deadline is None else deadline - time.monotonic()
+            budget = min(timeout_us, int(remaining * 1_000_000))
+            if budget <= 0:
+                logger.warning("Exit deadline reached before SAFEOP for slaves %s", positions[index:])
+                return self.slaves
             try:
                 slaves = list(self._submit(
                     "request_state", target_position, EtherCatState.SAFE_OP,
-                    timeout_us, timeout=60,
+                    budget, timeout=remaining, fault_on_timeout=deadline is None,
                     cycle_period_ms=20, write_position=target_position,
                 ))
-            except (StaleMasterSession, TimeoutError):
+            except StaleMasterSession:
+                raise
+            except TimeoutError:
+                if deadline is not None:
+                    logger.warning("SAFEOP not confirmed on exit for slaves %s", positions[index:])
                 raise
             except Exception as exc:
                 logger.warning("Stopping slave %d: %s", target_position, exc)
-                failed.append(target_position)
-                if isinstance(exc, TopologyChangedError):
-                    topology_errors.add(target_position)
+                failed[target_position] = exc
                 continue
             self.master_state.states_updated(slaves)
-            self._drain_rust_events()
         if failed:
-            slaves, failed = self._submit(
-                "force_stop_cycle", failed, topology_errors, timeout_us, bind_write=True,
+            remaining = 15 if deadline is None else deadline - time.monotonic()
+            if remaining <= 0:
+                logger.warning("Exit deadline reached before forced stop for slaves %s", list(failed))
+                return self.slaves
+            slaves, unconfirmed, rejected = self._submit(
+                "force_stop_cycle", failed, timeout_us, deadline, bind_write=True,
+                timeout=remaining, fault_on_timeout=deadline is None,
             )
             self.master_state.states_updated(slaves)
+        else:
+            unconfirmed, rejected = [], {}
         self._cycle_positions.difference_update(positions)
         self._drain_rust_events()
         if not self._cycle_positions and self.master_state.snapshot().cycle_running:
             self.master_state.cycle_stopped(self.slaves)
-        if failed:
-            stations = "、".join(map(str, failed))
-            message = f"周期通信已停止，未确认从站 {stations} 已切换到 SAFEOP，请检查连接"
+        # Only a forced stop destroys the DC group along with the PDO cycle.
+        if failed and not self._cycle_positions and self._last_dc_reference is not None:
+            self._last_dc_reference = None
+            # The page drops process data without a run id until it knows the cycle has stopped.
+            self._publish_snapshot()
+            snapshot = ProcessDataSnapshot(
+                (), (), 0, 0, 0, 0, 0, 0, time.time(), dc_state=("off",) * len(self.slaves),
+            )
+            self.writer.event("process_data", snapshot, self.session_id)
+        if unconfirmed or rejected:
+            # The slave may already be in SAFEOP with its error bit set.
+            reasons = [f"从站 {position} 切换到 SAFEOP 时报错（AL 状态码 0x{code:04X}）"
+                       for position, code in rejected.items()]
+            if unconfirmed:
+                stations = "、".join(map(str, unconfirmed))
+                reasons.append(f"未确认从站 {stations} 已切换到 SAFEOP，请检查连接")
+            message = "周期通信已停止，" + "；".join(reasons)
             self.master_state.cycle_error(message)
-            self.writer.event("cycle_fault", {"message": message, "positions": failed}, self.session_id)
+            affected = sorted([*unconfirmed, *rejected])
+            self.writer.event("cycle_fault", {"message": message, "positions": affected}, self.session_id)
         return self.slaves
 
     def _update_eeprom_info(self, position: int, **changes: Any) -> None:
@@ -1719,6 +1751,13 @@ class BridgeRuntime:
         slaves[position - 1] = self._submit("update_eeprom_info", position, **changes)
         self.master_state.states_updated(slaves)
         self._publish_snapshot()
+
+    def _invalidate_eeprom_info(self, position: int) -> None:
+        self._update_eeprom_info(
+            position, eeprom_written=False, eeprom_prefix=None, eeprom_prefix_error=None,
+            sii_status="unknown", sii_error=None, eeprom_capacity=None, identity_valid=None,
+            product_type=None, product_model=None,
+        )
 
     def _after_programming(self, position: int, result: Any) -> None:
         if result.reset_sequence is None:
@@ -1752,13 +1791,6 @@ class BridgeRuntime:
         self._session_changed()
 
     def _dispatch_serial(self, method: str, params: dict[str, Any]) -> Any:
-    def _invalidate_eeprom_info(self, position: int) -> None:
-        self._update_eeprom_info(
-            position, eeprom_written=False, eeprom_prefix=None, eeprom_prefix_error=None,
-            sii_status="unknown", sii_error=None, eeprom_capacity=None, identity_valid=None,
-            product_type=None, product_model=None,
-        )
-
         if method == "enumerate_adapters":
             return self._submit("enumerate_adapters")
         if method == "auto_scan":
@@ -2716,21 +2748,32 @@ class BridgeRuntime:
         raise ValueError(f"Unknown bridge method: {method}")
 
     def shutdown(self) -> None:
-        if self._stopped.is_set():
-            return
-        # Leave OP before the frames stop, so slaves do not end in a watchdog error.
-        if self._cycle_positions and not self._worker_stalled and self._command_lock.acquire(timeout=1):
+        deadline = time.monotonic() + 4
+        with self._admission_lock:
+            if self._closing.is_set():
+                return
+            self._closing.set()
+            # Long reads give up now, so slaves in OP still reach SAFEOP in time.
+            self.cancel.set()
+            for job in self._register_jobs.values():
+                job.set()
+        # An in-flight OP request can still add members while we wait.
+        if self._command_lock.acquire(timeout=min(2, max(0, deadline - time.monotonic()))):
             try:
-                self._stop_rust_cycle(EXIT_STATE_REQUEST_TIMEOUT_US)
+                if not self._worker_stalled:
+                    self._stop_rust_cycle(EXIT_STATE_REQUEST_TIMEOUT_US, deadline=deadline)
             except Exception as exc:
                 logger.warning("Stopping the cycle on exit failed: %s", exc)
             finally:
                 self._command_lock.release()
+        else:
+            logger.warning("Timed out waiting for the active command, skipping SAFEOP on exit")
         self._stopped.set()
         self._events_ready.set()
         with self._worker_lock:
-            self.worker.shutdown()
-        self._idle_monitor.join(timeout=1)
+            if not self.worker.shutdown(timeout=max(0, deadline - time.monotonic())):
+                logger.warning("Worker did not finish before the exit deadline")
+        self._idle_monitor.join(timeout=max(0, deadline - time.monotonic()))
 
 
 def _handle_request(

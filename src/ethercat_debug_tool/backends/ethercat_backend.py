@@ -789,17 +789,29 @@ class EthercatBackend:
             raise StateRequestFailure(request, exc) from exc
 
     def force_stop_cycle(
-        self, failed: list[int], topology_errors: set[int], timeout_us: int,
-    ) -> tuple[list[SlaveInfo], list[int]]:
+        self, failed: dict[int, Exception], timeout_us: int, deadline: float | None = None,
+    ) -> tuple[list[SlaveInfo], list[int], dict[int, int]]:
         channel = self._passive
         assert channel is not None
         channel.cycle_stop()
         unconfirmed = []
-        for position in failed:
-            if position in topology_errors:
+        rejected = {}
+        for position, failure in failed.items():
+            cause = failure.cause if isinstance(failure, StateRequestFailure) else failure
+            if isinstance(cause, RustAlError):
+                # The request's observations can still contain the pre-write OP state.
+                raw = getattr(cause, "al_status", None)
+                code = getattr(cause, "al_code", None)
+                if raw is not None and code is not None and raw & 0x10 and (raw & 0x0F) in {1, 2, 3, 4, 8}:
+                    self._slaves[position - 1] = _state_observation(self._slaves[position - 1], raw, code)
+                    rejected[position] = code
+                    continue
+            if isinstance(failure, TopologyChangedError):
                 try:
-                    status = channel.stop_station(position, timeout_us)
-                except PassiveDiscoveryError as exc:
+                    remaining = _remaining_timeout_us(deadline)
+                    budget = min(timeout_us, remaining) if remaining is not None else timeout_us
+                    status = channel.stop_station(position, budget)
+                except (PassiveDiscoveryError, StateTransitionTimeoutError) as exc:
                     logger.warning("Unable to confirm SAFEOP for slave %d: %s", position, exc)
                 else:
                     self._apply_rust_state_result(position, status, None)
@@ -811,7 +823,7 @@ class EthercatBackend:
                 info, None, None, PassiveNoResponse(f"从站 {position} 状态未确认"),
             )
             unconfirmed.append(position)
-        return list(self._slaves), unconfirmed
+        return list(self._slaves), unconfirmed, rejected
 
     def clear_error(self, position: int, timeout_us: int) -> list[SlaveInfo]:
         if self._passive is None or not self._slaves:

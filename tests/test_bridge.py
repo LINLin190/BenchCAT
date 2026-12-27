@@ -4,6 +4,7 @@ import io
 import json
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from typing import Any
 
@@ -25,11 +26,13 @@ from ethercat_debug_tool.backends.ethercat_backend import (
 from ethercat_debug_tool.backends.mock import MockBackend
 from ethercat_debug_tool.backends.passive_discovery import PassiveDiscoveryError
 from ethercat_debug_tool.backends.rust_bus import (
+    RustAlError,
     RustBusTransport,
     RustIsolationError,
     RustLayoutError,
     RustNotSent,
     RustSdoAbort,
+    RustTransitionTimeout,
     RustUnconfirmed,
     RustUnsupportedLayoutError,
 )
@@ -927,10 +930,10 @@ def test_queued_station_command_is_rejected_after_rescan(monkeypatch, tmp_path, 
         write.join(timeout=1)
         assert not write.is_alive()
         assert not writes
+        assert not reads and not list(tmp_path.glob("*.bin"))
         error = writer.messages[-1]["error"]
         assert error["code"] == "SESSION_CHANGED"
         assert error["user_message"] == "从站列表已更新，请重新操作"
-        assert not reads and not list(tmp_path.glob("*.bin"))
         assert error["operation_result"] == "failed"
     finally:
         runtime.shutdown()
@@ -1209,21 +1212,6 @@ def test_eeprom_auto_reset_lists_slaves_again(tmp_path, method):
         runtime.shutdown()
 
 
-def test_eeprom_write_and_reset_refresh_only_selected_station(tmp_path):
-    runtime = BridgeRuntime(RecordingWriter(), backend_factory=MockBackend, audit_path=tmp_path / "audit.jsonl")
-    try:
-        runtime.dispatch("auto_scan", {"preferred_adapter": "demo0"})
-        before = runtime.slaves[0]
-        source = tmp_path / "target.bin"
-        prefix = bytes.fromhex("8D 0E 03 44 88 13 00 00 00 00 00 00 00 00 E4 00")
-        source.write_bytes(prefix)
-        runtime.dispatch("eeprom_restore", {"position": 2, "path": str(source), "auto_reset": False})
-        assert runtime.slaves[1].eeprom_written and runtime.slaves[1].pdi_type != 0x8d
-        assert runtime.slaves[1].eeprom_prefix == prefix.hex(" ").upper()
-        runtime.dispatch("register_reset", {"position": 2})
-        assert not runtime.slaves[1].eeprom_written and runtime.slaves[1].pdi_type == 0x8d
-        assert runtime.slaves[0] == before
-        assert runtime.dispatch("sync_mapping", {"position": 2})["sms"][0]["expected"] == 128
 @pytest.mark.parametrize("method", ["eeprom_flash", "eeprom_restore"])
 def test_interrupted_programming_invalidates_sii_until_rescan(tmp_path, method):
     class FlashBackend(MockBackend):
@@ -1255,6 +1243,21 @@ def test_interrupted_programming_invalidates_sii_until_rescan(tmp_path, method):
         runtime.shutdown()
 
 
+def test_eeprom_write_and_reset_refresh_only_selected_station(tmp_path):
+    runtime = BridgeRuntime(RecordingWriter(), backend_factory=MockBackend, audit_path=tmp_path / "audit.jsonl")
+    try:
+        runtime.dispatch("auto_scan", {"preferred_adapter": "demo0"})
+        before = runtime.slaves[0]
+        source = tmp_path / "target.bin"
+        prefix = bytes.fromhex("8D 0E 03 44 88 13 00 00 00 00 00 00 00 00 E4 00")
+        source.write_bytes(prefix)
+        runtime.dispatch("eeprom_restore", {"position": 2, "path": str(source), "auto_reset": False})
+        assert runtime.slaves[1].eeprom_written and runtime.slaves[1].pdi_type != 0x8d
+        assert runtime.slaves[1].eeprom_prefix == prefix.hex(" ").upper()
+        runtime.dispatch("register_reset", {"position": 2})
+        assert not runtime.slaves[1].eeprom_written and runtime.slaves[1].pdi_type == 0x8d
+        assert runtime.slaves[0] == before
+        assert runtime.dispatch("sync_mapping", {"position": 2})["sms"][0]["expected"] == 128
     finally:
         runtime.shutdown()
 
@@ -1601,6 +1604,199 @@ def test_rust_stop_with_missing_station_stops_frames_and_preserves_worker(monkey
             assert [result["slaves"][i].state for i in (0, 2)] == [EtherCatState.SAFE_OP] * 2
     finally:
         runtime.shutdown()
+
+
+@pytest.mark.parametrize("mode", ["reject", "mixed", "timeout", "incomplete", "normal"])
+def test_stop_preserves_al_rejection_and_clears_dc_only_on_force(monkeypatch, mode):
+    writer = RecordingWriter()
+    slaves = _rust_test_slaves(3, EtherCatState.OP)
+    slaves[0] = replace(slaves[0], state=EtherCatState.SAFE_OP)
+    runtime = _rust_test_runtime(monkeypatch, writer, slaves)
+    runtime.worker.wait_ready(2)
+    backend = runtime.worker._backend
+    channel = RustBusTransport("offline")
+    backend._passive = channel
+    backend._connected = True
+    backend._slaves = list(slaves)
+    backend._sync_rust_slaves()
+    monkeypatch.setattr(channel, "close", lambda: None)
+    monkeypatch.setattr(channel, "check_write_topology", lambda position: None)
+    monkeypatch.setattr(channel, "aprd", lambda p, a, n, t: ((8 if a == 0x0130 else 0).to_bytes(n, "little"), 1))
+
+    def request(position, *_args):
+        if mode == "normal":
+            channel._record_event({"event": "cycle_members", "data": {"positions": []}})
+            return {"al_status": 4, "al_code": 0}
+        if position == 3 or mode == "timeout":
+            raise RustTransitionTimeout("timeout")
+        error = RustAlError("AL reject")
+        error.al_code = 0x1B
+        if mode != "incomplete":
+            error.al_status = 0x14
+        raise error
+
+    def force(method):
+        assert method == "cycle_stop"
+        channel._record_event({"event": "cycle_members", "data": {"positions": []}})
+
+    monkeypatch.setattr(channel, "request_state", request)
+    monkeypatch.setattr(channel, "_request", force)
+    positions = [2, 3] if mode == "mixed" else [2]
+    channel._record_event({"event": "cycle_members", "data": {"positions": positions}})
+    channel._record_event({"event": "process_data", "data": {
+        "dc_reference": 1, "slaves": [{"position": 1, "dc_state": "synced"}],
+    }})
+    runtime._drain_rust_events()
+    try:
+        result = runtime.dispatch("stop_cycle", {})
+        states = result["slaves"]
+        message = runtime.snapshot()["last_error"]
+        if mode in ("reject", "mixed"):
+            assert (states[1].raw_state, states[1].observed_al_status, states[1].state_error_kind) == (0x14, 0x1B, None)
+            expected = "周期通信已停止，从站 2 切换到 SAFEOP 时报错（AL 状态码 0x001B）"
+            if mode == "mixed":
+                assert states[2].raw_state is None
+                expected += "；未确认从站 3 已切换到 SAFEOP，请检查连接"
+            assert message == expected
+        elif mode != "normal":
+            assert states[1].raw_state is None and states[1].observed_al_status is None
+            assert message == "周期通信已停止，未确认从站 2 已切换到 SAFEOP，请检查连接"
+        snapshots = [data for kind, data in writer.events if kind == "process_data"]
+        assert snapshots[0].dc_state[0] == "synced"
+        assert snapshots[-1].dc_state[0] == ("synced" if mode == "normal" else "off")
+        if mode != "normal":
+            before = writer.events[:max(i for i, (kind, _) in enumerate(writer.events) if kind == "process_data")]
+            assert [data for kind, data in before if kind == "bus_snapshot"][-1]["cycle_running"] is False
+    finally:
+        runtime.shutdown()
+
+
+@pytest.mark.parametrize("method", ["stop_cycle", "shutdown"])
+def test_stop_skips_members_removed_during_previous_request(monkeypatch, method):
+    monkeypatch.setattr(BridgeRuntime, "_event_loop", lambda self: None)
+    runtime = _rust_test_runtime(monkeypatch, RecordingWriter(), _rust_test_slaves(2, EtherCatState.OP))
+    runtime.worker._publish_event(WorkerEvent("cycle_members", {"positions": [1, 2]}, runtime.session_id))
+    calls = []
+
+    def request(operation, position, *_args, **_kwargs):
+        calls.append(position)
+        runtime.worker._publish_event(WorkerEvent("cycle_members", {"positions": []}, runtime.session_id))
+        return runtime.slaves
+
+    monkeypatch.setattr(runtime, "_submit", request)
+    try:
+        runtime.dispatch(method, {})
+        assert calls == [1]
+    finally:
+        runtime.shutdown()
+
+
+def test_shutdown_waits_for_op_and_rejects_queued_commands(monkeypatch):
+    monkeypatch.setattr(BridgeRuntime, "_idle_monitor_loop", lambda self: None)
+    runtime = BridgeRuntime(RecordingWriter(), backend_factory=MockBackend)
+    runtime.dispatch("auto_scan", {"preferred_adapter": "demo0"})
+    backend = runtime.worker._backend
+    change_state = backend.request_state
+    entered, queued, closing = threading.Event(), threading.Event(), threading.Event()
+    lock = runtime._command_lock
+    calls = []
+
+    class Gate:
+        def __enter__(self):
+            if lock.locked():
+                queued.set()
+            lock.acquire()
+
+        def __exit__(self, *_args):
+            lock.release()
+
+        def acquire(self, timeout):
+            closing.set()
+            return lock.acquire(timeout=timeout)
+
+        release = lock.release
+
+    def request(position, state, *args, **kwargs):
+        calls.append((position, state))
+        if state == EtherCatState.OP:
+            entered.set()
+            assert closing.wait(1)
+            runtime.worker._publish_event(WorkerEvent("cycle_members", {"positions": [position]}, runtime.session_id))
+        return change_state(position, state, *args, **kwargs)
+
+    monkeypatch.setattr(runtime, "_command_lock", Gate())
+    monkeypatch.setattr(backend, "request_state", request)
+    monkeypatch.setattr(backend, "disconnect", lambda: calls.append(("disconnect", backend._slaves[0].state)))
+    with ThreadPoolExecutor(2) as pool:
+        first = pool.submit(runtime.dispatch, "request_state", {"position": 1, "state": 8})
+        assert entered.wait(1)
+        second = pool.submit(runtime.dispatch, "request_state", {"position": 2, "state": 8})
+        assert queued.wait(1)
+        runtime.shutdown()
+        first.result()
+        with pytest.raises(RuntimeError, match="正在退出"):
+            second.result()
+    assert calls == [(1, EtherCatState.OP), (1, EtherCatState.SAFE_OP), ("disconnect", EtherCatState.SAFE_OP)]
+
+
+def test_shutdown_cancels_a_long_read_so_slaves_can_leave_op(monkeypatch):
+    runtime = BridgeRuntime(RecordingWriter(), backend_factory=MockBackend)
+    runtime.dispatch("auto_scan", {"preferred_adapter": "demo0"})
+    backend = runtime.worker._backend
+    reading = threading.Event()
+    read, states = backend.eeprom_read_block, []
+
+    def slow_read(*args):
+        reading.set()
+        time.sleep(0.05)
+        return read(*args)
+
+    monkeypatch.setattr(backend, "eeprom_read_block", slow_read)
+    monkeypatch.setattr(runtime, "_stop_rust_cycle", lambda *args, **kwargs: states.append("SAFEOP"))
+    with ThreadPoolExecutor(1) as pool:
+        result = pool.submit(runtime.dispatch, "eeprom_read", {"position": 1, "capacity": 65536})
+        assert reading.wait(1)
+        runtime.dispatch("shutdown", {})
+        assert states == ["SAFEOP"]
+        assert result.exception(timeout=1) is not None
+
+
+def test_shutdown_shares_deadline_across_stations_and_worker(monkeypatch, caplog):
+    runtime = _rust_test_runtime(monkeypatch, RecordingWriter(), _rust_test_slaves(11, EtherCatState.OP))
+    runtime._apply_worker_events([WorkerEvent("cycle_members", {"positions": list(range(1, 12))}, runtime.session_id)])
+    now = 0.0
+    calls = []
+    waits = []
+    stop = runtime.worker.shutdown
+
+    class BusyLock:
+        def acquire(self, timeout):
+            nonlocal now
+            waits.append(timeout)
+            now += 1.25
+            return True
+
+        def release(self):
+            pass
+
+    def shutdown(timeout):
+        waits.append(timeout)
+        return stop(timeout)
+
+    def request(operation, position, state, budget, **kwargs):
+        nonlocal now
+        calls.append((position, budget, kwargs["timeout"]))
+        now += budget / 1_000_000
+        return runtime.slaves
+
+    monkeypatch.setattr(bridge.time, "monotonic", lambda: now)
+    monkeypatch.setattr(runtime, "_submit", request)
+    monkeypatch.setattr(runtime, "_command_lock", BusyLock())
+    monkeypatch.setattr(runtime.worker, "shutdown", shutdown)
+    runtime.shutdown()
+    assert waits == [2, 0]
+    assert [budget for _, budget, _ in calls] == [500_000] * 5 + [250_000]
+    assert calls[-1][2] <= 0.25 and "7, 8, 9, 10, 11" in caplog.text
 
 
 @pytest.mark.parametrize("fails", [False, True])
