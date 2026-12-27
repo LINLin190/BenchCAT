@@ -421,6 +421,7 @@ export function CoePage({ slave, busy, scanning, notify, run, actionsHost, cache
   const query = search.trim().toLowerCase();
   const range = categories[category] ?? categories[0];
 
+  const addressShown = addressOpen && position !== undefined && bit !== undefined;
   const actions = actionsHost && createPortal(<>
     <Button size="small" variant="outlined" disabled={busy || bit === undefined || !dictionary || Boolean(progress) || Boolean(edit?.writing)}
       onClick={() => {
@@ -709,7 +710,7 @@ export function CoePage({ slave, busy, scanning, notify, run, actionsHost, cache
     {cache?.readError && <div className="process-notice coe-notice" data-warn role="alert" title={cache.readError}>
       <span>读取未完成：{cache.readError}</span>，请点“刷新值”
     </div>}
-    <Collapse in={addressOpen && position !== undefined && bit !== undefined} unmountOnExit sx={{ flexShrink: 0 }}>
+    <Collapse in={addressShown} unmountOnExit inert={!addressShown} sx={{ flexShrink: 0 }}>
       <AddressAccess read={read} blocked={busy || Boolean(progress || edit?.writing)} write={write} />
     </Collapse>
     <div className="data-workspace">

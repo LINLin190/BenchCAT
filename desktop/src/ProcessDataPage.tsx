@@ -317,7 +317,7 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navi
           }}>按字节写入</Button>}
       </div></td></tr>
       {outputSection && inCycle && Boolean(slave.output_size) && <tr><td className="process-byte-cell" colSpan={columns}><Collapse in={bytesExpanded} unmountOnExit>
-        <div className="process-byte-editor">
+        <div className="process-byte-editor" inert={!bytesExpanded}>
           <TextField fullWidth size="small" placeholder="例如 0F 00 00 00 …" value={output} onChange={event => setOutput(event.target.value)}
             disabled={bytesWriting} error={Boolean(outputError)}
             onKeyDown={event => submitOnEnter(event, writeBytes)}
