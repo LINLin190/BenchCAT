@@ -799,6 +799,9 @@ export function FeatureGuideDialog({ onClose }: { onClose: () => void }) {
   const [topic, setTopic] = useState<GuideTopic>("slave");
   const [step, setStep] = useState(0);
   const [playing, setPlaying] = useState(true);
+  // The parent removes the dialog after it has faded out.
+  const [open, setOpen] = useState(true);
+  const close = () => setOpen(false);
   const guide = guides[topic];
   const cursor = cursorPosition(topic, step);
 
@@ -816,11 +819,11 @@ export function FeatureGuideDialog({ onClose }: { onClose: () => void }) {
   const selectTopic = (value: GuideTopic) => { setTopic(value); setStep(0); setPlaying(true); };
   const replay = () => { setStep(0); setPlaying(true); };
 
-  return <Dialog open onClose={onClose} fullWidth maxWidth="lg" aria-labelledby="feature-guide-title" PaperProps={{ sx: { width: "calc(100% - 32px)", maxWidth: 1200, maxHeight: "calc(100% - 32px)", m: 2, borderRadius: 1.5 } }}>
+  return <Dialog open={open} onClose={close} slotProps={{ transition: { onExited: onClose } }} fullWidth maxWidth="lg" aria-labelledby="feature-guide-title" PaperProps={{ sx: { width: "calc(100% - 32px)", maxWidth: 1200, maxHeight: "calc(100% - 32px)", m: 2, borderRadius: 1.5 } }}>
     <DialogTitle id="feature-guide-title" sx={{ px: 2.5, py: 1 }}>
       <Stack direction="row" alignItems="center" justifyContent="space-between">
         <Typography component="span" fontSize={15} fontWeight={600}>功能导览</Typography>
-        <IconButton className="close-end" size="small" aria-label="关闭功能导览" onClick={onClose}><CloseIcon fontSize="small" /></IconButton>
+        <IconButton className="close-end" size="small" aria-label="关闭功能导览" onClick={close}><CloseIcon fontSize="small" /></IconButton>
       </Stack>
     </DialogTitle>
     <DialogContent sx={{ display: "flex", flexDirection: "column", minHeight: 0, overflow: "hidden", gap: 1, px: 2.5, pt: 0, pb: 1 }}>

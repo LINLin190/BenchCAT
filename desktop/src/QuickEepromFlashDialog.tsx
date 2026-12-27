@@ -638,7 +638,8 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
       : header.sii_status === "blank" ? "EEPROM 未烧录，可直接烧录"
         : header.sii_error ? `EEPROM 内容${header.crc_valid ? "无效" : "校验错误"}，可重新烧录` : undefined;
 
-  return <Dialog open={open} onClose={handleClose} fullWidth maxWidth="lg" transitionDuration={0} disableEscapeKeyDown={operationInProgress || configSaving}
+  // Closes at once: a fading dialog would leave the flash button clickable.
+  return <Dialog open={open} onClose={handleClose} fullWidth maxWidth="lg" transitionDuration={{ enter: 200, exit: 0 }} disableEscapeKeyDown={operationInProgress || configSaving}
     PaperProps={{ sx: { m: "28px", width: 1080, maxWidth: "calc(100vw - 56px)", height: 780, maxHeight: "calc(100vh - 56px)", borderRadius: 1.5, overflow: "hidden", outline: dragOver ? "2px solid var(--bc-action)" : undefined } }}>
     <DialogTitle sx={{ py: 1.35, px: 2 }}>快速烧录 EEPROM</DialogTitle>
     <Divider />

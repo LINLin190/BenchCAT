@@ -1,4 +1,5 @@
 import { createElement } from "react";
+import { Fade } from "@mui/material";
 import { createTheme } from "@mui/material/styles";
 import { ChevronDownIcon, ErrorIcon, InfoIcon, SuccessIcon, WarningIcon } from "./lineIcons";
 
@@ -62,6 +63,8 @@ export const theme = createTheme({
     overline: { fontSize: "0.6875rem", fontWeight: 600, lineHeight: 1.6, letterSpacing: "0.02em", textTransform: "none" },
     button: { textTransform: "none", fontWeight: 600, fontSize: "0.8125rem", letterSpacing: 0 },
   },
+  // One curve for every MUI transition. A closing dialog or menu still blocks clicks, so it leaves faster.
+  transitions: { easing: { easeInOut: "ease-out" }, duration: { enteringScreen: 200, leavingScreen: 140 } },
   components: {
     MuiCssBaseline: {
       styleOverrides: {
@@ -109,7 +112,8 @@ export const theme = createTheme({
     MuiPaper: { styleOverrides: { root: { backgroundImage: "none" }, outlined: { borderColor: t.line } } },
     MuiCard: { styleOverrides: { root: { border: `1px solid ${t.line}`, borderRadius: 12, boxShadow: "0 1px 2px rgba(26,27,30,.03)" } } },
     MuiCardContent: { styleOverrides: { root: { padding: 16, "&:last-child": { paddingBottom: 16 } } } },
-    MuiPopover: { styleOverrides: { paper: { border: `1px solid ${t.line}`, borderRadius: 10, boxShadow: t.shadowPop } } },
+    // Menus and popovers fade; the default grows them from 75% and stretches their text.
+    MuiPopover: { defaultProps: { slots: { transition: Fade } }, styleOverrides: { paper: { border: `1px solid ${t.line}`, borderRadius: 10, boxShadow: t.shadowPop } } },
     MuiMenu: { styleOverrides: { paper: { border: `1px solid ${t.line}`, borderRadius: 10, boxShadow: t.shadowPop }, list: { padding: 4 } } },
     MuiMenuItem: {
       styleOverrides: {

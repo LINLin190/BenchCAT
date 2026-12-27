@@ -1,5 +1,5 @@
 import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Alert, Box, Button, Fade, IconButton, List, ListItemButton, Popover, Stack, Tab, Tabs, TextField, Tooltip, Typography } from "@mui/material";
+import { Alert, Box, Button, IconButton, List, ListItemButton, Popover, Stack, Tab, Tabs, TextField, Tooltip, Typography } from "@mui/material";
 import { CloseIcon, TrashIcon, ChevronDownIcon, FolderOpenIcon, ListIcon, RefreshIcon, StarIcon, StarFilledIcon } from "./lineIcons";
 import { BridgeRequestError, bridgeRequest, revealPath } from "./api";
 import { addFixedEsiEntry, eepromSourceIndex, fixedEsiEntries, fixedEsiKey, isBinFile, loadFixedEsiState, removeFixedEsiEntry, sameEepromSource, saveFixedEsiState, sourcePathKey, type FixedEsiEntry } from "./eepromConfig";
@@ -92,7 +92,7 @@ export const EepromSources = memo(function EepromSources({ recent, current, disa
   return <>
     {children({ listButton, revealButton, warning })}
     {/* The default zoom-in would make Tabs measure its white block too narrow. */}
-    <Popover slots={{ transition: Fade }} open={Boolean(anchor) && active && !disabled} anchorEl={anchor} onClose={() => setAnchor(null)} anchorOrigin={{ vertical: "bottom", horizontal: "left" }} transformOrigin={{ vertical: "top", horizontal: "left" }} slotProps={{ paper: { className: "eeprom-source-panel", role: "dialog", "aria-label": "XML/BIN 列表" } }}>
+    <Popover open={Boolean(anchor) && active && !disabled} anchorEl={anchor} onClose={() => setAnchor(null)} anchorOrigin={{ vertical: "bottom", horizontal: "left" }} transformOrigin={{ vertical: "top", horizontal: "left" }} slotProps={{ paper: { className: "eeprom-source-panel", role: "dialog", "aria-label": "XML/BIN 列表" } }}>
     {/* The list opens directly on its tabs; closing stays beside the tab strip. */}
     <Stack direction="row" alignItems="center" sx={{ p: 1, gap: 1 }}><Tabs value={tab} onChange={(_, value) => setTab(value)} variant="fullWidth" aria-label="EEPROM 文件列表" sx={{ flex: 1, minWidth: 0 }}><Tab disableRipple={false} label={`最近打开 ${recent.length}`} /><Tab disableRipple={false} label={`收藏列表 ${entries.length}`} /></Tabs><IconButton size="small" aria-label="关闭文件列表" onClick={() => setAnchor(null)}><CloseIcon fontSize="small" /></IconButton></Stack>
     <Box sx={{ px: 1 }}><TextField fullWidth size="small" placeholder={tab === 0 ? "搜索文件名、路径" : "搜索文件、设备型号、Product Code"} value={query} onChange={event => setQuery(event.target.value)} inputProps={{ "aria-label": "搜索 EEPROM 文件" }} InputProps={{ startAdornment: searchIcon }} /></Box>

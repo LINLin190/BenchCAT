@@ -42,19 +42,22 @@ interface Props {
 }
 export function SettingsDialog({ onClose, alLanguage, onLanguageChange, opCyclePeriodMs, onOpCyclePeriodChange, autoCheckUpdates, onAutoCheckChange, networkIsolation, isolationNotice, isolationBusy, isolationActionDisabled, isolationActionHint, onAuthorizeIsolation, onNetworkIsolationChange, updateState, checkError, updating, availableVersion, visit, checkUpdate, onShowUpdate }: Props) {
   const [settingsTab, setSettingsTab] = useState(0);
+  // The parent removes the dialog after it has faded out.
+  const [open, setOpen] = useState(true);
+  const close = () => setOpen(false);
   const [updateTone, updateText] = updateState === "latest" ? ["ok", "已是最新版本"]
     : checkError ? ["err", checkError]
     : !availableVersion ? []
     : updating ? ["busy", `正在更新到 v${availableVersion}`]
     : updateState === "error" ? ["err", `v${availableVersion} 更新失败`] : ["new", `有新版本 v${availableVersion}`];
-  return <Dialog open onClose={onClose} fullWidth maxWidth="sm" aria-labelledby="settings-title" slotProps={{ paper: { sx: { height: 500 } } }}>
+  return <Dialog open={open} onClose={close} fullWidth maxWidth="sm" aria-labelledby="settings-title" slotProps={{ paper: { sx: { height: 500 } }, transition: { onExited: onClose } }}>
     <DialogTitle component="div" sx={{ display: "flex", alignItems: "center", height: 56, py: 0, fontSize: 16 }}>
       <span id="settings-title">设置</span>
       <Tabs value={settingsTab} onChange={(_, value) => setSettingsTab(value)} aria-label="设置页面" sx={{ ml: 2.5, mr: "auto", "& .MuiTab-root": { width: 68 } }}>
         <Tab label="通用" />
         <Tab label="关于" />
       </Tabs>
-      <IconButton size="small" className="close-end" aria-label="关闭设置" onClick={onClose}><CloseIcon fontSize="small" /></IconButton>
+      <IconButton size="small" className="close-end" aria-label="关闭设置" onClick={close}><CloseIcon fontSize="small" /></IconButton>
     </DialogTitle>
     <DialogContent className="settings-content" sx={{ pt: 0, pb: "18px" }}>
       {settingsTab === 0 ? <>
