@@ -2,7 +2,7 @@ import { Fragment, lazy, memo, Suspense, useCallback, useDeferredValue, useEffec
 import { createPortal } from "react-dom";
 import {
   Accordion, AccordionDetails, AccordionSummary, Alert, Box, Button, Card,
-  CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Divider,
+  CircularProgress, Collapse, Dialog, DialogActions, DialogContent, DialogTitle, Divider,
   FormControl, IconButton, Menu, MenuItem, Select, Stack,
   Link, Tab, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Tabs,
   TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography,
@@ -1249,7 +1249,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
                     }} />}
                 </TableCell>
               </TableRow>
-              {expanded && <TableRow><TableCell colSpan={3}>
+              <TableRow className="register-bit-values"><TableCell colSpan={3}><Collapse in={expanded} unmountOnExit><div className="register-bit-values-body">
                 <Table size="small" aria-label={field.name} sx={{ "& th": { fontSize: 11, p: 0.5 } }}>
                   <TableHead><TableRow><TableCell sx={{ width: 48 }}>值</TableCell><TableCell>含义</TableCell></TableRow></TableHead>
                   <TableBody>{entries.map(entry => <TableRow key={entry.value.toString()} sx={entry.value === activeValue ? { bgcolor: "var(--bc-selected)", "& td": { color: "var(--bc-action)", fontWeight: 600 } } : undefined}>
@@ -1257,7 +1257,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
                     <TableCell>{entry.meaning}</TableCell>
                   </TableRow>)}</TableBody>
                 </Table>
-              </TableCell></TableRow>}
+              </div></Collapse></TableCell></TableRow>
               </Fragment>;
             })}</TableBody></Table> : <Typography fontSize={11} color="text.secondary">{selected.field_variants?.length && !fieldVariant ? "请先选择字段适用条件" : fieldData ? "此寄存器没有位字段定义" : editorVisible ? "请输入有效数值" : "获取当前值后显示字段解析"}</Typography>}
           </Stack></Disclosure> : null}

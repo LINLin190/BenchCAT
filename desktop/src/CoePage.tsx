@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
-  Button, Card, CircularProgress, FormControl, IconButton, InputAdornment, Menu, MenuItem, Select, Tab, Tabs, TextField,
+  Button, Card, CircularProgress, Collapse, FormControl, IconButton, InputAdornment, Menu, MenuItem, Select, Tab, Tabs, TextField,
 } from "@mui/material";
 import { ChevronRightIcon, MoreIcon, ListAddIcon, ListRemoveIcon } from "./lineIcons";
 import { BridgeRequestError, bridgeRequest } from "./api";
@@ -709,7 +709,9 @@ export function CoePage({ slave, busy, scanning, notify, run, actionsHost, cache
     {cache?.readError && <div className="process-notice coe-notice" data-warn role="alert" title={cache.readError}>
       <span>读取未完成：{cache.readError}</span>，请点“刷新值”
     </div>}
-    {addressOpen && position !== undefined && bit !== undefined && <AddressAccess read={read} blocked={busy || Boolean(progress || edit?.writing)} write={write} />}
+    <Collapse in={addressOpen && position !== undefined && bit !== undefined} unmountOnExit sx={{ flexShrink: 0 }}>
+      <AddressAccess read={read} blocked={busy || Boolean(progress || edit?.writing)} write={write} />
+    </Collapse>
     <div className="data-workspace">
       <Card className="data-list" variant="outlined">
         <div className="data-scroll" ref={list}>

@@ -307,7 +307,11 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .register-table .register-address { color: var(--bc-ink); white-space: pre-line; line-height: 14px; }
 .register-table td.register-row-action:last-child { padding: 0 2px; }
 /* Bit field names wrap under their own first letter; the outer cells meet the panel edges. */
-.register-bits > tbody > tr:last-of-type > td.MuiTableCell-root { border-bottom: 0; }
+/* Every field has a second row that folds its value table; lines sit above so a folded row leaves no trace. */
+.register-bits > tbody > tr > td.MuiTableCell-root { border-bottom: 0; }
+.register-bits > tbody > tr:not(:first-of-type, .register-bit-values) > td.MuiTableCell-root { border-top: 1px solid var(--bc-line-soft); }
+.register-bits > tbody > .register-bit-values > td.MuiTableCell-root { padding: 0; }
+.register-bit-values-body { padding: 6px 0; border-top: 1px solid var(--bc-line-soft); }
 .register-bits > tbody > tr > td.MuiTableCell-root:first-of-type { padding-left: 0; }
 .register-bits > tbody > tr > td.MuiTableCell-root:last-of-type { padding-right: 0; }
 .register-bits .MuiSelect-select.MuiSelect-select { padding-top: 1px; padding-bottom: 1px; }

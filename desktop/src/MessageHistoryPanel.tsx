@@ -1,6 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import { Button, IconButton, Tooltip, Typography } from "@mui/material";
+import { Button, Collapse, IconButton, Tooltip, Typography } from "@mui/material";
 import { copyMessage, messageHistory, messageTime, resultLabels, type HistoryMessage } from "./messageHistory";
 import { MessageDock, type DockMessage, type DockProgress } from "./MessageDock";
 import { ArrowUpIcon, CheckIcon, ChevronDownIcon, CloseIcon, CopyIcon, ErrorIcon, lineIcons, SuccessIcon, WarningIcon } from "./lineIcons";
@@ -123,7 +123,7 @@ export const MessageHistoryPanel = memo(function MessageHistoryPanel({ messages,
         {expandable && <Button className="message-details-toggle" aria-label="消息详情" aria-expanded={expanded} endIcon={<ChevronDownIcon />} onClick={() => toggleDetails(entry.id)}>详情</Button>}
       </div>
       {copied?.error && <div className="message-details" role="alert">{copied.text}</div>}
-      {expanded && <div className="message-details"><div>{full}</div>{entry.details?.map((detail, index) => <div key={index}>{detail}</div>)}</div>}
+      {expandable && <Collapse in={expanded} unmountOnExit><div className="message-details"><div>{full}</div>{entry.details?.map((detail, index) => <div key={index}>{detail}</div>)}</div></Collapse>}
     </div>;
   };
 

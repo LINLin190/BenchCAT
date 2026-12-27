@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { Button, Card, Tab, Tabs, TextField } from "@mui/material";
+import { Button, Card, Collapse, Tab, Tabs, TextField } from "@mui/material";
 import { ChevronDownIcon } from "./lineIcons";
 import { BridgeRequestError, bridgeRequest } from "./api";
 import { cia402Index, isCia402 } from "./cia402";
@@ -316,7 +316,7 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navi
             setBytesExpanded(!bytesExpanded);
           }}>按字节写入</Button>}
       </div></td></tr>
-      {outputSection && inCycle && Boolean(slave.output_size) && bytesExpanded && <tr><td className="process-byte-cell" colSpan={columns}>
+      {outputSection && inCycle && Boolean(slave.output_size) && <tr><td className="process-byte-cell" colSpan={columns}><Collapse in={bytesExpanded} unmountOnExit>
         <div className="process-byte-editor">
           <TextField fullWidth size="small" placeholder="例如 0F 00 00 00 …" value={output} onChange={event => setOutput(event.target.value)}
             disabled={bytesWriting} error={Boolean(outputError)}
@@ -327,7 +327,7 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navi
             inputProps={{ className: "mono", "aria-label": "按字节写入输出" }} />
           <Button size="small" variant="contained" disabled={writeBlocked} onClick={writeBytes}>{bytesWriting ? "写入中…" : "写入"}</Button>
         </div>
-      </td></tr>}
+      </Collapse></td></tr>}
 
       {!mappingMessage && !rows.length ? <tr><td colSpan={columns} className="pdo-empty">没有映射条目</td></tr>
         : rows.map(({ entries, channels }, i) => {
