@@ -340,10 +340,7 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
       requestRef.current += 1;
       loadRequestRef.current += 1;
       openedContextRef.current = "";
-      // Keep the override visible until close, then discard its generated target.
-      generatedConfigRef.current = "";
-      setTarget(undefined);
-      setConfigData(originalConfigData);
+      // The next open resets the rest; clearing it here would blank the dialog while it fades out.
       return;
     }
     if (openedContextRef.current === contextKey) return;
@@ -381,10 +378,11 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
 
   useEffect(() => {
     const headerId = ++headerRequest.current;
+    if (!open) return;
     setHeaderStale(false);
     setHeader(undefined);
     setHeaderError("");
-    if (!open || position === undefined || inCycle) return;
+    if (position === undefined || inCycle) return;
     void bridgeRequest<EepromHeader>("eeprom_header", { position })
       .then(value => { if (headerId === headerRequest.current) setHeader(value); })
       .catch(error => { if (headerId === headerRequest.current) setHeaderError(error instanceof BridgeRequestError ? error.message : "无法读取从站当前配置"); });
@@ -638,9 +636,9 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
       : header.sii_status === "blank" ? "EEPROM 未烧录，可直接烧录"
         : header.sii_error ? `EEPROM 内容${header.crc_valid ? "无效" : "校验错误"}，可重新烧录` : undefined;
 
-  // Closes at once: a fading dialog would leave the flash button clickable.
-  return <Dialog open={open} onClose={handleClose} fullWidth maxWidth="lg" transitionDuration={{ enter: 200, exit: 0 }} disableEscapeKeyDown={operationInProgress || configSaving}
-    PaperProps={{ sx: { m: "28px", width: 1080, maxWidth: "calc(100vw - 56px)", height: 780, maxHeight: "calc(100vh - 56px)", borderRadius: 1.5, overflow: "hidden", outline: dragOver ? "2px solid var(--bc-action)" : undefined } }}>
+  // Inert while it fades out, so the flash button cannot be hit any more.
+  return <Dialog open={open} onClose={handleClose} fullWidth maxWidth="lg" disableEscapeKeyDown={operationInProgress || configSaving}
+    PaperProps={{ inert: !open, sx: { m: "28px", width: 1080, maxWidth: "calc(100vw - 56px)", height: 780, maxHeight: "calc(100vh - 56px)", borderRadius: 1.5, overflow: "hidden", outline: dragOver ? "2px solid var(--bc-action)" : undefined } }}>
     <DialogTitle sx={{ py: 1.35, px: 2 }}>快速烧录 EEPROM</DialogTitle>
     <Divider />
     <DialogContent sx={{ p: 0, overflow: "hidden" }}>

@@ -23,6 +23,7 @@ import {
   DialogContent,
   DialogTitle,
   Divider,
+  Fade,
   FormControl,
   IconButton,
   InputAdornment,
@@ -406,7 +407,7 @@ function CycleStatus({ running, slaves, positions, busy, onStop, onOpenBus }: { 
       {!!live?.missed_ticks && metric("漏发", live.missed_ticks, true, onOpenBus)}
     </div>}
     {/* Beside the card and without a backdrop, so stop stays visible and takes one click. */}
-    <Popper open={wkcOpen} anchorEl={anchor} placement="right-end" modifiers={[{ name: "offset", options: { offset: [0, 20] } }]} sx={{ zIndex: "popover" }}>
+    <Popper open={wkcOpen} anchorEl={anchor} transition placement="right-end" modifiers={[{ name: "offset", options: { offset: [0, 20] } }]} sx={{ zIndex: "popover" }}>{({ TransitionProps }) => <Fade {...TransitionProps}><div>
       <ClickAwayListener onClickAway={event => { if (!(event.target as HTMLElement).closest(".cycle-metric[aria-haspopup]")) setAnchor(null); }}>
       <Paper className="wkc-popover" role="dialog" aria-label="各从站 WKC">
       <div className="wkc-popover-title">各从站 WKC</div>
@@ -424,7 +425,7 @@ function CycleStatus({ running, slaves, positions, busy, onStop, onOpenBus }: { 
         })}</tbody>
       </table>
       </Paper></ClickAwayListener>
-    </Popper>
+    </div></Fade>}</Popper>
   </>;
 }
 
