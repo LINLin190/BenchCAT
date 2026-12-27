@@ -1750,6 +1750,13 @@ class BridgeRuntime:
         self._session_changed()
 
     def _dispatch_serial(self, method: str, params: dict[str, Any]) -> Any:
+    def _invalidate_eeprom_info(self, position: int) -> None:
+        self._update_eeprom_info(
+            position, eeprom_written=False, eeprom_prefix=None, eeprom_prefix_error=None,
+            sii_status="unknown", sii_error=None, eeprom_capacity=None, identity_valid=None,
+            product_type=None, product_model=None,
+        )
+
         if method == "enumerate_adapters":
             return self._submit("enumerate_adapters")
         if method == "auto_scan":
@@ -2648,7 +2655,7 @@ class BridgeRuntime:
             except BaseException as exc:
                 self.audit.record("eeprom_flash", details, outcome="failed", error=str(exc))
                 if isinstance(exc, CommunicationError):
-                    self._update_eeprom_info(position, eeprom_written=False, eeprom_prefix=None, eeprom_prefix_error=None)
+                    self._invalidate_eeprom_info(position)
                 raise
             details.update(
                 {
@@ -2687,7 +2694,7 @@ class BridgeRuntime:
             except BaseException as exc:
                 self.audit.record("eeprom_restore", details, outcome="failed", error=str(exc))
                 if isinstance(exc, CommunicationError):
-                    self._update_eeprom_info(position, eeprom_written=False, eeprom_prefix=None, eeprom_prefix_error=None)
+                    self._invalidate_eeprom_info(position)
                 raise
             details.update(
                 {

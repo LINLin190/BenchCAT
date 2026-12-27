@@ -1212,6 +1212,37 @@ def test_eeprom_write_and_reset_refresh_only_selected_station(tmp_path):
         assert not runtime.slaves[1].eeprom_written and runtime.slaves[1].pdi_type == 0x8d
         assert runtime.slaves[0] == before
         assert runtime.dispatch("sync_mapping", {"position": 2})["sms"][0]["expected"] == 128
+@pytest.mark.parametrize("method", ["eeprom_flash", "eeprom_restore"])
+def test_interrupted_programming_invalidates_sii_until_rescan(tmp_path, method):
+    class FlashBackend(MockBackend):
+        def eeprom_write(self, position, word_address, data):
+            if word_address == 12:
+                raise CommunicationError("WKC=0")
+            super().eeprom_write(position, word_address, data)
+
+    runtime = BridgeRuntime(RecordingWriter(), backend_factory=FlashBackend, audit_path=tmp_path / "audit.jsonl")
+    try:
+        runtime.dispatch("auto_scan", {"preferred_adapter": "demo0"})
+        station, other = runtime.slaves[:2]
+        assert station.sii_status == "header_valid" and station.eeprom_capacity
+        source = tmp_path / "target.bin"
+        source.write_bytes(bytes.fromhex(station.eeprom_prefix) + bytes(16))
+        target = runtime.dispatch("eeprom_bin_load", {"path": str(source)})
+        with pytest.raises(CommunicationError, match="WKC=0"):
+            runtime.dispatch(method, {"position": 1, "path": str(source), "target_id": target["target_id"]})
+        assert runtime.slaves[0].eeprom_prefix is None and not runtime.slaves[0].eeprom_written
+        runtime.dispatch("eeprom_read", {"position": 1, "capacity": 128})
+        current = runtime.slaves[0]
+        assert current.eeprom_prefix == station.eeprom_prefix
+        assert current.sii_status == "unknown" and current.sii_error is None
+        assert current.eeprom_capacity is None and current.identity_valid is None
+        assert runtime.slaves[1] == other
+        runtime.dispatch("scan", {})
+        assert runtime.slaves[0].sii_status == "invalid"
+    finally:
+        runtime.shutdown()
+
+
     finally:
         runtime.shutdown()
 

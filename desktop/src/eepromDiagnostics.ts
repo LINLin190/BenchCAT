@@ -259,11 +259,13 @@ export function eepromDiagnostics(slave: SlaveInfo, profile = slave.diagnostic_p
   // The checksum covers only the configuration area; the scan also parses the device information behind it.
   let info: Check = { text: "—" };
   if (crc.text === "正确") {
-    if (slave.eeprom_written) info = { text: "—", note: "重新扫描后显示" };
-    else if (slave.sii_status === "header_valid") info = { text: "正常", tone: "ok", note: `声明容量 ${slave.eeprom_capacity} B` };
-    else if (slave.sii_status === "invalid") info = { text: "无效", tone: "err", note: slave.sii_error ?? undefined };
-    else if (slave.sii_status === "unreadable") info = { text: "读取失败", tone: "err", note: "可重新扫描" };
+    const sii = slave.eeprom_written ? undefined : slave.sii_status;
+    if (sii === "header_valid") info = { text: "正常", tone: "ok", note: `声明容量 ${slave.eeprom_capacity} B` };
+    else if (sii === "invalid") info = { text: "无效", tone: "err", note: slave.sii_error ?? undefined };
+    else if (sii === "unreadable") info = { text: "读取失败", tone: "err", note: "可重新扫描" };
+    else info.note = "重新扫描后显示";
   }
+  const invalid = info.text === "无效";
 
   const fixed = family === "F28P65";
   const masks = [0xff, fixed ? 0x3f : family === "ET1100" ? 0x0f : 0x73, pdiMask(family, slave.pdi_type), 0xff];
@@ -289,16 +291,16 @@ export function eepromDiagnostics(slave: SlaveInfo, profile = slave.diagnostic_p
     if (crc.text === "错误") tag = { text: "校验错误", tone: "warn" };
     else if (crc.text === "空白") tag = { text: "配置区空白", tone: "warn" };
     else if (differences) tag = { text: pending ? "待复位" : "配置不一致", tone: "warn" };
-    else if (info.text === "无效") tag = { text: "设备信息无效", tone: "warn" };
+    else if (invalid) tag = { text: "设备信息无效", tone: "warn" };
   }
   const reason = nack ? "EEPROM 无应答" : crc.text === "空白" ? "配置区空白"
-    : crc.text === "错误" ? "配置区校验错误" : "";
+    : crc.text === "错误" ? "配置区校验错误" : invalid ? "设备信息无效" : "";
   // The stored content is valid, so a reset is enough to load it.
-  const reload = load.text === "未加载" && crc.text === "正确";
+  const reload = load.text === "未加载" && crc.text === "正确" && !invalid;
   const warning = reload ? "EEPROM 校验正确，复位 ESC 后重新加载" : load.text === "未加载"
     ? !bytes && !nack ? "未读到 EEPROM 内容，请到 EEPROM 页重新读取"
       : [reason, nack ? inspect : "请核对 EEPROM 内容后重新烧录"].filter(Boolean).join("，") : "";
   const action = !bytes ? undefined : pending || reload ? "复位 ESC"
-    : ["未加载", "配置区空白", "校验错误", "设备信息无效"].includes(tag.text) ? "去烧录" : undefined;
+    : invalid || ["未加载", "配置区空白", "校验错误"].includes(tag.text) ? "去烧录" : undefined;
   return { family, prefix, type, read, crc, load, info, rows, tag, warning, action };
 }

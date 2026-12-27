@@ -168,8 +168,19 @@ describe("EEPROM diagnostics", () => {
     const unread = eepromDiagnostics({ ...station, sii_status: "unreadable", sii_error: "WKC=0" });
     expect(unread.info).toEqual({ text: "读取失败", tone: "err", note: "可重新扫描" });
     expect(unread.tag.text).toBe("已加载");
-    // The scan result describes the old content once new content has been written.
-    expect(eepromDiagnostics({ ...station, sii_status: "invalid", eeprom_written: true }).info.text).toBe("—");
+    // The scan result describes the old content once new content has been written, or an interrupted write discarded it.
+    for (const stale of [{ eeprom_written: true }, { sii_status: "unknown" as const }]) {
+      expect(eepromDiagnostics({ ...station, ...stale }).info).toEqual({ text: "—", note: "重新扫描后显示" });
+    }
+  });
+  it("offers flashing for invalid device information, whatever else is wrong", () => {
+    const invalid = { ...station, sii_status: "invalid" as const };
+    const different = eepromDiagnostics({ ...invalid, pdi_config: 4 });
+    expect(different.tag.text).toBe("配置不一致");
+    expect(different.action).toBe("去烧录");
+    const unloaded = eepromDiagnostics({ ...invalid, eeprom_status: 0x1880, dl_status: 0x5a30 });
+    expect(unloaded.action).toBe("去烧录");
+    expect(unloaded.warning).toBe("设备信息无效，请核对 EEPROM 内容后重新烧录");
   });
   it("uses variant masks, recognizes fixed values and requires a write before offering reset", () => {
     const changed = { ...station, pdi_config: 4 };
