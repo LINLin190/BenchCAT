@@ -21,9 +21,8 @@ export const EepromHexView = memo(function EepromHexView({ data, comparisonData,
   const end = Math.min(start + PAGE_BYTES, bytes.length);
   const rowOffsets = Array.from({ length: Math.ceil((end - start) / 16) }, (_, index) => start + index * 16);
 
-  useEffect(() => {
-    setPage(0); setAddress(""); setAddressError(""); setCopyMessage(""); setHighlight(undefined);
-  }, [data]);
+  // The page and address stay, so both sources can be compared at the same place.
+  useEffect(() => { setAddressError(""); setCopyMessage(""); }, [data]);
 
   // Bring the addressed byte into view even near the bottom of a page.
   useLayoutEffect(() => {
@@ -59,7 +58,7 @@ export const EepromHexView = memo(function EepromHexView({ data, comparisonData,
     <Stack direction="row" alignItems="center" gap={1} className="eeprom-hex-tools">
       <TextField size="small" label="字节地址（HEX）" value={address} error={Boolean(addressError)} onChange={(event) => { setAddress(event.target.value); setAddressError(""); }} onKeyDown={(event) => { if (event.key === "Enter") jump(); }} inputProps={{ className: "mono" }} sx={{ width: 140 }} />
       <Button size="small" variant="outlined" className="eeprom-hex-jump" onClick={jump}>跳转</Button>
-      <Typography variant="caption" color={addressError ? "error" : "text.secondary"} sx={{ flex: 1 }}>{addressError || copyMessage}</Typography>
+      <Typography variant="caption" color={addressError ? "error" : "text.secondary"} sx={{ flex: 1 }}>{addressError || copyMessage || (highlight !== undefined && highlight >= bytes.length && `${hex(highlight, 5)} 超出当前数据`)}</Typography>
       <Button size="small" className="text-action-end" onClick={() => void copyPage()}>复制当前页</Button>
     </Stack>
     <TableContainer ref={tableRef} className="eeprom-hex-table">

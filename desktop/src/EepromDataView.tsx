@@ -48,6 +48,6 @@ export const EepromDataView = memo(function EepromDataView({ read, targetId, con
     </Stack>
     {targetError && <Alert severity="error">{targetError}</Alert>}
     {/* Only target bytes receive difference colors; unread device bytes stay unclassified. */}
-    <EepromHexView key={source} data={displayed?.data} readBlocker={readBlocker} readNotice={stateNotice} comparisonData={source === "target" ? read?.data : undefined} />
+    <EepromHexView data={displayed?.data} readBlocker={readBlocker} readNotice={stateNotice} comparisonData={source === "target" ? read?.data : undefined} />
   </Card>;
 });
