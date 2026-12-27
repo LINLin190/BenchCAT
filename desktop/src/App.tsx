@@ -291,6 +291,8 @@ const OverviewPage = memo(function OverviewPage({ slave, status, busy, stateRequ
   const resetBlocked = busy || stateRequestBusy || status.cycle_running || !status.connected;
   const clearErrorBlocked = !status.cycle_positions && status.cycle_running;
   const alInfo = alStatusInfo(alCode ?? 0, alLanguage);
+  // A code without the ERROR bit is left over from an earlier error.
+  const alError = Boolean(slave && (slave.raw_state ?? slave.state) & 0x10);
   return (
     <>
       {!slave ? <EmptyState text="在左侧选择从站" /> : (
@@ -303,13 +305,13 @@ const OverviewPage = memo(function OverviewPage({ slave, status, busy, stateRequ
                 <Typography className="section-label">当前状态</Typography>
                 {isSlaveStateUnknown(slave) ? <UnknownStateChip /> : <StateChip state={slave.state} error={Boolean((slave.raw_state ?? slave.state) & 0x10)} />}
                 <Typography className="section-label">AL 状态码</Typography>
-                <Typography className="ov-strong">{alCode === undefined ? "—" : <><span className="mono">{hex(alCode)}</span> · {alInfo.name}</>}</Typography>
+                <Typography className="ov-strong">{alCode === undefined ? "—" : <><span className="mono">{hex(alCode)}</span> · {alError && !alCode ? "从站未说明原因" : alInfo.name}{!alError && !!alCode && "（非当前错误）"}</>}</Typography>
                 <Typography className="ov-pdo-label"><span>过程数据</span>输入<b className="mono">{slave.input_size == null ? "—" : `${slave.input_size} B`}</b><i>·</i>输出<b className="mono">{slave.output_size == null ? "—" : `${slave.output_size} B`}</b></Typography>
               </Box>
               {warning && <div className="ov-fault"><ErrorIcon fontSize="small" />
                 <div><b>EEPROM 未加载，从站程序不能访问过程数据</b><div>{warning}</div></div>
               </div>}
-              {!!alCode && <div className="ov-fault"><ErrorIcon fontSize="small" />
+              {alError && !!alCode && <div className="ov-fault"><ErrorIcon fontSize="small" />
                 <b>{alStatusInfo(alCode).detail}</b>
               </div>}
               <Box className="ov-runtime-actions">
