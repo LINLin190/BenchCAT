@@ -291,7 +291,6 @@ const OverviewPage = memo(function OverviewPage({ slave, status, busy, stateRequ
   const resetBlocked = busy || stateRequestBusy || status.cycle_running || !status.connected;
   const clearErrorBlocked = !status.cycle_positions && status.cycle_running;
   const alInfo = alStatusInfo(alCode ?? 0, alLanguage);
-  const alAdvice = alStatusInfo(alCode ?? 0);
   return (
     <>
       {!slave ? <EmptyState text="在左侧选择从站" /> : (
@@ -311,7 +310,7 @@ const OverviewPage = memo(function OverviewPage({ slave, status, busy, stateRequ
                 <div><b>EEPROM 未加载，从站程序不能访问过程数据</b><div>{warning}</div></div>
               </div>}
               {!!alCode && <div className="ov-fault"><ErrorIcon fontSize="small" />
-                <div><b>{alAdvice.detail}</b><div>{alAdvice.action}</div></div>
+                <b>{alStatusInfo(alCode).detail}</b>
               </div>}
               <Box className="ov-runtime-actions">
                 <Typography className="section-label">状态请求</Typography>

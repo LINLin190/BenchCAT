@@ -10,7 +10,6 @@ from pathlib import Path
 class AlStatusInfo:
     name: str
     detail: str
-    action: str
     known: bool
 
 
@@ -28,7 +27,6 @@ def _catalog() -> dict[int, AlStatusInfo]:
         int(code, 16): AlStatusInfo(
             name=str(value["name"]),
             detail=str(value["detail"]),
-            action=str(value["action"]),
             known=True,
         )
         for code, value in codes.items()
@@ -41,7 +39,7 @@ def _fallback(section: str, key: str | None = None) -> AlStatusInfo:
         assert isinstance(value, dict)
         value = value[key]
     assert isinstance(value, dict)
-    return AlStatusInfo(str(value["name"]), str(value["detail"]), str(value["action"]), False)
+    return AlStatusInfo(str(value["name"]), str(value["detail"]), False)
 
 
 def al_status_info(code: int) -> AlStatusInfo:
