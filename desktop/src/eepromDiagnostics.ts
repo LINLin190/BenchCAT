@@ -288,10 +288,10 @@ export function eepromDiagnostics(slave: SlaveInfo, profile = slave.diagnostic_p
   if (load.tone === "warn") tag = { text: "加载未确认", tone: "warn" };
   else if (load.text === "未加载" && crc.text === "空白") tag = { text: "配置区空白", tone: "err" };
   else if (load.text === "已加载") {
-    if (crc.text === "错误") tag = { text: "校验错误", tone: "warn" };
-    else if (crc.text === "空白") tag = { text: "配置区空白", tone: "warn" };
+    if (crc.text === "错误") tag = { text: "校验错误", tone: "err" };
+    else if (crc.text === "空白") tag = { text: "配置区空白", tone: "err" };
     else if (differences) tag = { text: pending ? "待复位" : "配置不一致", tone: "warn" };
-    else if (invalid) tag = { text: "设备信息无效", tone: "warn" };
+    else if (invalid) tag = { text: "设备信息无效", tone: "err" };
   }
   const reason = nack ? "EEPROM 无应答" : crc.text === "空白" ? "配置区空白"
     : crc.text === "错误" ? "配置区校验错误" : invalid ? "设备信息无效" : "";

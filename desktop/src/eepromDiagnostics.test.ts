@@ -155,7 +155,7 @@ describe("EEPROM diagnostics", () => {
     expect(bad.info.text).toBe("—");
     for (const value of ["FF", "00"]) {
       const blank = { ...station, eeprom_prefix: Array(16).fill(value).join(" ") };
-      expect(eepromDiagnostics(blank).tag).toEqual({ text: "配置区空白", tone: "warn" });
+      expect(eepromDiagnostics(blank).tag).toEqual({ text: "配置区空白", tone: "err" });
       expect(eepromDiagnostics({ ...blank, dl_status: 0, eeprom_status: 0x1000 }).tag).toEqual({ text: "配置区空白", tone: "err" });
     }
   });
@@ -163,7 +163,7 @@ describe("EEPROM diagnostics", () => {
     expect(eepromDiagnostics(station).info).toEqual({ text: "正常", tone: "ok", note: "声明容量 2048 B" });
     const invalid = eepromDiagnostics({ ...station, sii_status: "invalid", sii_error: "SII 设备身份无效" });
     expect(invalid.info).toEqual({ text: "无效", tone: "err", note: "SII 设备身份无效" });
-    expect(invalid.tag).toEqual({ text: "设备信息无效", tone: "warn" });
+    expect(invalid.tag).toEqual({ text: "设备信息无效", tone: "err" });
     expect(invalid.action).toBe("去烧录");
     const unread = eepromDiagnostics({ ...station, sii_status: "unreadable", sii_error: "WKC=0" });
     expect(unread.info).toEqual({ text: "读取失败", tone: "err", note: "可重新扫描" });
