@@ -63,8 +63,9 @@ export const theme = createTheme({
     overline: { fontSize: "0.6875rem", fontWeight: 600, lineHeight: 1.6, letterSpacing: "0.02em", textTransform: "none" },
     button: { textTransform: "none", fontWeight: 600, fontSize: "0.8125rem", letterSpacing: 0 },
   },
-  // One curve for every MUI transition. A closing dialog or menu still blocks clicks, so it leaves faster.
-  transitions: { easing: { easeInOut: "ease-out" }, duration: { enteringScreen: 200, leavingScreen: 140 } },
+  // "ease" starts softly and settles slowly; both ways of a pair use it.
+  // A closing dialog or menu still blocks clicks, so it leaves a little faster.
+  transitions: { easing: { easeInOut: "ease" }, duration: { enteringScreen: 200, leavingScreen: 160 } },
   components: {
     MuiCssBaseline: {
       styleOverrides: {
@@ -159,7 +160,7 @@ export const theme = createTheme({
       styleOverrides: {
         root: { minHeight: 30, height: 30, padding: 3, borderRadius: 8, background: t.track },
         flexContainer: { minHeight: 24 },
-        indicator: { bottom: 0, height: 24, borderRadius: 6, transition: "left 180ms ease-out, width 180ms ease-out", pointerEvents: "none", ...segment },
+        indicator: { bottom: 0, height: 24, borderRadius: 6, transition: "left 200ms ease, width 200ms ease", pointerEvents: "none", ...segment },
       },
     },
     MuiTab: {

@@ -146,7 +146,7 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 
 /* Segmented selector: one white thumb slides over a recessed track. */
 .state-selector { position: relative; display: inline-flex; align-items: center; vertical-align: middle; flex-shrink: 0; width: 248px; height: 30px; padding: 3px; border-radius: 8px; background: var(--bc-track); }
-.state-selector-thumb { position: absolute; top: 3px; bottom: 3px; left: 3px; width: calc((100% - 6px) / 4); border-radius: 6px; background: var(--bc-surface); box-shadow: 0 0 0 1px rgba(16,18,22,.08), 0 1px 2px rgba(16,18,22,.10); transition: transform 180ms ease-out, opacity 180ms ease-out; pointer-events: none; }
+.state-selector-thumb { position: absolute; top: 3px; bottom: 3px; left: 3px; width: calc((100% - 6px) / 4); border-radius: 6px; background: var(--bc-surface); box-shadow: 0 0 0 1px rgba(16,18,22,.08), 0 1px 2px rgba(16,18,22,.10); transition: transform 200ms ease, opacity 200ms ease; pointer-events: none; }
 .state-selector .MuiButton-root { z-index: 1; flex: 1; min-width: 0; min-height: 0; height: 100%; padding: 0 6px; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 6px; font-family: var(--bc-mono); font-size: 12px; font-weight: 600; line-height: 20px; letter-spacing: 0; white-space: nowrap; background: transparent; color: var(--bc-ink-3); transition: color 160ms ease-out; }
 .state-selector .MuiButton-root[aria-pressed="true"] { color: var(--bc-ink); }
 .state-selector .MuiButton-root:hover:not(.Mui-disabled) { background: transparent; color: var(--bc-ink); }
@@ -757,12 +757,12 @@ button.bus-topology-node:focus-visible { outline: 2px solid var(--bc-accent); ou
 .message-trigger[data-unread="error"]::after { background: var(--bc-err-led); }
 
 /* The page gives up its space at once and the card rises into it; on closing the card leaves first. */
-.message-history { flex-shrink: 0; height: 0; padding: 0 16px; overflow: hidden; visibility: hidden; outline: none; transition: height 0s 140ms, padding 0s 140ms, visibility 0s 140ms; }
+.message-history { flex-shrink: 0; height: 0; padding: 0 16px; overflow: hidden; visibility: hidden; outline: none; transition: height 0s 160ms, padding 0s 160ms, visibility 0s 160ms; }
 .message-history[data-open="true"] { height: var(--message-history-h); padding: 12px 16px 16px; visibility: visible; transition: none; }
-main { transition: padding 0s 140ms; }
+main { transition: padding 0s 160ms; }
 main:has(+ .message-history[data-open="true"]) { padding-bottom: 0; transition: none; }
-.message-history-card { position: relative; display: flex; flex-direction: column; height: 100%; overflow: hidden; border: 1px solid var(--bc-line); border-radius: 12px; background: var(--bc-surface); opacity: 0; transform: translateY(24px); transition: opacity 140ms ease-in, transform 140ms ease-in; }
-.message-history[data-open="true"] .message-history-card { opacity: 1; transform: none; transition: opacity 180ms ease-out, transform 240ms cubic-bezier(.2,.8,.25,1); }
+.message-history-card { position: relative; display: flex; flex-direction: column; height: 100%; overflow: hidden; border: 1px solid var(--bc-line); border-radius: 12px; background: var(--bc-surface); opacity: 0; transform: translateY(24px); transition: opacity 160ms ease, transform 160ms ease; }
+.message-history[data-open="true"] .message-history-card { opacity: 1; transform: none; transition: opacity 220ms ease, transform 220ms ease; }
 .message-history-head { display: flex; align-items: center; gap: 12px; height: 46px; flex-shrink: 0; padding: 0 16px; border-bottom: 1px solid var(--bc-line); }
 .message-filter { display: flex; }
 .message-filter span { margin-left: 6px; font-weight: 400; font-size: 11px; font-variant-numeric: tabular-nums; }
@@ -801,7 +801,7 @@ main:has(+ .message-history[data-open="true"]) { padding-bottom: 0; transition: 
 
 /* .MuiPaper-root outranks Paper's own transition, which would otherwise cancel the closing one. */
 .message-dock.MuiPaper-root { position: fixed; bottom: 16px; right: 16px; max-width: calc(100vw - 32px); overflow: hidden; border: 1px solid var(--bc-line); border-radius: 12px; opacity: 0; transform: translateY(8px); visibility: hidden; pointer-events: none; transition: opacity 120ms ease-in, transform 120ms ease-in, visibility 0s 120ms, bottom 0s 120ms; }
-.message-dock.MuiPaper-root[data-open="true"] { opacity: 1; transform: translateY(0); visibility: visible; pointer-events: auto; transition: opacity 160ms ease-out, transform 160ms ease-out, bottom 240ms cubic-bezier(.2,.8,.25,1); }
+.message-dock.MuiPaper-root[data-open="true"] { opacity: 1; transform: translateY(0); visibility: visible; pointer-events: auto; transition: opacity 160ms ease-out, transform 160ms ease-out, bottom 200ms ease; }
 /* With the history open, toasts and progress sit above it. */
 .message-dock.MuiPaper-root[data-raised="true"] { bottom: var(--message-history-h); }
 .message-details-toggle.MuiButton-root { justify-self: end; height: 20px; min-height: 0; min-width: 0; padding: 0; color: var(--bc-ink-3); font-size: 12px; font-weight: 400; }
