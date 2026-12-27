@@ -23,7 +23,7 @@ export function EepromFileText({ path, showPath, byteSize, device, productCode, 
 }
 
 /** 列表宽度一步到位，只有面板自己淡入；逐帧改宽度会让表格各列来回跳。 */
-function DetailsPanel({ animate, children }: { animate: boolean; children: ReactNode }) {
+function DetailsPanel({ animate, leaving, onLeft, children }: { animate: boolean; leaving: boolean; onLeft: () => void; children: ReactNode }) {
   // 只看打开那一刻，已打开的面板换内容时不重播。
   const [entering] = useState(animate);
   // Opening the panel narrows the list, so the second click of a double-click on a value lands in here.
@@ -33,11 +33,17 @@ function DetailsPanel({ animate, children }: { animate: boolean; children: React
     if (event.type === "mousedown" && event.detail === 1) clickedHere.current = true;
     if (event.detail > 1 && !clickedHere.current) { event.preventDefault(); event.stopPropagation(); }
   };
-  return <Box className="details-panel" data-entering={entering || undefined} onMouseDownCapture={ignoreStrayClick} onClickCapture={ignoreStrayClick}>{children}</Box>;
+  return <Box className="details-panel" data-entering={entering && !leaving || undefined} data-leaving={leaving || undefined} inert={leaving}
+    onAnimationEnd={event => { if (leaving && event.target === event.currentTarget) onLeft(); }} onMouseDownCapture={ignoreStrayClick} onClickCapture={ignoreStrayClick}>{children}</Box>;
 }
 
 export function RegisterDetailsPanel({ open, animate, children }: { open: boolean; animate: boolean; children: ReactNode }) {
-  return open ? <DetailsPanel animate={animate}>{children}</DetailsPanel> : null;
+  // Closing keeps the last content until it has faded out.
+  const [shown, setShown] = useState(open);
+  const last = useRef(children);
+  if (open) last.current = children;
+  if (open && !shown) setShown(true);
+  return shown ? <DetailsPanel animate={animate} leaving={!open} onLeft={() => setShown(false)}>{last.current}</DetailsPanel> : null;
 }
 
 export function slaveIdentityKey(slave?: SlaveInfo): string {
