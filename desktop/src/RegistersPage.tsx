@@ -1365,7 +1365,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
       try { const value = await run(() => bridgeRequest("register_reset", { position: slave.position, profile: registerProfile })); if (value && mounted.current && contextRef.current === requestedContext) setResetConfirm(false); }
       finally { if (mounted.current && contextRef.current === requestedContext) setWriting(false); }
     }}>复位</Button></DialogActions></Dialog>
-    {manualTarget && <Suspense fallback={<Dialog open={manualOpen} onClose={() => setManualOpen(false)}><DialogContent><CircularProgress size={24} /> 正在加载手册…</DialogContent></Dialog>}>
+    {manualTarget && <Suspense fallback={null}>
       <PdfManualViewer target={manualTarget} open={manualOpen} onClose={closeManual} />
     </Suspense>}
   </Stack></ThemeProvider>;
