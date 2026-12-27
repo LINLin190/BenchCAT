@@ -35,7 +35,8 @@
       "resources/bridge/": "bridge/",
       "resources/manuals/": "manuals/",
       "../../LICENSE.md": "LICENSE.md",
-      "../../THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md"
+      "../../THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md",
+      "../../THIRD_PARTY_LICENSES.txt": "THIRD_PARTY_LICENSES.txt"
     },
     "icon": [
       "icons/windows_desktop_shortcut.ico"
