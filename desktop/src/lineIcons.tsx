@@ -29,7 +29,6 @@ export const CheckIcon = icon("Check", <path d="M20 6 9 17l-5-5" />);
 export const SearchIcon = icon("Search", <><circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" /></>);
 export const MoreIcon = icon("More", <path strokeWidth="3" d="M5 12h.01M12 12h.01M19 12h.01" />);
 export const ChevronDownIcon = icon("ChevronDown", <path d="m6 9 6 6 6-6" />);
-export const ChevronUpIcon = icon("ChevronUp", <path d="m18 15-6-6-6 6" />);
 export const ChevronRightIcon = icon("ChevronRight", <path d="m9 18 6-6-6-6" />);
 export const ChevronLeftIcon = icon("ChevronLeft", <path d="m15 18-6-6 6-6" />);
 export const ArrowUpIcon = icon("ArrowUp", <path d="m5 12 7-7 7 7M12 19V5" />);

@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { useState } from "react";
 import { Box, Button, Stack, Typography } from "@mui/material";
-import { ChevronDownIcon, ChevronUpIcon } from "./lineIcons";
+import { ChevronDownIcon } from "./lineIcons";
 
 /**
  * A shared disclosure button for overview cards.
@@ -14,7 +14,7 @@ export function useDisclosure(label: string, controls: string) {
       aria-expanded={expanded}
       aria-controls={controls}
       onClick={() => setExpanded((value) => !value)}
-      endIcon={expanded ? <ChevronUpIcon /> : <ChevronDownIcon />}
+      endIcon={<ChevronDownIcon />}
       className="ov-disclosure"
     >
       {expanded ? `收起${label}` : `展开${label}`}

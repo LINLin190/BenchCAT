@@ -247,6 +247,7 @@ export const theme = createTheme({
         },
       },
     },
+    MuiCollapse: { defaultProps: { timeout: 200 } },
     MuiAccordion: { styleOverrides: { root: { background: "transparent", boxShadow: "none" } } },
     MuiAccordionSummary: { styleOverrides: { root: { minHeight: 40, "&.Mui-expanded": { minHeight: 40 } }, content: { margin: "8px 0", "&.Mui-expanded": { margin: "8px 0" } } } },
     MuiListItemButton: {
