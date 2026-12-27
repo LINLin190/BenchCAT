@@ -56,7 +56,7 @@ if (-not (Test-Path -LiteralPath $helperExecutable)) {
 
 # The NSIS installer loads this 32-bit plug-in; installer-ui/.cargo/config.toml selects the target.
 Push-Location $installerUiRoot
-try { & $cargoPath build --release --locked } finally { Pop-Location }
+try { & $cargoPath build --release --locked --target-dir (Join-Path $installerUiRoot 'target') } finally { Pop-Location }
 if ($LASTEXITCODE -ne 0) {
     throw "Installer UI build failed with exit code $LASTEXITCODE. Run: rustup target add i686-pc-windows-msvc"
 }
