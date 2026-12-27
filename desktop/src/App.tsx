@@ -64,6 +64,7 @@ import {
   bridgeRequest,
   onBridgeEvent,
   onBridgeExited,
+  onCloseBlocked,
   onEepromOpenRequest,
   initialEepromPath,
   openExternal,
@@ -589,6 +590,14 @@ export default function App() {
   const registerProfile = slave ? registerProfileOverrides[selectedSlaveKey] ?? defaultRegisterProfile(slave.chip_model) : "ET1100";
   const { stateRequestBusy, hardwareBusy, scanning, connecting, configSaveBusy, disconnectHardwareBusy } = useSyncExternalStore(operationStore.subscribeActivity, operationStore.activitySnapshot);
   const eepromExclusive = isEepromOperation(progress?.operation) && progress!.percent < 100;
+  const [closeBlocked, setCloseBlocked] = useState(false);
+  useEffect(() => {
+    if (!eepromExclusive) setCloseBlocked(false);
+  }, [eepromExclusive]);
+  useEffect(() => {
+    const stop = onCloseBlocked(() => setCloseBlocked(true));
+    return () => { void stop.then(unlisten => unlisten()); };
+  }, []);
   const updating = isUpdateInProgress(updateState);
   const busy = hardwareBusy || updating || isolationBusy;
   // A disconnect cancels pending register frames before closing the same Worker.
@@ -1497,6 +1506,11 @@ export default function App() {
       </MenuItem>
     </Menu>
     <QuickEepromFlashDialog open={quickFlashOpen} onFlashStart={() => { setSelectedEepromReadResult(undefined); setEepromResult(undefined); }} slave={slave} onSelectSlave={setSelectedPosition} initialSource={quickFlashSource} onInitialSourceConsumed={consumeQuickFlashSource} onBusyChange={setQuickFlashBusy} status={status} progress={progress} autoResetEsc={eepromAutoReset} setProgress={setProgress} requestState={requestSlaveState} stateRequestBlocked={busy || stateRequestBusy} onClose={() => { setQuickFlashOpen(false); setQuickFlashSource(undefined); }} onOpenDetails={(selection) => { setQuickFlashOpen(false); setEepromDetailSelection(selection); navigate("eeprom"); }} />
+    <Dialog open={closeBlocked} onClose={() => setCloseBlocked(false)} fullWidth maxWidth="xs">
+      <DialogTitle>正在烧录 EEPROM</DialogTitle>
+      <DialogContent><Typography fontSize={13}>请等烧录完成后再关闭软件，否则 EEPROM 只会写入一半</Typography></DialogContent>
+      <DialogActions><Button variant="contained" onClick={() => setCloseBlocked(false)}>知道了</Button></DialogActions>
+    </Dialog>
     {settings &&
       <SettingsDialog onClose={() => setSettings(false)} alLanguage={alLanguage} onLanguageChange={value => { setAlLanguage(value); window.localStorage.setItem(AL_LANGUAGE_KEY, value); }} opCyclePeriodMs={opCyclePeriodMs} onOpCyclePeriodChange={value => { setOpCyclePeriodMs(value); window.localStorage.setItem(OP_CYCLE_PERIOD_KEY, String(value)); }} autoCheckUpdates={autoCheckUpdates} onAutoCheckChange={enabled => { setAutoCheckUpdates(enabled); window.localStorage.setItem(AUTO_UPDATE_KEY, String(enabled)); }} networkIsolation={networkIsolation} isolationNotice={settingsIsolationNotice} isolationBusy={isolationBusy} isolationActionDisabled={busy || disconnectBusy || eepromExclusive || status.cycle_running} isolationActionHint={status.cycle_running ? "请先停止周期通信" : ""} onAuthorizeIsolation={() => void autoIsolate()} onNetworkIsolationChange={enabled => { setNetworkIsolation(enabled); window.localStorage.setItem(NETWORK_ISOLATION_KEY, String(enabled)); }} updateState={updateState} checkError={updateError?.stage === "checking" ? updateFailureMessage(updateError) : undefined} updating={updating} availableVersion={availableUpdate?.version} visit={visit} checkUpdate={checkUpdate} onShowUpdate={() => { setPendingUpdateReminder(false); setUpdateDialogOpen(true); }} />
     }

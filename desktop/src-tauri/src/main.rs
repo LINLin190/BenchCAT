@@ -1653,16 +1653,28 @@ impl BridgeSupervisor {
         result
     }
 
-    fn shutdown(&self) {
+    /// Closing in the middle of a write leaves a half-written EEPROM.
+    fn writing_eeprom(&self) -> bool {
+        self.bridge().is_some_and(|bridge| {
+            bridge.pending.lock().is_ok_and(|pending| {
+                pending.values().any(|request| {
+                    matches!(request.method.as_str(), "eeprom_flash" | "eeprom_restore")
+                })
+            })
+        })
+    }
+
+    /// Returns false when an earlier call is already stopping the bridge.
+    fn shutdown(&self) -> bool {
         if self.stopped.swap(true, Ordering::AcqRel) {
-            return;
+            return false;
         }
-        let Ok(_restart) = self.restart_lock.lock() else {
-            return;
-        };
-        if let Some(bridge) = self.bridge() {
-            bridge.shutdown();
+        if let Ok(_restart) = self.restart_lock.lock() {
+            if let Some(bridge) = self.bridge() {
+                bridge.shutdown();
+            }
         }
+        true
     }
 }
 
@@ -1842,11 +1854,15 @@ fn main() {
                 let supervisor = window
                     .try_state::<BridgeState>()
                     .map(|state| Arc::clone(&state.0));
+                if supervisor.as_ref().is_some_and(|supervisor| supervisor.writing_eeprom()) {
+                    let _ = window.emit("close-blocked", ());
+                    return;
+                }
                 std::thread::spawn(move || {
-                    if let Some(supervisor) = supervisor {
-                        supervisor.shutdown();
+                    // A second click must not exit while the first is still leaving OP.
+                    if supervisor.is_none_or(|supervisor| supervisor.shutdown()) {
+                        app.exit(0);
                     }
-                    app.exit(0);
                 });
             }
         })

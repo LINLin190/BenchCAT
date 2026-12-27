@@ -42,6 +42,11 @@ export async function onEepromOpenRequest(handler: (path: string) => void): Prom
   }
   return () => { active = false; unlisten(); };
 }
+
+/** The window stays open while an EEPROM is being written. */
+export async function onCloseBlocked(handler: () => void): Promise<UnlistenFn> {
+  return isTauri ? listen("close-blocked", handler) : () => undefined;
+}
 type Handler = (event: BridgeEvent) => void;
 type SnapshotHandler = (snapshot: WorkbenchStatus) => void;
 interface BridgeEnvelope<T> {
