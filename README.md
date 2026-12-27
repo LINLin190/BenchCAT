@@ -93,7 +93,7 @@ pnpm dev
 | 项目 | 要求 |
 | --- | --- |
 | 操作系统 | Windows 10/11 x64 |
-| Node.js | 20 或更新版本，配合 pnpm 或 Corepack |
+| Node.js | 22.13 或更新版本，配合 pnpm 或 Corepack |
 | Python | 3.11 或更新版本 |
 | Rust | MSVC 工具链；打包还需要 32 位目标：`rustup target add i686-pc-windows-msvc` |
 | WebView | Windows WebView2 |

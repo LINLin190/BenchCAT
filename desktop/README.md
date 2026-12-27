@@ -4,7 +4,7 @@
 
 ## 开发运行
 
-需要 Node.js 20+、pnpm、Python 3.11+、Rust MSVC 工具链和 Windows WebView2。打包还需要 32 位目标：`rustup target add i686-pc-windows-msvc`。
+需要 Node.js 22.13+、pnpm、Python 3.11+、Rust MSVC 工具链和 Windows WebView2。打包还需要 32 位目标：`rustup target add i686-pc-windows-msvc`。
 
 ```powershell
 pnpm install

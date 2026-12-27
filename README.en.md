@@ -32,7 +32,7 @@ Open **Settings → General** to configure communication and display preferences
 Hardware communication requires:
 
 - Windows 10/11 x64;
-- Node.js 20 or newer, pnpm/Corepack, Rust MSVC (packaging also needs `rustup target add i686-pc-windows-msvc`), and WebView2 for source builds;
+- Node.js 22.13 or newer, pnpm/Corepack, Rust MSVC (packaging also needs `rustup target add i686-pc-windows-msvc`), and WebView2 for source builds;
 - Python 3.11 or newer;
 - Npcap 1.88 or newer with **WinPcap API-compatible Mode** enabled;
 - administrator/raw-packet access to the selected adapter;
@@ -78,7 +78,7 @@ The public workflow is `1. Automatic or manual scan -> 2. Select slave -> 3. Rea
 - adapter detection and selection, manual connect/disconnect, scan, identities, AL status, direct state requests, error acknowledgement, and reconfigure;
 - bus page with topology, per-port link state and error counters, master frame statistics, WKC, and cycle jitter;
 - process data by variable name, output writes, and PDO assignment; cyclic communication starts after switching to OP, with a 2, 4, 10, 20, or 50 ms cycle;
-- CoE object dictionary browsing and search, SDO read/write, continuous monitoring, and comparison with a saved baseline;
+- CoE object dictionary browsing and search, SDO read/write, and continuous monitoring;
 - SM or DC (SYNC0) synchronization for each slave;
 - network isolation that disables the Windows protocols on the selected adapter while connected and restores them on disconnect or exit; the first use requires administrator authorization;
 - ESC register catalogs for ET1100, LAN9252, LAN9253, and TI F28P65 with search, categories, bit fields, raw access, monitoring, change highlighting, and copy;
@@ -91,7 +91,7 @@ The public workflow is `1. Automatic or manual scan -> 2. Select slave -> 3. Rea
 
 ## AL status codes
 
-Overview reads the ESC standard AL status register `0x0134` and shows the code, name, details, and troubleshooting action. Under **Settings → General → Display**, use **AL status language** to switch between Chinese and English. BenchCAT saves your choice locally.
+Overview reads the AL status code from ESC register `0x0134` and shows the code, name, and description. Under **Settings → General → Display**, use **AL status language** to switch between Chinese and English. BenchCAT saves your choice locally.
 
 | Range/code | Meaning |
 | --- | --- |
