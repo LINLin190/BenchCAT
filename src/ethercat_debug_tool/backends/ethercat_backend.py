@@ -419,11 +419,14 @@ class EthercatBackend:
             return []
         if self._passive is not None and self._slaves:
             try:
+                self._sync_rust_slaves()
+                originals: list[SlaveInfo] = []
                 states: list[SlaveInfo] = []
-                for info in self._slaves:
+                for index in range(len(self._slaves)):
                     raw_state = al_code = None
                     read_error = None
                     for attempt in range(3):
+                        info = self._slaves[index]
                         raw_state = al_code = None
                         try:
                             raw, raw_wkc = self._passive.aprd(info.position, 0x0130, 2, _remaining_timeout_us(deadline))
@@ -444,14 +447,18 @@ class EthercatBackend:
                                 break
                             remaining = _remaining_timeout_us(deadline)
                             time.sleep(0.02 if remaining is None else min(0.02, remaining / 1_000_000))
+                    originals.append(info)
                     states.append(_state_observation(info, raw_state, al_code, read_error))
-                self._slaves = [self._sm_info(info, deadline=deadline) for info in states]
+                states = [self._sm_info(info, deadline=deadline) for info in states]
                 if refresh_eeprom:
-                    self._slaves = [self._refresh_eeprom_registers(info) for info in self._slaves]
-                self._sync_rust_slaves()
-                if any(info.state_error for info in self._slaves):
-                    raise StateReadFailure(list(self._slaves))
-                return list(self._slaves)
+                    states = [self._refresh_eeprom_registers(info) for info in states]
+                if isinstance(self._passive, RustBusTransport):
+                    self._passive.merge_state_refresh(originals, states)
+                else:
+                    self._slaves = list(states)
+                if any(info.state_error for info in states):
+                    raise StateReadFailure(states)
+                return states
             except (StateReadFailure, StateTransitionTimeoutError):
                 raise
             except Exception as exc:

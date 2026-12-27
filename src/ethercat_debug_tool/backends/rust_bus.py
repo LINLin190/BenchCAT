@@ -177,6 +177,24 @@ class RustBusTransport:
             self._slaves = slaves
             self._positions = tuple(sorted(slave.position for slave in self._slaves))
 
+    def merge_state_refresh(
+        self, originals: list[SlaveInfo], refreshed: list[SlaveInfo],
+    ) -> None:
+        with self._lock:
+            for index, current in enumerate(self._slaves):
+                if current is originals[index]:
+                    continue
+                # A fault or readback replaced this station after its AL read.
+                fresh = refreshed[index]
+                refreshed[index] = replace(
+                    current, input_size=fresh.input_size, output_size=fresh.output_size,
+                    pdo_size_source=fresh.pdo_size_source, eeprom_status=fresh.eeprom_status,
+                    eeprom_status_error=fresh.eeprom_status_error, scan_errors=fresh.scan_errors,
+                    dl_status=fresh.dl_status, pdi_type=fresh.pdi_type, esc_config=fresh.esc_config,
+                    pdi_config=fresh.pdi_config, sync_latch_config=fresh.sync_latch_config,
+                )
+            self._slaves[:] = refreshed
+
     def set_event_session(self, session_id: int | None) -> None:
         with self._lock:
             self._event_session_id = session_id

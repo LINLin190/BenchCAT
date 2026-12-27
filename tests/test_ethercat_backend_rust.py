@@ -963,6 +963,48 @@ def test_cycle_dropout_survives_other_station_state_changes(readback):
         assert second.last_confirmed_state == EtherCatState.OP
 
 
+@pytest.mark.parametrize("when", ["before_al", "during_sm", "during_eeprom"])
+@pytest.mark.parametrize("confirmed", [False, True])
+def test_refresh_orders_al_observations_per_station(monkeypatch, when, confirmed):
+    device = ethercat_backend.EthercatBackend()
+    channel = RustBusTransport("offline")
+    device._passive = channel
+    device._connected = True
+    device._slaves = [
+        SlaveInfo(p, str(p), SlaveIdentity(1, 2, 3, p), EtherCatState.OP, 0, 2, 2, raw_state=8)
+        for p in (1, 2)
+    ]
+    device._sync_rust_slaves()
+    trigger = {"before_al": 0x0134, "during_sm": 5, "during_eeprom": 0x0502}[when]
+
+    def read(position, address, size, timeout):
+        if position == 1 and address == trigger:
+            channel._record_event({"event": "cycle_fault", "data": {"reason": "al_state", "positions": [2]}})
+            channel._record_event({"event": "cycle_members", "data": {"positions": [1]}})
+            readback = [{"position": 2, "al_status": 0x14, "al_code": 0x1B}] if confirmed else []
+            channel._record_event({"event": "slaves_changed", "data": {"slaves": readback}})
+        return {0x0130: 8, 0x0502: 0xC0}.get(address, 0).to_bytes(size, "little"), 1
+
+    monkeypatch.setattr(channel, "aprd", read)
+    if not confirmed and when != "before_al":
+        with pytest.raises(ethercat_backend.StateReadFailure) as exc:
+            device.read_states(refresh_eeprom=True)
+        refreshed = exc.value.slaves
+    else:
+        refreshed = device.read_states(refresh_eeprom=True)
+    events = [payload for kind, payload in channel.poll_events() if kind == "slaves_changed"]
+    assert len(events) == 2
+    for records in [refreshed, device._slaves, *events]:
+        second = records[1]
+        assert (second.input_size, second.output_size, second.eeprom_status) == (0, 0, 0xC0)
+        if when == "before_al":
+            assert (second.raw_state, second.observed_al_status, second.state_error_kind) == (8, 0, None)
+        elif confirmed:
+            assert (second.raw_state, second.observed_al_status, second.last_confirmed_raw_state) == (0x14, 0x1B, 0x14)
+        else:
+            assert (second.raw_state, second.observed_al_status, second.state_error_kind) == (None, None, "no_response")
+
+
 def test_rust_bus_exposes_state_output_and_layout_rpc(monkeypatch):
     layout = {
         "revision": 3, "source": "coe", "expected_wkc": 3,
