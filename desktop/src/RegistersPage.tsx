@@ -97,7 +97,7 @@ const referenceGroups = ["phy", "lan925x_system_csr", "hbi_local"];
 const disclosureSx = {
   borderTop: 1, borderColor: "divider", "&:before": { display: "none" },
   "& .MuiAccordionSummary-root, & .MuiAccordionSummary-root.Mui-expanded": { px: 0, minHeight: 40 },
-  "& .MuiAccordionSummary-expandIconWrapper": { mr: "-4px" },
+  "& .MuiAccordionSummary-expandIconWrapper": { mr: "-4px", transitionDuration: "200ms" },
   "& .MuiAccordionDetails-root": { px: 0, pt: 0, pb: 1.5 },
 };
 
@@ -185,12 +185,12 @@ function failureText(error: unknown): string {
 }
 
 /** Secondary information stays available without filling the default workspace. */
-function Disclosure({ title, children, defaultExpanded = false }: { title: string; children: ReactNode | (() => ReactNode); defaultExpanded?: boolean }) {
+function Disclosure({ title, children, defaultExpanded = false }: { title: string; children: ReactNode; defaultExpanded?: boolean }) {
   const [expanded, setExpanded] = useState(defaultExpanded);
-  return <Accordion expanded={expanded} onChange={(_, value) => setExpanded(value)} disableGutters elevation={0} sx={disclosureSx}
-    slotProps={{ transition: { mountOnEnter: true, unmountOnExit: true } }}>
+  return <Accordion square expanded={expanded} onChange={(_, value) => setExpanded(value)} disableGutters elevation={0} sx={disclosureSx}
+    slotProps={{ transition: { timeout: 200, unmountOnExit: true } }}>
     <AccordionSummary expandIcon={<ChevronDownIcon sx={{ fontSize: 17 }} />}><Typography fontSize={12}>{title}</Typography></AccordionSummary>
-    <AccordionDetails>{expanded && (typeof children === "function" ? children() : children)}</AccordionDetails>
+    <AccordionDetails>{children}</AccordionDetails>
   </Accordion>;
 }
 
@@ -1269,7 +1269,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
           </Stack></Disclosure> : null}
           {!offline && editorVisible && renderWriteDetails()}
           {!offline && selected.address_space === "esc_core" && selected.address === 0x0040 && <Button size="small" color="error" variant="outlined" disabled={controlsBlocked} onClick={() => setResetConfirm(true)}>复位 ESC</Button>}
-          <Disclosure title="完整说明">{() => <Stack spacing={1.5} divider={<Divider />} sx={{ "& p": { lineHeight: 1.7 } }}>
+          <Disclosure title="完整说明"><Stack spacing={1.5} divider={<Divider />} sx={{ "& p": { lineHeight: 1.7 } }}>
             {(documentationText(selected.description) || visibleDocumentationItems.length > 0) && <DocumentationSection title="基本信息">
               {documentationText(selected.description) && <Typography fontSize={12} color="text.secondary" sx={{ whiteSpace: "pre-line" }}>{documentationText(selected.description)}</Typography>}
               <Box component="dl" sx={{ m: 0, display: "grid", gridTemplateColumns: "max-content minmax(0, 1fr)", gap: "4px 12px", fontSize: 11, lineHeight: 1.7 }}>
@@ -1284,7 +1284,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
             </DocumentationSection>}
             {Boolean(selected.fields?.length) && <DocumentationSection title="位字段说明"><DocumentationFields fields={selected.fields!} /></DocumentationSection>}
             {selected.field_variants?.map((variant) => <DocumentationSection key={variant.name} title={`位字段说明 · ${variant.name}`}><DocumentationFields fields={variant.fields} /></DocumentationSection>)}
-          </Stack>}</Disclosure>
+          </Stack></Disclosure>
           <Box sx={{ borderTop: 1, borderColor: "divider", py: 1.5 }}>
             {/* Selectable filenames preserve document names when copying the reference text. */}
             <DocumentationSection title="参考手册">
