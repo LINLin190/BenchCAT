@@ -663,6 +663,78 @@ Section WebView2
   ${EndIf}
 SectionEnd
 
+; Extract once on the destination volume. A cancelled File command can abort
+; the section directly, so keep the live installation intact until then.
+Var Stage
+
+Function .onInstFailed
+  ; Cancelling an NSIS File error bypasses the section's failure labels.
+  ${If} $Stage != ""
+    SetOutPath "$INSTDIR"
+    RMDir /r "$Stage\new"
+    RMDir "$Stage"
+  ${EndIf}
+FunctionEnd
+
+!macro InstallFile PATH
+  ${If} ${FileExists} "$INSTDIR\${PATH}"
+    Rename "$INSTDIR\${PATH}" "$Stage\old\${PATH}.bak"
+    IfErrors switch_failed
+  ${Else}
+    ; Mark additions so an interrupted first install can also be undone.
+    FileOpen $0 "$Stage\old\${PATH}.new" w
+    IfErrors switch_failed
+    FileClose $0
+  ${EndIf}
+  Rename "$Stage\new\${PATH}" "$INSTDIR\${PATH}"
+  IfErrors switch_failed
+!macroend
+
+; Use the interrupted installer's backups, even if its resource list differed.
+Function RestoreFile
+  StrLen $0 "$Stage\old\"
+  StrCpy $1 $R9 -4 $0
+  StrCpy $2 $R9 4 -4
+  ${If} $2 == ".bak"
+  ${OrIf} $2 == ".new"
+    Delete "$INSTDIR\$1"
+  ${EndIf}
+  ${If} $2 == ".bak"
+    Rename "$R9" "$INSTDIR\$1"
+  ${EndIf}
+  Push ""
+FunctionEnd
+
+Function RecoverInstall
+  ClearErrors
+  ${If} ${FileExists} "$Stage\old\*.*"
+    ${Locate} "$Stage\old" "/L=F" "RestoreFile"
+    IfErrors recovery_failed
+    Rename "$Stage\old" "$Stage\done"
+    IfErrors recovery_failed
+  ${EndIf}
+  RMDir /r "$Stage"
+  IfErrors recovery_failed
+  Return
+  recovery_failed:
+    benchcat_ui::Fail "原因" "无法恢复安装文件" "请关闭正在使用这些文件的程序后重新安装"
+    Abort
+FunctionEnd
+
+Function RemoveOldModule
+  StrCpy $0 $R9 4 -4
+  ${If} $0 == ".dll"
+  ${OrIf} $0 == ".pyd"
+    StrLen $0 "$INSTDIR\"
+    StrCpy $1 $R9 "" $0
+    ${IfNot} ${FileExists} "$Stage\done\$1.bak"
+    ${AndIfNot} ${FileExists} "$Stage\done\$1.new"
+      Delete "$R9"
+    ${EndIf}
+  ${EndIf}
+  Push ""
+FunctionEnd
+
 Section Install
   SetOutPath $INSTDIR
 
@@ -674,28 +746,58 @@ Section Install
   !insertmacro CheckIfAppIsRunning "${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
   benchcat_ui::Fail "原因" "文件没有全部写入" "请重新运行安装程序"
 
-  ; PyInstaller generates this folder; remove what the old version shipped and this one does not.
-  ; The app also finds the user's XML folder here, so leave everything when there is one.
-  ${If} $OldVersion != ""
-  ${AndIfNot} ${FileExists} "$INSTDIR\bridge\_internal\xml列表\*.*"
-    RMDir /r "$INSTDIR\bridge\_internal"
-  ${EndIf}
-
-  ; Copy main executable
+  StrCpy $Stage "$INSTDIR\.${PRODUCTNAME}-update"
+  Call RecoverInstall
+  ClearErrors
+  SetOutPath "$Stage\new"
+  IfErrors write_failed
   File "${MAINBINARYSRCPATH}"
 
-  ; Copy resources
   {{#each resources_dirs}}
-    CreateDirectory "$INSTDIR\\{{this}}"
+    CreateDirectory "$Stage\new\\{{this}}"
   {{/each}}
+  IfErrors write_failed
   {{#each resources}}
     File /a "/oname={{this.[1]}}" "{{no-escape @key}}"
   {{/each}}
-
-  ; Copy external binaries
   {{#each binaries}}
     File /a "/oname={{this}}" "{{no-escape @key}}"
   {{/each}}
+  IfErrors write_failed
+  ClearErrors
+  WriteUninstaller "$Stage\new\uninstall.exe"
+  IfErrors write_failed
+  SetOutPath "$INSTDIR"
+  {{#each resources_dirs}}
+    CreateDirectory "$Stage\old\\{{this}}"
+    CreateDirectory "$INSTDIR\\{{this}}"
+  {{/each}}
+  IfErrors write_failed
+
+  !insertmacro InstallFile "${MAINBINARYNAME}.exe"
+  !insertmacro InstallFile "uninstall.exe"
+  {{#each resources}}
+    !insertmacro InstallFile "{{this.[1]}}"
+  {{/each}}
+  {{#each binaries}}
+    !insertmacro InstallFile "{{this}}"
+  {{/each}}
+  ; Only a completed switch may discard the backups.
+  Rename "$Stage\old" "$Stage\done"
+  IfErrors switch_failed
+  ; Each shipped file has a backup or an addition marker until done is removed.
+  ${Locate} "$INSTDIR\bridge\_internal" "/L=F" "RemoveOldModule"
+  RMDir "$INSTDIR\bridge\_internal\pysoem"
+  RMDir /r "$Stage"
+  Goto files_ready
+
+  switch_failed:
+    benchcat_ui::Fail "原因" "无法替换安装文件" "请关闭正在使用这些文件的程序后重新安装"
+  write_failed:
+    SetOutPath "$INSTDIR"
+    Call RecoverInstall
+    Abort
+  files_ready:
 
   ; Create file associations
   {{#each file_associations as |association| ~}}
@@ -711,9 +813,6 @@ Section Install
     WriteRegStr SHCTX "Software\Classes\\{{protocol}}\DefaultIcon" "" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\",0"
     WriteRegStr SHCTX "Software\Classes\\{{protocol}}\shell\open\command" "" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\" $\"%1$\""
   {{/each}}
-
-  ; Create uninstaller
-  WriteUninstaller "$INSTDIR\uninstall.exe"
 
   ; Save $INSTDIR in registry for future installations
   WriteRegStr SHCTX "${MANUPRODUCTKEY}" "" $INSTDIR
@@ -817,6 +916,7 @@ Section Uninstall
 
   ClearErrors
   ; Delete the app directory and its content from disk
+  RMDir /r "$INSTDIR\.${PRODUCTNAME}-update"
   ; Copy main executable
   Delete "$INSTDIR\${MAINBINARYNAME}.exe"
 
@@ -912,6 +1012,12 @@ Section Uninstall
     SetShellVarContext current
     RmDir /r "$APPDATA\${BUNDLEID}"
     RmDir /r "$LOCALAPPDATA\${BUNDLEID}"
+    ${If} ${FileExists} "$APPDATA\${BUNDLEID}\*.*"
+      StrCpy $RemainingSettings "%APPDATA%\${BUNDLEID}"
+    ${EndIf}
+    ${If} ${FileExists} "$LOCALAPPDATA\${BUNDLEID}\*.*"
+      StrCpy $RemainingLocalSettings "%LOCALAPPDATA%\${BUNDLEID}"
+    ${EndIf}
   ${EndIf}
 
   !ifmacrodef NSIS_HOOK_POSTUNINSTALL
@@ -978,9 +1084,4 @@ Function CreateOrUpdateDesktopShortcut
 
   CreateShortcut "$DESKTOP\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
   !insertmacro SetLnkAppUserModelId "$DESKTOP\${PRODUCTNAME}.lnk"
-FunctionEnd    ${If} ${FileExists} "$APPDATA\${BUNDLEID}\*.*"
-      StrCpy $RemainingSettings "%APPDATA%\${BUNDLEID}"
-    ${EndIf}
-    ${If} ${FileExists} "$LOCALAPPDATA\${BUNDLEID}\*.*"
-      StrCpy $RemainingLocalSettings "%LOCALAPPDATA%\${BUNDLEID}"
-    ${EndIf}
+FunctionEnd
