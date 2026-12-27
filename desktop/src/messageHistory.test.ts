@@ -257,6 +257,16 @@ describe("operation faults", () => {
     expect(messageHistory.snapshot().entries[0]).toMatchObject({ result: "success", text: "从站 1 输出已写入", context: "从站 1" });
     expect(messageHistory.snapshot().entries[0].details).toEqual(["写入字节：0F 00"]);
   });
+  it("names the state and AL code when one slave is abnormal and keeps several in the details", () => {
+    const fault = (position: number) => slave(position, { state: 4, raw_state: 0x14, al_status: 0x1B });
+    createHistoryRequest("read_states", {})?.finish([slave(1), fault(2)]);
+    expect(messageHistory.snapshot().entries[0]).toMatchObject({ result: "warning", text: "从站 2 状态异常" });
+    expect(messageHistory.snapshot().entries[0].reason).toMatch(/^SAFEOP \+ ERROR · 0x001B /);
+    expect(messageHistory.snapshot().entries[0].details).toEqual(["从站 2：AL 状态 0x0130 = 0x0014", "从站 2：AL 状态码 0x0134 = 0x001B"]);
+    createHistoryRequest("read_states", {})?.finish([fault(1), fault(2)]);
+    expect(messageHistory.snapshot().entries[0].reason).toBeUndefined();
+    expect(messageHistory.snapshot().entries[0].details).toHaveLength(6);
+  });
   it("records cycle period and sync settings on successful SAFEOP and OP state requests", () => {
     createHistoryRequest("request_state", {
       position: 1, state: 8, cycle_period_ms: 4,

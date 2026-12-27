@@ -2,7 +2,7 @@ import { alStatusInfo } from "./alStatus";
 import { flashProblem } from "./eepromConfig";
 import { messageHistory, type MessageInput } from "./messageHistory";
 import type { BridgeFailure } from "./operationStore";
-import { currentAlCode, isSlaveStateHealthy, isSlaveStateUnknown } from "./slaveState";
+import { currentAlCode, isSlaveStateHealthy, isSlaveStateUnknown, slaveStateLabel } from "./slaveState";
 import { stateLabel, type SlaveInfo, type WorkbenchStatus } from "./types";
 
 export interface HistoryOptions {
@@ -246,7 +246,11 @@ export function createHistoryRequest(method: string, params: Data, before?: Work
       } else if (method === "read_states") {
         const abnormal = finalSlaves.filter(slave => !isSlaveStateHealthy(slave));
         if (abnormal.length) {
-          record({ result: "warning", text: `${slaveNumbers(abnormal)} 状态异常`, details: abnormal.flatMap(slave => [stateText(slave), ...alReadings(slave)]) });
+          const single = abnormal.length === 1 ? abnormal[0] : undefined;
+          const code = single && currentAlCode(single);
+          record({ result: "warning", text: `${slaveNumbers(abnormal)} 状态异常`,
+            reason: single && [slaveStateLabel(single), code && `${hex(code)} ${alStatusInfo(code).name}`].filter(Boolean).join(" · "),
+            details: abnormal.flatMap(slave => [...single ? [] : [stateText(slave)], ...alReadings(slave)]) });
           return;
         }
       } else if (["eeprom_flash", "eeprom_restore"].includes(method)) {
