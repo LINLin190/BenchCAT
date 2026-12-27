@@ -266,20 +266,24 @@ Function PageStart
   nsDialogs::Show
 FunctionEnd
 
+Function AppendProductName
+  ${GetFileName} "$0" $1
+  ${If} $1 != "${PRODUCTNAME}"
+    StrCpy $1 $0 1 -1
+    ${If} $1 == "\"
+      StrCpy $0 $0 -1
+    ${EndIf}
+    StrCpy $0 "$0\${PRODUCTNAME}"
+  ${EndIf}
+FunctionEnd
+
 Function ChoosePath
   Pop $0
   ${NSD_GetText} $PathEdit $0
   nsDialogs::SelectFolderDialog "选择安装位置" "$0"
   Pop $0
   ${If} $0 != error
-    ${GetFileName} "$0" $1
-    ${If} $1 != "${PRODUCTNAME}"
-      StrCpy $1 $0 1 -1
-      ${If} $1 == "\"
-        StrCpy $0 $0 -1
-      ${EndIf}
-      StrCpy $0 "$0\${PRODUCTNAME}"
-    ${EndIf}
+    Call AppendProductName
     ${NSD_SetText} $PathEdit "$0"
   ${EndIf}
 FunctionEnd
@@ -328,25 +332,28 @@ Function PageStartLeave
   ${If} $OldVersion == ""
     ${NSD_GetText} $PathEdit $INSTDIR
     ${NSD_GetState} $ShortcutCheck $DesktopShortcut
-    StrCpy $1 ""
-    ${If} ${FileExists} "$INSTDIR\uninstall.exe"
+    StrCpy $0 $INSTDIR
+    Call AppendProductName
+    ${If} $0 != $INSTDIR
+    ${AndIf} ${FileExists} "$INSTDIR\*.*"
     ${AndIfNot} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
-      StrCpy $1 "这个文件夹里有其他软件，请换一个位置"
-    ${Else}
-      ClearErrors
-      CreateDirectory "$INSTDIR"
-      GetTempFileName $0 "$INSTDIR"
-      ${If} ${Errors}
-        StrCpy $1 "不能写入这个文件夹，请换一个位置"
-      ${Else}
-        Delete $0
+      System::Call 'shlwapi::PathIsDirectoryEmptyW(w "$INSTDIR") i.r1'
+      ${If} $1 = 0
+        ${NSD_SetText} $PathEdit "$0"
+        ${NSD_SetText} $PathNote "这个文件夹里已有文件，请确认新的安装位置"
+        benchcat_ui::Place $PathNote warn 92 40 400 18
+        Abort
       ${EndIf}
     ${EndIf}
-    ${If} $1 != ""
-      ${NSD_SetText} $PathNote $1
+    ClearErrors
+    CreateDirectory "$INSTDIR"
+    GetTempFileName $0 "$INSTDIR"
+    ${If} ${Errors}
+      ${NSD_SetText} $PathNote "不能写入这个文件夹，请换一个位置"
       benchcat_ui::Place $PathNote warn 92 40 400 18
       Abort
     ${EndIf}
+    Delete $0
   ${ElseIf} $WixMode = 1
     Call UninstallWix
   ${EndIf}
