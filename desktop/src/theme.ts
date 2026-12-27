@@ -211,7 +211,7 @@ export const theme = createTheme({
       },
     },
     MuiCircularProgress: { defaultProps: { color: "inherit" } },
-    MuiLinearProgress: { styleOverrides: { root: { height: 3, borderRadius: 2, background: t.track }, bar: ({ ownerState }) => ({ borderRadius: 2, ...(ownerState.color === "primary" && { backgroundColor: t.action }) }) } },
+    MuiLinearProgress: { styleOverrides: { root: { height: 3, borderRadius: 2, background: t.track }, bar: ({ ownerState }) => ({ borderRadius: 2, transition: "transform 120ms linear", ...(ownerState.color === "primary" && { backgroundColor: t.action }) }) } },
     // Windows 11 toggle: outlined track and thumb, solid fill when on.
     MuiSwitch: {
       styleOverrides: {
