@@ -307,7 +307,7 @@ const OverviewPage = memo(function OverviewPage({ slave, status, busy, stateRequ
                 <Typography className="section-label">当前状态</Typography>
                 {isSlaveStateUnknown(slave) ? <UnknownStateChip /> : <StateChip state={slave.state} error={Boolean((slave.raw_state ?? slave.state) & 0x10)} />}
                 <Typography className="section-label">AL 状态码</Typography>
-                <Typography className="ov-strong">{alCode === undefined ? "—" : <><span className="mono">{hex(alCode)}</span> · {alError && !alCode ? "从站未说明原因" : alInfo.name}{!alError && !!alCode && "（非当前错误）"}</>}</Typography>
+                <Typography className="ov-strong">{alCode === undefined ? "—" : <><span className="mono">{hex(alCode)}</span> · {alError && !alCode ? "从站未说明原因" : alInfo.name}{!alError && !!alCode && slave.raw_state != null && "（非当前错误）"}</>}</Typography>
                 <Typography className="ov-pdo-label"><span>过程数据</span>输入<b className="mono">{slave.input_size == null ? "—" : `${slave.input_size} B`}</b><i>·</i>输出<b className="mono">{slave.output_size == null ? "—" : `${slave.output_size} B`}</b></Typography>
               </Box>
               {warning && <div className="ov-fault"><ErrorIcon fontSize="small" />
