@@ -252,10 +252,10 @@ const RegisterTableRow = memo(function RegisterTableRow({ definition, index, val
     {/* Show bilingual register names only after a deliberate hover. */}
     <TableCell className="data-name" title={name}><Tooltip title={<Stack spacing={0.25} sx={{ overflowWrap: "anywhere" }}><span>{name}</span>{name !== (definition.official_name ?? definition.name) && <span>{definition.official_name ?? definition.name}</span>}</Stack>}><Typography fontSize="inherit" noWrap>{name}</Typography></Tooltip></TableCell>
     {!offline && <TableCell><Tooltip title={valueTooltip ? <Box sx={{ whiteSpace: "pre-line", overflowWrap: "anywhere" }}>{valueTooltip}</Box> : ""}>
-      <Typography className={hasValue ? "mono" : undefined} fontSize={hasValue ? 13 : 12.5} color={error ? "error.main" : hasValue ? "text.primary" : "text.secondary"} noWrap>
-        {isMemoryOverview(definition) ? readDescription(definition) : !ecatAccessible(definition) ? "ECAT 不可访问" : value ? formattedValue : error ? "读取失败" : definition.is_reserved ? "保留地址" : definition.access === "WO" ? "只写" : requiresManualRead(definition) ? "需手动读取" : definition.automatic_read_allowed === false ? "不适用" : reading ? "读取中…" : "未读取"}
+      <Typography className={hasValue ? "mono" : undefined} fontSize={hasValue ? 13 : 12.5} color={hasValue ? "text.primary" : "text.secondary"} noWrap>
+        {isMemoryOverview(definition) ? readDescription(definition) : !ecatAccessible(definition) ? "ECAT 不可访问" : value ? formattedValue : error ? <span className="failed-text">读取失败</span> : definition.is_reserved ? "保留地址" : definition.access === "WO" ? "只写" : requiresManualRead(definition) ? "需手动读取" : definition.automatic_read_allowed === false ? "不适用" : reading ? "读取中…" : "未读取"}
         {value && meaning && <Box component="span" className="value-description" sx={{ ml: 0.75, fontFamily: "fontFamily" }}>{meaning}</Box>}
-        {value && error && <Box component="span" sx={{ color: "error.main", ml: 0.75, fontFamily: "fontFamily", fontSize: 11 }}>旧值 · 读取失败</Box>}
+        {value && error && <Box component="span" className="failed-text" sx={{ ml: 0.75, fontFamily: "fontFamily", fontSize: 11 }}>旧值 · 读取失败</Box>}
         {monitor && change && <Box component="span" sx={{ color: "warning.main", ml: 0.75, fontFamily: "fontFamily", fontSize: 11 }}>变化</Box>}
       </Typography>
     </Tooltip></TableCell>}
@@ -1191,7 +1191,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
           onSelect={selectRow} onFavorite={favoriteRow} />
         <footer className="data-footer">
           <span>{displayed.length} 项</span>
-          {!offline && <Typography fontSize={11} color={pageError ? "error.main" : "text.secondary"} title={pageError}>
+          {!offline && <Typography fontSize={11} color="text.secondary" className={pageError && "failed-text"} title={pageError}>
             {monitor && (watching ? "监视中 · " : "监视已暂停 · ")}
             {reading ? "正在读取…" : snapshotInfo ? `${snapshotInfo.cancelled ? "读取已取消 · " : ""}${new Date(snapshotInfo.timestamp * 1000).toLocaleTimeString("zh-CN", { hour12: false })} · ${snapshotInfo.duration_ms.toFixed(1)} ms` : "尚未读取"}
           </Typography>}
@@ -1269,7 +1269,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
             })}</TableBody></Table> : <Typography fontSize={11} color="text.secondary">{selected.field_variants?.length && !fieldVariant ? "请先选择字段适用条件" : fieldData ? "此寄存器没有位字段定义" : editorVisible ? "请输入有效数值" : "获取当前值后显示字段解析"}</Typography>}
           </Stack></Disclosure> : null}
           {!offline && editorVisible && renderWriteDetails()}
-          {!offline && selected.address_space === "esc_core" && selected.address === 0x0040 && <Button size="small" color="error" variant="outlined" disabled={controlsBlocked} onClick={() => setResetConfirm(true)}>复位 ESC</Button>}
+          {!offline && selected.address_space === "esc_core" && selected.address === 0x0040 && <Button size="small" variant="outlined" disabled={controlsBlocked} onClick={() => setResetConfirm(true)}>复位 ESC</Button>}
           <Disclosure title="完整说明"><Stack spacing={1.5} divider={<Divider />} sx={{ "& p": { lineHeight: 1.7 } }}>
             {(documentationText(selected.description) || visibleDocumentationItems.length > 0) && <DocumentationSection title="基本信息">
               {documentationText(selected.description) && <Typography fontSize={12} color="text.secondary" sx={{ whiteSpace: "pre-line" }}>{documentationText(selected.description)}</Typography>}

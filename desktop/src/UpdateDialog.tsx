@@ -76,7 +76,7 @@ export function UpdateDialog({ open, state, update, progress, blockedReason, err
       {updating ? <div role="status">
         <div className="update-progress"><span>{updateProgressText(state, progress)}</span>{percent !== undefined && <span className="mono">{Math.round(percent)}%</span>}</div>
         <LinearProgress aria-label="更新进度" variant={percent === undefined ? "indeterminate" : "determinate"} value={percent} />
-      </div> : state === "error" && error ? <span className="status-text" data-tone="err" role="alert">{updateFailureMessage(error)}</span>
+      </div> : state === "error" && error ? <span className="status-text" data-tone="err" role="alert"><i className="led" data-tone="err" /><span>{updateFailureMessage(error)}</span></span>
         : <span className="update-hint">{blockedReason || "更新时会停止通信并断开网卡，完成后自动重启"}</span>}
       {updating && state !== "installing" && <Button variant="outlined" onClick={onClose}>后台运行</Button>}
       {state === "available" && <Button onClick={onIgnore}>忽略此版本</Button>}

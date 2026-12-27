@@ -494,7 +494,7 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
               </> : esi && ordinal >= 0 ? <Button size="small" className="text-action-end" startIcon={<EditIcon />} disabled={operationInProgress || deviceOperationsBlocked} onClick={() => setConfigDraft(configData)}>编辑</Button> : undefined}
               configNotice={configEditing ? "保存会修改当前设备型号的 ConfigData" : undefined}
               configError={configEditing ? configSaveError || configDataResult.error : undefined}
-              config={effectiveConfig} configTag={configUnsaved && <span className="state-tag eeprom-unsaved" data-tone="warn">未保存</span>} compareConfig={actualConfig} placeholder={bin ? "BIN 按原始字节写入，不编辑 ConfigData" : ordinal < 0 && esi ? "请选择设备型号" : "选择 XML 后显示配置"}
+              config={effectiveConfig} configTag={configUnsaved && <span className="state-tag eeprom-unsaved" data-tone="warn"><span className="led" />未保存</span>} compareConfig={actualConfig} placeholder={bin ? "BIN 按原始字节写入，不编辑 ConfigData" : ordinal < 0 && esi ? "请选择设备型号" : "选择 XML 后显示配置"}
               rows={[
                 { label: "文件", value: <Stack direction="row" alignItems="center" justifyContent="space-between" gap={1}><Typography variant="body2" fontWeight={600} noWrap title={sourcePath}>{sourcePath?.split(/[\\/]/).at(-1)}</Typography>{revealButton}</Stack> },
                 { label: "设备型号", value: esi ? <Stack direction="row" alignItems="center" gap={1}><EsiIcon icon={currentDevice?.icon} /><FormControl fullWidth size="small" sx={{ minWidth: 0 }}><Select value={ordinal} inputProps={{ "aria-label": "设备型号" }} disabled={operationInProgress || configSaving || deviceOperationsBlocked} onChange={(event) => void changeDevice(Number(event.target.value))}

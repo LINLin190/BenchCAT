@@ -51,7 +51,7 @@ function BusCounterCell({ value, title, increased, saturated }: {
 function BusCounterCells({ node, counts, delta, error }: {
   node?: BusTopologySlave; counts?: Exclude<BusCounterSlave, { error: string }>; delta?: CounterIncrement; error?: string;
 }) {
-  if (error !== undefined) return <td className="bus-error" colSpan={6} title={error}>读取失败</td>;
+  if (error !== undefined) return <td colSpan={6} title={error}><span className="failed-text">读取失败</span></td>;
   if (!counts) return <>{Array.from({ length: 6 }, (_, index) => <td key={index} className="mono data-number bus-muted">—</td>)}</>;
   const existingPorts = node ? existingPortIndexes(node) : [];
   return <>
@@ -283,7 +283,6 @@ function TopologyGraph({ topology, slaves, connections, links, readings, adapter
         const name = slaveDisplayName(slave);
         const { shortState, stateTone, alCode } = busSlaveStatus(slave);
         return <button key={position} type="button" className="bus-topology-node" aria-pressed={selectedPosition === position}
-          data-error={stateTone === "err"}
           style={{ left: column * columnWidth, top: row * rowHeight, width: nodeWidth, height: nodeHeight }} title={name}
           onClick={() => onSelect(position)} onDoubleClick={() => onOpenOverview(position)}
           onKeyDown={event => {
@@ -345,7 +344,7 @@ function MasterStatsCard({ enabled, busy, running, onClear }: {
           </tr>)}
           <tr className="data-row" title={stats ? `网卡发送帧失败 ${stats.tx_errors} 次 · 网卡接收帧失败 ${stats.rx_errors} 次` : error}>
             <td>发送 / 接收错误</td>
-            {!stats && error ? <td colSpan={3} className="data-number" data-tone="err">读取失败</td> : <>
+            {!stats && error ? <td colSpan={3} className="data-number"><span className="failed-text">读取失败</span></td> : <>
               <td className="mono data-number" data-tone={tone(stats?.tx_errors, "err")}>{stats?.tx_errors ?? "—"}</td>
               <td className="bus-master-slash" data-tone="muted">/</td>
               <td className="mono data-number" data-tone={tone(stats?.rx_errors, "err")}>{stats?.rx_errors ?? "—"}</td>

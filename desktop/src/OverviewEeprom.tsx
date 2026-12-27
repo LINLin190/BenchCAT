@@ -45,7 +45,7 @@ export function OverviewEeprom({ slave, profile, disabled, onFlash, onReset }: {
               <span className="ov-result" data-tone={check.tone}>
                 {check !== type && check.text !== "—" && <i className="led" data-tone={check.tone} />}{check.text}
               </span>
-              <span className={check.note?.startsWith("0x") ? "mono" : undefined} data-tone={check.tone === "ok" ? undefined : check.tone} title={check.note}>{check.note}</span>
+              <span className={check.note?.startsWith("0x") ? "mono" : undefined} title={check.note}>{check.note}</span>
             </div>)}
           </div>
           <Divider sx={{ my: 1.5 }} />

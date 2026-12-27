@@ -81,8 +81,12 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .slave-item-warning { display: flex; margin-right: -4px; }
 .slave-item-warning .line-icon { width: 15px; height: 15px; color: var(--bc-err); }
 .slave-item-state { flex-shrink: 0; text-align: right; color: var(--bc-ink-4); font-size: 12px; font-weight: 400; }
-.slave-item-state[data-tone="warn"] { color: var(--bc-warn); }
-.slave-item-state[data-tone="err"] { color: var(--bc-err); font-weight: 600; }
+.slave-item-state[data-tone] { color: var(--bc-ink); }
+/* A fault is marked by the dot; the words stay in ink. */
+.slave-item-state[data-tone]::before, .failed-text::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; vertical-align: 1px; background: var(--bc-err-led); }
+.slave-item-state[data-tone="warn"]::before { background: var(--bc-warn-led); }
+.failed-text::before { width: 6px; height: 6px; }
+.data-table .failed-text, .register-value-well .failed-text { color: var(--bc-ink-3); }
 .sidebar-note { padding: 4px 10px; color: var(--rail-ink-3); font-size: 12px; line-height: 18px; list-style: none; }
 
 /* Cyclic communication and the adapter; stop and disconnect are text actions in the same column. */
@@ -130,19 +134,17 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 
 .state-tag { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px 0 7px; border: 1px solid var(--bc-line-strong); border-radius: 6px; background: var(--bc-surface); font-family: var(--bc-mono); font-size: 12px; font-weight: 600; line-height: 20px; color: var(--bc-ink-2); white-space: nowrap; vertical-align: middle; }
 .state-tag .led { width: 7px; height: 7px; box-shadow: inset 0 0 0 1.5px #A9ACB1; }
-.state-tag[data-tone="ok"] { border-color: #CFE0D6; background: #F3F8F5; color: var(--bc-ok); }
 .state-tag[data-tone="ok"] .led { background: var(--bc-ok-led); box-shadow: none; }
 .state-tag[data-tone="err"] { border-color: #EDB3AC; background: var(--bc-err-soft); color: var(--bc-err); }
 .state-tag[data-tone="err"] .led { background: var(--bc-err-led); box-shadow: none; }
-.state-tag[data-tone="warn"] { border-color: #E6C690; background: var(--bc-warn-soft); color: var(--bc-warn); font-family: inherit; }
+.state-tag[data-tone="warn"] { font-family: inherit; }
 .state-tag[data-tone="warn"] .led { background: var(--bc-warn-led); box-shadow: none; }
 
 /* Check result in a card header: a dot and text, without the frame that marks an EtherCAT state. */
 .status-text { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--bc-ink-3); font-size: 12px; line-height: 20px; white-space: nowrap; }
 .status-text > :last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .status-text[data-tone="ok"] { color: var(--bc-ink-2); }
-.status-text[data-tone="warn"] { color: var(--bc-warn); }
-.status-text[data-tone="err"] { color: var(--bc-err); }
+.status-text:is([data-tone="warn"], [data-tone="err"]) { color: var(--bc-ink); }
 
 /* Segmented selector: one white thumb slides over a recessed track. */
 .state-selector { position: relative; display: inline-flex; align-items: center; vertical-align: middle; flex-shrink: 0; width: 248px; height: 30px; padding: 3px; border-radius: 8px; background: var(--bc-track); }
@@ -195,7 +197,7 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .ov-details .MuiCollapse-wrapperInner { padding-top: 12px; }
 .ov-card-summary { min-width: 0; display: flex; flex-direction: column; }
 .ov-runtime { grid-column: 1 / -1; }
-.ov-runtime-facts { display: grid; grid-template-columns: max-content max-content max-content minmax(0, 1fr) max-content; align-content: center; align-items: baseline; gap: 8px 14px; min-height: 30px; }
+.ov-runtime-facts { display: grid; grid-template-columns: max-content max-content max-content minmax(0, 1fr) max-content; align-items: baseline; gap: 8px 14px; padding-block: 4px; }
 .ov-runtime-facts > .state-tag { align-items: baseline; }
 .ov-runtime-facts > .state-tag .led { align-self: center; }
 .ov-runtime-facts > :nth-child(3), .ov-runtime-facts > :nth-child(5) { border-left: 1px solid var(--bc-line-soft); padding-left: 18px; }
@@ -242,8 +244,7 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
    either wraps or the browser starts wrapping the Name column instead. */
 .ov-col-text { text-align: left; }
 .ov-nowrap { white-space: nowrap; }
-.ov-row-error { background: #FFF8EC; }
-.ov-row-error .ov-col-num { color: var(--bc-warn); font-weight: 600; }
+.ov-row-error .ov-col-num { color: var(--bc-err); font-weight: 600; }
 .ov-raw-row { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; padding: 6px 10px; background: var(--bc-well); border: 1px solid var(--bc-line-soft); border-radius: 8px; }
 .ov-raw-row .MuiTypography-caption { color: var(--bc-ink-4); }
 .ov-hexline { letter-spacing: 0.04em; overflow-wrap: anywhere; }
@@ -252,8 +253,9 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .ov-detail-table .ov-col-text { overflow-wrap: anywhere; }
 .ov-card-body { display: flex; flex-direction: column; }
 .ov-eeprom-head > .status-text { margin-left: auto; }
-.ov-fault { display: flex; align-items: flex-start; gap: 8px; margin-top: 12px; padding: 8px 12px; background: var(--bc-err-soft); border: 1px solid var(--bc-line-soft); border-radius: 8px; font-size: 12.5px; line-height: 20px; color: var(--bc-err); }
-.ov-fault b + div { color: var(--bc-ink-2); }
+.ov-fault { grid-column: 2 / -1; font-size: 13px; line-height: 20px; }
+.ov-fault .led { margin-right: 8px; }
+.ov-fault > span { margin-left: 12px; color: var(--bc-ink-3); }
 .ov-check.kv-identity, .ov-config.kv-identity { height: 32px; gap: 8px; font-size: 12px; color: var(--bc-ink-3); }
 .ov-check.kv-identity { grid-template-columns: 166px 88px minmax(0, 1fr); }
 .ov-config.kv-identity { grid-template-columns: 166px 88px 84px minmax(0, 1fr); }
@@ -261,8 +263,10 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .ov-check > span:last-child, .ov-config > span:last-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ov-result { display: inline-flex; align-items: baseline; gap: 6px; line-height: 20px; font-size: 12.5px; color: var(--bc-ink); }
 .ov-result .led { align-self: center; }
-.ov-diagnostic-card span[data-tone="err"], .ov-mapping .ov-result[data-tone="err"] { color: var(--bc-err); }
-.ov-diagnostic-card span[data-tone="warn"] { color: var(--bc-warn); }
+.ov-hexline [data-tone="err"] { color: var(--bc-err); }
+.ov-config [data-tone="warn"] { color: var(--bc-warn); }
+/* As wide as "不一致", so a mismatch does not move the columns. */
+.ov-mapping .ov-result { min-width: 52px; }
 .ov-diagnostic-card .ov-raw-row { min-height: 34px; }
 .ov-diagnostic-card .ov-hexline { font-size: 12px; letter-spacing: 0; }
 .ov-mapping { grid-column: 1 / -1; }
@@ -452,7 +456,9 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .pdo-section-head strong { font-weight: 600; }
 .process-size { color: var(--bc-ink-3); font-size: 12px; }
 .process-notice { display: flex; align-items: center; padding: 10px 12px; color: var(--bc-ink-2); background: var(--bc-well); border: 1px solid var(--bc-line-soft); border-radius: 8px; font-size: 12.5px; }
-.process-notice[data-warn="true"] { background: var(--bc-warn-soft); border-color: #E6C690; color: var(--bc-warn); }
+/* Same look as an alert. */
+.process-notice[data-warn="true"] { padding-inline: 14px; border-color: var(--bc-line); border-radius: 10px; background: var(--bc-surface); color: var(--bc-ink); }
+.process-notice .MuiSvgIcon-root { flex-shrink: 0; margin-right: 10px; font-size: 18px; }
 .data-table td.process-byte-cell:first-child { padding: 0; }
 .process-image-bytes { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--bc-ink-2); font-size: 12px; }
 .process-byte-toggle.MuiButton-root { flex-shrink: 0; min-width: 0; padding: 0; color: var(--bc-ink); font-size: 12px; }
@@ -699,9 +705,7 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 button.bus-topology-node { cursor: pointer; }
 button.bus-topology-node:hover { background: var(--bc-hover); }
 button.bus-topology-node:focus-visible { outline: 2px solid var(--bc-accent); outline-offset: 2px; }
-.bus-topology-node[data-error="true"] { background: #FEF8F7; border-color: var(--bc-err); }
 .bus-topology-node[aria-pressed="true"] { border-color: var(--bc-action); box-shadow: 0 0 0 .5px var(--bc-action); }
-.bus-topology-node[aria-pressed="true"][data-error="true"] { border-color: var(--bc-err); box-shadow: 0 0 0 .5px var(--bc-err); }
 .bus-topology-master > :first-child { font-weight: 600; }
 .bus-topology-master > :last-child { color: var(--bc-ink-3); font-size: 12px; }
 .bus-topology-name { overflow: hidden; text-overflow: ellipsis; }
@@ -736,9 +740,12 @@ button.bus-topology-node:focus-visible { outline: 2px solid var(--bc-accent); ou
 .bus-branch { flex-shrink: 0; margin-right: 4px; color: var(--bc-ink-4); font-size: 12px; }
 .bus-entry { min-width: 0; margin-left: 8px; color: var(--bc-warn); font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
 /* Room for "SAFEOP · 0x001B", so a slave error does not move the columns after it. */
-.bus-state-content { display: block; width: max-content; min-width: 96px; max-width: 108px; overflow: hidden; text-overflow: ellipsis; }
+.bus-state-content { display: block; width: max-content; min-width: 109px; max-width: 121px; margin-left: -13px; padding-left: 13px; overflow: hidden; text-overflow: ellipsis; }
+/* The dot hangs in the margin, so every state starts at the same left edge. */
+.bus-state-content .slave-item-state[data-tone]::before { margin-left: -13px; }
+.bus-table td:has(> .bus-state-content) { overflow: visible; }
 .bus-table .slave-item-state, .bus-al { font-size: 12px; }
-.bus-al { color: var(--bc-err); }
+.bus-al { color: var(--bc-ink-3); }
 .bus-table .data-row[data-open="true"] td { border-bottom-color: transparent; }
 .bus-port-row td { height: 28px; color: var(--bc-ink-3); font-size: 12px; }
 .bus-port-row:hover { background: transparent; }
@@ -753,7 +760,6 @@ button.bus-topology-node:focus-visible { outline: 2px solid var(--bc-accent); ou
 .bus-card td.bus-counter[data-tone="warn"] { color: var(--bc-warn); }
 .bus-card td.bus-counter[data-tone="err"] { color: var(--bc-err); }
 .bus-table td.bus-muted, .bus-muted, .wkc-popover td.bus-muted { color: var(--bc-ink-4); }
-.bus-table td.bus-error { color: var(--bc-err); }
 .slave-ports-card { grid-column: 1 / -1; }
 .slave-ports-table { min-width: 776px; }
 .slave-ports-table td.pdo-empty { padding: 28px 16px; text-align: center; white-space: normal; }

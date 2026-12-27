@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import {
   Button, Card, CircularProgress, Collapse, FormControl, IconButton, InputAdornment, Menu, MenuItem, Select, Tab, Tabs, TextField,
 } from "@mui/material";
-import { ChevronRightIcon, MoreIcon, ListAddIcon, ListRemoveIcon } from "./lineIcons";
+import { ChevronRightIcon, MoreIcon, ListAddIcon, ListRemoveIcon, WarningIcon } from "./lineIcons";
 import { BridgeRequestError, bridgeRequest } from "./api";
 import { cia402Description, cia402Index, isCia402 } from "./cia402";
 import { isSlaveStateUnknown } from "./slaveState";
@@ -705,10 +705,10 @@ export function CoePage({ slave, busy, scanning, notify, run, actionsHost, cache
       }}>清空监视</MenuItem>}
     </Menu>
     {monitor && watchError && <div className="process-notice coe-notice" data-warn role="alert" title={watchError}>
-      <span>监视已暂停：{watchError}</span>，请点“开始监视”
+      <WarningIcon color="warning" /><span>监视已暂停：{watchError}</span>，请点“开始监视”
     </div>}
     {cache?.readError && <div className="process-notice coe-notice" data-warn role="alert" title={cache.readError}>
-      <span>读取未完成：{cache.readError}</span>，请点“刷新值”
+      <WarningIcon color="warning" /><span>读取未完成：{cache.readError}</span>，请点“刷新值”
     </div>}
     <Collapse in={addressShown} unmountOnExit inert={!addressShown} sx={{ flexShrink: 0 }}>
       <AddressAccess read={read} blocked={busy || Boolean(progress || edit?.writing)} write={write} />
@@ -737,7 +737,7 @@ export function CoePage({ slave, busy, scanning, notify, run, actionsHost, cache
         <footer className="data-footer" aria-live="polite">
           {progress ? <span><CircularProgress size={12} color="inherit" /> 正在读取值 {progress.done} / {progress.total}</span>
             : <span>{monitor && query && !empty ? `显示 ${count} / 监视 ${watched.length}` : `${count} 项`}
-              {failedCount > 0 && <span className="coe-read-failed"> · {failedCount} 项读取失败</span>}
+              {failedCount > 0 && <> · <span className="failed-text">{failedCount} 项读取失败</span></>}
               {!monitor && !empty && dictionary && (dictionary.source === "esi" ? " · 目录来自 ESI，值从从站读取" : " · 来自从站 SDO 信息")}</span>}
           {!empty && <span>{monitor ? watching ? `监视中 · ${readTime(cache?.watchedAt)}`
             : cache?.watchedAt && `监视已暂停 · ${readTime(cache.watchedAt)}` : readTime(cache?.readAt)}</span>}

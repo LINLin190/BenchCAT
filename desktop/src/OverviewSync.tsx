@@ -44,8 +44,9 @@ export function SyncMappingCard({ data, error }: { data?: SyncMapping; error?: s
             <TableCell className="mono">{sm.start ? hex(sm.start) : "—"}</TableCell>
             <TableCell className="mono">{sm.expected == null ? "—" : `${sm.expected} B`}</TableCell>
             <TableCell className="mono">{!sm.start && !sm.length ? "—" : `${sm.length} B`}</TableCell>
-            <TableCell><span className="ov-result" data-tone={sm.result === "不一致" ? "err" : undefined}>
-              {sm.result === "一致" && <i className="led" data-tone="ok" />}{sm.result}</span></TableCell>
+            <TableCell><span className="ov-result">
+              {sm.result === "一致" && <i className="led" data-tone="ok" />}
+              {sm.result === "不一致" && <i className="led" data-tone="err" />}{sm.result}</span></TableCell>
           </TableRow>)}
           {!rows.length && <TableRow><TableCell colSpan={5}>未配置</TableCell></TableRow>}</TableBody>
         </Table>

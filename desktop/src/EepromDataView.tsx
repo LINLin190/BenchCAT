@@ -29,7 +29,7 @@ export const EepromDataView = memo(function EepromDataView({ read, targetId, con
   const targetError = snapshot?.id === targetId ? snapshot?.error : undefined;
   const displayed = source === "read" ? read : target;
   const stateNotice = (switchToSafeOp || stateError) && <div className="eeprom-state-notice">
-    <Typography variant="caption" color={stateError ? "error" : "text.secondary"} role={stateError ? "alert" : undefined}>{stateError || readBlocker}</Typography>
+    <Typography variant="caption" color="text.secondary" className={stateError && "failed-text"} role={stateError ? "alert" : undefined}>{stateError || readBlocker}</Typography>
     {switchToSafeOp && <Button size="small" variant="outlined" disabled={stateRequestBlocked} onClick={switchToSafeOp}>切换到 SAFEOP</Button>}
   </div>;
 

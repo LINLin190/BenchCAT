@@ -184,7 +184,7 @@ export function ConfigDataComparison({ current, xml, written = [], notice, unsav
         </Stack>
       </div>
       <div className="quick-flash-raw">
-        <span>XML{xml?.bytes && ` · ${xml.bytes.length} B`}{unsaved && <span className="state-tag eeprom-unsaved" data-tone="warn">未保存</span>}</span>
+        <span>XML{xml?.bytes && ` · ${xml.bytes.length} B`}{unsaved && <span className="state-tag eeprom-unsaved" data-tone="warn"><span className="led" />未保存</span>}</span>
         {children ?? <Box sx={{ pl: "10px" }}>—</Box>}
       </div>
     </Box>
@@ -746,7 +746,7 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
         <Button className="text-action-start" disabled={(!bin && (!esi || ordinal < 0 || (Boolean(parsedConfig.error) && configData !== originalConfigData))) || operationInProgress || loading || configSaving} onClick={() => onOpenDetails({ path: bin?.path ?? esi!.path, ordinal: bin ? -1 : ordinal, configData: bin ? "" : configData })}>进入 EEPROM 详情</Button>
       </span></Tooltip>
       <Stack direction="row" gap={1} alignItems="center">
-        <Typography variant="caption" color={stateError ? "error" : "text.secondary"} role={stateError ? "alert" : undefined} sx={{ maxWidth: 420, textAlign: "right" }}>{stateError || blocker || (autoResetEsc ? "烧录后复位 ESC" : "烧录后不复位 ESC")}</Typography>
+        <Typography variant="caption" color="text.secondary" className={stateError && "failed-text"} role={stateError ? "alert" : undefined} sx={{ maxWidth: 420, textAlign: "right" }}>{stateError || blocker || (autoResetEsc ? "烧录后复位 ESC" : "烧录后不复位 ESC")}</Typography>
         {switchToSafeOp && <Button size="small" variant="outlined" className="quick-flash-safeop" disabled={stateRequestBlocked || operationInProgress || configSaving} onClick={switchToSafeOp}>切换到 SAFEOP</Button>}
         <Button disabled={operationInProgress || configSaving} onClick={() => handleClose()}>取消</Button><Button variant="contained" disableRipple={false} startIcon={operationInProgress ? <CircularProgress size={16} color="inherit" /> : <ChipIcon />} disabled={Boolean(blocker)} onClick={flash}>烧录</Button>
       </Stack>

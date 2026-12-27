@@ -250,7 +250,7 @@ export function ValueEditor({ id, edit, setEdit, spec, mode, raw, data, text, re
             }}>{copy === "已复制" ? <CheckIcon color="success" /> : <CopyIcon />}</IconButton>
         </div>
         {copy === "复制失败" && <span className="coe-read-failed">{copy}</span>}
-        {failure ? <div className="coe-read-failed" title={readError}>{failure}</div> : <div className="data-current" data-text={Boolean(mode)}>
+        {failure ? <div className="failed-text" title={readError}>{failure}</div> : <div className="data-current" data-text={Boolean(mode)}>
           <span className="mono">{current ?? "—"}</span>
           {!encoded && meaning && <span className="value-description">{meaning}</span>}
           {boolean && toggle && switchControl}
@@ -329,8 +329,8 @@ export function ValueEditor({ id, edit, setEdit, spec, mode, raw, data, text, re
           aria-label={label} aria-invalid={Boolean(pending.error)} value={pending.draft} readOnly={blocked} onKeyDown={editorKey}
           onFocus={event => { if (pending.select) event.target.select(); }}
           onChange={event => change(event.target.value, true)} />
-          : boolean ? <>{switchControl}{bitValue}{failure && <span className="coe-read-failed">{failure}</span>}</>
-          : failure ? <span className="coe-read-failed">{failure}</span> : <>
+          : boolean ? <>{switchControl}{bitValue}{failure && <span className="failed-text">{failure}</span>}</>
+          : failure ? <span className="failed-text">{failure}</span> : <>
             {!encoded && <span className={`${mode === "ascii" ? "" : "mono value-decimal"}${mark}`} data-missing={value === undefined}>{listValue ?? "—"}</span>}
             {(encoded || formatted?.decimal !== undefined) && formatted?.hex && <span className={`mono value-hex${encoded ? mark : ""}`}>{formatted.hex}</span>}
             {meaning && <span className="value-description">{meaning}</span>}

@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { Button, Card, Collapse, Tab, Tabs, TextField } from "@mui/material";
-import { ChevronDownIcon } from "./lineIcons";
+import { ChevronDownIcon, ErrorIcon, WarningIcon } from "./lineIcons";
 import { BridgeRequestError, bridgeRequest } from "./api";
 import { cia402Index, isCia402 } from "./cia402";
 import { cycleStore } from "./cycleStore";
@@ -378,7 +378,9 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navi
           onClick={() => { select(); assignment.setOpen(!assigning); }}>PDO 分配</Button>
       </span>
     </div>
-    {notice && <div className="process-notice coe-notice" data-warn={alError || (inCycle && inputInvalid)}>{notice}</div>}
+    {notice && <div className="process-notice coe-notice" data-warn={alError || (inCycle && inputInvalid)}>
+      {alError ? <ErrorIcon color="error" /> : inCycle && inputInvalid && <WarningIcon color="warning" />}{notice}
+    </div>}
     <div className="data-workspace">
       <Card className="data-list" variant="outlined">
         <div ref={list} className="data-scroll">

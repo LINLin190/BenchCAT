@@ -80,7 +80,7 @@ import { cycleStore, type DcStatus, type ProcessDataSnapshot } from "./cycleStor
 import { currentAlCode, isSlaveStateHealthy, isSlaveStateUnknown, slaveStateLabel } from "./slaveState";
 import { messageHistory } from "./messageHistory";
 import { MessageHistoryPanel } from "./MessageHistoryPanel";
-import { ChipIcon, CloseIcon, ErrorIcon, lineIcons } from "./lineIcons";
+import { ChipIcon, CloseIcon, lineIcons } from "./lineIcons";
 import { cycleFaultHistory } from "./bridgeHistory";
 import { createBridgeStartup } from "./bridgeStartup";
 import { loadEepromAutoReset, saveEepromAutoReset, type FixedEsiEntry } from "./eepromConfig";
@@ -309,13 +309,15 @@ const OverviewPage = memo(function OverviewPage({ slave, status, busy, stateRequ
                 <Typography className="section-label">AL 状态码</Typography>
                 <Typography className="ov-strong">{alCode === undefined ? "—" : <><span className="mono">{hex(alCode)}</span> · {alError && !alCode ? "从站未说明原因" : alInfo.name}{!alError && !!alCode && slave.raw_state != null && "（非当前错误）"}</>}</Typography>
                 <Typography className="ov-pdo-label"><span>过程数据</span>输入<b className="mono">{slave.input_size == null ? "—" : `${slave.input_size} B`}</b><i>·</i>输出<b className="mono">{slave.output_size == null ? "—" : `${slave.output_size} B`}</b></Typography>
+                {alError && !!alCode && <>
+                  <Typography className="section-label">错误说明</Typography>
+                  <div className="ov-fault">{alStatusInfo(alCode).detail}</div>
+                </>}
+                {warning && <>
+                  <Typography className="section-label">EEPROM</Typography>
+                  <div className="ov-fault"><i className="led" data-tone="err" />未加载，从站程序不能访问过程数据<span>{warning}</span></div>
+                </>}
               </Box>
-              {warning && <div className="ov-fault"><ErrorIcon fontSize="small" />
-                <div><b>EEPROM 未加载，从站程序不能访问过程数据</b><div>{warning}</div></div>
-              </div>}
-              {alError && !!alCode && <div className="ov-fault"><ErrorIcon fontSize="small" />
-                <b>{alStatusInfo(alCode).detail}</b>
-              </div>}
               <Box className="ov-runtime-actions">
                 <Typography className="section-label">状态请求</Typography>
                 <StateSelector key={`${status.session_id}:${slaveIdentityKey(slave)}`} state={isSlaveStateUnknown(slave) ? undefined : slave.state} disabled={busy || stateRequestBusy} onRequest={requestState} label="从站状态请求" className="overview-state-buttons" />
