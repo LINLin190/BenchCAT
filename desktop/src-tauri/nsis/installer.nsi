@@ -429,6 +429,9 @@ FunctionEnd
 ; 1. Confirm uninstall page
 Var DeleteAppDataCheckbox
 Var DeleteAppDataCheckboxState
+Var RemainingSettings
+Var RemainingLocalSettings
+Var RemainingLogs
 Function un.PageStart
   ${IfThen} $PassiveMode = 1 ${|} Abort ${|}
   nsDialogs::Create 1018
@@ -459,6 +462,13 @@ Function un.PageProgressShow
 FunctionEnd
 
 ; 3. Uninstalled page
+!macro RemainingPath PATH
+  ${If} "${PATH}" != ""
+    !insertmacro UiText warn 28 $R1 464 "${PATH}"
+    IntOp $R1 $R1 + 30
+  ${EndIf}
+!macroend
+
 Function un.PageFinish
   ${If} $PassiveMode = 1
   ${OrIf} $UpdateMode = 1
@@ -466,11 +476,19 @@ Function un.PageFinish
   ${EndIf}
   nsDialogs::Create 1018
   Pop $0
-  benchcat_ui::Header "卸载完成" "${PRODUCTNAME} ${VERSION}"
-  ${If} $DeleteAppDataCheckboxState = 1
-    !insertmacro UiRow 8 "软件设置" "已删除"
+  ${If} "$RemainingSettings$RemainingLocalSettings$RemainingLogs" != ""
+    benchcat_ui::Header "卸载完成" "软件设置或日志没有全部删除，剩余文件在以下位置"
+    StrCpy $R1 8
+    !insertmacro RemainingPath "$RemainingSettings"
+    !insertmacro RemainingPath "$RemainingLocalSettings"
+    !insertmacro RemainingPath "$RemainingLogs"
   ${Else}
-    !insertmacro UiRow 8 "软件设置" "保留在这台电脑上"
+    benchcat_ui::Header "卸载完成" "${PRODUCTNAME} ${VERSION}"
+    ${If} $DeleteAppDataCheckboxState = 1
+      !insertmacro UiRow 8 "软件设置" "已删除"
+    ${Else}
+      !insertmacro UiRow 8 "软件设置" "保留在这台电脑上"
+    ${EndIf}
   ${EndIf}
   benchcat_ui::Buttons "关闭" ""
   nsDialogs::Show
@@ -960,4 +978,9 @@ Function CreateOrUpdateDesktopShortcut
 
   CreateShortcut "$DESKTOP\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
   !insertmacro SetLnkAppUserModelId "$DESKTOP\${PRODUCTNAME}.lnk"
-FunctionEnd
+FunctionEnd    ${If} ${FileExists} "$APPDATA\${BUNDLEID}\*.*"
+      StrCpy $RemainingSettings "%APPDATA%\${BUNDLEID}"
+    ${EndIf}
+    ${If} ${FileExists} "$LOCALAPPDATA\${BUNDLEID}\*.*"
+      StrCpy $RemainingLocalSettings "%LOCALAPPDATA%\${BUNDLEID}"
+    ${EndIf}

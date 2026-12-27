@@ -62,6 +62,10 @@
     RMDir /r "$LOCALAPPDATA\BenchCAT\logs"
     RMDir /r "$LOCALAPPDATA\BenchCAT\cache"
     RMDir "$LOCALAPPDATA\BenchCAT"
+    ${If} ${FileExists} "$LOCALAPPDATA\BenchCAT\logs\*.*"
+    ${OrIf} ${FileExists} "$LOCALAPPDATA\BenchCAT\cache\*.*"
+      StrCpy $RemainingLogs "%LOCALAPPDATA%\BenchCAT"
+    ${EndIf}
   ${EndIf}
   ${If} $UpdateMode <> 1
     DeleteRegKey SHCTX "Software\Classes\SystemFileAssociations\.xml\shell\BenchCAT.EepromFlash"
