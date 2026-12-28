@@ -677,17 +677,14 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .bus-card > .panel-head { margin: 0; }
 .bus-topology-card { margin-bottom: 12px; }
 .bus-master-card { margin-bottom: 12px; }
-/* Two tables side by side with the same row height, so their row lines meet; spare width stays on the right. */
-.bus-master-grid { display: grid; grid-template-columns: 352px 240px; gap: 48px; padding: 4px 16px 12px; align-items: start; }
-.bus-master-table { width: 100%; }
-.bus-master-table th:first-child, .bus-master-table td:first-child { padding-left: 0; }
+/* Three equal groups with the same row height, so their row lines meet. */
+.bus-master-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 40px; padding: 4px 16px 12px; }
+.bus-master-table :is(th, td):first-child { padding-left: 0; }
+.bus-master-table :is(th, td):last-child { padding-right: 0; }
 .bus-master-table td { color: var(--bc-ink-2); }
 .bus-master-table td:first-child { color: var(--bc-ink-3); }
-.bus-master-table th.bus-cycle-state { padding-left: 0; }
-.bus-master-table td.bus-master-slash { padding: 0; text-align: center; }
 .bus-cycle-status { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
 .bus-master-card [data-tone="muted"] { color: var(--bc-ink-4); }
-.bus-master-card [data-tone="warn"] { color: var(--bc-warn); }
 .bus-master-card [data-tone="err"] { color: var(--bc-err); }
 .bus-topology-card .panel-head-title { flex-shrink: 0; }
 .bus-topology-scroll { padding: 16px; }
@@ -724,7 +721,7 @@ button.bus-topology-node:focus-visible { outline: 2px solid var(--bc-accent); ou
 .bus-table { table-layout: auto; }
 .bus-table th, .bus-table td { padding: 0 6px; }
 .bus-table th:first-child, .bus-table td:first-child { padding: 0 0 0 16px; }
-.bus-table th:last-child, .bus-table td:last-child { padding: 0 16px 0 0; }
+.bus-table th:last-child, .bus-table td:last-child { padding: 0 16px 0 6px; }
 /* The card edge closes these tables; a rule on the last row would double it. */
 .bus-table tr:last-child td, .slave-ports-table tbody tr:last-child td, .bus-master-table tbody tr:last-child td { border-bottom: 0; }
 .bus-chevron { width: 24px; height: 24px; padding: 0; border: 0; background: transparent; color: var(--bc-ink-3); cursor: pointer; }
