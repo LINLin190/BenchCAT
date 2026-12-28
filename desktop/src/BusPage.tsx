@@ -311,20 +311,19 @@ function MasterStatsCard({ enabled, busy, running, onClear }: {
   // Abnormal counters stay grey at 0 and take a colour only when non-zero.
   const tone = (value: number | undefined, kind?: "warn" | "err") =>
     value === undefined || (kind && value === 0) ? "muted" : value > 0 ? kind : undefined;
+  const cycle = useSyncExternalStore(cycleStore.subscribe, () => running ? cycleStore.snapshot() : undefined);
   const frameRows: { label: string; cyclic?: number; acyclic?: number; kind?: "warn" | "err" }[] = [
     { label: "已发送", cyclic: stats?.cyclic_sent, acyclic: stats?.acyclic_sent },
     { label: "每秒", cyclic: rates?.cyclic, acyclic: rates?.acyclic },
     // Lost counts only frames whose reply never came back; late replies are not counted.
     { label: "丢失", cyclic: stats?.cyclic_lost, acyclic: stats?.acyclic_lost, kind: "err" },
+    { label: "WKC 错误", cyclic: cycle?.wkc_error_count, acyclic: stats?.acyclic_wkc_errors, kind: "err" },
   ];
-  const cycle = useSyncExternalStore(cycleStore.subscribe, () => running ? cycleStore.snapshot() : undefined);
   const cycleRows: { label: string; value?: number | string; kind?: "err"; title?: string }[] = [
     { label: "周期计数", value: cycle?.cycle_count },
     { label: "WKC", value: cycle && `${cycle.actual_wkc} / ${cycle.expected_wkc}` },
-    { label: "WKC 错误", value: cycle?.wkc_error_count, kind: "err" },
-    // Missed ticks appear only when there are some, same as in the sidebar.
-    ...(cycle?.missed_ticks ? [{ label: "漏发", value: cycle.missed_ticks, kind: "err" as const }] : []),
     { label: "抖动", value: cycle?.max_jitter_us != null ? `${cycle.max_jitter_us} µs` : undefined, title: "最近 5 秒内发送间隔与周期的最大偏差" },
+    { label: "漏发", value: cycle?.missed_ticks, kind: "err" },
   ];
   return <Card className="bus-card bus-master-card">
     <div className="panel-head"><Typography className="panel-head-title">主站</Typography>
