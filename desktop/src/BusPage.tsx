@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Button, Card, Typography } from "@mui/material";
 import { ChevronRightIcon } from "./lineIcons";
@@ -158,10 +158,12 @@ function TopologyCycleStatus({ running }: { running: boolean }) {
   return <span>{running ? periodUs ? `周期通信 · ${periodUs / 1000} ms` : "周期通信运行中" : "周期通信未运行"}</span>;
 }
 
-function TopologyGraph({ topology, slaves, connections, links, readings, adapterName, running, selectedPosition, onSelect, onOpenOverview }: {
+type SlaveMenuHandler = (event: MouseEvent, position: number) => void;
+
+function TopologyGraph({ topology, slaves, connections, links, readings, adapterName, running, selectedPosition, menuPosition, onSelect, onOpenOverview, onSlaveMenu }: {
   topology: BusTopology; slaves: SlaveInfo[]; connections: Connections; links: SuspiciousLinks;
   readings: ReturnType<typeof useBusCounters>["readings"]; adapterName: string; running: boolean;
-  selectedPosition?: number; onSelect: (position: number) => void; onOpenOverview: (position: number) => void;
+  selectedPosition?: number; menuPosition?: number; onSelect: (position: number) => void; onOpenOverview: (position: number) => void; onSlaveMenu: SlaveMenuHandler;
 }) {
   const container = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(Infinity);
@@ -282,9 +284,9 @@ function TopologyGraph({ topology, slaves, connections, links, readings, adapter
         if (!slave) return null;
         const name = slaveDisplayName(slave);
         const { shortState, stateTone, alCode } = busSlaveStatus(slave);
-        return <button key={position} type="button" className="bus-topology-node" aria-pressed={selectedPosition === position}
+        return <button key={position} type="button" className="bus-topology-node" aria-pressed={selectedPosition === position} data-menu-target={menuPosition === position || undefined}
           style={{ left: column * columnWidth, top: row * rowHeight, width: nodeWidth, height: nodeHeight }} title={name}
-          onClick={() => onSelect(position)} onDoubleClick={() => onOpenOverview(position)}
+          onClick={() => onSelect(position)} onDoubleClick={() => onOpenOverview(position)} onContextMenu={event => onSlaveMenu(event, position)}
           onKeyDown={event => {
             if (event.key === "Enter") { event.preventDefault(); onOpenOverview(position); }
           }}>
@@ -370,12 +372,12 @@ function MasterStatsCard({ enabled, busy, running, onClear }: {
 /** Opened rows and scroll position, kept while another page is shown. */
 export interface BusView { session?: string; expanded: Set<number>; scrollTop: number }
 
-export function BusPage({ view, session, slaves, topology, topologyError, connections, levels, enabled, adapterName, running, selectedPosition, alLanguage,
-  onSelect, onOpenOverview, onClear, onClearFrameStats, onRefresh, actionsHost, busy }: {
+export function BusPage({ view, session, slaves, topology, topologyError, connections, levels, enabled, adapterName, running, selectedPosition, menuPosition, alLanguage,
+  onSelect, onOpenOverview, onSlaveMenu, onClear, onClearFrameStats, onRefresh, actionsHost, busy }: {
   view: BusView; session?: string;
   slaves: SlaveInfo[]; topology?: BusTopology; topologyError?: string; connections: Connections; levels: ReadonlyMap<number, number>;
-  enabled: boolean; adapterName: string; running: boolean; selectedPosition?: number; alLanguage: AlStatusLanguage;
-  onSelect: (position: number) => void; onOpenOverview: (position: number) => void; onClear: ClearCounters;
+  enabled: boolean; adapterName: string; running: boolean; selectedPosition?: number; menuPosition?: number; alLanguage: AlStatusLanguage;
+  onSelect: (position: number) => void; onOpenOverview: (position: number) => void; onSlaveMenu: SlaveMenuHandler; onClear: ClearCounters;
   onClearFrameStats: () => Promise<FrameStats | undefined>;
   onRefresh: () => void; actionsHost: HTMLElement | null; busy: boolean;
 }) {
@@ -428,8 +430,8 @@ export function BusPage({ view, session, slaves, topology, topologyError, connec
         {topologyError !== undefined || !topology
           ? <div className="bus-topology-empty">{topologyError ?? "正在读取拓扑…"}</div>
           : <TopologyGraph topology={topology} slaves={slaves} connections={connections} links={links} readings={readings}
-            adapterName={adapterName} running={running} selectedPosition={selectedPosition}
-            onSelect={onSelect} onOpenOverview={onOpenOverview} />}
+            adapterName={adapterName} running={running} selectedPosition={selectedPosition} menuPosition={menuPosition}
+            onSelect={onSelect} onOpenOverview={onOpenOverview} onSlaveMenu={onSlaveMenu} />}
       </Card>
       <MasterStatsCard enabled={enabled} busy={busy} running={running} onClear={onClearFrameStats} />
       <Card className="bus-card bus-slaves-card">
@@ -464,7 +466,7 @@ export function BusPage({ view, session, slaves, topology, topologyError, connec
               const isExpanded = expanded.has(slave.position);
               return <Fragment key={slave.position}>
                 <tr className="data-row bus-slave-row" data-selected={selectedPosition === slave.position} data-open={Boolean(node && isExpanded)}
-                tabIndex={0} onClick={() => onSelect(slave.position)} onDoubleClick={() => onOpenOverview(slave.position)}
+                tabIndex={0} onClick={() => onSelect(slave.position)} onDoubleClick={() => onOpenOverview(slave.position)} onContextMenu={event => onSlaveMenu(event, slave.position)}
                 onKeyDown={event => {
                   if (event.target !== event.currentTarget) return;
                   if (event.key === "Enter") onOpenOverview(slave.position);

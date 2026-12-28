@@ -705,7 +705,7 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .bus-topology-error span[data-long="true"] { padding: 0 1px; }
 .bus-topology-node { position: absolute; left: 0; top: 0; display: flex; flex-direction: column; justify-content: center; align-items: stretch; gap: 4px; padding: 0 10px; border: 1px solid var(--bc-line-strong); border-radius: 10px; background: var(--bc-surface); color: var(--bc-ink); font: inherit; font-size: 13px; text-align: left; white-space: nowrap; }
 button.bus-topology-node { cursor: pointer; }
-button.bus-topology-node:hover { background: var(--bc-hover); }
+button.bus-topology-node:is(:hover, [data-menu-target]) { background: var(--bc-hover); }
 button.bus-topology-node:focus-visible { outline: 2px solid var(--bc-accent); outline-offset: 2px; }
 .bus-topology-node[aria-pressed="true"] { border-color: var(--bc-action); box-shadow: 0 0 0 .5px var(--bc-action); }
 .bus-topology-master > :first-child { font-weight: 600; }

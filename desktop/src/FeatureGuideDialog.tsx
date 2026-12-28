@@ -15,8 +15,8 @@ const guides = {
     title: "从站右键烧录",
     subtitle: "在 BenchCAT 中直接打开快速烧录窗口",
     steps: [
-      ["右键目标从站", "在左侧从站列表中，找到并右键需要烧录的从站"],
-      ["选择“烧录从站 1 的 EEPROM”", "确认菜单中的从站编号，点击后打开快速烧录窗口"],
+      ["右键目标从站", "在左侧从站列表中，右键需要烧录的从站；也可以在总线页的拓扑里右键"],
+      ["选择“烧录 XML”", "点击后打开快速烧录窗口，当前从站就是右键的从站"],
       ["选择烧录文件", "点击“选择 XML/BIN”，也可以将文件拖入快速烧录窗口"],
       ["确认从站与设备型号", "对照当前从站和待烧录目标；XML 包含多个设备型号时，选择所需型号"],
       ["准备好后点击“烧录”", "确认目标和配置后点击“烧录”。也可以点击左下角的“进入 EEPROM 详情”查看数据。"],
@@ -41,7 +41,7 @@ const guides = {
       ["按住 XML 文件", "在资源管理器中，用鼠标左键按住 XML 文件"],
       ["拖到 EEPROM 页面", "按住鼠标，将 XML 文件拖入 EEPROM 页面；待烧录目标区会提示“松开以加载 XML/BIN”"],
       ["松开鼠标，加载 XML", "EEPROM 页面会显示待烧录目标和 XML 配置。确认当前从站，并选择需要烧录的设备型号。"],
-      ["快速烧录窗口同样支持拖入", "右键从站 1，点击“烧录从站 1 的 EEPROM”，将 XML 或 BIN 拖入快速烧录窗口。下面以 BIN 为例。"],
+      ["快速烧录窗口同样支持拖入", "右键从站 1，点击“烧录 XML”，将 XML 或 BIN 拖入快速烧录窗口。下面以 BIN 为例。"],
       ["将 BIN 拖入快速烧录窗口", "按住 BIN 文件，将它拖入快速烧录窗口，再松开鼠标"],
       ["查看 BIN 原始数据目标", "松开后显示 BIN 文件信息。BIN 按文件原始内容写入，确认目标后再点击“烧录”。"],
     ],
@@ -787,7 +787,7 @@ function DemoScene({ topic, step }: { topic: GuideTopic; step: number }) {
       </>}
       <rect x={explorer ? 346 : 176} y={explorer ? 260 : 334} width={explorer ? 208 : 198} height="32" rx="4" fill="var(--bc-selected)" />
       <Glyph kind="eeprom" x={explorer ? 354 : 184} y={explorer ? 268 : 342} color="var(--bc-ink)" />
-      <text x={explorer ? 378 : 208} y={explorer ? 281 : 355} fontSize="12.5" fontWeight="600">{explorer ? "烧录EEPROM" : "烧录从站 1 的 EEPROM"}</text>
+      <text x={explorer ? 378 : 208} y={explorer ? 281 : 355} fontSize="12.5" fontWeight="600">{explorer ? "烧录EEPROM" : "烧录 XML"}</text>
     </g>}
 
     {flashOpen && <g className="guide-appear" key={`${topic}-flash`}>

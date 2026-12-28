@@ -1308,8 +1308,8 @@ export default function App() {
     };
     const countersKey = busMonitoring ? busSession : undefined;
     if (page === "bus") return <BusPage key={countersKey} view={busView.current} session={countersKey} slaves={status.slaves} topology={topology} topologyError={topologyError} connections={portConnections} levels={branchLevels}
-      enabled={busMonitoring} adapterName={adapterName} running={status.cycle_running} selectedPosition={selectedPosition} alLanguage={alLanguage}
-      onSelect={setSelectedPosition} onOpenOverview={openBusSlave} onClear={clearBusCounters} onClearFrameStats={clearFrameStats} onRefresh={refreshTopology}
+      enabled={busMonitoring} adapterName={adapterName} running={status.cycle_running} selectedPosition={selectedPosition} menuPosition={slaveMenuOpen ? slaveContextMenu?.position : undefined} alLanguage={alLanguage}
+      onSelect={setSelectedPosition} onOpenOverview={openBusSlave} onSlaveMenu={openSlaveContextMenu} onClear={clearBusCounters} onClearFrameStats={clearFrameStats} onRefresh={refreshTopology}
       actionsHost={actionsHost} busy={busy || stateRequestBusy} />;
     if (page === "overview") return <OverviewPage key={eepromReadCacheKey} {...props} status={status} busy={busy} stateRequestBusy={stateRequestBusy} requestState={requestSlaveState} mappingRevision={mappingRevision} openEeprom={() => navigate("eeprom")} registerProfile={registerProfile} alLanguage={alLanguage} opCyclePeriodMs={opCyclePeriodMs} onRegisterProfileChange={changeRegisterProfile}
       portsCard={slave && <SlavePortsCard key={`${countersKey}:${slave.position}`} position={slave.position} node={topology?.slaves.find(node => node.position === slave.position)}
@@ -1521,7 +1521,7 @@ export default function App() {
     >
       <MenuItem onClick={openSlaveEeprom}>
         <ListItemIcon>{lineIcons.eeprom}</ListItemIcon>
-        <ListItemText primary={slaveContextMenu && `烧录从站 ${slaveContextMenu.position} 的 EEPROM`} />
+        <ListItemText primary="烧录 XML" />
       </MenuItem>
     </Menu>
     <QuickEepromFlashDialog open={quickFlashOpen} onFlashStart={() => { setSelectedEepromReadResult(undefined); setEepromResult(undefined); }} slave={slave} onSelectSlave={setSelectedPosition} initialSource={quickFlashSource} onInitialSourceConsumed={consumeQuickFlashSource} onBusyChange={setQuickFlashBusy} status={status} progress={progress} autoResetEsc={eepromAutoReset} setProgress={setProgress} requestState={requestSlaveState} stateRequestBlocked={busy || stateRequestBusy} onClose={() => { setQuickFlashOpen(false); setQuickFlashSource(undefined); }} onOpenDetails={(selection) => { setQuickFlashOpen(false); setEepromDetailSelection(selection); navigate("eeprom"); }} />
