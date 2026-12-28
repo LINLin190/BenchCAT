@@ -41,8 +41,8 @@ describe("quick flash ConfigData comparison", () => {
     const xml = "05 0E 03 44 10 27 00 00 00 00 00 00 01 00";
     const html = renderToStaticMarkup(<ConfigDataComparison current={current} xml={normalizeConfigData(xml)} written={written(xml)} />);
     expect(html).toContain("1 项不同");
-    expect(html).toContain("字节 12–13");
-    expect(html).not.toContain("字节 10–11");
+    expect(html).toContain('保留字节 <span class="mono">12–13</span>');
+    expect(html).not.toContain("10–11");
   });
 
   it("leaves unread and unselected sources out of the comparison", () => {

@@ -165,7 +165,7 @@ export function ConfigDataComparison({ current, xml, written = [], notice, unsav
     ["PDI 扩展配置", "0x0152", configWord(actual, 6), configWord(written, 6), hexWord],
     ["站别名", "0x0012", configWord(actual, 8), configWord(written, 8), hexWord],
     // Reserved bytes have no register; list them only when they would change.
-    ...[10, 12].map(offset => ["保留", `字节 ${offset}–${offset + 1}`, configWord(actual, offset), configWord(written, offset), hexWord] as const)
+    ...[10, 12].map(offset => ["保留字节", `${offset}–${offset + 1}`, configWord(actual, offset), configWord(written, offset), hexWord] as const)
       .filter(([, , value, target]) => value !== undefined && target !== undefined && value !== target),
   ] as const;
   const comparable = rows.filter(([, , value, target]) => value !== undefined && target !== undefined);
