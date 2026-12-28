@@ -155,6 +155,7 @@ export interface FrameStats {
   acyclic_sent: number;
   cyclic_lost: number;
   acyclic_lost: number;
+  acyclic_wkc_errors: number;
   tx_errors: number;
   rx_errors: number;
   timestamp_ms: number;

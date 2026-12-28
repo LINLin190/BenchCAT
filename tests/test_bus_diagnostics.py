@@ -107,7 +107,7 @@ def test_mock_frame_stats_through_bridge(tmp_path):
         assert cleared["timestamp_ms"] >= first["timestamp_ms"]
         for stats in (first, cleared):
             assert {key: value for key, value in stats.items() if key != "timestamp_ms"} == {
-                "cyclic_sent": 0, "acyclic_sent": 0, "cyclic_lost": 0, "acyclic_lost": 0,
+                "cyclic_sent": 0, "acyclic_sent": 0, "cyclic_lost": 0, "acyclic_lost": 0, "acyclic_wkc_errors": 0,
                 "tx_errors": 0, "rx_errors": 0,
             }
     finally:

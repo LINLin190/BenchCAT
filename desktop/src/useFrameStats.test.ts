@@ -5,7 +5,7 @@ import { framesPerSecond } from "./useFrameStats";
 vi.mock("./api", () => ({ bridgeRequest: vi.fn() }));
 
 const sample = (timestamp_ms: number, cyclic_sent: number, acyclic_sent: number): FrameStats => ({
-  timestamp_ms, cyclic_sent, acyclic_sent, cyclic_lost: 0, acyclic_lost: 0,
+  timestamp_ms, cyclic_sent, acyclic_sent, cyclic_lost: 0, acyclic_lost: 0, acyclic_wkc_errors: 0,
   tx_errors: 0, rx_errors: 0,
 });
 

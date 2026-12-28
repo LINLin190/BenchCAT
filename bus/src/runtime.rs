@@ -69,6 +69,7 @@ pub struct FrameStats {
     acyclic_sent: u64,
     cyclic_lost: u64,
     acyclic_lost: u64,
+    acyclic_wkc_errors: u64,
     tx_errors: u64,
     rx_errors: u64,
     timestamp_ms: u64,
@@ -1015,6 +1016,11 @@ impl<T: PacketIo> Link<T> {
             .and_then(|flight| frame::match_reply(packet, &flight.wire.frame))
         {
             let flight = self.acyclic.take().unwrap();
+            // Reads and writes addressed to one slave return WKC 1; a broadcast returns the slave count.
+            if flight.request.datagrams.iter().zip(&replies)
+                .any(|(datagram, reply)| matches!(datagram.cmd, 0x01 | 0x02 | 0x04 | 0x05) && reply.wkc != 1) {
+                self.frame_stats.acyclic_wkc_errors += 1;
+            }
             self.complete_acyclic(flight.done, Ok(replies), events);
         } else if let Some(index) = self
             .retired
@@ -1491,6 +1497,25 @@ mod tests {
         link.acyclic.as_mut().unwrap().wire.deadline = Instant::now();
         reply(&mut link, 0, 1);
         assert_eq!(request.try_recv().unwrap().unwrap()[0].wkc, 1);
+        assert_eq!(link.frame_stats.acyclic_lost, 0);
+    }
+
+    #[test]
+    fn acyclic_wkc_errors_count_unanswered_single_slave_frames_but_not_broadcasts() {
+        let mut link = Link::new(FakeLink::default());
+        for (index, (cmd, wkc, errors)) in [(0x04, 1, 0), (0x01, 0, 1), (0x05, 2, 2), (0x07, 3, 2)].into_iter().enumerate() {
+            let request = queue(&mut link, cmd, Instant::now() + Duration::from_secs(1));
+            link.schedule(false, 0, &mut |_| {});
+            let mut packet = link.io.sent[index].clone();
+            // Slaves increment the address of position and broadcast frames, not a station address.
+            if matches!(cmd, 0x01 | 0x07) { packet[18] = 3; }
+            packet[28] = wkc;
+            link.io.received = Some(packet);
+            assert!(link.receive(&mut |_| {}).unwrap());
+            link.io.received = None;
+            request.try_recv().unwrap().unwrap();
+            assert_eq!(link.frame_stats.acyclic_wkc_errors, errors, "{cmd:#04x}");
+        }
         assert_eq!(link.frame_stats.acyclic_lost, 0);
     }
 
