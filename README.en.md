@@ -85,7 +85,7 @@ The public workflow is `1. Automatic or manual scan -> 2. Select slave -> 3. Rea
 - two-stage catalog register writes bound to slave identity, with semantic readback and `AUDIT` logging;
 - raw address access with editable 1–256B length (default 1B) across ESC addresses `0x0000–0xFFFF`; catalog permissions and widths do not restrict raw access. One HEX/DEC selector controls read display and write input. Unsigned values are sent little-endian with zero padding and overflow rejection: 2B HEX `0x1234` and DEC `4660` both send `34 12`. Enter in the write field or the Write button sends one write followed by one read of the same range regardless of write WKC, inside one serial worker task. Both counters are displayed without requiring readback equality; raw writes are logged as `AUDIT`;
 - ESI XML selection, drag and drop, five recent files, multiple Device entries, SII generation, Smart View, and capacity checks;
-- explicit-length EEPROM reads, BIN backups, changed-word writes, full-image comparison, up to three programming attempts, and BIN restore;
+- explicit-length EEPROM reads, BIN backups, full-target writes followed by a full-image comparison, and BIN restore;
 - exclusive three-frame ESC ECAT reset using `0x0040 <- 0x52/0x45/0x53`, bounded rediscovery polling, and separate rediscovery/reload results;
 - persistent JSONL logs under `%LOCALAPPDATA%\BenchCAT\logs`; every write operation is recorded as `AUDIT`.
 
@@ -106,7 +106,7 @@ Overview reads the AL status code from ESC register `0x0134` and shows the code,
 
 EEPROM programming requires the target slave to be out of cyclic communication, but not INIT or a valid existing SII. Blank contents, bad CRCs, and corrupt size declarations can be repaired using the target image length. Backups are optional. The selected XML/Device fully defines the target image; XML text is never written directly, and old Serial Number, Station Alias, or private data is not silently merged.
 
-Each programming pass is followed by a full-image read and comparison. Remaining differences are rewritten for up to three passes; a persistent mismatch or unreadable result is reported as programming failure. A partial write may be followed by reprogramming, without rollback. Reset/reload outcomes are reported separately from the completed image comparison. During programming or restore, other hardware commands immediately return `EEPROM_BUSY`.
+Programming writes the whole target once, then reads the full image back and compares it. A mismatch or unreadable result is reported as programming failure and is not rewritten automatically. A partial write may be followed by reprogramming, without rollback. Reset/reload outcomes are reported separately from the completed image comparison. During programming or restore, other hardware commands immediately return `EEPROM_BUSY`.
 
 The SII size declaration is not a physical-capacity measurement. When it is untrustworthy, raw reads accept an explicit even length of 2–131072 bytes. Discovery retains ESC, AL, and live SM information even with blank, unreadable, or corrupt SII; unknown identity fields are not displayed as valid zeros. Ambiguous multi-Device XML requires an explicit selection, and old programming targets expire when the selected slave or bus session changes.
 
