@@ -77,6 +77,7 @@ import {
 import { busSlaveStatus, busStateSummary } from "./busState";
 import { operationStore } from "./operationStore";
 import { cycleStore, type DcStatus, type ProcessDataSnapshot } from "./cycleStore";
+import { useFrameStats } from "./useFrameStats";
 import { currentAlCode, isSlaveStateHealthy, isSlaveStateUnknown, slaveStateLabel } from "./slaveState";
 import { messageHistory } from "./messageHistory";
 import { MessageHistoryPanel } from "./MessageHistoryPanel";
@@ -379,6 +380,23 @@ const OverviewPage = memo(function OverviewPage({ slave, status, busy, stateRequ
   );
 });
 
+const cycleMetric = (name: string, value: ReactNode, onClick: (event: ReactMouseEvent<HTMLElement>) => void, dialog = false) =>
+  <button type="button" className="cycle-metric" disabled={value === undefined} aria-haspopup={dialog ? "dialog" : undefined} onClick={onClick}>{name}<b>{value ?? "—"}</b></button>;
+
+/** Without a cycle the bridge still reads every AL status twice a second, and pages read and write registers. */
+function AcyclicMetrics({ slaves, onOpenBus }: { slaves: SlaveInfo[]; onOpenBus: () => void }) {
+  const { stats, rates } = useFrameStats(true);
+  const answered = slaves.filter(slave => !slave.state_error || slave.state_error_kind === "invalid_state").length;
+  // DC synchronisation already sends cyclic frames in SAFEOP.
+  const rate = rates?.cyclic === undefined || rates.acyclic === undefined ? undefined : rates.cyclic + rates.acyclic;
+  return <div className="cycle-metrics">
+    <Tooltip describeChild placement="right" title="读取状态时有应答的从站数 / 从站总数">{cycleMetric("WKC", `${answered}/${slaves.length}`, onOpenBus)}</Tooltip>
+    {cycleMetric("WKC 错误", stats?.acyclic_wkc_errors, onOpenBus)}
+    {cycleMetric("网络帧", rate === undefined ? undefined : `${rate}/s`, onOpenBus)}
+    {cycleMetric("丢帧", stats?.acyclic_lost, onOpenBus)}
+  </div>;
+}
+
 /** Bus-wide cycle health on every page; TwinCAT keeps the same counters on the master's Online tab. */
 function CycleStatus({ running, slaves, positions, busy, onStop, onOpenBus }: { running: boolean; slaves: SlaveInfo[]; positions?: number[] | null; busy: boolean; onStop: () => void; onOpenBus: () => void }) {
   const snapshot = useSyncExternalStore(cycleStore.subscribe, cycleStore.snapshot);
@@ -389,25 +407,24 @@ function CycleStatus({ running, slaves, positions, busy, onStop, onOpenBus }: { 
   const wkcMismatch = live && live.actual_wkc !== live.expected_wkc;
   const detail = [positions && positions.length < slaves.length && `${positions.length} / ${slaves.length} 站`, live?.period_us && `${live.period_us / 1000} ms`].filter(Boolean).join(" · ");
   const label = !running ? "周期通信未运行" : wkcMismatch ? "WKC 不符" : live ? "周期通信" : "周期通信运行中";
-  const metric = (name: string, value: ReactNode, error: boolean, onClick: (event: ReactMouseEvent<HTMLElement>) => void, dialog = false) =>
-    <button type="button" className="cycle-metric" disabled={!live} aria-haspopup={dialog ? "dialog" : undefined} onClick={onClick}>{name}<b data-error={error}>{live ? value : "—"}</b></button>;
   const wkcOpen = Boolean(live && anchor);
   const openWkc = (event: ReactMouseEvent<HTMLElement>) => setAnchor(anchor ? null : event.currentTarget.closest<HTMLElement>(".link-card"));
   return <>
     <div className="link-line">
-      <span><i className="led" data-tone={!running ? undefined : wkcMismatch ? "warn" : "ok"} />{label}{running && detail && ` · ${detail}`}</span>
+      <span title={running ? undefined : "切换到 OP 后开始"}><i className="led" data-tone={!running ? undefined : wkcMismatch ? "warn" : "ok"} />{label}{running && detail && ` · ${detail}`}</span>
       {running && <Tooltip placement="right" title="停止周期通信，参与通信的从站退到 SAFEOP">
         <span><Button size="small" variant="text" disabled={busy} onClick={onStop}>停止</Button></span>
       </Tooltip>}
     </div>
+    {!running && slaves.length > 0 && <AcyclicMetrics slaves={slaves} onOpenBus={onOpenBus} />}
     {running && <div className="cycle-metrics" onKeyDown={event => {
       if (wkcOpen && event.key === "Escape") { event.stopPropagation(); setAnchor(null); }
     }}>
-      {metric("WKC", live && `${live.actual_wkc}/${live.expected_wkc}`, Boolean(wkcMismatch), openWkc, true)}
-      {metric("WKC 错误", live?.wkc_error_count, Boolean(live?.wkc_error_count), openWkc, true)}
-      {metric("丢帧", live?.lost_frames, Boolean(live?.lost_frames), onOpenBus)}
-      <Tooltip describeChild placement="right" title={live ? "最近 5 秒内发送间隔与周期的最大偏差" : ""}>{metric("抖动", live?.max_jitter_us != null ? `${live.max_jitter_us} µs` : "—", false, onOpenBus)}</Tooltip>
-      {!!live?.missed_ticks && metric("漏发", live.missed_ticks, true, onOpenBus)}
+      {cycleMetric("WKC", live && `${live.actual_wkc}/${live.expected_wkc}`, openWkc, true)}
+      {cycleMetric("WKC 错误", live?.wkc_error_count, openWkc, true)}
+      {cycleMetric("丢帧", live?.lost_frames, onOpenBus)}
+      <Tooltip describeChild placement="right" title={live ? "最近 5 秒内发送间隔与周期的最大偏差" : ""}>{cycleMetric("抖动", live && (live.max_jitter_us != null ? `${live.max_jitter_us} µs` : "—"), onOpenBus)}</Tooltip>
+      {!!live?.missed_ticks && cycleMetric("漏发", live.missed_ticks, onOpenBus)}
     </div>}
     {/* Beside the card and without a backdrop, so stop stays visible and takes one click. */}
     <Popper open={wkcOpen} anchorEl={anchor} transition placement="right-end" modifiers={[{ name: "offset", options: { offset: [0, 20] } }]} sx={{ zIndex: "popover" }}>{({ TransitionProps }) => <Fade {...TransitionProps}><div>

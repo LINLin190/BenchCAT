@@ -129,7 +129,7 @@ function WorkbenchShell({
   const segH = compact ? 22 : 26;
   const listY = segY + segH + 7;
   const itemH = compact ? 26 : 32;
-  const cardH = compact ? 56 : 66;
+  const cardH = compact ? 82 : 98;
   const cardY = y + height - (compact ? 34 : 40) - cardH;
   const footCy = y + height - (compact ? 17 : 21);
   const cardLeft = left + (compact ? 9 : 12);
@@ -177,9 +177,13 @@ function WorkbenchShell({
     <rect x={left} y={cardY} width={innerW} height={cardH} rx={compact ? 8 : 12} fill="var(--bc-surface)" stroke="var(--bc-line)" />
     <circle cx={cardLeft + 3.5} cy={cardY + (compact ? 14 : 17)} r="3" fill="none" stroke="var(--bc-ink-4)" strokeWidth="1.3" />
     <text x={cardLeft + 13} y={cardY + (compact ? 18 : 21)} fontSize={small}>周期通信未运行</text>
-    <path d={`M${cardLeft} ${cardY + (compact ? 28 : 34)}H${cardRight}`} stroke="var(--bc-line)" />
-    <text x={cardLeft} y={cardY + (compact ? 46 : 54)} fontSize={small}>Realtek PCIe GbE</text>
-    <text x={cardRight} y={cardY + (compact ? 46 : 54)} textAnchor="end" fontSize={compact ? 9 : 10.5} fontWeight="600" fill="var(--bc-ink-2)">断开</text>
+    {([["WKC", "2/2", 0], ["WKC 错误", "0", 0.26], ["网络帧", "4/s", 0.615], ["丢帧", "0", 0.92]] as const).map(([name, value, offset]) => <g key={name}>
+      <text x={cardLeft + (cardRight - cardLeft) * offset} y={cardY + (compact ? 32 : 39)} fontSize={compact ? 7.5 : 9.5} fill="var(--bc-ink-4)">{name}</text>
+      <text className="guide-mono" x={cardLeft + (cardRight - cardLeft) * offset} y={cardY + (compact ? 43 : 53)} fontSize={compact ? 8.5 : 10.5} fontWeight="600">{value}</text>
+    </g>)}
+    <path d={`M${cardLeft} ${cardY + (compact ? 54 : 66)}H${cardRight}`} stroke="var(--bc-line)" />
+    <text x={cardLeft} y={cardY + (compact ? 72 : 86)} fontSize={small}>Realtek PCIe GbE</text>
+    <text x={cardRight} y={cardY + (compact ? 72 : 86)} textAnchor="end" fontSize={compact ? 9 : 10.5} fontWeight="600" fill="var(--bc-ink-2)">断开</text>
     {([["settings", "设置", 0], ["guide", "导览", 0.34], ["bell", "消息历史", 0.67]] as const).map(([kind, label, offset]) => <g key={kind}>
       <Glyph kind={kind} x={left + (compact ? 6 : 10) + innerW * offset} y={footCy - (compact ? 6 : 7)} size={compact ? 12 : 14} color="var(--bc-ink-4)" />
       <text x={left + (compact ? 21 : 30) + innerW * offset} y={footCy + 4} fontSize={compact ? 9 : 10.5} fill="var(--bc-ink-4)">{label}</text>

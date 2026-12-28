@@ -91,7 +91,7 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .sidebar-note { padding: 4px 10px; color: var(--rail-ink-3); font-size: 12px; line-height: 18px; list-style: none; }
 
 /* Cyclic communication and the adapter; stop and disconnect are text actions in the same column. */
-.link-card { padding: 11px 12px 10px; border: 1px solid #E7E6E4; border-radius: 12px; background: var(--bc-surface); box-shadow: 0 1px 2px rgba(26,27,30,.04); }
+.link-card { container-type: inline-size; padding: 11px 12px 10px; border: 1px solid #E7E6E4; border-radius: 12px; background: var(--bc-surface); box-shadow: 0 1px 2px rgba(26,27,30,.04); }
 .link-line { display: flex; align-items: center; gap: 8px; height: 24px; }
 .link-line > span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .link-line .led { width: 7px; height: 7px; margin-right: 8px; vertical-align: 1px; }
@@ -108,9 +108,10 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .cycle-metric { padding: 0; border: 0; background: none; color: var(--rail-ink-3); font: inherit; font-size: 11px; line-height: 16px; text-align: left; white-space: nowrap; }
 .cycle-metric b { display: block; color: var(--bc-ink); font: 600 12px/18px var(--bc-mono); }
 .cycle-metric:disabled b { color: var(--bc-ink-4); font-weight: 400; }
-.cycle-metric b[data-error="true"] { color: var(--bc-err); }
 .cycle-metric:enabled { cursor: pointer; }
 .cycle-metric:enabled:hover { color: var(--bc-ink); }
+/* A narrow sidebar drops the WKC; a mismatch still shows in the title and in the error count. */
+@container (max-width: 200px) { .cycle-metrics > :first-child { display: none; } }
 .cycle-metric:focus-visible { outline: 2px solid var(--bc-accent); outline-offset: 2px; border-radius: 2px; }
 .sidebar-foot { display: flex; justify-content: space-between; margin-top: 8px; padding: 0 6px; }
 .sidebar-foot .MuiButton-root { min-width: 0; height: 30px; padding: 0 4px; gap: 5px; font-size: 12px; font-weight: 400; color: var(--rail-ink-3); }
