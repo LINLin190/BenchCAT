@@ -305,8 +305,6 @@ function QuickFlashModal({
       </g>;
     }) : <text x={x + leftW / 2} y={y + headH + 156} textAnchor="middle" fontSize="11" fontWeight="600" fill="var(--bc-ink-3)">暂无最近烧录</text>}
 
-    <rect x={x + 1} y={pickerY} width={leftW - 1} height="54" fill={dragOver ? "var(--bc-selected)" : "var(--bc-surface)"} />
-    <path d={`M${x} ${pickerY}H${rightX}`} stroke="var(--bc-line)" />
     <rect x={x + 12} y={pickerY + 8} width={leftW - 52} height="26" rx="4" fill={highlightSelectFile ? "var(--bc-selected)" : "var(--bc-surface)"} stroke={highlightSelectFile ? "var(--bc-action)" : "var(--bc-line-strong)"} strokeWidth={highlightSelectFile ? 1.8 : 1} />
     <text x={x + 12 + (leftW - 52) / 2} y={pickerY + 25} textAnchor="middle" fontSize="11" fontWeight="600">选择 XML/BIN</text>
     <RefreshIcon x={rightX - 29} y={pickerY + 14} width={14} height={14} />

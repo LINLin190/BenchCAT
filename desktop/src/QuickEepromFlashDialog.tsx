@@ -649,14 +649,15 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
             <Tab disableRipple={false} icon={<StarIcon sx={{ fontSize: 18 }} />} iconPosition="start" label={`收藏列表 ${fixedEntries.length || ""}`} />
           </Tabs>
           <Box sx={{ px: 1, pb: 1 }}><TextField fullWidth size="small" placeholder="搜索文件、设备型号、Product Code" value={query} onChange={(event) => setQuery(event.target.value)} InputProps={{ startAdornment: searchIcon }} sx={{ "& .MuiInputBase-input": { py: 0.8, fontSize: 12.5 } }} /></Box>
-          <List dense sx={{ px: 1, pb: 1, overflow: "auto", flex: 1 }}>
+          {/* Only the bottom padding fades at the end of the list, so the mask shows just when more rows follow. */}
+          <List dense sx={{ px: 1, pb: 2.5, overflow: "auto", flex: 1, maskImage: "linear-gradient(to bottom, #000 calc(100% - 20px), transparent)" }}>
             {sourceRows}
             {tab === 1 && filteredLibrary.length > visibleCount && <Button fullWidth size="small" onClick={() => setVisibleCount(count => count + 50)}>显示更多（{visibleCount} / {filteredLibrary.length}）</Button>}
             {tab === 0 && filteredHistory.length === 0 && <Box sx={{ py: 7, px: 2, textAlign: "center", color: "text.secondary" }}><HistoryIcon sx={{ opacity: 0.3, fontSize: 38 }} /><Typography fontWeight={600}>{search && history.length ? "没有匹配的文件" : "暂无最近烧录"}</Typography><Typography variant="caption">成功烧录后保留最近 {FLASH_HISTORY_LIMIT} 个文件，同一路径只显示最新记录</Typography></Box>}
             {tab === 1 && filteredLibrary.length === 0 && <Box sx={{ py: 7, px: 2, textAlign: "center", color: "text.secondary" }}><StarIcon sx={{ opacity: 0.3, fontSize: 38 }} /><Typography fontWeight={600}>{search && fixedEntries.length ? "没有匹配的文件" : "收藏列表为空"}</Typography><Typography variant="caption">{library.directory || "未找到收藏目录"}</Typography></Box>}
           </List>
           {library.errors.length > 0 && tab === 1 && <Alert severity="warning" sx={{ m: 1, mt: 0 }}>{library.errors.length} 个文件无法加载</Alert>}
-          <Box sx={{ p: 1, borderTop: 1, borderColor: "divider", bgcolor: dragOver ? "var(--bc-selected)" : "background.paper" }}>
+          <Box sx={{ p: 1 }}>
             <Stack direction="row" gap={0.5}><Button fullWidth size="small" variant="outlined" disableRipple={false} startIcon={<FolderOpenIcon />} disabled={operationInProgress || configSaving} onClick={chooseFile}>选择 XML/BIN</Button><Tooltip title="刷新收藏列表"><span><IconButton size="small" sx={{ width: 30, height: 30, border: "1px solid var(--bc-line-strong)", bgcolor: "background.paper" }} aria-label="刷新收藏列表" disabled={operationInProgress || configSaving} onClick={() => void refreshLibrary()}><RefreshIcon sx={{ fontSize: 17 }} /></IconButton></span></Tooltip></Stack>
             <Typography variant="caption" color={dragOver ? "var(--bc-action)" : "text.secondary"} display="block" textAlign="center" aria-live="polite" sx={{ mt: 0.5 }}>{operationInProgress || configSaving ? "操作进行中，不可切换文件" : dragOver ? "松开以加载 XML/BIN" : "也可将 XML/BIN 拖入此窗口"}</Typography>
           </Box>
