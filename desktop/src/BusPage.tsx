@@ -361,12 +361,13 @@ function MasterStatsCard({ enabled, busy, running, onClear }: {
 export interface BusView { session?: string; expanded: Set<number>; scrollTop: number }
 
 export function BusPage({ view, session, slaves, topology, topologyError, connections, levels, enabled, adapterName, running, selectedPosition, menuPosition, alLanguage,
-  onSelect, onOpenOverview, onSlaveMenu, onClear, onClearFrameStats, onRefresh, actionsHost, busy }: {
+  onSelect, onOpenOverview, onSlaveMenu, onBatchFlash, onClear, onClearFrameStats, onRefresh, actionsHost, busy }: {
   view: BusView; session?: string;
   slaves: SlaveInfo[]; topology?: BusTopology; topologyError?: string; connections: Connections; levels: ReadonlyMap<number, number>;
   enabled: boolean; adapterName: string; running: boolean; selectedPosition?: number; menuPosition?: number; alLanguage: AlStatusLanguage;
   onSelect: (position: number) => void; onOpenOverview: (position: number) => void; onSlaveMenu: SlaveMenuHandler; onClear: ClearCounters;
   onClearFrameStats: () => Promise<FrameStats | undefined>;
+  onBatchFlash: () => void;
   onRefresh: () => void; actionsHost: HTMLElement | null; busy: boolean;
 }) {
   const counters = useBusCounters("all", enabled);
@@ -426,6 +427,7 @@ export function BusPage({ view, session, slaves, topology, topologyError, connec
         <div className="panel-head"><Typography className="panel-head-title">从站</Typography>
           <div className="bus-slave-actions">
             {anySaturated && <span className="bus-saturated-hint">部分计数已满，请清零</span>}
+            {slaves.length >= 2 && <Button size="small" variant="outlined" disabled={actionsDisabled} onClick={onBatchFlash}>批量烧录</Button>}
             <Button size="small" variant="outlined" disabled={actionsDisabled} onClick={clear}>全部清零</Button>
           </div>
         </div>

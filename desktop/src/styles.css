@@ -409,6 +409,26 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .quick-flash-table th { height: 32px; }
 .quick-flash-table :is(th, td):first-child { padding-left: 16px; }
 .quick-flash-table tr:last-child td { border-bottom: 0; }
+.batch-table th { border-top: 1px solid var(--bc-line); }
+.batch-table tr:last-child td { border-bottom: 0; }
+.batch-table .MuiCheckbox-root { padding: 0; color: var(--bc-ink-4); }
+.batch-table .MuiCheckbox-root.Mui-checked, .batch-table .MuiCheckbox-root.MuiCheckbox-indeterminate { color: var(--bc-action); }
+.batch-table .MuiCheckbox-root.Mui-disabled { color: var(--bc-line-strong); }
+.data-table.batch-table :is(th, td):first-child { padding-right: 0; text-overflow: clip; }
+.batch-table .MuiCheckbox-root svg { font-size: 17px; }
+.batch-table td.batch-file { color: var(--bc-ink); white-space: normal; }
+.batch-file > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.batch-file small { display: block; color: var(--bc-ink-3); font-size: 11.5px; line-height: 16px; padding-bottom: 5px; }
+.batch-state { color: var(--bc-ink); }
+.batch-state .led { display: inline-block; width: 7px; height: 7px; margin-right: 7px; border-radius: 50%; vertical-align: 1px; }
+.batch-state .led[data-tone="ok"] { background: var(--bc-ok-led); }
+.batch-state .led[data-tone="err"] { background: var(--bc-err-led); }
+.batch-state .led[data-tone="warn"] { background: var(--bc-warn-led); }
+.batch-state .led[data-tone="busy"] { background: var(--bc-ink-3); }
+.batch-hint { color: var(--bc-ink-4); }
+.batch-table .data-row[data-selected="true"] { background: var(--bc-selected); }
+.batch-table .data-row { cursor: pointer; }
+.batch-file .MuiTextField-root { margin-bottom: 5px; }
 /* Reserve the scrollable byte viewport only after a read has returned data. */
 .eeprom-data { flex: 0 0 auto; display: flex; flex-direction: column; }
 .eeprom-data-loaded { flex: 1 0 600px; min-height: 600px; }

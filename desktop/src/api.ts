@@ -105,6 +105,11 @@ function publishHostFault(message: string, hostGeneration?: number) {
   });
 }
 
+// A command can publish a new session before React renders the response.
+export function currentBusSnapshot() {
+  return latestSnapshot;
+}
+
 export function subscribeBusSnapshot(handler: SnapshotHandler): () => void {
   snapshotHandlers.add(handler);
   // A remounted view starts from the current state instead of its initial defaults.

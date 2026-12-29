@@ -215,7 +215,7 @@ function pdiMask(family: EepromFamily, pdi?: number | null): number | undefined 
   }
 }
 
-function checksum(bytes?: number[]): Check {
+export function checksum(bytes?: number[]): Check {
   if (!bytes) return { text: "—" };
   if ((bytes[0] === 0xff || bytes[0] === 0) && bytes.every(value => value === bytes[0])) {
     return { text: "空白", tone: "err", note: `前 16 B 均为 ${byteHex(bytes[0])}` };

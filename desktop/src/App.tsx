@@ -553,6 +553,7 @@ export default function App() {
   // Separate from its slave, so the text stays while the menu fades out.
   const [slaveMenuOpen, setSlaveMenuOpen] = useState(false);
   const [quickFlashOpen, setQuickFlashOpen] = useState(() => Boolean(startupEepromPath));
+  const [batchMode, setBatchMode] = useState(false);
   const [quickFlashSource, setQuickFlashSource] = useState<EepromLaunchSource | undefined>(() => startupEepromPath ? { path: startupEepromPath } : undefined);
   const [pendingFlashSource, setPendingFlashSource] = useState<EepromLaunchSource>();
   const [quickFlashBusy, setQuickFlashBusy] = useState(false);
@@ -747,6 +748,7 @@ export default function App() {
 
   useEffect(() => {
     if (!pendingFlashSource || eepromExclusive || configSaveBusy || quickFlashBusy || updating) return;
+    setBatchMode(false);
     setSelectedPosition(1);
     setQuickFlashSource(pendingFlashSource);
     setPendingFlashSource(undefined);
@@ -814,18 +816,18 @@ export default function App() {
     }
   }, [setMessage]);
 
-  const requestSlaveState = useCallback(async (state: number, onError?: (message: string) => void) => {
-    if (!slave) return;
+  const requestSlaveState = useCallback(async (state: number, onError?: (message: string) => void, target = slave) => {
+    if (!target) return;
     return run(async () => {
       try {
-        return await bridgeRequest<SlaveInfo[]>("request_state", { position: slave.position, state, ...stateRequestParams([slave], state, opCyclePeriodMs) }, {
-          successText: `从站 ${slave.position} 已切换到 ${stateLabel(state)}`,
+        return await bridgeRequest<SlaveInfo[]>("request_state", { position: target.position, state, ...stateRequestParams([target], state, opCyclePeriodMs) }, {
+          successText: `从站 ${target.position} 已切换到 ${stateLabel(state)}`,
         });
       } catch (error) {
         if (!onError) throw error;
         onError(error instanceof BridgeRequestError ? error.message : "切换到 SAFEOP 失败，请检查连接后重试");
       }
-    }, undefined, [slave.position]);
+    }, undefined, [target.position]);
   }, [slave, opCyclePeriodMs, run]);
 
   const refreshStates = useCallback(async () => {
@@ -972,6 +974,9 @@ export default function App() {
           "full-verify": "正在回读校验…", reset: "正在复位 ESC…", "reload-verify": "正在核对复位后的内容…",
         };
         setProgress((previous) => {
+          if (previous?.batchPosition !== undefined) {
+            return { ...next, batchPosition: previous.batchPosition, percent: calculated, cancellable: false };
+          }
           if (previous?.percent === 100 && previous.tone !== "info") return previous;
           return { ...next, detail: "", stage: labels[next.stage] ?? next.stage, percent: Math.max(previous?.percent ?? 0, calculated), tone: "info" };
         });
@@ -1230,6 +1235,7 @@ export default function App() {
   const openSlaveEeprom = () => {
     if (slaveContextMenu) setSelectedPosition(slaveContextMenu.position);
     setSlaveMenuOpen(false);
+    setBatchMode(false);
     setQuickFlashOpen(true);
   };
 
@@ -1310,6 +1316,7 @@ export default function App() {
     if (page === "bus") return <BusPage key={countersKey} view={busView.current} session={countersKey} slaves={status.slaves} topology={topology} topologyError={topologyError} connections={portConnections} levels={branchLevels}
       enabled={busMonitoring} adapterName={adapterName} running={status.cycle_running} selectedPosition={selectedPosition} menuPosition={slaveMenuOpen ? slaveContextMenu?.position : undefined} alLanguage={alLanguage}
       onSelect={setSelectedPosition} onOpenOverview={openBusSlave} onSlaveMenu={openSlaveContextMenu} onClear={clearBusCounters} onClearFrameStats={clearFrameStats} onRefresh={refreshTopology}
+      onBatchFlash={() => { setBatchMode(true); setQuickFlashOpen(true); }}
       actionsHost={actionsHost} busy={busy || stateRequestBusy} />;
     if (page === "overview") return <OverviewPage key={eepromReadCacheKey} {...props} status={status} busy={busy} stateRequestBusy={stateRequestBusy} requestState={requestSlaveState} mappingRevision={mappingRevision} openEeprom={() => navigate("eeprom")} registerProfile={registerProfile} alLanguage={alLanguage} opCyclePeriodMs={opCyclePeriodMs} onRegisterProfileChange={changeRegisterProfile}
       portsCard={slave && <SlavePortsCard key={`${countersKey}:${slave.position}`} position={slave.position} node={topology?.slaves.find(node => node.position === slave.position)}
@@ -1421,7 +1428,7 @@ export default function App() {
       <div className="sidebar-head">
         <span>{status.slaves.length > 1 ? `全部从站（${status.slaves.length}）` : status.slaves.length ? "从站（1）" : "从站"}</span>
         {scanning ? <span className="sidebar-busy" role="status"><CircularProgress size={12} color="inherit" />正在扫描…</span>
-          : eepromExclusive ? <span className="sidebar-busy">{progress?.operation === "eeprom-flash" ? `正在烧录从站 ${selectedPosition}` : "EEPROM 操作进行中"}</span>
+          : eepromExclusive ? <span className="sidebar-busy">{progress?.operation === "eeprom-flash" ? `正在烧录从站 ${progress.batchPosition ?? selectedPosition}` : "EEPROM 操作进行中"}</span>
           : status.connected && <Tooltip placement="right" title={status.cycle_running ? "请先停止周期通信，再扫描" : "扫描从站"}><span>
             <IconButton aria-label="扫描" size="small" disabled={!bridgeAvailable || adaptersLoading || busy || status.cycle_running} onClick={scan}>{lineIcons.scan}</IconButton>
           </span></Tooltip>}
@@ -1524,7 +1531,13 @@ export default function App() {
         <ListItemText primary="烧录 XML" />
       </MenuItem>
     </Menu>
-    <QuickEepromFlashDialog open={quickFlashOpen} onFlashStart={() => { setSelectedEepromReadResult(undefined); setEepromResult(undefined); }} slave={slave} onSelectSlave={setSelectedPosition} initialSource={quickFlashSource} onInitialSourceConsumed={consumeQuickFlashSource} onBusyChange={setQuickFlashBusy} status={status} progress={progress} autoResetEsc={eepromAutoReset} setProgress={setProgress} requestState={requestSlaveState} stateRequestBlocked={busy || stateRequestBusy} onClose={() => { setQuickFlashOpen(false); setQuickFlashSource(undefined); }} onOpenDetails={(selection) => { setQuickFlashOpen(false); setEepromDetailSelection(selection); navigate("eeprom"); }} />
+    <QuickEepromFlashDialog open={quickFlashOpen} batchMode={batchMode && status.slaves.length >= 2} onBatchMode={setBatchMode}
+      onFlashStart={position => {
+        const key = `${status.host_generation}:${status.session_id}:${position}`;
+        setEepromReadCache(current => ({ ...current, [key]: undefined }));
+        setEepromResult(undefined);
+      }}
+      slave={slave} onSelectSlave={setSelectedPosition} initialSource={quickFlashSource} onInitialSourceConsumed={consumeQuickFlashSource} onBusyChange={setQuickFlashBusy} status={status} progress={progress} autoResetEsc={eepromAutoReset} setProgress={setProgress} requestState={requestSlaveState} stateRequestBlocked={busy || stateRequestBusy} onClose={() => { setQuickFlashOpen(false); setQuickFlashSource(undefined); }} onOpenDetails={(selection) => { setQuickFlashOpen(false); setEepromDetailSelection(selection); navigate("eeprom"); }} />
     <Dialog open={closeBlocked} onClose={() => setCloseBlocked(false)} fullWidth maxWidth="xs">
       <DialogTitle>正在烧录 EEPROM</DialogTitle>
       <DialogContent><Typography fontSize={13}>请等烧录完成后再关闭软件，否则 EEPROM 只会写入一半</Typography></DialogContent>

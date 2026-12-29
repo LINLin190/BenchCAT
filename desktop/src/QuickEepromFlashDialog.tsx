@@ -2,7 +2,7 @@ import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, ty
 import {
   Alert, Box, Button, Card, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
   Divider, IconButton, LinearProgress, List, ListItemButton, Stack, Tab, Tabs,
-  MenuItem, TextField, Tooltip, Typography,
+  MenuItem, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography,
 } from "@mui/material";
 import {
   TrashIcon, FolderOpenIcon, HistoryIcon, ChipIcon, SaveIcon,
@@ -19,22 +19,16 @@ import { EepromFileText, EsiIcon, TargetIdentity, esiDeviceSelectionLabel, searc
 import { messageTime } from "./messageHistory";
 import type { EsiDevice, OperationProgress, SlaveInfo, WorkbenchStatus } from "./types";
 import { hex, slaveInCycle } from "./types";
+import { useBatchFlash } from "./BatchFlash";
+import { selectDeviceOrdinal, type EsiResult } from "./batchFlashModel";
 
 export interface EepromProgressState extends OperationProgress {
   percent: number;
+  batchPosition?: number;
   tone?: "error" | "success" | "info" | "warning";
 }
 
-interface EsiResult {
-  document_id: string;
-  path: string;
-  sha256: string;
-  vendor_id: number;
-  vendor_name: string;
-  devices: EsiDevice[];
-}
-
-interface TargetResult {
+export interface TargetResult {
   target_id: string;
   size: number;
   sha256: string;
@@ -60,7 +54,7 @@ interface LibraryResult {
   errors: { path: string; error: string }[];
 }
 
-interface FlashPayload {
+export interface FlashPayload {
   success: boolean;
   result: { image_verification: string; reload_verified?: boolean; reload_error?: string; words_written: number; sii_valid?: boolean; rediscovered?: boolean | null };
 }
@@ -75,7 +69,7 @@ export interface EepromLaunchSource {
   path: string;
 }
 
-export type RequestSlaveState = (state: number, onError: (message: string) => void) => void;
+export type RequestSlaveState = (state: number, onError: (message: string) => void, target?: SlaveInfo) => void | Promise<unknown>;
 
 export function useEepromSafeOp(status: WorkbenchStatus, position: number | undefined, requestState: RequestSlaveState, active = true) {
   const [error, setError] = useState("");
@@ -95,6 +89,8 @@ export function useEepromSafeOp(status: WorkbenchStatus, position: number | unde
 
 interface Props {
   open: boolean;
+  batchMode: boolean;
+  onBatchMode: (value: boolean) => void;
   slave?: SlaveInfo;
   onSelectSlave: (position: number) => void;
   initialSource?: EepromLaunchSource;
@@ -103,7 +99,7 @@ interface Props {
   status: WorkbenchStatus;
   progress?: EepromProgressState;
   autoResetEsc: boolean;
-  onFlashStart: () => void;
+  onFlashStart: (position: number) => void;
   setProgress: (value?: EepromProgressState) => void;
   requestState: RequestSlaveState;
   stateRequestBlocked: boolean;
@@ -148,10 +144,15 @@ export function writtenConfigData(draft: number[], original: number[]) {
 }
 
 // The byte rows show each source as it is; the table compares the values that would be written.
-export function ConfigDataComparison({ current, xml, written = [], notice, unsaved, children }: {
+export function ConfigDataComparison({ current, xml, written = [], notice, unsaved, children, alias }: {
   current: ReturnType<typeof normalizeConfigData>; xml?: ReturnType<typeof normalizeConfigData>; written?: number[];
-  notice?: string; unsaved?: boolean; children?: ReactNode;
+  notice?: string; unsaved?: boolean; children?: ReactNode; alias?: number;
 }) {
+  if (alias !== undefined) {
+    written = [...written];
+    written[8] = alias & 0xff;
+    written[9] = alias >> 8;
+  }
   const actual = current.bytes ?? [];
   const described = xml ? written : actual;
   const pdi = described[0];
@@ -163,7 +164,7 @@ export function ConfigDataComparison({ current, xml, written = [], notice, unsav
     ["SYNC / LATCH 配置", "0x0151", actual[3], written[3], hexByte],
     ["SYNC 脉宽", "0x0982", configWord(actual, 4), configWord(written, 4), hexWord, pulse === undefined ? "" : pulse === 0 ? "ACK 模式" : `${pulse / 100} µs`],
     ["PDI 扩展配置", "0x0152", configWord(actual, 6), configWord(written, 6), hexWord],
-    ["站别名", "0x0012", configWord(actual, 8), configWord(written, 8), hexWord],
+    ["站别名", "0x0012", configWord(actual, 8), configWord(written, 8), hexWord, alias !== undefined ? "保留从站原来的" : ""],
     // Reserved bytes have no register; list them only when they would change.
     ...[10, 12].map(offset => ["保留字节", `${offset}–${offset + 1}`, configWord(actual, offset), configWord(written, offset), hexWord] as const)
       .filter(([, , value, target]) => value !== undefined && target !== undefined && value !== target),
@@ -185,7 +186,7 @@ export function ConfigDataComparison({ current, xml, written = [], notice, unsav
       </div>
       <div className="quick-flash-raw">
         <span>XML{xml?.bytes && ` · ${xml.bytes.length} B`}{unsaved && <span className="state-tag eeprom-unsaved" data-tone="warn"><span className="led" />未保存</span>}</span>
-        {children ?? <Box sx={{ pl: "10px" }}>—</Box>}
+        {children ?? <Box sx={{ pl: "10px" }}>{xml?.formatted ? <span className="mono">{xml.formatted}</span> : "—"}</Box>}
       </div>
     </Box>
     <table className="quick-flash-table">
@@ -202,7 +203,7 @@ export function ConfigDataComparison({ current, xml, written = [], notice, unsav
   </Card>;
 }
 
-export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSource, onInitialSourceConsumed, onBusyChange, status, progress, autoResetEsc, onFlashStart, setProgress, requestState, stateRequestBlocked, onClose, onOpenDetails }: Props) {
+export function QuickEepromFlashDialog({ open, batchMode, onBatchMode, slave, onSelectSlave, initialSource, onInitialSourceConsumed, onBusyChange, status, progress, autoResetEsc, onFlashStart, setProgress, requestState, stateRequestBlocked, onClose, onOpenDetails }: Props) {
   const [tab, setTab] = useState<0 | 1>(() => loadQuickFlashTab());
   const [query, setQuery] = useState("");
   const [visibleCount, setVisibleCount] = useState(50);
@@ -238,7 +239,13 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
   const { inCycle, error: stateError, switchToSafeOp } = useEepromSafeOp(status, position, requestState, open);
   const parsedConfig = normalizeConfigData(configData);
   const operationInProgress = Boolean(progress?.operation?.startsWith("eeprom") && progress.percent < 100);
-  useEffect(() => onBusyChange(operationInProgress || configSaving), [operationInProgress, configSaving, onBusyChange]);
+  const batch = useBatchFlash({
+    open, active: batchMode, status, slave, progress, setProgress, onFlashStart, requestState, stateRequestBlocked,
+    onSuccess: entry => setHistory(current => saveFlashHistory(entry, window.localStorage, current)),
+    onClose: () => handleClose(),
+  });
+  const sourceLocked = operationInProgress || configSaving || (batchMode && batch.locked);
+  useEffect(() => onBusyChange(sourceLocked), [sourceLocked, onBusyChange]);
   const contextKey = `${status.host_generation}:${status.session_id}:${slaveKey(slave)}`;
   const contextRef = useRef(contextKey);
   contextRef.current = contextKey;
@@ -285,13 +292,7 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
       const document = await bridgeRequest<EsiResult>("esi_load", { path }, { history: record, position: slave?.position });
       if (loadRequestRef.current !== loadId || contextRef.current !== context) return;
       writeRecentEsi([document.path, ...loadRecentEsi()]);
-      const matches = slave?.identity_valid !== false && slave ? document.devices.map((device, index) =>
-        document.vendor_id === slave.identity.vendor_id
-        && device.product_code === slave.identity.product_code
-        && Number(device.revision ?? device.revision_number ?? 0) === slave.identity.revision
-        ? index : -1).filter((index) => index >= 0) : [];
-      const selectedOrdinal = preferredOrdinal !== undefined && document.devices[preferredOrdinal]
-        ? preferredOrdinal : matches.length === 1 ? matches[0] : document.devices.length === 1 ? 0 : -1;
+      const selectedOrdinal = selectDeviceOrdinal(document, slave, preferredOrdinal);
       const original = deviceConfigData(document.devices[selectedOrdinal]);
       const effective = normalizeConfigData(overrideConfig ?? original).formatted ?? original;
       sourceRequestRef.current = { path: document.path, ordinal: selectedOrdinal >= 0 ? selectedOrdinal : undefined, configData: effective };
@@ -378,7 +379,7 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
 
   useEffect(() => {
     const headerId = ++headerRequest.current;
-    if (!open) return;
+    if (!open || batchMode) return;
     setHeaderStale(false);
     setHeader(undefined);
     setHeaderError("");
@@ -386,7 +387,7 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
     void bridgeRequest<EepromHeader>("eeprom_header", { position })
       .then(value => { if (headerId === headerRequest.current) setHeader(value); })
       .catch(error => { if (headerId === headerRequest.current) setHeaderError(error instanceof BridgeRequestError ? error.message : "无法读取从站当前配置"); });
-  }, [contextKey, open, position, inCycle]);
+  }, [contextKey, open, position, inCycle, batchMode]);
 
   const loadLibrary = useCallback(async (refresh = false) => {
     const request = ++libraryRequestRef.current;
@@ -413,11 +414,11 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
   }, [open, initialSource, status.host_generation, operationInProgress, configSaving, loadFile, onInitialSourceConsumed]);
 
   useEffect(() => {
-    if (!open || configSaving || !esi || ordinal < 0 || !parsedConfig.formatted || parsedConfig.formatted === generatedConfigRef.current) return;
+    if (!open || batchMode || configSaving || !esi || ordinal < 0 || !parsedConfig.formatted || parsedConfig.formatted === generatedConfigRef.current) return;
     setTarget(undefined);
     const timer = window.setTimeout(() => void generate(esi, ordinal, parsedConfig.formatted!, true), 250);
     return () => window.clearTimeout(timer);
-  }, [configData, configSaving, esi, generate, open, ordinal, parsedConfig.formatted]);
+  }, [configData, configSaving, esi, generate, open, ordinal, parsedConfig.formatted, batchMode]);
 
   // Save the selected Device's draft to XML and rebuild its target from the saved source.
   const saveConfigToFile = async () => {
@@ -447,9 +448,10 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
     }
   };
 
+  const selectFile = batchMode ? batch.loadXml : loadFile;
   const chooseFile = async () => {
-    const path = await pickFile(["xml", "bin"]);
-    if (path) await loadFile(path);
+    const path = await pickFile(batchMode ? ["xml"] : ["xml", "bin"]);
+    if (path) await selectFile(path);
   };
 
   useEffect(() => {
@@ -459,15 +461,16 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
     let dispose: (() => void) | undefined;
     void onFileDrop((paths) => {
       const source = paths.find((path) => /\.(xml|bin)$/i.test(path));
-      if (source && !operationInProgress && !configSaving) void loadFile(source);
-    }, hovering => setDragOver(hovering && !operationInProgress && !configSaving)).then((value) => { if (cancelled) value(); else dispose = value; });
+      if (source && !sourceLocked) void selectFile(source);
+    }, hovering => setDragOver(hovering && !sourceLocked)).then((value) => { if (cancelled) value(); else dispose = value; });
     return () => { cancelled = true; dispose?.(); };
-  }, [loadFile, open, operationInProgress, configSaving]);
+  }, [selectFile, open, sourceLocked]);
 
   const search = useDeferredValue(query).trim().toLowerCase();
-  const historySearch = useMemo(() => history.map(item => ({ item, text: `${item.path} ${item.deviceName} ${item.productCode.toString(16)} ${item.effectiveConfigData}`.toLowerCase() })), [history]);
+  const visibleHistory = useMemo(() => batchMode ? history.filter(item => /\.xml$/i.test(item.path)) : history, [history, batchMode]);
+  const historySearch = useMemo(() => visibleHistory.map(item => ({ item, text: `${item.path} ${item.deviceName} ${item.productCode.toString(16)} ${item.effectiveConfigData}`.toLowerCase() })), [visibleHistory]);
   const filteredHistory = useMemo(() => historySearch.filter(entry => entry.text.includes(search)).map(entry => entry.item), [historySearch, search]);
-  const fixedEntries = useMemo(() => fixedEsiEntries(fixedState, library.entries), [fixedState, library.entries]);
+  const fixedEntries = useMemo(() => fixedEsiEntries(fixedState, library.entries).filter(item => !batchMode || /\.xml$/i.test(item.path)), [fixedState, library.entries, batchMode]);
   const libraryIcons = useMemo(() => new Map(library.entries.map(entry => [fixedEsiKey(entry), entry.icon])), [library.entries]);
   const librarySearch = useMemo(() => fixedEntries.map(item => ({ item, text: `${item.path} ${item.type_name} ${item.device_name} ${item.product_code.toString(16)} ${item.config_data}`.toLowerCase() })), [fixedEntries]);
   const filteredLibrary = useMemo(() => librarySearch.filter(entry => entry.text.includes(search)).map(entry => entry.item), [librarySearch, search]);
@@ -495,7 +498,7 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
     setResult(undefined);
     setProgress({ operation: "eeprom-flash", stage: "准备", completed: 0, total: 100, percent: 0, detail: "准备写入与完整回读", tone: "info", cancellable: true });
     try {
-      onFlashStart();
+      onFlashStart(slave.position);
       const headerId = ++headerRequest.current;
       setHeader(undefined);
       setHeaderError("");
@@ -586,7 +589,7 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
     const loadedIcon = esi && sameEepromSource(esi, item) ? esi.devices[itemOrdinal]?.icon : undefined;
     const icon = binary ? undefined : itemIcon || loadedIcon || libraryIcons.get(fixedEsiKey(item));
     const byteSize = recent ? (item as FlashHistoryEntry).byteSize : (item as LibraryEntry).byte_size;
-    const selected = Boolean((bin || esi) && sameEepromSource({ path: bin?.path ?? esi!.path }, item));
+    const selected = !batchMode && Boolean((bin || esi) && sameEepromSource({ path: bin?.path ?? esi!.path }, item));
     const inFixedList = fixedIndex.byPath.has(sourcePathKey(item));
     // Equal filenames at different locations remain distinct and display their paths.
     const showPath = displayedIndex.duplicateNames.has(fileName(path).toLowerCase());
@@ -595,8 +598,8 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
       <ListItemButton
         disableRipple={false}
         selected={selected}
-        disabled={operationInProgress || configSaving}
-        onClick={() => void loadFile(path, itemOrdinal)}
+        disabled={sourceLocked}
+        onClick={() => void selectFile(path, batchMode && recent ? undefined : itemOrdinal)}
         onDoubleClick={() => void openXmlLocation(path)}
         title={`${path}\n双击打开文件位置`}
         sx={{ alignItems: "flex-start", gap: 1, borderRadius: 1, p: "8px 33px 8px 11px", "& > .esi-icon": { mt: "3px" } }}
@@ -611,7 +614,7 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
         {recent && <Tooltip title="删除记录（不删除文件）"><span className="eeprom-hover-action"><IconButton size="small" disabled={operationInProgress || configSaving} aria-label={`删除记录 ${fileName(path)}`} onClick={() => setHistory(current => removeFlashHistory(item, current))}><TrashIcon sx={{ fontSize: 17 }} /></IconButton></span></Tooltip>}
       </Stack>
     </Box>;
-  }, [bin?.path, esi, fixedIndex, libraryIcons, displayedIndex, operationInProgress, configSaving, loadFile, openXmlLocation, favoriteHistory, removeFixed]);
+  }, [bin?.path, esi, fixedIndex, libraryIcons, displayedIndex, operationInProgress, configSaving, sourceLocked, selectFile, batchMode, openXmlLocation, favoriteHistory, removeFixed]);
 
   // Reuse row elements while only telemetry changes, and mount long lists in batches.
   const sourceRows = useMemo(() => tab === 0 ? filteredHistory.map(item => renderSource(item, true))
@@ -622,8 +625,8 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
     await loadLibrary(true);
   };
 
-  const handleClose = (_event?: object, reason?: "backdropClick" | "escapeKeyDown") => {
-    if (operationInProgress || configSaving || reason === "backdropClick" && operationInProgress) return;
+  const handleClose = () => {
+    if (sourceLocked) return;
     saveQuickFlashTab(tab);
     openedContextRef.current = "";
     onClose();
@@ -637,15 +640,21 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
         : header.sii_error ? `EEPROM 内容${header.crc_valid ? "无效" : "校验错误"}，可重新烧录` : undefined;
 
   // Inert while it fades out, so the flash button cannot be hit any more.
-  return <Dialog open={open} onClose={handleClose} fullWidth maxWidth="lg" disableEscapeKeyDown={operationInProgress || configSaving}
+  return <Dialog open={open} onClose={handleClose} fullWidth maxWidth="lg" disableEscapeKeyDown={sourceLocked}
+    onTransitionExited={() => onBatchMode(false)}
     PaperProps={{ inert: !open, sx: { m: "28px", width: 1080, maxWidth: "calc(100vw - 56px)", height: 780, maxHeight: "calc(100vh - 56px)", borderRadius: 1.5, overflow: "hidden", outline: dragOver ? "2px solid var(--bc-action)" : undefined } }}>
-    <DialogTitle sx={{ py: 1.35, px: 2 }}>快速烧录 EEPROM</DialogTitle>
+    <DialogTitle sx={{ py: 1.35, px: 2 }}><Stack direction="row" alignItems="center" justifyContent="space-between">快速烧录 EEPROM
+      {status.slaves.length >= 2 && <ToggleButtonGroup exclusive value={batchMode ? "batch" : "one"} disabled={sourceLocked}
+        onChange={(_, value) => { if (value) onBatchMode(value === "batch"); }}>
+        <ToggleButton value="one">单个</ToggleButton><ToggleButton value="batch">批量</ToggleButton>
+      </ToggleButtonGroup>}
+    </Stack></DialogTitle>
     <Divider />
     <DialogContent sx={{ p: 0, overflow: "hidden" }}>
       <Box sx={{ display: "grid", gridTemplateColumns: "314px minmax(0, 1fr)", height: "100%", minHeight: 0 }}>
         <Box sx={{ borderRight: 1, borderColor: "divider", display: "flex", flexDirection: "column", minHeight: 0, bgcolor: "var(--bc-well)" }}>
           <Tabs value={tab} onChange={(_, value: 0 | 1) => { setTab(value); saveQuickFlashTab(value); }} variant="fullWidth" sx={{ m: 1, flexShrink: 0 }}>
-            <Tab disableRipple={false} icon={<HistoryIcon sx={{ fontSize: 18 }} />} iconPosition="start" label={`最近烧录 ${history.length || ""}`} />
+            <Tab disableRipple={false} icon={<HistoryIcon sx={{ fontSize: 18 }} />} iconPosition="start" label={`最近烧录 ${visibleHistory.length || ""}`} />
             <Tab disableRipple={false} icon={<StarIcon sx={{ fontSize: 18 }} />} iconPosition="start" label={`收藏列表 ${fixedEntries.length || ""}`} />
           </Tabs>
           <Box sx={{ px: 1, pb: 1 }}><TextField fullWidth size="small" placeholder="搜索文件、设备型号、Product Code" value={query} onChange={(event) => setQuery(event.target.value)} InputProps={{ startAdornment: searchIcon }} sx={{ "& .MuiInputBase-input": { py: 0.8, fontSize: 12.5 } }} /></Box>
@@ -653,17 +662,20 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
           <List dense sx={{ px: 1, pb: 2.5, overflow: "auto", flex: 1, maskImage: "linear-gradient(to bottom, #000 calc(100% - 20px), transparent)" }}>
             {sourceRows}
             {tab === 1 && filteredLibrary.length > visibleCount && <Button fullWidth size="small" onClick={() => setVisibleCount(count => count + 50)}>显示更多（{visibleCount} / {filteredLibrary.length}）</Button>}
-            {tab === 0 && filteredHistory.length === 0 && <Box sx={{ py: 7, px: 2, textAlign: "center", color: "text.secondary" }}><HistoryIcon sx={{ opacity: 0.3, fontSize: 38 }} /><Typography fontWeight={600}>{search && history.length ? "没有匹配的文件" : "暂无最近烧录"}</Typography><Typography variant="caption">成功烧录后保留最近 {FLASH_HISTORY_LIMIT} 个文件，同一路径只显示最新记录</Typography></Box>}
+            {tab === 0 && filteredHistory.length === 0 && <Box sx={{ py: 7, px: 2, textAlign: "center", color: "text.secondary" }}><HistoryIcon sx={{ opacity: 0.3, fontSize: 38 }} /><Typography fontWeight={600}>{search && visibleHistory.length ? "没有匹配的文件" : "暂无最近烧录"}</Typography><Typography variant="caption">成功烧录后保留最近 {FLASH_HISTORY_LIMIT} 个文件，同一路径只显示最新记录</Typography></Box>}
             {tab === 1 && filteredLibrary.length === 0 && <Box sx={{ py: 7, px: 2, textAlign: "center", color: "text.secondary" }}><StarIcon sx={{ opacity: 0.3, fontSize: 38 }} /><Typography fontWeight={600}>{search && fixedEntries.length ? "没有匹配的文件" : "收藏列表为空"}</Typography><Typography variant="caption">{library.directory || "未找到收藏目录"}</Typography></Box>}
           </List>
           {library.errors.length > 0 && tab === 1 && <Alert severity="warning" sx={{ m: 1, mt: 0 }}>{library.errors.length} 个文件无法加载</Alert>}
           <Box sx={{ p: 1 }}>
-            <Stack direction="row" gap={0.5}><Button fullWidth size="small" variant="outlined" disableRipple={false} startIcon={<FolderOpenIcon />} disabled={operationInProgress || configSaving} onClick={chooseFile}>选择 XML/BIN</Button><Tooltip title="刷新收藏列表"><span><IconButton size="small" sx={{ width: 30, height: 30, border: "1px solid var(--bc-line-strong)", bgcolor: "background.paper" }} aria-label="刷新收藏列表" disabled={operationInProgress || configSaving} onClick={() => void refreshLibrary()}><RefreshIcon sx={{ fontSize: 17 }} /></IconButton></span></Tooltip></Stack>
-            <Typography variant="caption" color={dragOver ? "var(--bc-action)" : "text.secondary"} display="block" textAlign="center" aria-live="polite" sx={{ mt: 0.5 }}>{operationInProgress || configSaving ? "操作进行中，不可切换文件" : dragOver ? "松开以加载 XML/BIN" : "也可将 XML/BIN 拖入此窗口"}</Typography>
+            <Stack direction="row" gap={0.5}><Button fullWidth size="small" variant="outlined" disableRipple={false} startIcon={<FolderOpenIcon />} disabled={sourceLocked} onClick={chooseFile}>{batchMode ? "选择 XML" : "选择 XML/BIN"}</Button><Tooltip title="刷新收藏列表"><span><IconButton size="small" sx={{ width: 30, height: 30, border: "1px solid var(--bc-line-strong)", bgcolor: "background.paper" }} aria-label="刷新收藏列表" disabled={sourceLocked} onClick={() => void refreshLibrary()}><RefreshIcon sx={{ fontSize: 17 }} /></IconButton></span></Tooltip></Stack>
+            <Typography variant="caption" color={dragOver ? "var(--bc-action)" : "text.secondary"} display="block" textAlign="center" aria-live="polite" sx={{ mt: 0.5 }}>{sourceLocked ? "操作进行中，不可切换文件" : dragOver ? (batchMode ? "松开以加载 XML" : "松开以加载 XML/BIN") : batchMode ? "也可将 XML 拖入此窗口" : "也可将 XML/BIN 拖入此窗口"}</Typography>
           </Box>
         </Box>
 
-        <div className="quick-flash">
+        {batchMode ? <div className="quick-flash">
+          {batch.content}
+          {batch.comparison && <ConfigDataComparison {...batch.comparison} written={writtenConfigData(batch.comparison.xml.bytes ?? [], [])} />}
+        </div> : <div className="quick-flash">
           {progress && operationInProgress && <Box sx={{ px: 1.5, py: 0.5, borderRadius: 1, bgcolor: "var(--bc-selected)", border: 1, borderColor: "var(--bc-line)" }}>
             <Stack direction="row" alignItems="center" gap={2}>
               <Typography fontWeight={600}>{progress.stage}</Typography>
@@ -738,11 +750,11 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
               <Button size="small" sx={{ flexShrink: 0, pr: 0 }} startIcon={configSaving ? <CircularProgress size={14} color="inherit" /> : <SaveIcon />} disabled={operationInProgress || configSaving || loading || ordinal < 0 || Boolean(parsedConfig.error) || parsedConfig.formatted === originalConfigData} onClick={() => void saveConfigToFile()}>保存到 XML</Button>
             </Stack> : null}
           </ConfigDataComparison>}
-        </div>
+        </div>}
       </Box>
     </DialogContent>
     <Divider />
-    <DialogActions sx={{ px: 2, py: 1, justifyContent: "space-between" }}>
+    {batchMode ? batch.actions : <DialogActions sx={{ px: 2, py: 1, justifyContent: "space-between" }}>
       <Tooltip title={!bin && !esi && !loading ? "请先选择 XML/BIN 文件" : ""}><span>
         <Button className="text-action-start" disabled={(!bin && (!esi || ordinal < 0 || (Boolean(parsedConfig.error) && configData !== originalConfigData))) || operationInProgress || loading || configSaving} onClick={() => onOpenDetails({ path: bin?.path ?? esi!.path, ordinal: bin ? -1 : ordinal, configData: bin ? "" : configData })}>进入 EEPROM 详情</Button>
       </span></Tooltip>
@@ -751,6 +763,6 @@ export function QuickEepromFlashDialog({ open, slave, onSelectSlave, initialSour
         {switchToSafeOp && <Button size="small" variant="outlined" className="quick-flash-safeop" disabled={stateRequestBlocked || operationInProgress || configSaving} onClick={switchToSafeOp}>切换到 SAFEOP</Button>}
         <Button disabled={operationInProgress || configSaving} onClick={() => handleClose()}>取消</Button><Button variant="contained" disableRipple={false} startIcon={operationInProgress ? <CircularProgress size={16} color="inherit" /> : <ChipIcon />} disabled={Boolean(blocker)} onClick={flash}>烧录</Button>
       </Stack>
-    </DialogActions>
+    </DialogActions>}
   </Dialog>;
 }

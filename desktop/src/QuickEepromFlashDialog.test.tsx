@@ -9,6 +9,14 @@ const current = normalizeConfigData("05 0E 03 44 10 27 00 00 00 00 00 00 00 00")
 const written = (draft: string, original = draft) => writtenConfigData(normalizeConfigData(draft).bytes!, normalizeConfigData(original).bytes!);
 
 describe("quick flash ConfigData comparison", () => {
+  it("uses the retained station alias instead of the XML value, including alias zero", () => {
+    const xml = normalizeConfigData("05 0E 03 44 10 27 00 00 11 00");
+    const html = renderToStaticMarkup(<ConfigDataComparison current={current} xml={xml} written={written(xml.formatted!)} alias={0} />);
+    expect(html).toContain("保留从站原来的");
+    expect(html).toContain("一致");
+    expect(html).not.toContain("0x0011");
+  });
+
   it("compares seven fields while showing each source's original length", () => {
     const xml = normalizeConfigData("05 0E 03 44 10 27 00 00 00 00");
     const html = renderToStaticMarkup(<ConfigDataComparison current={current} xml={xml} written={written("05 0E 03 44 10 27 00 00 00 00")} />);
