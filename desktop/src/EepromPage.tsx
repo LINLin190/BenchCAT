@@ -37,7 +37,7 @@ import type { ImageSnapshot } from "./eepromViewModel";
 import { BridgeRequestError, bridgeRequest, onFileDrop, pickDirectory, pickFile, revealPath } from "./api";
 import {
   decodeConfigData,
-  resetCycleBlocker, flashProblem,
+  resetCycleBlocker, flashDoneText, flashProblem,
   isBinFile,
   loadRecentEsi,
   normalizeConfigData,
@@ -46,7 +46,7 @@ import {
   type EepromBinTarget,
   type FixedEsiEntry,
 } from "./eepromConfig";
-import { useEepromSafeOp, type EepromDetailSelection, type EepromProgressState, type RequestSlaveState } from "./QuickEepromFlashDialog";
+import { FlashSteps, useEepromSafeOp, type EepromDetailSelection, type EepromProgressState, type RequestSlaveState } from "./QuickEepromFlashDialog";
 import type { EsiDevice, SlaveInfo, WorkbenchStatus } from "./types";
 import { hex } from "./types";
 import { EmptyState, EsiIcon, TargetIdentity, esiDeviceDisplayName, esiDeviceSelectionLabel, slaveDisplayName, slaveIdentityKey } from "./pageShared";
@@ -346,7 +346,7 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
       if (contextRef.current === context && loadRequestRef.current === requestId) setConfigSaving(false);
     }
   };
-  const operation = async <T,>(fn: () => Promise<T>, success: string, failure = "操作失败", resetRequested = true): Promise<T | undefined> => {
+  const operation = async <T,>(fn: () => Promise<T>, success: string, failure = "操作失败"): Promise<T | undefined> => {
     if (["eeprom_read", "eeprom_backup", "eeprom_flash", "eeprom_restore"].some((method) => operationStore.active(method))) return undefined;
     setOperationResult(undefined);
     setProgress({ operation: "eeprom", stage: "准备", completed: 0, total: 100, percent: 0, detail: "正在检查操作条件", tone: "info", cancellable: true });
@@ -363,7 +363,7 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
         }
         const problem = flashProblem(flashPayload.result);
         const title = problem || success;
-        const tone = problem || !resetRequested ? "warning" : "success";
+        const tone = problem ? "warning" : "success";
         setProgress({ operation: "eeprom", stage: title, completed: 100, total: 100, percent: 100, detail: title, tone });
         setOperationResult({ title, severity: tone, payload: flashPayload });
       } else if ((value as Partial<EepromReadResult> | undefined)?.sii_valid === false && (value as EepromReadResult).size === slave?.eeprom_capacity) {
@@ -419,8 +419,8 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
     // A write attempt can change bytes even when it fails; discard the old read snapshot.
     return operation(() => {
       setReadResult(undefined);
-      return bridgeRequest<EepromFlashPayload>("eeprom_flash", { position: slave.position, target_id: flashTarget.target_id, auto_reset: autoResetEsc }, { file: bin?.path ?? esi?.path, device: bin ? "原始 BIN" : currentDevice ? esiDeviceDisplayName(currentDevice) : undefined, size: flashTarget.size, successText: "EEPROM 烧录完成" });
-    }, autoResetEsc ? "烧录完成" : "烧录完成（未复位 ESC）", "烧录失败", autoResetEsc);
+      return bridgeRequest<EepromFlashPayload>("eeprom_flash", { position: slave.position, target_id: flashTarget.target_id, auto_reset: autoResetEsc }, { file: bin?.path ?? esi?.path, device: bin ? "原始 BIN" : currentDevice ? esiDeviceDisplayName(currentDevice) : undefined, size: flashTarget.size, successText: `EEPROM ${flashDoneText(autoResetEsc)}` });
+    }, flashDoneText(autoResetEsc), "烧录失败");
   };
 
   // Prefer a complete read snapshot; shorter reads cannot describe the configuration area.
@@ -514,7 +514,8 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
       </Box>
 
       {showOperationStatus && <Stack spacing={1} sx={{ flexShrink: 0 }}>
-        {activeProgress && <Stack direction="row" alignItems="center" gap={1}><Typography variant="caption" sx={{ minWidth: 120 }}>{progress.stage}</Typography><LinearProgress variant="determinate" value={progress.percent} sx={{ flex: 1 }} /><Typography variant="caption" className="mono">{progress.percent}%</Typography><Typography variant="caption" color="text.secondary" noWrap title={progress.detail} sx={{ maxWidth: "45%" }}>{progress.detail}</Typography>{progress.cancellable !== false && <Button size="small" onClick={() => void run(() => bridgeRequest("cancel"))}>取消</Button>}</Stack>}
+        {activeProgress && <Stack direction="row" alignItems="center" gap={1}>{progress.operation === "eeprom-flash" && flashTarget ? <FlashSteps progress={progress} size={flashTarget.size} autoReset={autoResetEsc} />
+          : <Typography variant="caption" sx={{ minWidth: 120 }}>{progress.stage}</Typography>}<LinearProgress variant="determinate" value={progress.percent} sx={{ flex: 1 }} /><Typography variant="caption" className="mono">{progress.percent}%</Typography><Typography variant="caption" color="text.secondary" noWrap title={progress.detail} sx={{ maxWidth: "45%" }}>{progress.detail}</Typography>{progress.cancellable !== false && <Button size="small" onClick={() => void run(() => bridgeRequest("cancel"))}>取消</Button>}</Stack>}
         {!operationInProgress && backupPath && <Button size="small" sx={{ alignSelf: "flex-start" }} title={backupPath} onClick={() => void run(() => revealPath(backupPath))}>打开导出位置</Button>}
         {!operationInProgress && operationResult && <Alert severity={operationResult.severity} sx={{ py: 0 }} action={<Button size="small" color="inherit" onClick={() => setDetailsOpen(true)}>详情</Button>}>{operationResult.title}{operationResult.error ? `：${operationResult.error}` : ""}</Alert>}
       </Stack>}

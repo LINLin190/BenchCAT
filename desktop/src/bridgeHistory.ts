@@ -256,8 +256,8 @@ export function createHistoryRequest(method: string, params: Data, before?: Work
       } else if (["eeprom_flash", "eeprom_restore"].includes(method)) {
         const flash = object(value.result), comparison = object(flash.comparison);
         const problem = value.success === false ? "回读不一致，请重新烧录" : flashProblem(flash);
-        if (problem || params.auto_reset === false) {
-          record({ result: value.success === false ? "error" : "warning", text: value.success === false ? `${subject}失败` : problem || "烧录完成（未复位 ESC）",
+        if (problem) {
+          record({ result: value.success === false ? "error" : "warning", text: value.success === false ? `${subject}失败` : problem,
             reason: value.success === false ? problem : undefined,
             details: [value.success === false ? textOf(flash.image_verification) : "", textOf(flash.reload_error), comparison.equal === false ? `差异 ${comparison.differing_bytes} B；首个差异地址 ${comparison.first_difference == null ? "—" : hex(Number(comparison.first_difference), 5)}` : ""].filter(Boolean) });
           return;

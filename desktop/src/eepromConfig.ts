@@ -3,6 +3,9 @@ export function resetCycleBlocker(positions: number[] | null | undefined, positi
   return others?.length ? `从站 ${others.join("、")} 正在周期通信，请先停止周期通信，或关闭“烧录后复位 ESC”` : "";
 }
 
+/** The written configuration only takes effect once the ESC loads it again. */
+export const flashDoneText = (autoReset: boolean) => autoReset ? "烧录完成" : "烧录完成，重启从站后生效";
+
 /** What still needs attention after the written bytes were read back correctly. */
 export function flashProblem(result: { rediscovered?: boolean | null; reload_verified?: boolean | null; sii_valid?: boolean }) {
   return result.rediscovered === false ? "烧录完成，但复位后没有找到从站，请给从站断电重启"

@@ -10,7 +10,7 @@ import {
 } from "./lineIcons";
 import { BridgeRequestError, bridgeRequest, onFileDrop, pickFile, revealPath } from "./api";
 import {
-  addFixedEsiEntry, flashProblem, resetCycleBlocker, fixedEsiEntries, fixedEsiKey, hexByte, hexWord, loadFixedEsiState, loadFlashHistory,
+  addFixedEsiEntry, flashDoneText, flashProblem, resetCycleBlocker, fixedEsiEntries, fixedEsiKey, hexByte, hexWord, loadFixedEsiState, loadFlashHistory,
   loadQuickFlashTab, loadRecentEsi, normalizeConfigData, removeFixedEsiEntry, removeFlashHistory, sameEepromSource, saveFixedEsiState, saveFlashHistory, saveQuickFlashTab, writeRecentEsi,
   FLASH_HISTORY_LIMIT, eepromSourceIndex, isBinFile, pdiMeaning, sourcePathKey,
   type EepromBinTarget, type FixedEsiEntry, type FixedEsiState, type FlashHistoryEntry,
@@ -25,7 +25,24 @@ import { selectDeviceOrdinal, type EsiResult } from "./batchFlashModel";
 export interface EepromProgressState extends OperationProgress {
   percent: number;
   batchPosition?: number;
+  /** Backend stage key; `stage` holds the text shown to the user. */
+  phase?: string;
   tone?: "error" | "success" | "info" | "warning";
+}
+
+const FLASH_STEPS = { "write-verify": "写入", "full-verify": "回读校验", reset: "复位 ESC", "reload-verify": "核对" };
+
+/** All programming steps in order: finished, current with its byte count, and still to come. */
+export function FlashSteps({ progress, size, autoReset }: { progress: EepromProgressState; size: number; autoReset: boolean }) {
+  const steps = Object.entries(FLASH_STEPS).slice(0, autoReset ? 4 : 2);
+  const current = Math.max(0, steps.findIndex(([phase]) => phase === progress.phase));
+  // The write step counts 16-bit words.
+  const bytes = Math.min(size, progress.phase === "write-verify" ? progress.completed * 2 : progress.completed);
+  return <div className="flash-steps">{steps.map(([phase, label], index) => {
+    const tone = index < current ? "ok" : index === current ? "busy" : undefined;
+    const amount = phase === "reset" || !tone ? "" : tone === "ok" ? `${size} B` : `${bytes} / ${size} B`;
+    return <span key={phase} data-tone={tone}><i className="led" data-tone={tone} />{label}{amount && <span className="mono">{amount}</span>}</span>;
+  })}</div>;
 }
 
 export interface TargetResult {
@@ -480,7 +497,7 @@ export function QuickEepromFlashDialog({ open, batchMode, onBatchMode, slave, on
 
   // The reset switch is only on the EEPROM page.
   const resetBlocker = autoResetEsc && resetCycleBlocker(status.cycle_positions, slave?.position) && "请先停止周期通信，或到 EEPROM 页关闭“烧录后复位 ESC”";
-  const blocker = operationInProgress ? "EEPROM 操作正在执行"
+  const blocker = operationInProgress ? progress?.operation === "eeprom-flash" ? "烧录时不要断开从站电源" : "EEPROM 操作正在执行"
     : configSaving ? "正在修改 XML 文件"
     : inCycle ? (switchToSafeOp ? `从站 ${position} ${slave?.state === 8 ? "处于 OP" : "正在周期通信"}，不能烧录` : "周期通信运行中，请先停止")
       : resetBlocker || (!slave ? status.slaves.length ? "请选择从站" : "没有从站，请先扫描"
@@ -491,6 +508,8 @@ export function QuickEepromFlashDialog({ open, batchMode, onBatchMode, slave, on
                 : esi && parsedConfig.error ? parsedConfig.error
                   : !flashTarget || targetContextRef.current !== contextKey ? "正在准备烧录目标"
                     : "");
+
+  const flashed = result?.severity === "success";
 
   // Both file formats share one programming command and one history list.
   const flash = async () => {
@@ -503,7 +522,7 @@ export function QuickEepromFlashDialog({ open, batchMode, onBatchMode, slave, on
       setHeader(undefined);
       setHeaderError("");
       setHeaderStale(true);
-      const payload = await bridgeRequest<FlashPayload>("eeprom_flash", { position: slave.position, target_id: flashTarget.target_id, auto_reset: autoResetEsc }, { file: bin?.path ?? esi?.path, device: bin ? "原始 BIN" : deviceDisplayName(currentDevice), size: flashTarget.size, successText: "EEPROM 烧录完成" });
+      const payload = await bridgeRequest<FlashPayload>("eeprom_flash", { position: slave.position, target_id: flashTarget.target_id, auto_reset: autoResetEsc }, { file: bin?.path ?? esi?.path, device: bin ? "原始 BIN" : deviceDisplayName(currentDevice), size: flashTarget.size, successText: `EEPROM ${flashDoneText(autoResetEsc)}` });
       if (!payload.success) {
         const text = "烧录失败：回读不一致，请重新烧录";
         setResult({ severity: "error", text });
@@ -532,8 +551,8 @@ export function QuickEepromFlashDialog({ open, batchMode, onBatchMode, slave, on
           .catch(() => { if (headerId === headerRequest.current && contextRef.current === contextKey) setHeaderError("无法读取设备当前配置"); });
       }
       const problem = flashProblem(payload.result);
-      const text = problem || (autoResetEsc ? "烧录完成" : "烧录完成（未复位 ESC）");
-      const severity = problem || !autoResetEsc ? "warning" : "success";
+      const text = problem || flashDoneText(autoResetEsc);
+      const severity = problem ? "warning" : "success";
       setResult({ severity, text });
       setProgress({ operation: "eeprom-flash", stage: "烧录完成", completed: 100, total: 100, percent: 100, detail: text, tone: severity, cancellable: false });
     } catch (error) {
@@ -678,8 +697,10 @@ export function QuickEepromFlashDialog({ open, batchMode, onBatchMode, slave, on
         </div> : <div className="quick-flash">
           {progress && operationInProgress && <Box sx={{ px: 1.5, py: 0.5, borderRadius: 1, bgcolor: "var(--bc-selected)", border: 1, borderColor: "var(--bc-line)" }}>
             <Stack direction="row" alignItems="center" gap={2}>
-              <Typography fontWeight={600}>{progress.stage}</Typography>
-              <Typography variant="caption" color="text.secondary" sx={{ flex: 1 }}>{progress.detail}</Typography>
+              {progress.operation === "eeprom-flash" && flashTarget ? <FlashSteps progress={progress} size={flashTarget.size} autoReset={autoResetEsc} /> : <>
+                <Typography fontWeight={600}>{progress.stage}</Typography>
+                <Typography variant="caption" color="text.secondary" sx={{ flex: 1 }}>{progress.detail}</Typography>
+              </>}
               <Typography className="mono" fontWeight={600}>{progress.percent}%</Typography>
             </Stack>
             <LinearProgress variant="determinate" value={progress.percent} sx={{ mt: 0.75 }} />
@@ -759,9 +780,9 @@ export function QuickEepromFlashDialog({ open, batchMode, onBatchMode, slave, on
         <Button className="text-action-start" disabled={(!bin && (!esi || ordinal < 0 || (Boolean(parsedConfig.error) && configData !== originalConfigData))) || operationInProgress || loading || configSaving} onClick={() => onOpenDetails({ path: bin?.path ?? esi!.path, ordinal: bin ? -1 : ordinal, configData: bin ? "" : configData })}>进入 EEPROM 详情</Button>
       </span></Tooltip>
       <Stack direction="row" gap={1} alignItems="center">
-        <Typography variant="caption" color="text.secondary" className={stateError && "failed-text"} role={stateError ? "alert" : undefined} sx={{ maxWidth: 420, textAlign: "right" }}>{stateError || blocker || (autoResetEsc ? "烧录后复位 ESC" : "烧录后不复位 ESC")}</Typography>
+        <Typography variant="caption" color="text.secondary" className={stateError && "failed-text"} role={stateError ? "alert" : undefined} sx={{ maxWidth: 420, textAlign: "right" }}>{stateError || blocker || (flashed ? "" : autoResetEsc ? "烧录后复位 ESC" : "烧录后需重启从站")}</Typography>
         {switchToSafeOp && <Button size="small" variant="outlined" className="quick-flash-safeop" disabled={stateRequestBlocked || operationInProgress || configSaving} onClick={switchToSafeOp}>切换到 SAFEOP</Button>}
-        <Button disabled={operationInProgress || configSaving} onClick={() => handleClose()}>取消</Button><Button variant="contained" disableRipple={false} startIcon={operationInProgress ? <CircularProgress size={16} color="inherit" /> : <ChipIcon />} disabled={Boolean(blocker)} onClick={flash}>烧录</Button>
+        <Button disabled={operationInProgress || configSaving} onClick={() => handleClose()}>{flashed ? "关闭" : "取消"}</Button><Button variant="contained" disableRipple={false} startIcon={operationInProgress ? <CircularProgress size={16} color="inherit" /> : <ChipIcon />} disabled={Boolean(blocker)} onClick={flash}>烧录</Button>
       </Stack>
     </DialogActions>}
   </Dialog>;

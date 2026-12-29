@@ -380,7 +380,7 @@ function QuickFlashModal({
 
     {/* Footer actions */}
     <text x={x + 16} y={footY + 25} fontSize="11.5" fill={loaded ? "var(--bc-ink-2)" : "var(--bc-ink-4)"}>进入 EEPROM 详情</text>
-    <text x={flashX - 58} y={footY + 25} textAnchor="end" fontSize="10" fill="var(--bc-ink-3)">{loaded ? "烧录后不复位 ESC" : "请选择 XML/BIN"}</text>
+    <text x={flashX - 58} y={footY + 25} textAnchor="end" fontSize="10" fill="var(--bc-ink-3)">{loaded ? "烧录后需重启从站" : "请选择 XML/BIN"}</text>
     <text x={flashX - 24} y={footY + 25} textAnchor="middle" fontSize="11.5" fill="var(--bc-ink-2)">取消</text>
     {highlightFlash && <rect x={flashX - 4} y={footY + 4} width={flashW + 8} height="34" rx="6" fill="none" stroke="var(--bc-action)" strokeWidth="2" />}
     <rect x={flashX} y={footY + 8} width={flashW} height="26" rx="4" fill={loaded ? "var(--bc-action)" : "var(--bc-line)"} />

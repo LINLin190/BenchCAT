@@ -3,7 +3,7 @@ import { Box, Button, Card, Checkbox, DialogActions, LinearProgress, MenuItem, S
 import { BridgeRequestError, bridgeRequest, currentBusSnapshot } from "./api";
 import { assignBatchXml, batchTargets, canContinueBatch, initialBatchRows, matchesDevice, sameBatchBus,
   type BatchRow, type EsiResult, type PreservedIdentity } from "./batchFlashModel";
-import { normalizeConfigData, loadRecentEsi, writeRecentEsi, type FlashHistoryEntry } from "./eepromConfig";
+import { flashDoneText, normalizeConfigData, loadRecentEsi, writeRecentEsi, type FlashHistoryEntry } from "./eepromConfig";
 import { checksum, decodeEepromPrefix } from "./eepromDiagnostics";
 import { ChipIcon } from "./lineIcons";
 import { esiDeviceSelectionLabel, slaveDisplayName, slaveIdentityKey } from "./pageShared";
@@ -176,7 +176,7 @@ export function useBatchFlash({ open, active, status, slave, progress, setProgre
           onFlashStart(position);
           const payload = await bridgeRequest<FlashPayload>("eeprom_flash", {
             position, target_id: generated.target_id, auto_reset: false,
-          }, { ...context, size: generated.size, successText: "EEPROM 烧录完成" });
+          }, { ...context, size: generated.size, successText: `EEPROM ${flashDoneText(false)}` });
           if (id !== request.current) break;
           if (payload.success) {
             update(position, { result: "success" });
@@ -229,13 +229,13 @@ export function useBatchFlash({ open, active, status, slave, progress, setProgre
   const summary = done ? [successes && `已烧录 ${successes} 个`, failures && `失败 ${failures} 个`, skipped && `未烧录 ${skipped} 个`].filter(Boolean).join("，")
     : `已选 ${selected.length} 个，共 ${rows.length} 个`;
   const percent = run ? Math.min(99, Math.round((run.index + (progress?.percent ?? 0) / 95) * 100 / run.total)) : 0;
-  const completion = done && successes > 0 ? "复位 ESC 或重新上电后生效" : "";
+  const completion = done && successes > 0 ? "重启从站后生效" : "";
   const usesXml = pending.some(item => {
     const saved = targets.find(row => row.position === item.position)?.identity;
     return saved ? !saved.preserved : Boolean(item.eeprom_prefix && originalAlias(item) === undefined);
   });
-  const ready = usesXml ? "原配置无效的从站使用 XML 中的站别名和序列号，烧录后不复位 ESC" : "保留各自的站别名和序列号，烧录后不复位 ESC";
-  const hint = run ? run.index + 1 < run.total ? `停止前会先烧完从站 ${run.position}` : ""
+  const ready = usesXml ? "原配置无效的从站使用 XML 中的站别名和序列号，烧录后需重启从站" : "保留各自的站别名和序列号，烧录后需重启从站";
+  const hint = run ? run.index + 1 < run.total ? `停止前会先烧完从站 ${run.position}` : "烧录时不要断开从站电源"
     : loading ? "正在加载 XML…" : switching ? "正在切换到 SAFEOP…"
     : [error || blocker, completion].filter(Boolean).join(" · ")
       || (done ? "" : ready);

@@ -980,7 +980,7 @@ export default function App() {
             return { ...next, batchPosition: previous.batchPosition, percent: calculated, cancellable: false };
           }
           if (previous?.percent === 100 && previous.tone !== "info") return previous;
-          return { ...next, detail: "", stage: labels[next.stage] ?? next.stage, percent: Math.max(previous?.percent ?? 0, calculated), tone: "info" };
+          return { ...next, phase: next.stage, detail: "", stage: labels[next.stage] ?? next.stage, percent: Math.max(previous?.percent ?? 0, calculated), tone: "info" };
         });
       }
       if (event.kind === "error" && !operationStore.active() && !backgroundErrorRecorded.current) {

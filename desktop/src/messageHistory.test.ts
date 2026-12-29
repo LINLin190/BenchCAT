@@ -134,9 +134,10 @@ describe("operation faults", () => {
     createHistoryRequest("auto_scan", {})?.finish({ adapters, slaves: [], attempts: [{ ...failed, probe_only: false }, found] });
     expect(messageHistory.snapshot().entries[0]).toMatchObject({ text: "扫描发现异常" });
   });
-  it("warns when EEPROM bytes are written but the new configuration has not been loaded", () => {
-    createHistoryRequest("eeprom_flash", { position: 1, auto_reset: false })?.finish({ success: true, result: { sii_valid: true, reload_verified: null } });
-    expect(messageHistory.snapshot().entries[0]).toMatchObject({ result: "warning", text: "烧录完成（未复位 ESC）" });
+  it("warns when the reset after programming did not load the new configuration", () => {
+    createHistoryRequest("eeprom_flash", { position: 1, auto_reset: true }, undefined, { successText: "EEPROM 烧录完成" })
+      ?.finish({ success: true, result: { sii_valid: true, rediscovered: true, reload_verified: false } });
+    expect(messageHistory.snapshot().entries[0]).toMatchObject({ result: "warning", text: "烧录完成，但复位后未确认生效，请重新读取" });
   });
   it("does not record normal scans, unchanged profiles, or confirmed EEPROM writes as warnings", () => {
     createHistoryRequest("scan", {})?.finish([slave(1)]);
@@ -292,14 +293,14 @@ describe("operation faults", () => {
       ?.finish([slave(1, { state: 2, raw_state: 2 })]);
     expect(messageHistory.snapshot().entries[0]).toMatchObject({ result: "success", text: "从站 1 已切换到 PREOP", details: [] });
   });
-  it("records successful EEPROM flashing only when reset and verification succeed", () => {
+  it("records EEPROM flashing as successful with or without a reset", () => {
     createHistoryRequest("eeprom_flash", { position: 1, auto_reset: true }, status([slave(1, { name: "PDM" })]), { file: "D:\\device.xml", device: "PDM", size: 256, successText: "EEPROM 烧录完成" })
       ?.finish({ success: true, result: { sii_valid: true, reload_verified: true } });
     expect(messageHistory.snapshot().entries[0]).toMatchObject({ result: "success", text: "EEPROM 烧录完成", context: "从站 1 · device.xml" });
 
-    createHistoryRequest("eeprom_flash", { position: 1, auto_reset: false }, undefined, { successText: "EEPROM 烧录完成" })
+    createHistoryRequest("eeprom_flash", { position: 1, auto_reset: false }, undefined, { successText: "EEPROM 烧录完成，重启从站后生效" })
       ?.finish({ success: true, result: { sii_valid: true, reload_verified: null } });
-    expect(messageHistory.snapshot().entries[0]).toMatchObject({ result: "warning", text: "烧录完成（未复位 ESC）" });
+    expect(messageHistory.snapshot().entries[0]).toMatchObject({ result: "success", text: "EEPROM 烧录完成，重启从站后生效" });
   });
   it("warns about unreadable EEPROM data but not about a difference from the target", () => {
     createHistoryRequest("eeprom_read", { position: 1 })?.finish({ sii_valid: true, comparison: { equal: false, differing_bytes: 2 } });
