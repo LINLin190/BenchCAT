@@ -6,6 +6,16 @@
 
 需要 Node.js 22.13+、pnpm、Python 3.11+、Rust MSVC 工具链和 Windows WebView2。打包还需要 32 位目标：`rustup target add i686-pc-windows-msvc`。
 
+第一次运行先在仓库根目录安装 Python 依赖：
+
+```powershell
+py -3.11 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -e ".[dev]"
+```
+
+然后在 `desktop` 目录运行：
+
 ```powershell
 pnpm install
 pnpm tauri:dev
