@@ -6,7 +6,7 @@ import { acceptsSessionEvent, acceptsSnapshot } from "./snapshotClock";
 import { reconcileBusSnapshot } from "./busSnapshot";
 import { createHistoryRequest, type HistoryOptions } from "./bridgeHistory";
 
-const isTauri = "__TAURI_INTERNALS__" in window;
+export const isTauri = "__TAURI_INTERNALS__" in window;
 
 export function initialEepromPath(): string | undefined {
   return (window as Window & { __BENCHCAT_EEPROM_PATH__?: string | null }).__BENCHCAT_EEPROM_PATH__ ?? undefined;

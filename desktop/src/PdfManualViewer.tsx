@@ -240,7 +240,7 @@ const PdfManualViewer = memo(function PdfManualViewer({ target, open, onClose }:
 
 
   return <Dialog open={open} onClose={onClose} keepMounted fullWidth maxWidth={false}
-    aria-labelledby="manual-viewer-title" slotProps={{ paper: { sx: { width: "calc(100% - 64px)", maxWidth: 1440, height: "calc(100% - 64px)", m: 4 } } }}>
+    aria-labelledby="manual-viewer-title" slotProps={{ paper: { sx: { width: "calc(100% - 64px)", maxWidth: 1440, height: "calc(100% - 84px)", m: "52px 32px 32px" } } }}>
     <Stack spacing={1} sx={{ px: 2, py: 1.5 }} onKeyDown={(event) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") { event.preventDefault(); searchInput.current?.focus(); }
     }}>

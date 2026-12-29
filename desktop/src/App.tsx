@@ -60,6 +60,7 @@ import { EscHardwareCard } from "./EscHardwareCard";
 import { defaultRegisterProfile, registerProfiles } from "./escHardware";
 import { alStatusInfo, type AlStatusLanguage } from "./alStatus";
 import {
+  isTauri,
   BridgeRequestError,
   bridgeRequest,
   onBridgeEvent,
@@ -101,6 +102,7 @@ import type {
 import { hex, slaveInCycle, stateLabel } from "./types";
 import { checkForUpdate, type AvailableUpdate } from "./updater";
 import { isUpdateInProgress, UpdateDialog, updateFailureMessage, updatePercent, updateProgressText, type UpdateFailure, type UpdateStage, type UpdateState } from "./UpdateDialog";
+import { WindowControls } from "./WindowControls";
 
 const appIconUrl = new URL("../src-tauri/icons/icon.png", import.meta.url).href;
 
@@ -1395,6 +1397,7 @@ export default function App() {
       scanning={scanningNow} disabled={busy || eepromExclusive || status.cycle_running} onConnect={connect} onScan={scan} />;
 
   return <Box sx={{ display: "flex", height: "100vh", bgcolor: "background.default" }}>
+    {isTauri && <WindowControls />}
     <Box component="aside" className="app-sidebar" ref={restoreSidebarWidth}>
       <div className="sidebar-divider"
         onPointerDown={event => {
@@ -1420,7 +1423,7 @@ export default function App() {
           event.currentTarget.parentElement!.style.removeProperty("--sidebar-width");
           localStorage.removeItem(SIDEBAR_WIDTH_KEY);
         }} />
-      <div className="sidebar-brand"><img src={appIconUrl} alt="" />BenchCAT{previewMode && <Chip size="small" variant="outlined" label="预览" />}</div>
+      <div className="sidebar-brand" data-tauri-drag-region="deep"><img src={appIconUrl} alt="" />BenchCAT{previewMode && <Chip size="small" variant="outlined" label="预览" />}</div>
       <List component="nav" aria-label="页面" disablePadding>{pages.map(item => <ListItemButton key={item.key} className="sidebar-item" selected={page === item.key}
         disabled={(updateState === "preparing" && item.key !== page) || (eepromExclusive && item.key !== "eeprom")} onClick={() => navigate(item.key)}>
         {item.icon}<span className="sidebar-item-name">{item.label}</span>
@@ -1482,7 +1485,7 @@ export default function App() {
     </Box>
     <Box sx={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
       {/* One header for every page: page name, selected slave, and page-level actions. */}
-      <Box className="page-header">
+      <Box className="page-header" data-tauri-drag-region="deep">
         <Typography component="h1" className="page-header-title">{pageTitles[page]}</Typography>
         {page !== "bus" && slave && <>
           <Typography noWrap className="page-header-slave" onContextMenu={(event) => openSlaveContextMenu(event, slave.position)} title={slaveDisplayName(slave)}><EsiIcon icon={slaveIcon(slave)} /><span className="sidebar-item-name">从站 {slave.position} · {slaveDisplayName(slave)}</span></Typography>

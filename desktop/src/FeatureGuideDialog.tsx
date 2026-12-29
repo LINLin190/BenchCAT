@@ -821,7 +821,7 @@ export function FeatureGuideDialog({ onClose }: { onClose: () => void }) {
   const selectTopic = (value: GuideTopic) => { setTopic(value); setStep(0); setPlaying(true); };
   const replay = () => { setStep(0); setPlaying(true); };
 
-  return <Dialog open={open} onClose={close} slotProps={{ transition: { onExited: onClose } }} fullWidth maxWidth="lg" aria-labelledby="feature-guide-title" PaperProps={{ sx: { width: "calc(100% - 32px)", maxWidth: 1200, maxHeight: "calc(100% - 32px)", m: 2, borderRadius: 1.5 } }}>
+  return <Dialog open={open} onClose={close} slotProps={{ transition: { onExited: onClose } }} fullWidth maxWidth="lg" aria-labelledby="feature-guide-title" PaperProps={{ sx: { width: "calc(100% - 32px)", maxWidth: 1200, maxHeight: "calc(100% - 68px)", m: "52px 16px 16px", borderRadius: 1.5 } }}>
     <DialogTitle id="feature-guide-title" sx={{ px: 2.5, py: 1 }}>
       <Stack direction="row" alignItems="center" justifyContent="space-between">
         <Typography component="span" fontSize={15} fontWeight={600}>功能导览</Typography>

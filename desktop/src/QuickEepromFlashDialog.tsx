@@ -642,7 +642,7 @@ export function QuickEepromFlashDialog({ open, batchMode, onBatchMode, slave, on
   // Inert while it fades out, so the flash button cannot be hit any more.
   return <Dialog open={open} onClose={handleClose} fullWidth maxWidth="lg" disableEscapeKeyDown={sourceLocked}
     onTransitionExited={() => onBatchMode(false)}
-    PaperProps={{ inert: !open, sx: { m: "28px", width: 1080, maxWidth: "calc(100vw - 56px)", height: 780, maxHeight: "calc(100vh - 56px)", borderRadius: 1.5, overflow: "hidden", outline: dragOver ? "2px solid var(--bc-action)" : undefined } }}>
+    PaperProps={{ inert: !open, sx: { m: "28px", width: 1080, maxWidth: "calc(100vw - 56px)", height: 780, maxHeight: "calc(100vh - 104px)", borderRadius: 1.5, overflow: "hidden", outline: dragOver ? "2px solid var(--bc-action)" : undefined } }}>
     <DialogTitle sx={{ py: 1.35, px: 2 }}><Stack direction="row" alignItems="center" justifyContent="space-between">快速烧录 EEPROM
       {status.slaves.length >= 2 && <ToggleButtonGroup exclusive value={batchMode ? "batch" : "one"} disabled={sourceLocked}
         onChange={(_, value) => { if (value) onBatchMode(value === "batch"); }}>

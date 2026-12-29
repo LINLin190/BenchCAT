@@ -51,7 +51,7 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .app-sidebar > * { flex-shrink: 0; }
 .sidebar-divider { position: absolute; inset: 0 -4px 0 auto; width: 8px; z-index: 1; cursor: col-resize; user-select: none; touch-action: none; }
 .app-sidebar:has(.sidebar-divider:hover, .sidebar-divider:active) { border-right-color: var(--bc-ink-3); }
-.sidebar-brand { display: flex; align-items: center; gap: 10px; height: 60px; padding: 0 8px; font-size: 16px; font-weight: 600; letter-spacing: -.01em; }
+.sidebar-brand { display: flex; align-items: center; gap: 10px; height: 52px; padding: 0 8px; font-size: 16px; font-weight: 600; letter-spacing: -.01em; }
 .sidebar-brand img { width: 26px; height: 26px; }
 .sidebar-item.MuiListItemButton-root { height: 34px; min-height: 0; padding: 0 10px; gap: 11px; color: var(--rail-ink-2); white-space: nowrap; }
 .sidebar-item .line-icon { color: var(--rail-ink-3); }
@@ -117,7 +117,17 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .sidebar-foot .MuiButton-root { min-width: 0; height: 30px; padding: 0 10px; gap: 5px; font-size: 12px; font-weight: 400; color: var(--rail-ink-3); }
 .sidebar-foot .MuiButton-root:hover { background: var(--bc-rail-hover); color: var(--bc-ink); }
 
-.page-header { display: flex; align-items: center; gap: 12px; height: 60px; padding: 0 16px; flex-shrink: 0; }
+.page-header { display: flex; align-items: center; gap: 12px; height: 52px; padding: 0 16px; flex-shrink: 0; }
+/* The window buttons take the right end of the header row. */
+body:has(.window-controls) .page-header { padding-right: 146px; }
+.window-controls { position: fixed; top: 0; right: 0; z-index: 1500; display: flex; }
+.window-controls button { display: grid; place-items: center; width: 46px; height: 52px; padding: 0; border: 0; background: none; color: var(--bc-ink); }
+.window-controls button:hover { background: rgba(0,0,0,.06); }
+.window-controls button:active { background: rgba(0,0,0,.1); }
+.window-controls .window-close:hover { background: #C42B1C; color: #fff; }
+.window-controls .window-close:active { background: #B3271A; }
+.window-drag { display: none; position: fixed; inset: 0 0 auto; height: 28px; z-index: 1400; }
+body:has(.MuiDialog-root:not(.MuiModal-hidden)) .window-drag { display: block; }
 .page-header-title { font-size: 19px !important; font-weight: 600 !important; letter-spacing: -.01em; white-space: nowrap; }
 .page-header-slave { display: flex !important; align-items: center; gap: 8px; font-size: 13px !important; font-weight: 400 !important; color: var(--bc-ink-3); min-width: 0; }
 .page-header-actions { margin-left: auto; display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
