@@ -1428,7 +1428,7 @@ def test_bin_library_accepts_raw_images_and_rejects_empty_files(tmp_path):
         assert len(result["entries"]) == 1 and len(result["errors"]) == 1
         entry = result["entries"][0]
         assert entry["ordinal"] == -1 and entry["byte_size"] == 1
-        with pytest.raises(ValueError, match="不能为空"):
+        with pytest.raises(ValueError, match="BIN 是空文件"):
             runtime.dispatch("eeprom_bin_load", {"path": str(tmp_path / "empty.bin")})
     finally:
         runtime.shutdown()
@@ -1440,7 +1440,8 @@ def test_bin_library_accepts_raw_images_and_rejects_empty_files(tmp_path):
     ("readback", "EEPROM_READBACK_FAILED", "已写入，但没有读回来核对，请检查连接后重新读取", "完整回读失败：WKC=0"),
     ("not_sent", "COMMUNICATION", "EEPROM 操作失败：从站不在线", "已写入 0 Word：从站不在线"),
     ("offline", "VALIDATION", "EEPROM 操作失败，请检查输入参数", "Slave 4 is not available"),
-    ("oversize", "VALIDATION", "EEPROM 操作失败，请检查输入参数", "128 KB"),
+    ("oversize", "VALIDATION", "BIN 超过 128 KB，请选择较小的文件", "128 KB"),
+    ("empty", "VALIDATION", "BIN 是空文件", "空文件"),
 ])
 def test_eeprom_flash_failure_message_depends_on_phase(tmp_path, stage, code, user_message, detail):
     class FlashBackend(MockBackend):
@@ -1461,8 +1462,8 @@ def test_eeprom_flash_failure_message_depends_on_phase(tmp_path, stage, code, us
     try:
         runtime.dispatch("auto_scan", {"preferred_adapter": "demo0"})
         path = tmp_path / "target.bin"
-        path.write_bytes(bytes(128 * 1024 + 2 if stage == "oversize" else 4))
-        method = "eeprom_bin_load" if stage == "oversize" else "eeprom_flash"
+        path.write_bytes(bytes({"oversize": 128 * 1024 + 1, "empty": 0}.get(stage, 4)))
+        method = "eeprom_bin_load" if stage in {"oversize", "empty"} else "eeprom_flash"
         if method == "eeprom_flash":
             target = runtime.dispatch("eeprom_bin_load", {"path": str(path)})
             params = {"position": 4 if stage == "offline" else 1, "target_id": target["target_id"]}

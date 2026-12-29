@@ -713,7 +713,7 @@ export function CoePage({ slave, busy, requestState, scanning, notify, run, acti
       {monitor && watched.length > 0 && <MenuItem disabled={edit?.writing} onClick={() => {
         setMore(null); setWatching(false); setWatchError(""); select();
         saveWatch({ ...watch, ids: watch.ids.filter(id => !watchIds.has(id)) });
-      }}>清空监视</MenuItem>}
+      }}>清空监视列表</MenuItem>}
     </Menu>
     {monitor && watchError && <div className="process-notice coe-notice" data-warn role="alert" title={watchError}>
       <WarningIcon color="warning" /><span>监视已暂停：{watchError}</span>，请点“开始监视”

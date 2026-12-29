@@ -504,11 +504,11 @@ export function QuickEepromFlashDialog({ open, batchMode, onBatchMode, slave, on
 
   const search = useDeferredValue(query).trim().toLowerCase();
   const visibleHistory = useMemo(() => batchMode ? history.filter(item => /\.xml$/i.test(item.path)) : history, [history, batchMode]);
-  const historySearch = useMemo(() => visibleHistory.map(item => ({ item, text: `${item.path} ${item.deviceName} ${item.productCode.toString(16)} ${item.effectiveConfigData}`.toLowerCase() })), [visibleHistory]);
+  const historySearch = useMemo(() => visibleHistory.map(item => ({ item, text: `${item.path} ${item.deviceName} ${hex(item.productCode, 8)} ${item.effectiveConfigData}`.toLowerCase() })), [visibleHistory]);
   const filteredHistory = useMemo(() => historySearch.filter(entry => entry.text.includes(search)).map(entry => entry.item), [historySearch, search]);
   const fixedEntries = useMemo(() => fixedEsiEntries(fixedState, library.entries).filter(item => !batchMode || /\.xml$/i.test(item.path)), [fixedState, library.entries, batchMode]);
   const libraryIcons = useMemo(() => new Map(library.entries.map(entry => [fixedEsiKey(entry), entry.icon])), [library.entries]);
-  const librarySearch = useMemo(() => fixedEntries.map(item => ({ item, text: `${item.path} ${item.type_name} ${item.device_name} ${item.product_code.toString(16)} ${item.config_data}`.toLowerCase() })), [fixedEntries]);
+  const librarySearch = useMemo(() => fixedEntries.map(item => ({ item, text: `${item.path} ${item.type_name} ${item.device_name} ${hex(item.product_code, 8)} ${item.config_data}`.toLowerCase() })), [fixedEntries]);
   const filteredLibrary = useMemo(() => librarySearch.filter(entry => entry.text.includes(search)).map(entry => entry.item), [librarySearch, search]);
   const fixedIndex = useMemo(() => eepromSourceIndex(fixedEntries), [fixedEntries]);
   const displayedIndex = useMemo(() => eepromSourceIndex<{ path: string }>(tab === 0 ? filteredHistory : filteredLibrary), [tab, filteredHistory, filteredLibrary]);
@@ -532,6 +532,7 @@ export function QuickEepromFlashDialog({ open, batchMode, onBatchMode, slave, on
   const flashed = lastFlash && lastFlash.position === position && lastFlash.sha256 === flashTarget?.sha256;
   const notice = result ?? (flashed ? lastFlash : undefined);
   const resetHint = flashed || (result && result.severity !== "success") ? "" : autoResetEsc ? "烧录后复位 ESC" : "烧录后需重启从站";
+  const footerHint = operationInProgress || generationError ? "" : blocker || resetHint;
 
   // Both file formats share one programming command and one history list.
   const flash = async () => {
@@ -801,7 +802,7 @@ export function QuickEepromFlashDialog({ open, batchMode, onBatchMode, slave, on
         <Button className="text-action-start" disabled={(!bin && (!esi || ordinal < 0 || (Boolean(parsedConfig.error) && configData !== originalConfigData))) || operationInProgress || loading || configSaving} onClick={() => onOpenDetails({ path: bin?.path ?? esi!.path, ordinal: bin ? -1 : ordinal, configData: bin ? "" : configData })}>进入 EEPROM 详情</Button>
       </span></Tooltip>
       <Stack direction="row" gap={1} alignItems="center">
-        <Typography variant="caption" color="text.secondary" className={stateError && "failed-text"} role={stateError ? "alert" : undefined} sx={{ maxWidth: 420, textAlign: "right" }}>{stateError || (operationInProgress ? "" : blocker || resetHint)}</Typography>
+        <Typography variant="caption" color="text.secondary" className={stateError && "failed-text"} role={stateError ? "alert" : undefined} sx={{ maxWidth: 420, textAlign: "right" }}>{stateError || footerHint}</Typography>
         {switchToSafeOp && <Button size="small" variant="outlined" className="quick-flash-safeop" disabled={stateRequestBlocked || operationInProgress || configSaving} onClick={switchToSafeOp}>切换到 SAFEOP</Button>}
         {flashed ? <>
           <Button disabled={Boolean(blocker)} onClick={flash}>再烧录一次</Button>

@@ -338,7 +338,7 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navi
               {byteCount}{outputError && ` · ${outputError}`}
             </span> }}
             inputProps={{ className: "mono", "aria-label": "按字节写入输出" }} />
-          <Button size="small" variant="contained" disabled={writeBlocked} onClick={writeBytes}>{bytesWriting ? "写入中…" : "写入"}</Button>
+          <Button size="small" variant="outlined" disabled={writeBlocked} onClick={writeBytes}>{bytesWriting ? "写入中…" : `写入 ${slave.output_size} B`}</Button>
         </div>
       </Collapse></td></tr>}
 

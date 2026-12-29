@@ -321,6 +321,8 @@ body:has(.MuiDialog-root:not(.MuiModal-hidden)) .window-drag { display: block; }
 .register-table thead { position: sticky; top: -1px; z-index: 2; background: var(--bc-surface); }
 .register-table td.pdo-empty { padding: 28px 16px; text-align: center; color: var(--bc-ink-3); line-height: 20px; border-bottom: 0; }
 .register-table .register-address { color: var(--bc-ink); white-space: pre-line; line-height: 14px; }
+.register-table td.register-current { padding-right: 0; }
+.register-table :is(th, td).register-access { padding-inline: 8px 0; }
 .register-table td.register-row-action:last-child { padding: 0 2px; }
 /* Bit field names wrap under their own first letter; the outer cells meet the panel edges. */
 /* Every field has a second row that folds its value table; lines sit above so a folded row leaves no trace. */
@@ -396,6 +398,9 @@ body:has(.MuiDialog-root:not(.MuiModal-hidden)) .window-drag { display: block; }
 .eeprom-file-text { min-width: 0; color: var(--bc-ink-3); font-size: 11.5px; line-height: 18px; }
 .eeprom-file-text > div { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .eeprom-file-text > div:first-child { color: var(--bc-ink); font-size: 13px; font-weight: 600; line-height: 20px; }
+.eeprom-file-name { display: flex; }
+.eeprom-file-name > span:first-child { overflow: hidden; text-overflow: ellipsis; }
+.eeprom-file-name > span:last-child { flex-shrink: 0; }
 .quick-flash { display: grid; grid-template-columns: minmax(0, 1fr); grid-auto-rows: max-content; gap: 12px; padding: 16px; overflow: auto; overflow-wrap: anywhere; background: var(--bc-canvas); }
 .quick-flash .eeprom-summary-head { font-size: 13.5px; font-weight: 600; }
 .quick-flash .eeprom-summary-head > span, .quick-flash-raw > span { color: var(--bc-ink-3); font-size: 12px; font-weight: 400; }
@@ -446,7 +451,8 @@ body:has(.MuiDialog-root:not(.MuiModal-hidden)) .window-drag { display: block; }
 .batch-file .MuiTextField-root { margin-bottom: 5px; }
 /* Reserve the scrollable byte viewport only after a read has returned data. */
 .eeprom-data { flex: 0 0 auto; display: flex; flex-direction: column; }
-.eeprom-data-loaded { flex: 1 0 600px; min-height: 600px; }
+/* Clip the rounded card without adding a scroll container above the sticky header. */
+.eeprom-data.eeprom-data-loaded { overflow: clip; }
 .eeprom-data-heading { min-height: 46px; padding: 0 16px; flex-shrink: 0; }
 .eeprom-data-heading h2 { font-size: 14px !important; font-weight: 600 !important; }
 .eeprom-state-notice { display: flex; align-items: center; gap: 8px; }
@@ -461,7 +467,7 @@ body:has(.MuiDialog-root:not(.MuiModal-hidden)) .window-drag { display: block; }
 .eeprom-data-switch .MuiButton-root[aria-pressed="true"], .message-filter .MuiButton-root[aria-pressed="true"] { background: var(--bc-surface); color: var(--bc-ink); font-weight: 600; box-shadow: 0 0 0 1px rgba(16,18,22,.08), 0 1px 2px rgba(16,18,22,.10); }
 .eeprom-hex-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 28px 16px; }
 .eeprom-hex-empty > .MuiTypography-root:first-child { font-size: 13.5px; font-weight: 600; }
-.eeprom-hex-view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.eeprom-hex-view { display: flex; flex-direction: column; }
 .eeprom-hex-tools { padding: 10px 16px; flex-shrink: 0; }
 .eeprom-hex-tools .MuiInputBase-root, .eeprom-hex-tools .MuiInputLabel-root { font-size: 12px; }
 .eeprom-hex-tools .MuiInputBase-root { height: 28px; }
@@ -470,16 +476,15 @@ body:has(.MuiDialog-root:not(.MuiModal-hidden)) .window-drag { display: block; }
 .eeprom-hex-tools .MuiButton-root { font-size: 12px; }
 .eeprom-hex-tools .eeprom-hex-jump { min-height: 28px; min-width: 48px; padding: 2px 8px; }
 .eeprom-hex-tools .MuiTypography-caption { font-size: 11.5px; }
-/* Fit the header and sixteen 24px rows, including the 0x000F0 row, before scrolling. */
-.eeprom-hex-table { flex: 1; min-height: 408px; overflow: auto; border-top: 1px solid var(--bc-line-soft); }
+.eeprom-hex-table.MuiTableContainer-root { overflow: visible; border-top: 1px solid var(--bc-line-soft); }
 .eeprom-hex-table table { width: 100%; table-layout: fixed; }
 .eeprom-hex-table .MuiTableCell-root { height: 24px; padding: 2px 3px; line-height: 19px; text-align: center; font-size: 12px; font-family: var(--bc-mono); white-space: nowrap; border-bottom-color: var(--bc-line-soft); }
-.eeprom-hex-table .MuiTableCell-head { color: var(--bc-ink-4); font-weight: 400; }
+.eeprom-hex-table .MuiTableCell-head { color: var(--bc-ink-4); font-weight: 400; background: var(--bc-surface); }
 .eeprom-hex-table .MuiTableCell-root:first-child { text-align: left; padding-left: 16px; color: var(--bc-ink-3); }
 .eeprom-hex-table .MuiTableCell-root:last-child { text-align: left; padding-left: 16px; color: var(--bc-ink-3); }
 /* Slightly separate ASCII characters while retaining their alignment with each byte row. */
 .eeprom-hex-table tbody .MuiTableCell-root:last-child { letter-spacing: 2px; }
-.eeprom-hex-table .eeprom-hex-highlight { background: var(--bc-selected); color: var(--bc-action); font-weight: 600; box-shadow: inset 0 0 0 1px var(--bc-action); }
+.eeprom-hex-table .eeprom-hex-highlight { scroll-margin-top: 24px; background: var(--bc-selected); color: var(--bc-action); font-weight: 600; box-shadow: inset 0 0 0 1px var(--bc-action); }
 .eeprom-hex-pagination { padding: 6px 12px 6px 16px; border-top: 1px solid var(--bc-line-soft); background: var(--bc-well); flex-shrink: 0; border-radius: 0 0 11px 11px; }
 /* ---------- Other pages ---------- */
 /* Process data and CoE */
@@ -802,7 +807,8 @@ button.bus-topology-node:focus-visible { outline: 2px solid var(--bc-accent); ou
 /* ---------- Messages ---------- */
 .wkc-popover.MuiPaper-root { width: 320px; overflow: hidden; border: 1px solid var(--bc-line); border-radius: 10px; box-shadow: 0 8px 24px rgba(16,18,22,.12), 0 1px 3px rgba(16,18,22,.06); }
 .wkc-popover-title { display: flex; align-items: center; height: 32px; padding: 0 16px; font-size: 13px; font-weight: 600; }
-.wkc-popover .data-row[data-error="true"] td { color: var(--bc-err); }
+.wkc-popover .data-row td:not(.bus-muted) { color: var(--bc-ink); }
+.wkc-popover .data-row td[data-error="true"] { color: var(--bc-err); }
 .message-trigger.MuiButton-root { position: relative; }
 .message-trigger.MuiButton-root[aria-expanded="true"] { background: var(--bc-rail-selected); color: var(--bc-ink); }
 .message-trigger[data-unread]::after { content: ""; position: absolute; top: 5px; left: 22px; box-sizing: content-box; width: 6px; height: 6px; border: 1.5px solid var(--bc-rail); border-radius: 50%; background: var(--bc-warn-led); }

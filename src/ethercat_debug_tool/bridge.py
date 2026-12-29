@@ -82,7 +82,7 @@ from .services.manual_service import manual_references
 from .services.register_service import RegisterService, RegisterWritePlan, ResetService
 from .sii.generator import SiiGenerationReport, SiiGenerator
 from .sii.layout import image_layout
-from .sii.parser import SiiParser, crc8, inspect_sii_header, validate_eeprom_range
+from .sii.parser import MAX_EEPROM_BYTES, SiiParser, crc8, inspect_sii_header
 from .worker import EtherCatWorker
 from .worker.ethercat_worker import Priority, WorkerEvent, WorkerState
 
@@ -250,6 +250,21 @@ def _apply_sdo_info_to_pdo_entries(
             data_type=entry.data_type or sdo_type,
         ))
     return enriched
+
+
+class BinSizeError(ValueError):
+    pass
+
+
+def _read_bin(path: Path) -> bytes:
+    # One extra byte distinguishes an exact fit from an oversized file.
+    with path.open("rb") as source:
+        raw = source.read(MAX_EEPROM_BYTES + 1)
+    if not raw:
+        raise BinSizeError("BIN 是空文件")
+    if len(raw) > MAX_EEPROM_BYTES:
+        raise BinSizeError("BIN 超过 128 KB，请选择较小的文件")
+    return raw
 
 
 def _default_esi_library_path() -> Path | None:
@@ -511,7 +526,7 @@ def _user_error_message(exc: BaseException, code: str, method: str, mutating: bo
         return str(exc)
     if isinstance(exc, (CoeDictionaryUnavailable, RustCoeUnsupported)):
         return str(exc)
-    if isinstance(exc, EsiConfigSaveError):
+    if isinstance(exc, (EsiConfigSaveError, BinSizeError)):
         return str(exc)
     if isinstance(exc, RustStationAddressError):
         position = getattr(exc, "position", None)
@@ -544,10 +559,11 @@ def _user_error_message(exc: BaseException, code: str, method: str, mutating: bo
         return "操作过多，请等当前操作完成后重试"
     if code == "WORKER_STALLED":
         return "通信服务无响应，请重启软件"
-    if method == "esi_load" and (
+    if method in {"esi_load", "eeprom_bin_load"} and (
         isinstance(exc, FileNotFoundError) or isinstance(exc.__cause__, FileNotFoundError)
     ):
-        return "未找到该 XML 文件，请检查文件是否存在"
+        kind = "XML" if method == "esi_load" else "BIN"
+        return f"未找到该 {kind} 文件，请检查文件是否存在"
     action = _OPERATION_LABELS.get(method)
     if action is None:
         if method.startswith("eeprom_"):
@@ -1147,10 +1163,7 @@ class BridgeRuntime:
             if indexed is not None:
                 entries = indexed
             elif source.suffix.lower() == ".bin":
-                if not stat.st_size:
-                    raise ValueError("烧录文件不能为空")
-                validate_eeprom_range(0, stat.st_size + stat.st_size % 2)
-                raw = source.read_bytes()
+                raw = _read_bin(source)
                 entries.append({
                     "path": str(source), "sha256": hashlib.sha256(raw).hexdigest(),
                     "vendor_id": 0, "vendor_name": "", "ordinal": -1,
@@ -2570,12 +2583,7 @@ class BridgeRuntime:
         if method == "eeprom_bin_load":
             # Freeze file bytes at selection time, just like an XML-generated target.
             path = Path(params["path"]).resolve()
-            size = path.stat().st_size
-            if not size:
-                raise ValueError("烧录文件不能为空")
-            validate_eeprom_range(0, size + size % 2)
-            raw = path.read_bytes()
-            validate_eeprom_range(0, len(raw) + len(raw) % 2)
+            raw = _read_bin(path)
             selected_position = int(params["position"]) if params.get("position") else None
             selected_slave = self._slave(selected_position) if selected_position is not None else None
             target_id = uuid.uuid4().hex

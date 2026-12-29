@@ -51,7 +51,7 @@ export function SyncMappingCard({ data, error }: { data?: SyncMapping; error?: s
           {!rows.length && <TableRow><TableCell colSpan={5}>未配置</TableCell></TableRow>}</TableBody>
         </Table>
         <div>
-          <div className="ov-mapping-title">映射与同步</div>
+          <div className="ov-mapping-title">FMMU 与 DC</div>
           {data.fmmus.length ? data.fmmus.map(fmmu => <div key={fmmu.index} className="kv-identity">
             <span className="section-label">FMMU{fmmu.index} {["", "输入", "输出", "输入 / 输出"][fmmu.access]}</span>
             <span className="mono">{hex(fmmu.logical, 8)} → {hex(fmmu.physical)} · {fmmu.length} B</span>

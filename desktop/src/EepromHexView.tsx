@@ -27,7 +27,6 @@ export const EepromHexView = memo(function EepromHexView({ data, comparisonData,
   // Bring the addressed byte into view even near the bottom of a page.
   useLayoutEffect(() => {
     if (!tableRef.current) return;
-    tableRef.current.scrollTop = 0;
     tableRef.current.querySelector(".eeprom-hex-highlight")?.scrollIntoView({ block: "nearest", inline: "nearest" });
     setCopyMessage("");
   }, [currentPage, highlight]);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decodeRegisterFields, definitionKey, editRegisterField, encodeRegisterInput, formatRegisterValue, requiresManualRead, matchesRegisterSearch, parseRegisterAddress, registerMeaning, registerManuals } from "./registerValues";
+import { decodeRegisterFields, definitionKey, editRegisterField, encodeRegisterInput, formatRegisterValue, requiresManualRead, matchesRegisterSearch, parseRegisterAddress, registerAccessLabel, registerAccessDescription, registerDisplayName, registerMeaning, registerManuals } from "./registerValues";
 import type { RegisterDefinition } from "./types";
 
 const status: RegisterDefinition = { address: 0x0130, address_space: "esc_core", width: 2, name: "AL status", group: "AL State Machine", access: "RO", description: "", fields: [
@@ -130,6 +130,15 @@ describe("register interpretation", () => {
 });
 
 describe("register search", () => {
+  it("formats display ranges and permissions without changing catalog search", () => {
+    const ram = { ...status, address_space: "user_ram", address: 0x1000, address_text: "0x1000-0x1001" };
+    expect(registerDisplayName(ram)).toBe("用户 RAM 0x1000–0x1001");
+    expect(matchesRegisterSearch(ram, "用户 RAM 0x1000-0x1001")).toBe(true);
+    expect(matchesRegisterSearch(ram, "0x1000-0x1001")).toBe(true);
+    expect(registerAccessLabel("RO_WITH_ACK_SEMANTIC")).toBe("RO（ACK）");
+    expect(registerAccessDescription("RO_READ_SIDE_EFFECT")).toContain("确认对应事件");
+    expect(registerAccessLabel("RW_CONDITIONAL")).toBe("RW（条件）");
+  });
   it("finds an interior byte and ranges overlapping a multi-byte register", () => {
     expect(matchesRegisterSearch(status, "0131")).toBe(true);
     expect(matchesRegisterSearch(status, "0x012F～0x0130")).toBe(true);

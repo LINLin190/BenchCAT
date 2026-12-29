@@ -22,7 +22,7 @@ import { RegisterDetailsPanel, searchIcon } from "./pageShared";
 import { tokens } from "./theme";
 import { hex, type RegisterDefinition, type RegisterManualReference, type SlaveInfo } from "./types";
 import {
-  decodeRegisterFields, definitionKey, editRegisterField, encodeRegisterInput, formatRawValue, formatRegisterBinary, formatRegisterValue,
+  decodeRegisterFields, definitionKey, displayAddressRanges, editRegisterField, encodeRegisterInput, formatRawValue, formatRegisterBinary, formatRegisterValue,
   rawWriteProblem, registerReadbackDifference,
   requiresManualRead, isCommonRegister, matchesRegisterSearch, registerSearchRank, registerSearchText, parseRegisterAddress, registerDisplayName, registerMeaning,
   registerAccessDescription, registerAccessLabel, registerManuals, registerNumber, registerWidth, type RegisterValue, type ValueFormat,
@@ -100,7 +100,7 @@ const disclosureSx = {
 
 /** Shorten display labels without changing catalog names or register identities. */
 function registerLabel(name = ""): string {
-  return name.replace(/\s+Register\s*$/i, "");
+  return displayAddressRanges(name.replace(/\s+Register\s*$/i, ""));
 }
 
 /** Group local references by address space, keeping CSR bridge entries together. */
@@ -153,7 +153,7 @@ function readHint(definition: RegisterDefinition): string {
 /** Translate reference text and omit metadata that the document does not specify. */
 function documentationText(text?: string): string {
   if (!text?.trim() || /^(?:not documented|文档未注明)$/i.test(text.trim())) return "";
-  return text.replace(/not documented/gi, "文档未注明").replace(/not applicable/gi, "不适用")
+  return displayAddressRanges(text).replace(/not documented/gi, "文档未注明").replace(/not applicable/gi, "不适用")
     .replace(/undefined/gi, "未定义").replace(/LSB is stored at the lowest EtherCAT Core CSR address; MSB at the highest address/gi, "小端字节序：低地址存放低字节，高地址存放高字节。")
     .replace(/reserved fields must be written 0; reserved read values are not guaranteed/gi, "除字段另有说明外，保留位写入为 0。")
     .replace(/读出值不保证。/g, "")
@@ -245,10 +245,10 @@ const RegisterTableRow = memo(function RegisterTableRow({ definition, index, val
   return <TableRow className="data-row" key={key} data-register-key={key} data-register-index={index} aria-rowindex={index + 2} hover selected={selected} tabIndex={writing ? -1 : 0}
     onClick={() => onSelect(definition)} onKeyDown={(event) => { if (event.target === event.currentTarget && event.key === "Enter") onSelect(definition); }}
     sx={{ cursor: "pointer", height: registerRowHeight, "&:hover .register-favorite, &:focus-within .register-favorite": { visibility: "visible" }, "&.Mui-selected": { bgcolor: "var(--bc-selected)" } }}>
-    <TableCell className="mono register-address">{isMemoryOverview(definition) ? definition.address_text?.replace("-", "-\n") : hex(definition.address)}</TableCell>
+    <TableCell className="mono register-address">{isMemoryOverview(definition) ? definition.address_text?.replace("-", "–\n") : hex(definition.address)}</TableCell>
     {/* Show bilingual register names only after a deliberate hover. */}
     <TableCell className="data-name" title={name}><Tooltip title={<Stack spacing={0.25} sx={{ overflowWrap: "anywhere" }}><span>{name}</span>{name !== (definition.official_name ?? definition.name) && <span>{definition.official_name ?? definition.name}</span>}</Stack>}><Typography fontSize="inherit" noWrap>{name}</Typography></Tooltip></TableCell>
-    {!offline && <TableCell><Tooltip title={valueTooltip ? <Box sx={{ whiteSpace: "pre-line", overflowWrap: "anywhere" }}>{valueTooltip}</Box> : ""}>
+    {!offline && <TableCell className={detailsVisible ? "register-current" : undefined}><Tooltip title={valueTooltip ? <Box sx={{ whiteSpace: "pre-line", overflowWrap: "anywhere" }}>{valueTooltip}</Box> : ""}>
       <Typography className={hasValue ? "mono" : undefined} fontSize={hasValue ? 13 : 12.5} color={hasValue ? "text.primary" : "text.secondary"} noWrap>
         {isMemoryOverview(definition) ? readDescription(definition) : !ecatAccessible(definition) ? "ECAT 不可访问" : value ? formattedValue : error ? <span className="failed-text">读取失败</span> : definition.is_reserved ? "保留地址" : definition.access === "WO" ? "只写" : requiresManualRead(definition) ? "需手动读取" : definition.automatic_read_allowed === false ? "不适用" : reading ? "读取中…" : "未读取"}
         {value && meaning && <Box component="span" className="value-description" sx={{ ml: 0.75, fontFamily: "fontFamily" }}>{meaning}</Box>}
@@ -256,7 +256,7 @@ const RegisterTableRow = memo(function RegisterTableRow({ definition, index, val
         {monitor && change && <Box component="span" sx={{ color: "warning.main", ml: 0.75, fontFamily: "fontFamily", fontSize: 11 }}>变化</Box>}
       </Typography>
     </Tooltip></TableCell>}
-    <TableCell>{isMemoryOverview(definition) ? "—" : <RegisterAccess access={definition.master_access ?? definition.access} />}</TableCell>
+    <TableCell className="register-access">{isMemoryOverview(definition) ? "—" : <RegisterAccess access={definition.master_access ?? definition.access} />}</TableCell>
     {!detailsVisible && <TableCell>{isMemoryOverview(definition) ? "—" : `${registerWidth(definition)} B`}</TableCell>}
     <TableCell className="register-row-action">{!isMemoryOverview(definition) && <IconButton size="small" className="register-favorite" aria-label={monitor ? `移出监视 ${registerLabel(definition.name)}` : `收藏 ${registerLabel(definition.name)}`}
       sx={{ p: 0.5, visibility: monitor || favorite ? "visible" : "hidden" }} onClick={(event) => {
@@ -338,7 +338,7 @@ const VirtualRegisterTable = memo(function VirtualRegisterTable({ ref, definitio
     <Table className="data-table register-table" size="small" aria-rowcount={definitions.length + 1}>
       <TableHead><TableRow aria-rowindex={1}>
         <TableCell sx={{ width: 88 }}>地址</TableCell><TableCell>寄存器</TableCell>{!offline && <TableCell sx={{ width: detailsVisible ? 200 : "42%" }}>当前值</TableCell>}
-        <TableCell sx={{ width: 80 }}>权限</TableCell>{!detailsVisible && <TableCell sx={{ width: 56 }}>宽度</TableCell>}<TableCell sx={{ width: 32 }} />
+        <TableCell className="register-access" sx={{ width: 80 }}>权限</TableCell>{!detailsVisible && <TableCell sx={{ width: 56 }}>宽度</TableCell>}<TableCell sx={{ width: 32 }} />
       </TableRow></TableHead>
       <TableBody>
         {start > 0 && <TableRow aria-hidden><TableCell colSpan={columnCount} style={{ padding: 0, border: 0, height: start * registerRowHeight }} /></TableRow>}
@@ -1090,7 +1090,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
   /** Pass the selected definition's document and physical destination to the local viewer. */
   const openManual = (manual: RegisterManualReference) => {
     if (!selected) return;
-    setManualTarget({ manual, name: selected.official_name || selected.name, address: selected.address_text || hex(selected.address) });
+    setManualTarget({ manual, name: displayAddressRanges(selected.official_name || selected.name), address: displayAddressRanges(selected.address_text || hex(selected.address)) });
     setManualOpen(true);
   };
 
@@ -1221,7 +1221,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
           selectedKey={selectedKey} favoriteFeedback={favoriteFeedback} format={format} offline={offline} monitor={monitor} writing={writing} reading={reading} detailsVisible={Boolean(selected)}
           scope={monitor ? monitorQuery : `${view}:${group}:${deferredQuery}:${showReservedAddresses}`} loading={catalogLoading}
           initialScrollTop={monitor ? 0 : scrollPosition.current} onScrollPosition={rememberScroll}
-          emptyText={monitor ? pinned.length ? "没有匹配的寄存器" : "从寄存器详情中加入需要监视的项目" : view === "favorites" ? "将鼠标移到寄存器行，点击星标收藏" : "没有匹配的寄存器"}
+          emptyText={monitor ? pinned.length ? "没有匹配的寄存器" : "在寄存器详情中加入监视" : view === "favorites" ? "将鼠标移到寄存器行，点击星标收藏" : "没有匹配的寄存器"}
           onSelect={selectRow} onFavorite={favoriteRow} />
         <footer className="data-footer">
           <span>{displayed.length} 项</span>
@@ -1237,7 +1237,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
           <Box>
             <Typography fontSize={14} fontWeight={600} sx={{ overflowWrap: "anywhere" }}>{registerDisplayName(selected)}</Typography>
             {registerDisplayName(selected) !== registerLabel(selected.name) && <Typography fontSize={11} color="text.secondary" sx={{ mt: 0.25 }}>{registerLabel(selected.name)}</Typography>}
-            <Typography fontSize={12} color="text.secondary" sx={{ mt: 0.5 }}><Box component="span" className="mono" sx={{ fontWeight: 600, color: "text.primary" }}>{selected.address_text ?? hex(selected.address)}</Box> · {registerWidth(selected)} B · <RegisterAccess access={selected.master_access ?? selected.access} /></Typography>
+            <Typography fontSize={12} color="text.secondary" sx={{ mt: 0.5 }}><Box component="span" className="mono" sx={{ fontWeight: 600, color: "text.primary" }}>{displayAddressRanges(selected.address_text ?? hex(selected.address))}</Box> · {registerWidth(selected)} B · <RegisterAccess access={selected.master_access ?? selected.access} /></Typography>
             {(!ecatAccessible(selected) || selected.address_space !== "esc_core") && <Typography fontSize={11} color="text.secondary">{groupLabels[functionGroup(selected)] ?? selected.address_space_label}{!ecatAccessible(selected) ? <Tooltip title={unavailableReason(selected)}><Box component="span"> · ECAT 不可访问</Box></Tooltip> : offline ? "" : " · 手动读取"}</Typography>}
           </Box>
           {!offline && <Box className="register-value-well">
@@ -1399,7 +1399,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
         </Stack>
       </Stack></DialogContent>
     </Dialog>
-    <Dialog open={watchConfirmOpen} onClose={() => setWatchConfirmOpen(false)} fullWidth maxWidth="xs"><DialogTitle>加入监视</DialogTitle><DialogContent><Typography fontSize={13}>{watchConfirm && `${registerDisplayName(watchConfirm)}：${readDescription(watchConfirm)}`} 开始监视后会按所选周期重复读取</Typography></DialogContent><DialogActions><Button onClick={() => setWatchConfirmOpen(false)}>取消</Button><Button variant="contained" onClick={() => { if (watchConfirm && canRead(watchConfirm)) setPinned((current) => current.some((item) => definitionKey(item) === definitionKey(watchConfirm)) ? current : [...current, watchConfirm]); setWatchConfirmOpen(false); }}>加入监视</Button></DialogActions></Dialog>
+    <Dialog open={watchConfirmOpen} onClose={() => setWatchConfirmOpen(false)} fullWidth maxWidth="xs"><DialogTitle>加入监视{watchConfirm && ` · ${registerDisplayName(watchConfirm)}`}</DialogTitle><DialogContent><Typography fontSize={13}>{watchConfirm && readDescription(watchConfirm).replace(/[。.]+$/, "")}。加入监视后，会按所选周期重复读取。</Typography></DialogContent><DialogActions><Button onClick={() => setWatchConfirmOpen(false)}>取消</Button><Button variant="contained" onClick={() => { if (watchConfirm && canRead(watchConfirm)) setPinned((current) => current.some((item) => definitionKey(item) === definitionKey(watchConfirm)) ? current : [...current, watchConfirm]); setWatchConfirmOpen(false); }}>加入监视</Button></DialogActions></Dialog>
     <Dialog open={resetConfirm} onClose={() => { if (!writing) setResetConfirm(false); }}><DialogTitle>复位 ESC · 从站 {slave?.position}</DialogTitle><DialogContent><Alert severity="warning">复位会中断该从站及其后从站的通信，完成后自动重新扫描。从站程序的 ESC 设置会被清除，之后进不了 OP 时请重启从站</Alert></DialogContent><DialogActions><Button disabled={writing} onClick={() => setResetConfirm(false)}>取消</Button><Tooltip title={resetHint}><span><Button color="error" variant="contained" disabled={resetBlocked} onClick={async () => {
       if (resetBlocked || !slave) return;
       const requestedContext = context; setWriting(true); changeView("pause");

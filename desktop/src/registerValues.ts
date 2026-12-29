@@ -144,7 +144,7 @@ export function requiresManualRead(definition: RegisterDefinition): boolean {
 /** Rank exact addresses before containing ranges, address prefixes and text matches. */
 export function registerSearchText(definition: RegisterDefinition): string {
   return [definition.name, definition.official_name, definition.description, definition.group,
-    registerDisplayName(definition), ...(definition.aliases ?? [])].join(" ").toLowerCase();
+    registerName(definition), ...(definition.aliases ?? [])].join(" ").toLowerCase();
 }
 
 export function registerSearchRank(definition: RegisterDefinition, input: string, searchText?: string): number {
@@ -170,8 +170,16 @@ export function matchesRegisterSearch(definition: RegisterDefinition, input: str
   return Number.isFinite(registerSearchRank(definition, input));
 }
 
-/** Keep common diagnostic labels concise while retaining the official name in details. */
+export function displayAddressRanges(text: string) {
+  return text.replace(/(0x[\da-f]+)-(0x[\da-f]+)/gi, "$1–$2");
+}
+
 export function registerDisplayName(definition: RegisterDefinition): string {
+  return displayAddressRanges(registerName(definition));
+}
+
+/** Keep the searchable name independent of display punctuation. */
+function registerName(definition: RegisterDefinition): string {
   if (definition.address_space === "user_ram") return `用户 RAM ${definition.address_text ?? ""}`;
   // Inclusive range labels follow the actual read width, including four-byte RAM windows.
   if (definition.address_space === "process_ram") return `RAM ${hex(definition.address)}–${hex(definition.address + registerWidth(definition) - 1)}`;
@@ -220,8 +228,8 @@ export function registerDisplayName(definition: RegisterDefinition): string {
 
 /** Show manual permission codes compactly and normalize equivalent source notations. */
 export function registerAccessLabel(access?: string): string {
-  const labels: Record<string, string> = { R: "RO", RO_READ_SIDE_EFFECT: "RO (ACK)", RO_WITH_ACK_SEMANTIC: "RO (ACK)",
-    RW_CONDITIONAL: "RW (条件)", "NOT APPLICABLE": "N/A", "not applicable": "N/A",
+  const labels: Record<string, string> = { R: "RO", RO_READ_SIDE_EFFECT: "RO（ACK）", RO_WITH_ACK_SEMANTIC: "RO（ACK）",
+    RW_CONDITIONAL: "RW（条件）", "NOT APPLICABLE": "N/A", "not applicable": "N/A",
     "indirect via MII/PHY management when ECAT owns the management interface": "INDIRECT",
     "indirect via MII/PHY management when PDI owns the management interface": "INDIRECT" };
   if (!access || access === "not documented") return "未注明";
@@ -235,8 +243,8 @@ export function registerAccessDescription(access?: string): string {
     RO: "可以读取，不能写入", RW: "可以读取和写入；遵循字段及访问条件", WO: "只能写入，不能读取",
     WAC: "可以读取；写入触发清除", W1C: "可以读取；写入 1 清除对应位，写入 0 不改变对应位",
     W1S: "可以读取；写入 1 置位对应位，写入 0 不改变对应位",
-    "RW (条件)": "有条件读写，需要满足文档注明的状态或硬件访问条件",
-    "RO (ACK)": "可以读取，不能写入；读取会确认对应事件", NO_ACCESS: "该访问侧不可直接访问",
+    "RW（条件）": "有条件读写，需要满足文档注明的状态或硬件访问条件",
+    "RO（ACK）": "可以读取，不能写入；读取会确认对应事件", NO_ACCESS: "该访问侧不可直接访问",
     "RW/W1C": "读写与写 1 清除语义并存，需要查看各字段定义", "N/A": "不适用",
     SELF_CLEARING: "写入触发命令，命令位由硬件自动清除", VOLATILE: "数值可能由硬件实时更新",
     DIRECT: "按输入值直接写入，访问条件和写入效果由寄存器决定",

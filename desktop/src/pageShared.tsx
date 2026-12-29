@@ -12,8 +12,9 @@ export function EepromFileText({ path, showPath, byteSize, device, productCode, 
   path: string; showPath: boolean; byteSize: number; device?: string; productCode: number; configData: string; children?: ReactNode;
 }) {
   const decoded = decodeConfigData(configData);
+  const name = Array.from(path.split(/[\\/]/).at(-1) ?? path);
   return <div className="eeprom-file-text">
-    <div>{path.split(/[\\/]/).at(-1)}</div>
+    <div className="eeprom-file-name"><span>{name.slice(0, -13).join("")}</span><span>{name.slice(-13).join("")}</span></div>
     {showPath && <div title={path}>{path}</div>}
     <div>{isBinFile(path) ? `BIN${byteSize ? ` · ${byteSize} B` : ""} · 原始数据`
       : device === undefined ? "XML · 加载后选择设备型号" : <>{device} · <span className="mono">{hex(productCode, 8)}</span></>}</div>

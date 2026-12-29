@@ -438,9 +438,9 @@ function CycleStatus({ running, slaves, positions, busy, onStop, onOpenBus }: { 
         <tbody>{slaves.map(slave => {
           const wkc = snapshot?.slave_wkc?.[slave.position - 1];
           const name = `${slave.position} · ${slaveDisplayName(slave)}`;
-          return <tr className="data-row" key={slave.position} data-error={Boolean(wkc && (wkc.actual !== wkc.expected || wkc.errors > 0))}>
+          return <tr className="data-row" key={slave.position}>
             <td title={name}>{name}</td>
-            <td className={wkc ? "mono" : "bus-muted"}>{wkc ? `${wkc.actual} / ${wkc.expected}` : "未在周期内"}</td>
+            <td className={wkc ? "mono" : "bus-muted"} data-error={Boolean(wkc && wkc.actual !== wkc.expected)}>{wkc ? `${wkc.actual} / ${wkc.expected}` : "未在周期内"}</td>
             <td className="mono data-number">{wkc?.errors ?? "—"}</td>
           </tr>;
         })}</tbody>
@@ -1253,7 +1253,9 @@ export default function App() {
   const openSlaveContextMenu = (event: ReactMouseEvent, position: number) => {
     event.preventDefault();
     if (updating) return;
-    setSlaveContextMenu({ mouseX: event.clientX + 2, mouseY: event.clientY - 6, position });
+    // The menu is 210 px wide and must not open under the window buttons.
+    const underWindowButtons = isTauri && event.clientX + 212 > window.innerWidth - 138;
+    setSlaveContextMenu({ mouseX: event.clientX + 2, mouseY: Math.max(event.clientY - 6, underWindowButtons ? 56 : 0), position });
     setSlaveMenuOpen(true);
   };
 
