@@ -4,6 +4,7 @@ import GitHubIcon from "@mui/icons-material/GitHub";
 import { CloseIcon, ExternalIcon, FeedbackIcon, lineIcons } from "./lineIcons";
 import packageInfo from "../package.json";
 import type { AlStatusLanguage } from "./alStatus";
+import { ReleaseNotesDialog } from "./UpdateDialog";
 const brandIconUrl = new URL("../src-tauri/icons/icon.png", import.meta.url).href;
 const PROJECT_URL = "https://github.com/LINLin190/BenchCAT";
 const ISSUES_URL = `${PROJECT_URL}/issues`;
@@ -45,6 +46,7 @@ export function SettingsDialog({ onClose, alLanguage, onLanguageChange, opCycleP
   // The parent removes the dialog after it has faded out.
   const [open, setOpen] = useState(true);
   const close = () => setOpen(false);
+  const [notesOpen, setNotesOpen] = useState(false);
   const [updateTone, updateText] = updateState === "latest" ? ["ok", "已是最新版本"]
     : checkError ? ["err", checkError]
     : !availableVersion ? []
@@ -114,6 +116,7 @@ export function SettingsDialog({ onClose, alLanguage, onLanguageChange, opCycleP
         <div className="about-hero">
           <img src={brandIconUrl} alt="" width="52" height="52" />
           <div><b>BenchCAT</b><span>{packageInfo.version}</span><p>面向 Windows 的 EtherCAT 从站调试与诊断工作台</p></div>
+          <Button variant="outlined" onClick={() => setNotesOpen(true)}>更新内容</Button>
         </div>
         <div className="settings-card about-features">
           {features.map(([icon, name, description]) => <div key={name}>{icon}<b>{name}</b><small>{description}</small></div>)}
@@ -133,5 +136,6 @@ export function SettingsDialog({ onClose, alLanguage, onLanguageChange, opCycleP
         <div className="about-foot"><span>通信服务使用 Rust 编写</span><span>PolyForm NC 1.0 许可证 · 非商业用途可免费使用</span></div>
       </>}
     </DialogContent>
+    <ReleaseNotesDialog open={notesOpen} onClose={() => setNotesOpen(false)} />
   </Dialog>;
 }

@@ -4,6 +4,9 @@ import { CloseIcon } from "./lineIcons";
 import packageInfo from "../package.json";
 import type { AvailableUpdate } from "./updater";
 
+// Set in vite.config.ts from the release notes of this version.
+declare const __RELEASE_NOTES__: string;
+
 export type UpdateState = "idle" | "checking" | "available" | "preparing" | "downloading" | "installing" | "latest" | "error";
 export type UpdateStage = "checking" | "preparing" | "downloading" | "installing";
 export interface UpdateFailure { stage: UpdateStage; message: string }
@@ -48,6 +51,29 @@ export function parseReleaseNotes(notes: string) {
   return groups;
 }
 
+function ReleaseNotes({ notes }: { notes: string }) {
+  const groups = parseReleaseNotes(notes);
+  return <div className="update-notes">
+    {groups.length ? groups.map(({ title, items }, index) => <Fragment key={index}>
+      {title && (items.length ? <h3>{title}</h3> : <p>{title}</p>)}
+      {items.length > 0 && <dl>{items.map((item, row) => <Fragment key={row}>
+        {item.name && <dt>{item.name}</dt>}<dd data-wide={!item.name}>{item.text}</dd>
+      </Fragment>)}</dl>}
+    </Fragment>) : <p>此版本没有更新说明</p>}
+  </div>;
+}
+
+/** What changed in the installed version; the text is built in, so it also opens offline. */
+export function ReleaseNotesDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+  return <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm" aria-labelledby="release-notes-title">
+    <DialogTitle id="release-notes-title" sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", borderBottom: "1px solid var(--bc-line-soft)" }}>
+      v{packageInfo.version} 更新内容
+      <IconButton size="small" className="close-end" aria-label="关闭更新内容" onClick={onClose}><CloseIcon fontSize="small" /></IconButton>
+    </DialogTitle>
+    <ReleaseNotes notes={__RELEASE_NOTES__} />
+  </Dialog>;
+}
+
 export function UpdateDialog({ open, state, update, progress, blockedReason, error, onClose, onIgnore, onInstall, onDownloadPage }: {
   open: boolean; state: UpdateState; update?: AvailableUpdate; progress: DownloadSize; blockedReason: string; error?: UpdateFailure;
   onClose: () => void; onIgnore: () => void; onInstall: () => void; onDownloadPage: () => void;
@@ -56,21 +82,13 @@ export function UpdateDialog({ open, state, update, progress, blockedReason, err
   const updating = isUpdateInProgress(state);
   const percent = updatePercent(state, progress);
   const published = new Date(update.date ?? "");
-  const groups = parseReleaseNotes(update.notes ?? "");
   return <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm" aria-labelledby="update-dialog-title">
     <DialogTitle id="update-dialog-title" sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", pb: 0 }}>
       {updating ? `正在更新到 v${update.version}` : state === "error" ? `v${update.version} 更新失败` : `发现新版本 v${update.version}`}
       <IconButton size="small" className="close-end" aria-label={updating ? "后台运行" : "关闭更新"} onClick={onClose}><CloseIcon fontSize="small" /></IconButton>
     </DialogTitle>
     <div className="update-meta">当前 v{packageInfo.version}{!Number.isNaN(published.getTime()) && ` · ${published.toLocaleDateString("sv-SE")} 发布`}</div>
-    <div className="update-notes">
-      {groups.length ? groups.map(({ title, items }, index) => <Fragment key={index}>
-        {title && (items.length ? <h3>{title}</h3> : <p>{title}</p>)}
-        {items.length > 0 && <dl>{items.map((item, row) => <Fragment key={row}>
-          {item.name && <dt>{item.name}</dt>}<dd data-wide={!item.name}>{item.text}</dd>
-        </Fragment>)}</dl>}
-      </Fragment>) : <p>此版本没有更新说明</p>}
-    </div>
+    <ReleaseNotes notes={update.notes ?? ""} />
     {/* Only this row changes between states, so the window keeps its size and the notes stay readable. */}
     <DialogActions className="update-actions">
       {updating ? <div role="status">

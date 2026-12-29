@@ -1,12 +1,16 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { spawn, type ChildProcess } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { delimiter, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import packageInfo from "./package.json";
 import { pdfjsAssets } from "./pdfjsAssets";
 
 const repositoryRoot = fileURLToPath(new URL("..", import.meta.url));
 const bridgePort = 1421;
+// The same text as the GitHub release; a version without notes does not build.
+const releaseNotes = readFileSync(resolve(repositoryRoot, `.github/release-notes/v${packageInfo.version}.md`), "utf8");
 
 function browserBridgePlugin() {
   let child: ChildProcess | undefined;
@@ -43,6 +47,7 @@ function browserBridgePlugin() {
 export default defineConfig(({ mode }) => ({
   plugins: [react(), pdfjsAssets(), ...(mode === "browser" ? [browserBridgePlugin()] : [])],
   clearScreen: false,
+  define: { __RELEASE_NOTES__: JSON.stringify(releaseNotes) },
   server: {
     port: 1420,
     strictPort: true,

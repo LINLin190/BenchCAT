@@ -28,7 +28,7 @@ BenchCAT 使用 Tauri 2 官方 updater 插件，从 GitHub Release 的静态 `la
 
    - `.github/release-notes/v1.4.0.md`
 
-   GitHub Actions 会使用该文件同时生成 Release 描述和 `latest.json` 的 `notes` 字段；后续版本将文件名替换为对应 tag，例如 `.github/release-notes/v1.4.1.md`。
+   GitHub Actions 会使用该文件同时生成 Release 描述和 `latest.json` 的 `notes` 字段；后续版本将文件名替换为对应 tag，例如 `.github/release-notes/v1.4.1.md`。“设置 → 关于 → 更新内容”显示的也是这个文件，缺少当前版本的文件时前端无法构建。
 
    说明只写纯文字：分组名单独一行，每条写成 `- 名称：内容`，名称不超过 6 个字。不用 `##`、`**` 和表情，`v1.3.4` 及更早的客户端会原样显示这些符号。
 3. 提交功能、版本和发布说明改动，然后创建并推送 tag：
