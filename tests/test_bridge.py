@@ -759,6 +759,72 @@ def test_sii_generate_preserves_extended_config_after_short_edit(tmp_path, works
         runtime.shutdown()
 
 
+def test_sii_generate_batch_preserves_each_original_identity_and_reuses_it_on_retry(tmp_path, workspace):
+    runtime = BridgeRuntime(RecordingWriter(), backend_factory=MockBackend, audit_path=tmp_path / "audit.jsonl")
+    try:
+        runtime.dispatch("auto_scan", {"preferred_adapter": "demo0"})
+        loaded = runtime.dispatch("esi_load", {"path": str(workspace / "ESI示例" / "SlaveCTT_900e80.xml")})
+        params = {"document_id": loaded["document_id"], "ordinal": 0}
+        assert runtime.registry.require("sii_generate", params).lane == "metadata"
+        assert runtime.registry.require("sii_generate", {**params, "preserve_identity": True}).lane == "hardware"
+        device = runtime.documents[loaded["document_id"]].devices[0]
+        original = bridge.SiiGenerator().generate(device).image
+
+        def generate(position, **options):
+            result = runtime.dispatch("sii_generate", {**params, "position": position, **options})
+            return result, runtime.targets[result["target_id"]][0]
+
+        for position, alias, serial in [(1, 11, 0x10203040), (2, 0x1234, 0xF1234567)]:
+            def prepare(backend, position=position, alias=alias, serial=serial):
+                raw = backend._eeprom[position - 1]
+                raw[8:10] = alias.to_bytes(2, "little")
+                raw[14] = bridge.crc8(raw[:14])
+                raw[28:32] = serial.to_bytes(4, "little")
+
+            runtime._submit(prepare)
+            target, data = generate(position, preserve_identity=True)
+            saved = target["preserve_identity"]
+            assert saved == {"preserved": True, "station_alias": alias, "serial_number": serial}
+            assert data[8:10] == alias.to_bytes(2, "little")
+            assert data[14] == bridge.crc8(data[:14])
+            assert data[28:32] == serial.to_bytes(4, "little")
+            plain, plain_data = generate(position)
+            assert "preserve_identity" not in plain and plain_data == original
+
+            runtime._submit(lambda backend, p=position: backend._eeprom[p - 1].__setitem__(slice(0, 16), b"\xff" * 16))
+            assert generate(position, preserve_identity=saved)[1] == data
+            blank, blank_data = generate(position, preserve_identity=True)
+            assert blank["preserve_identity"] == {"preserved": False} and blank_data == original
+            runtime._submit(prepare)
+            assert generate(position, preserve_identity=blank["preserve_identity"])[1] == original
+
+        def damage_crc(backend):
+            backend._eeprom[0][14] ^= 1
+
+        runtime._submit(damage_crc)
+        invalid, data = generate(1, preserve_identity=True)
+        assert invalid["preserve_identity"] == {"preserved": False} and data == original
+    finally:
+        runtime.shutdown()
+
+
+def test_batch_checks_live_topology_even_when_all_known_slaves_answer(tmp_path, monkeypatch):
+    def changed(_backend, position):
+        assert position is None
+        raise TopologyChangedError("从站数量已变化")
+
+    monkeypatch.setattr(bridge, "EthercatBackend", MockBackend)
+    monkeypatch.setattr(MockBackend, "check_write_topology", changed, raising=False)
+    runtime = BridgeRuntime(RecordingWriter(), backend_factory=MockBackend, audit_path=tmp_path / "audit.jsonl")
+    try:
+        runtime.dispatch("auto_scan", {"preferred_adapter": "demo0"})
+        assert len(runtime.dispatch("read_states", {})) == 3
+        with pytest.raises(TopologyChangedError, match="从站数量已变化"):
+            runtime.dispatch("read_states", {"check_topology": True})
+    finally:
+        runtime.shutdown()
+
+
 def test_sii_generate_keeps_xml_capacity_when_connected_eeprom_size_differs(tmp_path, workspace) -> None:
     runtime = BridgeRuntime(
         RecordingWriter(),

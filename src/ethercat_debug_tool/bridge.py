@@ -1592,7 +1592,7 @@ class BridgeRuntime:
         self, method: str, params: dict[str, Any], *, deadline_at_ms: int | None = None,
         session_id: int | None = None, eeprom_received: bool = False,
     ) -> Any:
-        spec = self.registry.require(method)
+        spec = self.registry.require(method, params)
         if deadline_at_ms is not None and time.time_ns() // 1_000_000 >= deadline_at_ms:
             raise TimeoutError("request expired before execution")
         if method == "cancel":
@@ -1904,6 +1904,9 @@ class BridgeRuntime:
             if self.master_state.states_updated(slaves):
                 self.write_plans.clear()
             self._publish_snapshot()
+            if params.get("check_topology"):
+                # State reads only visit known positions. Also check the live BRD count before continuing.
+                self._submit(lambda backend: backend.check_write_topology(None) if isinstance(backend, EthercatBackend) else None)
             return slaves
         if method == "clear_error":
             position = int(params["position"])
@@ -2591,10 +2594,37 @@ class BridgeRuntime:
                 # A shorter edit preserves the XML's remaining ESC configuration bytes.
                 config_data += original_config_data[len(config_data):]
                 device = dataclasses.replace(device, config_data=config_data)
-            report: SiiGenerationReport = SiiGenerator().generate(device)
-            target_id = uuid.uuid4().hex
             selected_position = int(params["position"]) if params.get("position") else None
             selected_slave = self._slave(selected_position) if selected_position is not None else None
+            preservation = params.get("preserve_identity")
+            if "preserve_identity" in params:
+                if selected_position is None:
+                    raise ValueError("请选择从站")
+                self._require_rust_station_out_of_cycle(selected_position)
+                if preservation is True:
+                    raw = self._submit(
+                        lambda backend: backend.eeprom_read_block(selected_position, 0, 32).data,
+                    )
+                    if len(raw) != 32:
+                        raise CommunicationError("从站 EEPROM 读取不完整")
+                    valid = raw[:16] not in (bytes(16), b"\xff" * 16) and crc8(raw[:14]) == raw[14]
+                    preservation = {"preserved": valid}
+                    if valid:
+                        preservation.update(
+                            station_alias=int.from_bytes(raw[8:10], "little"),
+                            serial_number=int.from_bytes(raw[28:32], "little"),
+                        )
+                # A failed write may have overwritten the header. Reuse the first decision on retry.
+                if not isinstance(preservation, dict) or not isinstance(preservation.get("preserved"), bool):
+                    raise ValueError("站别名和序列号参数无效")
+                if preservation["preserved"]:
+                    config = bytearray(device.config_data.ljust(10, b"\x00"))
+                    config[8:10] = int(preservation["station_alias"]).to_bytes(2, "little")
+                    device = dataclasses.replace(
+                        device, config_data=bytes(config), serial_number=int(preservation["serial_number"]),
+                    )
+            report: SiiGenerationReport = SiiGenerator().generate(device)
+            target_id = uuid.uuid4().hex
             self._remember_asset(
                 self.targets, target_id,
                 (report.image, device, self.session_id, selected_position, selected_slave),
@@ -2649,6 +2679,7 @@ class BridgeRuntime:
                 "device": device,
                 "original_config_data": original_config_data,
                 "effective_config_data": device.config_data,
+                **({"preserve_identity": preservation} if preservation is not None else {}),
             }
         if method in {"eeprom_flash", "eeprom_restore"}:
             position = int(params["position"])
@@ -2787,7 +2818,7 @@ def _handle_request(
     spec: CommandSpec | None = None
     try:
         try:
-            spec = runtime.registry.require(method)
+            spec = runtime.registry.require(method, request.get("params"))
             if int(request.get("protocol", 0)) != runtime.registry.protocol_version:
                 raise ValueError("bridge protocol version mismatch")
             request_session = request.get("session_id")
@@ -2924,7 +2955,7 @@ def main() -> int:
                 break
             method = str(request.get("method") or "")
             try:
-                spec = registry.require(method)
+                spec = registry.require(method, request.get("params"))
             except ValueError as exc:
                 snapshot = runtime.snapshot()
                 writer.send(

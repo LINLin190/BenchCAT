@@ -25,11 +25,15 @@ class CommandRegistry:
     hardware_queue: int
     commands: dict[str, CommandSpec]
 
-    def require(self, method: str) -> CommandSpec:
+    def require(self, method: str, params: dict | None = None) -> CommandSpec:
         try:
-            return self.commands[method]
+            spec = self.commands[method]
         except KeyError as exc:
             raise ValueError(f"Unknown bridge method: {method}") from exc
+        # Only batch generation needs a live EEPROM read and a bound session.
+        if method == "sii_generate" and params and "preserve_identity" in params:
+            return dataclasses.replace(spec, lane="hardware")
+        return spec
 
 
 @lru_cache(maxsize=1)
