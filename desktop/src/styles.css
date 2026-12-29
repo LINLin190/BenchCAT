@@ -429,7 +429,7 @@ body:has(.MuiDialog-root:not(.MuiModal-hidden)) .window-drag { display: block; }
 .batch-table td.batch-file { color: var(--bc-ink); white-space: normal; }
 .batch-file > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .batch-file small { display: block; color: var(--bc-ink-3); font-size: 11.5px; line-height: 16px; padding-bottom: 5px; }
-.flash-steps { display: flex; flex-wrap: wrap; flex: 1 0 auto; gap: 0 28px; font-size: 13px; line-height: 21px; color: var(--bc-ink-3); }
+.flash-steps { display: flex; flex-wrap: wrap; flex: 1; gap: 0 28px; font-size: 13px; line-height: 21px; color: var(--bc-ink-3); }
 .flash-steps > [data-tone] { color: var(--bc-ink); }
 .flash-steps > [data-tone="busy"] { font-weight: 600; }
 .flash-steps .led { width: 7px; height: 7px; margin-right: 8px; vertical-align: 1px; }
@@ -493,6 +493,7 @@ body:has(.MuiDialog-root:not(.MuiModal-hidden)) .window-drag { display: block; }
 .pdo-section-head strong { font-weight: 600; }
 .process-size { color: var(--bc-ink-3); font-size: 12px; }
 .process-notice { display: flex; align-items: center; padding: 10px 12px; color: var(--bc-ink-2); background: var(--bc-well); border: 1px solid var(--bc-line-soft); border-radius: 8px; font-size: 12.5px; }
+.process-notice[data-preop="true"] { padding-block: 5px; gap: 8px; }
 /* Same look as an alert. */
 .process-notice[data-warn="true"] { padding-inline: 14px; border-color: var(--bc-line); border-radius: 10px; background: var(--bc-surface); color: var(--bc-ink); }
 .process-notice .MuiSvgIcon-root { flex-shrink: 0; margin-right: 10px; font-size: 18px; }

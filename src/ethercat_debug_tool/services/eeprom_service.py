@@ -40,6 +40,8 @@ class EepromComparison:
     first_difference: int | None
     target_sha256: str
     readback_sha256: str
+    expected_byte: int | None = None
+    actual_byte: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,6 +76,8 @@ def compare_images(target: bytes, readback: bytes) -> EepromComparison:
         first,
         hashlib.sha256(target).hexdigest(),
         hashlib.sha256(readback).hexdigest(),
+        target[first] if first is not None and first < len(target) else None,
+        readback[first] if first is not None and first < len(readback) else None,
     )
 
 

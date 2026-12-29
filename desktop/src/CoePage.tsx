@@ -7,6 +7,7 @@ import { ChevronRightIcon, MoreIcon, ListAddIcon, ListRemoveIcon, WarningIcon } 
 import { BridgeRequestError, bridgeRequest } from "./api";
 import { cia402Description, cia402Index, isCia402 } from "./cia402";
 import { isSlaveStateUnknown } from "./slaveState";
+import type { RequestSlaveState } from "./QuickEepromFlashDialog";
 import { EmptyState, RegisterDetailsPanel, searchIcon } from "./pageShared";
 import { jumpView, matchesEntry, matchesIndex, pdoId, submitOnEnter, useDataView, type DataNavigation } from "./dataView";
 import { hex, type CoeDictionary, type CoeEntry, type CoeObject, type PdoMapping, type SlaveInfo } from "./types";
@@ -258,10 +259,11 @@ function AddressAccess({ blocked, write, read }: {
   </div>;
 }
 
-export function CoePage({ slave, busy, scanning, notify, run, actionsHost, cacheKey, cache, readAttempts, onCache, onMappingChange, memory, mapping, onJump }: DataNavigation & {
+export function CoePage({ slave, busy, requestState, scanning, notify, run, actionsHost, cacheKey, cache, readAttempts, onCache, onMappingChange, memory, mapping, onJump }: DataNavigation & {
   mapping?: PdoMapping;
   slave?: SlaveInfo;
   busy: boolean;
+  requestState: RequestSlaveState;
   scanning: boolean;
   notify: (message: { text: string; severity: "success" | "error"; record: false }) => void;
   run: Run;
@@ -277,6 +279,8 @@ export function CoePage({ slave, busy, scanning, notify, run, actionsHost, cache
   const { category, expanded, collapsed } = view;
   const position = slave?.position;
   const bit = slave && !isSlaveStateUnknown(slave) ? readingBit[slave.state] : undefined;
+  const [stateError, setStateError] = useState("");
+  useEffect(() => { if (bit !== undefined) setStateError(""); }, [bit]);
   const dictionary = cache?.dictionary;
   const round = cache?.round;
   const progress = useMemo(() => dictionary && round && bit !== undefined
@@ -477,7 +481,8 @@ export function CoePage({ slave, busy, scanning, notify, run, actionsHost, cache
   }, [view.selected, dictionary, round, busy, scanning, bit]);
 
   if (!slave) return <>{actions}<EmptyState text="在左侧选择从站后查看 CoE 对象" /></>;
-  const empty = bit === undefined ? (isSlaveStateUnknown(slave) || (slave.state !== 1 && slave.state !== 3) ? "从站状态未知，请刷新状态" : `当前为 ${slave.state === 1 ? "INIT" : "BOOT"}，切换到 PREOP 后自动读取`)
+  const canSwitch = !isSlaveStateUnknown(slave) && slave.state === 1;
+  const empty = bit === undefined ? (isSlaveStateUnknown(slave) || (slave.state !== 1 && slave.state !== 3) ? "从站状态未知，请刷新状态" : `当前为 ${slave.state === 1 ? "INIT" : "BOOT"}，切换到 PREOP 后才能读取`)
     : cache?.dictionaryError ?? (!dictionary ? "正在读取对象字典…" : undefined);
 
   const write = async (address: Address, data: string, name: string, format = (value: string) => value.toUpperCase(), showReadback?: (value: string) => void) => {
@@ -722,7 +727,9 @@ export function CoePage({ slave, busy, scanning, notify, run, actionsHost, cache
     <div className="data-workspace">
       <Card className="data-list" variant="outlined">
         <div className="data-scroll" ref={list}>
-          {empty ? <div className="pdo-empty">{empty}
+          {empty ? <div className="pdo-empty">{stateError || empty}
+            {canSwitch && <Button size="small" variant="outlined" disabled={busy} sx={{ display: "flex", mx: "auto", mt: 1.25, height: 28, fontSize: 12 }}
+              onClick={() => { setStateError(""); void requestState(2, setStateError, slave); }}>切换到 PREOP</Button>}
             {bit !== undefined && cache?.dictionaryError && <div><Button size="small" variant="outlined" sx={{ mt: 1.5 }} onClick={loadDictionary}>重试</Button></div>}
           </div> : <table className="data-table coe-table" data-details={Boolean(view.selected)}>
             <colgroup><col style={{ width: monitor || view.selected ? 98 : 106 }} /><col /><col style={{ width: monitor && view.selected ? 248 : 276 }} />

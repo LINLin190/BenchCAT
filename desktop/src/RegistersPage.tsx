@@ -13,6 +13,7 @@ import {
   ListAddIcon, ListRemoveIcon, RefreshIcon, StarIcon, StarFilledIcon,
 } from "./lineIcons";
 import { BridgeRequestError, bridgeRequest } from "./api";
+import { escResetText } from "./bridgeHistory";
 import { registerProfiles } from "./escHardware";
 import { messageHistory, type MessageInput } from "./messageHistory";
 import type { ManualTarget } from "./PdfManualViewer";
@@ -21,7 +22,8 @@ import { RegisterDetailsPanel, searchIcon } from "./pageShared";
 import { tokens } from "./theme";
 import { hex, type RegisterDefinition, type RegisterManualReference, type SlaveInfo } from "./types";
 import {
-  decodeRegisterFields, definitionKey, editRegisterField, encodeRegisterInput, formatRegisterBinary, formatRegisterValue,
+  decodeRegisterFields, definitionKey, editRegisterField, encodeRegisterInput, formatRawValue, formatRegisterBinary, formatRegisterValue,
+  rawWriteProblem, registerReadbackDifference,
   requiresManualRead, isCommonRegister, matchesRegisterSearch, registerSearchRank, registerSearchText, parseRegisterAddress, registerDisplayName, registerMeaning,
   registerAccessDescription, registerAccessLabel, registerManuals, registerNumber, registerWidth, type RegisterValue, type ValueFormat,
 } from "./registerValues";
@@ -75,12 +77,6 @@ type RawFormat = "hex" | "decimal";
 /** Preserve byte grouping only for large raw ranges. */
 function spaceHexValue(value: string): string {
   return value.startsWith("0x") && value.length > 18 ? `0x${value.slice(2).replace(/(..)(?=.)/g, "$1\u2009")}` : value;
-}
-
-/** Raw ranges remain whole unsigned integers even beyond eight bytes. */
-function formatRawValue(data: string, format: RawFormat): string {
-  const value = registerNumber(data);
-  return format === "decimal" ? value.toString() : `0x${value.toString(16).toUpperCase().padStart(data.trim().split(/\s+/).length * 2, "0")}`;
 }
 
 const groupLabels: Record<string, string> = {
@@ -444,15 +440,16 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
   const [writeFormat, setWriteFormat] = useState<ValueFormat>("hex");
   const [writeError, setWriteError] = useState("");
   const [writeMessage, setWriteMessage] = useState("");
-  const [writeTone, setWriteTone] = useState<"success" | "warning" | "error">("success");
+  const [writeTone, setWriteTone] = useState<"success" | "warning" | "error" | "neutral">("success");
   const [readbackKeys, setReadbackKeys] = useState<Set<string>>(new Set());
   const reportedErrors = useRef<string[]>([]);
   useEffect(() => {
-    const current = [pageError, detailError, rawError];
+    // Raw writes already produce a single history notice, including readback failures.
+    const current = [pageError, detailError, rawWriteWkc === undefined ? rawError : ""];
     const changed = current.filter((text, index) => text && text !== reportedErrors.current[index]);
     if (changed.length) onError([...new Set(changed)].join("；"));
     reportedErrors.current = current;
-  }, [pageError, detailError, rawError, onError]);
+  }, [pageError, detailError, rawError, rawWriteWkc, onError]);
   const [writing, setWriting] = useState(false);
   const [resetConfirm, setResetConfirm] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -649,6 +646,8 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
     .map(readEffect).find(Boolean) : undefined;
   const rawLabel = rawDefinition ? registerDisplayName(rawDefinition) : "ESC 直接读写";
   const rawWriteBytes = encodeRegisterInput(rawWriteInput, rawSize, rawFormat);
+  const rawReadback = rawWriteWkc === 1 && rawResult && rawWriteBytes && !rawError
+    ? registerReadbackDifference(rawWriteBytes, rawResult.data) ?? "已写入并回读" : "";
   const rawInputError = rawWriteInput && !rawWriteBytes && !rawSizeError
     ? `${rawSize} B ${rawFormat === "hex" ? "十六" : "十"}进制无符号整数` : "";
   const writeBytes = writeContext ? encodeRegisterInput(writeInput, writeContext.width, writeFormat) : undefined;
@@ -963,10 +962,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
       const result = await bridgeRequest<RawWriteResult>("register_raw_write", { position: slave.position, address, size, data: rawWriteBytes }, { successText: `${hex(address)} 已写入 ${formatRawValue(rawWriteBytes.match(/../g)!.join(" "), "hex")}` });
       if (mounted.current && contextRef.current === requestedContext) {
         setRawWriteWkc(result.write_wkc); setRawReadWkc(result.readback?.wkc ?? null);
-        const failures = [result.write_error && `写入：${result.write_error}`, result.read_error && `读取：${result.read_error}`];
-        if (result.write_wkc !== null && result.write_wkc !== 1) failures.push(`写入 WKC=${result.write_wkc}`);
-        if (result.readback && result.readback.wkc !== 1) failures.push(`读取 WKC=${result.readback.wkc}，未取得有效值`);
-        setRawError(failures.some(Boolean) ? "写入或回读未完成，请先读取从站确认" : "");
+        setRawError(rawWriteProblem(result.write_wkc, result.readback?.wkc, result.write_error, result.read_error));
         // Remove overlapping cached values before accepting the new readback.
         const affected = catalog.filter((item) => ecatAccessible(item) && item.address < address + size && item.address + registerWidth(item) > address).map(definitionKey);
         const next = { ...valuesRef.current }; affected.forEach((key) => delete next[key]);
@@ -1018,8 +1014,14 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
             enqueueReads([target.definition]);
           }
           const directReadback = target.access === "DIRECT" && result.fpwr_wkc === 1 && result.readback !== null;
-          setWriteTone(result.verified === true || directReadback ? "success" : result.verified === false ? "error" : "warning");
-          setWriteMessage(result.verified === true ? "已写入，回读一致" : directReadback ? "已写入并回读" : result.conclusion || (result.verified === false ? "写入值与回读值不一致" : "写入已返回，动作结果尚未确认"));
+          const difference = result.readback && registerReadbackDifference(writeBytes, result.readback);
+          if (result.verified === true || directReadback) {
+            setWriteTone(difference ? "neutral" : "success");
+            setWriteMessage(difference || "已写入并回读");
+          } else {
+            setWriteTone(result.verified === false ? "error" : "warning");
+            setWriteMessage(result.conclusion || (result.verified === false ? "写入值与回读值不一致" : "写入已返回，动作结果尚未确认"));
+          }
         } catch (error) {
           if (mounted.current && contextRef.current === requestedContext) {
             if (error instanceof BridgeRequestError && (error.code === "REGISTER_CHANGED" || error.failure.message.includes("寄存器当前值已变化"))) {
@@ -1121,7 +1123,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
       }}>重新载入当前值</Button></span></Tooltip>}
       {writeError ? <Typography fontSize={12} color="error.main" role="alert">{writeError}</Typography>
         : writeDisabledReason && <Typography fontSize={11} color="text.secondary">{writeDisabledReason}</Typography>}
-      {writeMessage && <Typography fontSize={12} color={`${writeTone}.main`}>{writeMessage}</Typography>}
+      {writeMessage && <Typography fontSize={12} color={writeTone === "neutral" ? "var(--bc-ink-2)" : `${writeTone}.main`}>{writeMessage}</Typography>}
     </>}
   </Stack>;
 
@@ -1388,7 +1390,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
           <Tooltip title={busyHint}><span><Button variant="contained" sx={{ minWidth: 76, height: 30, flexShrink: 0 }} disabled={rawWriteBlocked} onClick={() => void writeRaw()}>{writing ? "写入中…" : "写入"}</Button></span></Tooltip>
         </Stack>
         <Box sx={{ display: "grid", minHeight: 17 }}>
-          {rawWriteBytes && <Typography fontSize={11} color="text.secondary" className="mono" sx={{ gridArea: "1 / 1", overflowWrap: "anywhere", maxHeight: 64, overflowY: "auto", visibility: rawError || rawHint ? "hidden" : "visible" }}>发送字节：{rawWriteBytes.match(/../g)!.join(" ")}</Typography>}
+          {rawWriteBytes && <Typography fontSize={11} color={rawReadback ? "var(--bc-ink-2)" : "text.secondary"} className={rawReadback ? undefined : "mono"} sx={{ gridArea: "1 / 1", overflowWrap: "anywhere", maxHeight: 64, overflowY: "auto", visibility: rawError || rawHint ? "hidden" : "visible" }}>{rawReadback || `发送字节：${rawWriteBytes.match(/../g)!.join(" ")}`}</Typography>}
           {(rawError || rawHint) && <Typography noWrap role={rawError ? "alert" : undefined} title={rawError} fontSize={11} color={rawError ? "error.main" : "text.secondary"} sx={{ gridArea: "1 / 1" }}>{rawError || rawHint}</Typography>}
         </Box>
         <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1} sx={{ pt: 1.25, borderTop: 1, borderColor: "divider" }}>
@@ -1401,7 +1403,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
     <Dialog open={resetConfirm} onClose={() => { if (!writing) setResetConfirm(false); }}><DialogTitle>复位 ESC · 从站 {slave?.position}</DialogTitle><DialogContent><Alert severity="warning">复位会中断该从站及其后从站的通信，完成后自动重新扫描。从站程序的 ESC 设置会被清除，之后进不了 OP 时请重启从站</Alert></DialogContent><DialogActions><Button disabled={writing} onClick={() => setResetConfirm(false)}>取消</Button><Tooltip title={resetHint}><span><Button color="error" variant="contained" disabled={resetBlocked} onClick={async () => {
       if (resetBlocked || !slave) return;
       const requestedContext = context; setWriting(true); changeView("pause");
-      try { const value = await run(() => bridgeRequest("register_reset", { position: slave.position, profile: registerProfile })); if (value && mounted.current && contextRef.current === requestedContext) setResetConfirm(false); }
+      try { const value = await run(() => bridgeRequest("register_reset", { position: slave.position, profile: registerProfile }), escResetText); if (value && mounted.current && contextRef.current === requestedContext) setResetConfirm(false); }
       finally { if (mounted.current && contextRef.current === requestedContext) setWriting(false); }
     }}>复位</Button></span></Tooltip></DialogActions></Dialog>
     {manualTarget && <Suspense fallback={null}>

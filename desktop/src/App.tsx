@@ -842,7 +842,7 @@ export default function App() {
         });
       } catch (error) {
         if (!onError) throw error;
-        onError(error instanceof BridgeRequestError ? error.message : "切换到 SAFEOP 失败，请检查连接后重试");
+        onError(error instanceof BridgeRequestError ? error.message : `切换到 ${stateLabel(state)} 失败，请检查连接后重试`);
       }
     }, undefined, [target.position]);
   }, [slave, opCyclePeriodMs, run]);
@@ -1052,9 +1052,8 @@ export default function App() {
       setDisconnecting(true);
       try {
         const result = await run(() => bridgeRequest<{ restore_error?: string }>("disconnect", {}, { successText: "已断开网卡" }));
-        if (result) setMessage(result.restore_error
-          ? { text: `网卡已断开，但 Windows 网络可能没有恢复（${result.restore_error}）`, severity: "error", record: false }
-          : { text: "已断开网卡", severity: "success", record: false });
+        // A failed restore announces itself through its history entry.
+        if (result && !result.restore_error) setMessage({ text: "已断开网卡", severity: "success", record: false });
       } finally {
         setDisconnecting(false);
       }
@@ -1181,9 +1180,14 @@ export default function App() {
     setQuickFlashOpen(false);
     setSlaveMenuOpen(false);
     let stage: UpdateStage = "preparing";
+    let stoppingCycle = false;
     try {
       const current = await bridgeRequest<WorkbenchStatus>("status");
-      if (current.cycle_running) await bridgeRequest("stop_cycle", {}, { successText: "周期通信已停止" });
+      if (current.cycle_running) {
+        stoppingCycle = true;
+        await bridgeRequest("stop_cycle", {}, { successText: "周期通信已停止" });
+        stoppingCycle = false;
+      }
       if (current.connected) await bridgeRequest("disconnect", {}, { successText: "已断开网卡" });
       setUpdateProgress({ downloaded: 0, total: 0 });
       stage = "downloading";
@@ -1196,7 +1200,7 @@ export default function App() {
     } catch (error) {
       operationStore.setUpdateInProgress(false);
       setUpdateState("error");
-      setUpdateError({ stage, message: error instanceof Error ? error.message : String(error) });
+      setUpdateError({ stage, message: stoppingCycle ? "停止通信失败，请先断开网卡" : error instanceof Error ? error.message : String(error) });
       setUpdateDialogOpen(true);
       updateTaskRef.current = false;
     }
@@ -1347,7 +1351,7 @@ export default function App() {
       const entry = pdoMappings[mappingKey];
       const version = entry?.version ?? 0;
       return <ProcessDataPage key={mappingKey} {...props} status={status} actionsHost={actionsHost}
-        busy={busy || stateRequestBusy}
+        busy={busy || stateRequestBusy} requestState={requestSlaveState}
         onAssign={async changes => {
           if (!slave) return;
           mappingChange(mappingKey, "pending");
@@ -1380,7 +1384,7 @@ export default function App() {
     if (page === "coe") {
       const cacheKey = `${status.host_generation}:${status.session_id}:${slave?.position}`;
       const mapping = pdoMappings[cacheKey];
-      return <CoePage key={`${cacheKey}:${selectedSlaveKey}`} {...props} busy={busy} scanning={scanning} notify={setMessage} actionsHost={actionsHost} cacheKey={cacheKey}
+      return <CoePage key={`${cacheKey}:${selectedSlaveKey}`} {...props} busy={busy || stateRequestBusy} requestState={requestSlaveState} scanning={scanning} notify={setMessage} actionsHost={actionsHost} cacheKey={cacheKey}
         memory={dataViews.current} mapping={!mapping?.writing && typeof mapping?.value === "object" ? mapping.value : undefined}
         onJump={id => {
           const key = `process:${cacheKey}`;

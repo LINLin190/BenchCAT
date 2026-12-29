@@ -1,4 +1,4 @@
-import { memo, useEffect, useState } from "react";
+import { memo, useEffect, useState, type ReactNode } from "react";
 import { Alert, Button, Card, CircularProgress, Stack, Typography } from "@mui/material";
 import { BridgeRequestError, bridgeRequest } from "./api";
 import { EepromHexView } from "./EepromHexView";
@@ -8,9 +8,9 @@ import { messageTime } from "./messageHistory";
 type ReadSnapshot = ImageSnapshot & { read_at: string; sii_valid: boolean; category_count?: number; sii_error?: string };
 
 // Keep target bytes attached to the frozen image without issuing another device read.
-export const EepromDataView = memo(function EepromDataView({ read, targetId, configEditing, fullRead, readBlocker, switchToSafeOp, stateError, stateRequestBlocked }: {
+export const EepromDataView = memo(function EepromDataView({ read, targetId, configEditing, fullRead, readBlocker, safeOpButton, stateError }: {
   read?: ReadSnapshot; targetId?: string; configEditing: boolean; fullRead: boolean; readBlocker: string;
-  switchToSafeOp?: () => void; stateError?: string; stateRequestBlocked?: boolean;
+  safeOpButton?: ReactNode; stateError?: string;
 }) {
   const [source, setSource] = useState<"read" | "target">("read");
   const [snapshot, setSnapshot] = useState<{ id: string; image?: ImageSnapshot; error?: string }>();
@@ -28,9 +28,9 @@ export const EepromDataView = memo(function EepromDataView({ read, targetId, con
   const target = snapshot?.id === targetId ? snapshot?.image : undefined;
   const targetError = snapshot?.id === targetId ? snapshot?.error : undefined;
   const displayed = source === "read" ? read : target;
-  const stateNotice = (switchToSafeOp || stateError) && <div className="eeprom-state-notice">
+  const stateNotice = (safeOpButton || stateError) && <div className="eeprom-state-notice">
     <Typography variant="caption" color="text.secondary" className={stateError && "failed-text"} role={stateError ? "alert" : undefined}>{stateError || readBlocker}</Typography>
-    {switchToSafeOp && <Button size="small" variant="outlined" disabled={stateRequestBlocked} onClick={switchToSafeOp}>切换到 SAFEOP</Button>}
+    {safeOpButton}
   </div>;
 
   return <Card className={`eeprom-data${displayed?.data ? " eeprom-data-loaded" : ""}`} variant="outlined">

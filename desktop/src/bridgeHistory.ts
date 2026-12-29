@@ -1,6 +1,7 @@
 import { alStatusInfo } from "./alStatus";
 import { flashProblem } from "./eepromConfig";
 import { messageHistory, type MessageInput } from "./messageHistory";
+import { rawWriteProblem, registerReadbackDifference } from "./registerValues";
 import type { BridgeFailure } from "./operationStore";
 import { currentAlCode, isSlaveStateHealthy, isSlaveStateUnknown, slaveStateLabel } from "./slaveState";
 import { stateLabel, type SlaveInfo, type WorkbenchStatus } from "./types";
@@ -10,6 +11,7 @@ export interface HistoryOptions {
   /** Repeated background read that must not mark the device busy. */
   watch?: boolean;
   successText?: string;
+  unconfirmedText?: string;
   noReadbackText?: string;
   mismatchText?: (readback: string) => string;
   automatic?: boolean;
@@ -35,7 +37,7 @@ const operations: Record<string, string> = {
   pdo_options: "读取 PDO 分配", pdo_assign: "应用 PDO 分配",
   register_read: "寄存器读取", register_raw_read: "寄存器读取", register_raw_write: "寄存器写入",
   register_prepare_write: "寄存器写入", register_execute_write: "寄存器写入", register_snapshot: "寄存器读取",
-  register_reset: "复位 ESC", stop_cycle: "周期通信", set_output: "写入输出", set_output_entry: "写入输出变量",
+  register_reset: "复位 ESC", stop_cycle: "停止周期通信", set_output: "写入输出", set_output_entry: "写入输出变量",
   clear_counters: "清零错误计数",
   clear_frame_stats: "清零主站帧统计",
 };
@@ -79,9 +81,9 @@ interface HistoryError { message: string; code: string; failure?: BridgeFailure 
 type RequestMessage = MessageInput & { outputTarget?: string };
 
 export function isSuccessfulRetry(failed: RequestMessage, next: RequestMessage) {
-  if (next.result !== "success" || next.operation !== failed.operation || next.context !== failed.context) return false;
-  return failed.operation !== operations.set_output_entry
-    || (failed.outputTarget !== undefined && failed.outputTarget === next.outputTarget);
+  if (next.result !== "success" || next.operation !== failed.operation) return false;
+  return failed.operation === operations.set_output_entry
+    ? failed.outputTarget !== undefined && failed.outputTarget === next.outputTarget : next.context === failed.context;
 }
 
 export function assignmentFailure(failure?: BridgeFailure) {
@@ -125,7 +127,7 @@ export function createHistoryRequest(method: string, params: Data, before?: Work
     reason: finalContext && input.reason?.startsWith(`${finalContext} · `) ? input.reason.slice(finalContext.length + 3) : input.reason,
     details: [...new Set([...baseDetails, ...(input.reason && input.reason.length > 60 ? [input.reason] : []), ...(input.details ?? [])])]
       .filter(detail => detail !== input.reason || detail.length > 60),
-  }, Boolean(options.successText));
+  }, Boolean(options.successText) || method === "register_reset" || Boolean(options.profileChange));
   let finished = false;
   return {
     finish(result?: unknown, error?: HistoryError, after?: WorkbenchStatus) {
@@ -155,6 +157,7 @@ export function createHistoryRequest(method: string, params: Data, before?: Work
         const reason = textOf(value.restore_error);
         messageHistory.append({ operation: "网卡隔离", result: reason ? "error" : "recovered",
           text: reason ? "网卡已断开，但 Windows 网络可能没有恢复" : "已恢复网卡", reason: reason || undefined, context: name ? `网卡：${name}` : undefined });
+        if (reason) return;
       }
       const finalSlaves = Array.isArray(result) && ["request_state", "read_states", "clear_error", "scan"].includes(method)
         ? result as SlaveInfo[] : after?.slaves ?? [];
@@ -210,10 +213,16 @@ export function createHistoryRequest(method: string, params: Data, before?: Work
           return;
         }
       } else if (error) {
+        if (method === "set_output_entry" && error.failure?.operation_result === "unknown" && options.unconfirmedText) {
+          record({ result: "warning", text: options.unconfirmedText, reason: "请核对在线值",
+            details: [`错误码：${error.code}`, error.failure.message] }, "");
+          return;
+        }
         const stateDetails = ["read_states", "clear_error", "reconfig"].includes(method)
           ? finalSlaves.filter(slave => (position === 0 || slave.position === position) && !isSlaveStateHealthy(slave)).flatMap(slave => [stateText(slave), ...alReadings(slave)]) : [];
+        const text = `${subject}${error.failure?.operation_result === "unknown" ? "结果未确认" : "失败"}`;
         record({ result: error.failure?.operation_result === "unknown" ? "warning" : "error", historyOnly: method === "pdo_options",
-          text: `${subject}${error.failure?.operation_result === "unknown" ? "结果未确认" : "失败"}`, reason: error.message,
+          text, reason: error.message.startsWith(`${text}，`) ? error.message.slice(text.length + 1) : error.message,
           details: [...stateDetails, `错误码：${error.code}`, ...(error.failure?.message && error.failure.message !== error.message ? [error.failure.message] : [])] });
         return;
       } else if (method === "scan" || method === "auto_scan") {
@@ -283,16 +292,16 @@ export function createHistoryRequest(method: string, params: Data, before?: Work
         }
       } else if (method === "register_raw_write") {
         const readback = object(value.readback);
-        if (value.write_wkc !== 1 || value.write_error || readback.wkc !== 1 || value.read_error) {
-          const writeFailed = value.write_wkc !== 1 || Boolean(value.write_error);
-          record({ result: "warning", text: writeFailed ? "寄存器写入未确认" : "寄存器写入后回读失败",
-            reason: textOf(writeFailed ? value.write_error : value.read_error) || undefined,
+        const problem = rawWriteProblem(value.write_wkc, readback.wkc, value.write_error, value.read_error);
+        if (problem) {
+          record({ result: "warning", text: problem,
             wkc: [...reading("写入 WKC", value.write_wkc), ...reading("回读 WKC", readback.wkc)],
             details: [params.data ? `写入值：${params.data}` : "", textOf(value.write_error), textOf(value.read_error), typeof readback.data === "string" ? `回读值：${readback.data}` : ""].filter(Boolean) });
           return;
         }
         if (options.successText) {
-          record({ result: "success", text: options.successText, wkc: [...reading("写入 WKC", value.write_wkc), ...reading("回读 WKC", readback.wkc)],
+          const difference = registerReadbackDifference(textOf(params.data), textOf(readback.data));
+          record({ result: "success", text: difference ?? options.successText, wkc: [...reading("写入 WKC", value.write_wkc), ...reading("回读 WKC", readback.wkc)],
             details: typeof readback.data === "string" ? [`回读值：${readback.data}`] : [] });
           return;
         }
@@ -302,8 +311,9 @@ export function createHistoryRequest(method: string, params: Data, before?: Work
             details: [`写入值：${params.data}`, textOf(value.read_error), textOf(value.read_detail)].filter(Boolean) });
           return;
         }
-        if (method === "register_execute_write" && options.registerDirect && options.successText && value.verified == null && value.fpwr_wkc === 1 && typeof value.readback === "string") {
-          record({ result: "success", text: options.successText, wkc: reading("写入 WKC", value.fpwr_wkc), details: [`回读值：${value.readback}`] });
+        if (method === "register_execute_write" && options.successText && (options.registerDirect && value.verified == null || value.verified === true) && value.fpwr_wkc === 1 && typeof value.readback === "string") {
+          const difference = registerReadbackDifference(options.data ?? "", value.readback);
+          record({ result: "success", text: difference ?? options.successText, wkc: reading("写入 WKC", value.fpwr_wkc), details: [`回读值：${value.readback}`] });
           return;
         }
         if (method === "sdo_write" && value.verified === false && options.mismatchText) {
@@ -341,7 +351,7 @@ export function createHistoryRequest(method: string, params: Data, before?: Work
       } else if (method === "register_read" || method === "register_raw_read") {
         if (value.wkc !== 1) { record({ result: "error", text: "寄存器读取失败", reason: typeof value.wkc === "number" ? undefined : "未返回 WKC", wkc: reading("读取 WKC", value.wkc) }); return; }
       } else if (method === "register_reset") {
-        record({ result: "warning", text: "ESC 已复位", reason: "从站程序的 ESC 设置已清除，进不了 OP 时请重启从站" });
+        record({ result: "success", text: escResetText });
         return;
       } else if (["reconfig", "clear_error"].includes(method)) {
         if (!observed || !isSlaveStateHealthy(observed)) {
@@ -351,8 +361,8 @@ export function createHistoryRequest(method: string, params: Data, before?: Work
         }
         if (observed.al_status) baseDetails.push(...alReadings(observed));
         if (method === "reconfig" && options.profileChange && options.profileChange.from !== options.profileChange.to) {
-          record({ result: "warning", text: `ESC 型号切换为 ${options.profileChange.to}`,
-            reason: `已完成重新配置 · 原型号 ${options.profileChange.from}` });
+          record({ result: "success", text: `ESC 型号已切换为 ${options.profileChange.to}`,
+            reason: [`已完成重新配置 · 原型号 ${options.profileChange.from}`, textOf(value.notice)].filter(Boolean).join(" · ") });
           return;
         }
       }

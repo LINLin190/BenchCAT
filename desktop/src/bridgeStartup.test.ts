@@ -145,7 +145,7 @@ describe("device initialization", () => {
     expect(methods()).toEqual(["status", "auto_scan", "status", "enumerate_adapters"]);
   });
 
-  it("keeps scan failure details in diagnostics and offers explicit adapter reload without repeating scan", async () => {
+  it("shows the scan failure and offers explicit adapter reload without repeating scan", async () => {
     native.invoke.mockImplementation(async (_command, args) => {
       if (args.method === "auto_scan") throw { code: "HARDWARE", message: "adapter open failed", user_message: "无法打开网卡" };
       return response(args.method);
@@ -154,7 +154,7 @@ describe("device initialization", () => {
     const callbacks = handlers();
     const startup = createBridgeStartup(callbacks);
     startup.ready(1); startup.subscribed();
-    await vi.waitFor(() => expect(callbacks.onError).toHaveBeenLastCalledWith("无法加载网卡，请重试或重启软件"));
+    await vi.waitFor(() => expect(callbacks.onError).toHaveBeenLastCalledWith("无法打开网卡"));
     expect(callbacks.onLoading).toHaveBeenLastCalledWith(false);
     expect(methods()).toEqual(["status", "auto_scan"]);
     startup.reloadAdapters();
@@ -163,13 +163,23 @@ describe("device initialization", () => {
     expect(callbacks.onError).toHaveBeenLastCalledWith(undefined);
   });
 
-  it("keeps inconsistent generation details in diagnostics and reports an adapter reload action", async () => {
+  it("keeps the translated service error when the first query stalls", async () => {
+    native.invoke.mockRejectedValueOnce({ code: "WORKER_STALLED", message: "worker stalled" });
+    const { createBridgeStartup } = await import("./bridgeStartup");
+    const callbacks = handlers();
+    const startup = createBridgeStartup(callbacks);
+    startup.ready(1); startup.subscribed();
+    await vi.waitFor(() => expect(callbacks.onError).toHaveBeenLastCalledWith("通信服务无响应，请重启软件"));
+    expect(methods()).toEqual(["status"]);
+  });
+
+  it("reports inconsistent service generation", async () => {
     native.invoke.mockResolvedValue(response("status", 2));
     const { createBridgeStartup } = await import("./bridgeStartup");
     const callbacks = handlers();
     const startup = createBridgeStartup(callbacks);
     startup.ready(1); startup.subscribed();
-    await vi.waitFor(() => expect(callbacks.onError).toHaveBeenLastCalledWith("无法加载网卡，请重试或重启软件"));
+    await vi.waitFor(() => expect(callbacks.onError).toHaveBeenLastCalledWith("通信服务状态异常，请重启软件"));
     expect(methods()).toEqual(["status"]);
     expect(callbacks.onLoading).toHaveBeenLastCalledWith(false);
   });

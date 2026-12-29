@@ -485,10 +485,10 @@ export function BusPage({ view, session, slaves, topology, topologyError, connec
                 </td>
                 <td>{ports.map(index => {
                   const port = node?.ports[index];
-                  if (!port || port.type === "none" || port.type === "unconfigured") return <span key={index} className="bus-port-slot bus-muted" title={`端口 ${index}：不存在`}>–</span>;
-                  const tone = portTone(port, index, counts?.dl_status);
+                  if (!port || port.type === "none" || port.type === "unconfigured") return <span key={index} className="bus-port-slot bus-muted" title={`端口 ${index}：${port ? "不存在" : "没有读到"}`}>–</span>;
+                  const tone = error === undefined ? portTone(port, index, counts?.dl_status) : undefined;
                   const peer = connectedPort(connections, slave.position, index);
-                  const label = tone === "ok" ? "通信中" : tone === "warn" ? "有链路，未通信" : "无链路";
+                  const label = error !== undefined ? "没有读到" : tone === "ok" ? "通信中" : tone === "warn" ? "有链路，未通信" : "无链路";
                   return <span key={index} className="bus-port-slot" title={`端口 ${index}：${label}${peer === undefined ? "" : ` · 连接到${portLabel(peer)}`}`}>
                     <PortLed tone={tone} />
                   </span>;
@@ -496,15 +496,15 @@ export function BusPage({ view, session, slaves, topology, topologyError, connec
                 <BusCounterCells node={node} counts={counts} delta={delta} error={error} />
                 </tr>
                 {node && isExpanded && existingPortIndexes(node).map((index, row, shown) => {
-                  const tone = portTone(node.ports[index], index, counts?.dl_status);
+                  const tone = error === undefined ? portTone(node.ports[index], index, counts?.dl_status) : undefined;
+                  const state = error !== undefined ? "没有读到" : tone === "ok" ? "通信中" : tone === "warn" ? "有链路，未通信" : "无链路";
                   const peer = connectedPort(connections, slave.position, index);
-                  const label = `端口 ${index} ${peer !== undefined ? `→ ${portLabel(peer)}` : tone ? "对端未知" : "未连接"}`;
+                  const label = `端口 ${index} ${peer !== undefined ? `→ ${portLabel(peer)}` : tone || error !== undefined ? "对端未知" : "未连接"}`;
                   // Only the last port row draws a line, so a slave and its ports read as one group.
                   return <tr className="data-row bus-port-row" key={index} data-open={row < shown.length - 1}>
                     <td /><td /><td />
                     <td><span className="bus-port-name" style={{ paddingLeft: nameIndent + 16 }} title={label}>{label}</span></td>
-                    <td title={tone === "ok" ? "通信中" : tone === "warn" ? "有链路，未通信" : "无链路"}>
-                      {tone === "ok" ? "通信中" : tone === "warn" ? "有链路，未通信" : "无链路"}</td>
+                    <td title={state}>{state}</td>
                     <td>{ports.map(slot => <span key={slot} className="bus-port-slot">{slot === index && <PortLed tone={tone} />}</span>)}</td>
                     <PortCounterCells counts={error === undefined ? counts?.ports[index] : undefined} delta={delta?.ports[index]} />
                     <td /><td />

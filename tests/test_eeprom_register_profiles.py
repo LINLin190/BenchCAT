@@ -17,6 +17,7 @@ from ethercat_debug_tool.sii.generator import SiiGenerator
 def test_compare_reports_first_byte_and_hash() -> None:
     result = compare_images(b"\x00\x01", b"\x00\x02")
     assert not result.equal and result.differing_bytes == 1 and result.first_difference == 1
+    assert (result.expected_byte, result.actual_byte) == (1, 2)
     assert result.target_sha256 != result.readback_sha256
 
 

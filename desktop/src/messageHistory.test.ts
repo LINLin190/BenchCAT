@@ -111,11 +111,28 @@ describe("operation faults", () => {
     expect(retry()).toBe(true);
   });
 
-  it("records an ESC profile change as a warning even when reconfiguration succeeds", () => {
+  it("keeps successful ESC changes with their consequences and BOOT notice", () => {
+    const notice = "从站原为 BOOT，本次重新配置使用标准邮箱，已停在 PREOP";
     createHistoryRequest("reconfig", { position: 1 }, status([slave(1)]), { profileChange: { from: "ET1100", to: "LAN9252" } })
-      ?.finish({ succeeded: true }, undefined, status([slave(1, { state: 2, raw_state: 2 })]));
-    expect(messageHistory.snapshot().entries[0]).toMatchObject({ result: "warning", text: "ESC 型号切换为 LAN9252", context: "从站 1" });
+      ?.finish({ succeeded: true, notice }, undefined, status([slave(1, { state: 2, raw_state: 2 })]));
+    expect(messageHistory.snapshot().entries[0]).toMatchObject({ result: "success", text: "ESC 型号已切换为 LAN9252", context: "从站 1", reason: expect.stringContaining(notice) });
     expect(messageHistory.snapshot().entries).toHaveLength(1);
+    createHistoryRequest("register_reset", { position: 2 })?.finish({});
+    expect(messageHistory.snapshot().entries[0]).toMatchObject({ result: "success", text: "ESC 已复位", context: "从站 2", reason: "从站程序的 ESC 设置已清除，进不了 OP 时请重启从站" });
+    expect(messageHistory.snapshot().unread).toBe(0);
+  });
+  it("records only the restore failure and distinguishes stopping a cycle from an interruption", () => {
+    createHistoryRequest("disconnect", {}, status([]), { successText: "已断开网卡" })?.finish({ restore_error: "恢复网卡协议失败" });
+    expect(messageHistory.snapshot().entries).toMatchObject([{ result: "error", text: "网卡已断开，但 Windows 网络可能没有恢复", reason: "恢复网卡协议失败" }]);
+    createHistoryRequest("stop_cycle", {})?.finish(undefined, { code: "COMMUNICATION", message: "通信服务无响应" });
+    expect(messageHistory.snapshot().entries[0]).toMatchObject({ operation: "停止周期通信", text: "停止周期通信失败" });
+    expect(cycleFaultHistory({}).operation).toBe("周期通信");
+  });
+  it("identifies the output and value when a write was not confirmed", () => {
+    const unconfirmedText = "从站 2 · Target Position 写入 12347 没有确认";
+    createHistoryRequest("set_output_entry", { position: 2 }, undefined, { unconfirmedText })?.finish(undefined,
+      { code: "COMMUNICATION", message: "请先刷新状态", failure: { code: "COMMUNICATION", message: "timeout", operation_result: "unknown" } });
+    expect(messageHistory.snapshot().entries).toMatchObject([{ result: "warning", text: unconfirmedText, reason: "请核对在线值" }]);
   });
   it("separates an empty scan from a scan without any available adapter", () => {
     createHistoryRequest("scan", {})?.finish([]);
@@ -202,9 +219,9 @@ describe("operation faults", () => {
     createHistoryRequest("register_raw_read", { position: 1, address: 0x130, size: 2 })?.finish({ wkc: 0, data: "" });
     expect(messageHistory.snapshot().entries[0]).toMatchObject({ context: "从站 1 · 地址 0x0130", wkc: [{ label: "读取 WKC", actual: 0, expected: 1 }] });
     createHistoryRequest("register_raw_write", { position: 1 })?.finish({ write_wkc: 0, readback: { wkc: 1, data: "01 00" } });
-    expect(messageHistory.snapshot().entries[0]).toMatchObject({ result: "warning", text: "寄存器写入未确认", wkc: [{ label: "写入 WKC", actual: 0 }, { label: "回读 WKC", actual: 1 }] });
+    expect(messageHistory.snapshot().entries[0]).toMatchObject({ result: "warning", text: "写入没有应答", wkc: [{ label: "写入 WKC", actual: 0 }, { label: "回读 WKC", actual: 1 }] });
     createHistoryRequest("register_raw_write", { position: 1 })?.finish({ write_wkc: 1, readback: { wkc: 0, data: "" } });
-    expect(messageHistory.snapshot().entries[0]).toMatchObject({ text: "寄存器写入后回读失败", wkc: [{ actual: 1 }, { actual: 0 }] });
+    expect(messageHistory.snapshot().entries[0]).toMatchObject({ text: "已写入，但没有读回来，请点“读取”核对", wkc: [{ actual: 1 }, { actual: 0 }] });
     createHistoryRequest("register_raw_write", { position: 1 })?.finish({ write_wkc: null, readback: null, write_error: "timeout" });
     expect(messageHistory.snapshot().entries[0].wkc).toEqual([]);
   });
@@ -212,10 +229,12 @@ describe("operation faults", () => {
     const successText = "AL 控制 已写入 0x0002";
     createHistoryRequest("register_execute_write", {}, undefined, { successText })?.finish({ fpwr_wkc: 1, verified: true });
     expect(messageHistory.snapshot().entries[0]).toMatchObject({ result: "success", text: successText });
-    createHistoryRequest("register_execute_write", {}, undefined, { successText, registerDirect: true })?.finish({ fpwr_wkc: 1, verified: null, readback: "01 00" });
-    expect(messageHistory.snapshot().entries[0]).toMatchObject({ result: "success", text: successText, details: ["回读值：01 00"] });
-    createHistoryRequest("register_raw_write", { address: 0x0120 }, undefined, { successText: "0x0120 已写入 0x0002" })?.finish({ write_wkc: 1, readback: { wkc: 1, data: "01 00" } });
-    expect(messageHistory.snapshot().entries[0]).toMatchObject({ result: "success", text: "0x0120 已写入 0x0002", details: ["回读值：01 00"] });
+    createHistoryRequest("register_execute_write", {}, undefined, { successText, registerDirect: true, data: "0200" })?.finish({ fpwr_wkc: 1, verified: null, readback: "01 00" });
+    expect(messageHistory.snapshot().entries[0]).toMatchObject({ result: "success", text: "写入 0x0002，回读 0x0001", details: ["回读值：01 00"] });
+    createHistoryRequest("register_raw_write", { address: 0x0120, data: "0200" }, undefined, { successText: "0x0120 已写入 0x0002" })?.finish({ write_wkc: 1, readback: { wkc: 1, data: "01 00" } });
+    expect(messageHistory.snapshot().entries[0]).toMatchObject({ result: "success", text: "写入 0x0002，回读 0x0001", details: ["回读值：01 00"] });
+    createHistoryRequest("register_execute_write", {}, undefined, { successText, registerDirect: true, data: "0200" })?.finish({ fpwr_wkc: 1, verified: null, readback: "02 00" });
+    expect(messageHistory.snapshot().entries[0]).toMatchObject({ result: "success", text: successText, details: ["回读值：02 00"] });
     createHistoryRequest("register_execute_write", {}, undefined, { successText, registerDirect: true })?.finish({ fpwr_wkc: 1, verified: null, readback: null });
     expect(messageHistory.snapshot().entries[0].result).toBe("warning");
   });

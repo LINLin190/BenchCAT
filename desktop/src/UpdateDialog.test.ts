@@ -20,6 +20,7 @@ describe("release notes", () => {
 });
 
 it("says what failed and what to do", () => {
+  expect(updateFailureMessage({ stage: "preparing", message: "通信服务无响应，请重启软件" })).toBe("通信服务无响应，请重启软件");
   expect(updateFailureMessage({ stage: "checking", message: "error sending request for url" })).toBe("检查失败，请检查网络");
   expect(updateFailureMessage({ stage: "downloading", message: "operation timed out" })).toBe("下载失败，请重试");
   expect(updateProgressText("downloading", { downloaded: 10.3 * 1048576, total: 24.6 * 1048576 })).toBe("正在下载 10.3 / 24.6 MB");

@@ -17,7 +17,7 @@ export function isUpdateInProgress(state: UpdateState) {
 }
 
 export function updateFailureMessage({ stage, message }: UpdateFailure) {
-  if (stage === "preparing") return "停止通信失败，请先断开网卡";
+  if (stage === "preparing") return message;
   if (stage === "installing") return "安装程序没有启动，请重试";
   return `${stage === "checking" ? "检查" : "下载"}失败，${/error sending request/i.test(message) ? "请检查网络" : "请重试"}`;
 }

@@ -9,6 +9,7 @@ import { EmptyState, RegisterDetailsPanel, searchIcon } from "./pageShared";
 import { jumpView, matchesEntry, pdoId, submitOnEnter, useDataView, type DataNavigation } from "./dataView";
 import { blockedDrive, PdoAssignment, usePdoAssignment, type Assign } from "./PdoAssignment";
 import { isSlaveStateUnknown } from "./slaveState";
+import type { RequestSlaveState } from "./QuickEepromFlashDialog";
 import { hex, slaveInCycle, stateLabel, type CoeDictionary, type PdoEntry, type PdoMapping, type SlaveInfo, type WorkbenchStatus } from "./types";
 import { entryHex, followImage, formatEntryValue, formatSdoString, littleEndianHex, littleEndianValue, parseSdoString, type StringMode } from "./valueCodec";
 import { ValueEditor, type EditorValue, type ValueEditorProps } from "./ValueEditor";
@@ -83,8 +84,9 @@ function ImagePosition({ entry, image }: { entry: PdoEntry; image?: Uint8Array }
   </>;
 }
 
-export function ProcessDataPage({ slave, status, run, actionsHost, mappingKey, version, mappingState, readAttempts, onMapping, memory, onJump, dictionary, busy, onAssign }: DataNavigation & {
+export function ProcessDataPage({ slave, status, run, actionsHost, mappingKey, version, mappingState, readAttempts, onMapping, memory, onJump, dictionary, busy, requestState, onAssign }: DataNavigation & {
   busy: boolean;
+  requestState: RequestSlaveState;
   onAssign: Assign;
   dictionary?: CoeDictionary;
   slave?: SlaveInfo;
@@ -151,13 +153,14 @@ export function ProcessDataPage({ slave, status, run, actionsHost, mappingKey, v
   return <>
     {actions}
     <ProcessDataPanels key={`${version}:${inCycle}`} slave={slave} inCycle={inCycle} knownState={knownState}
-      assignment={assignment} onControl={onControl} busy={busy} canRead={canRead}
+      assignment={assignment} onControl={onControl} busy={busy} canRead={canRead} requestState={requestState}
       mappingState={mappingState} run={run} navigation={navigation} dictionary={dictionary} onJump={onJump}
       running={status.cycle_running} bytesWriting={bytesWriting} setBytesWriting={setBytesWriting} />
   </>;
 }
 
-function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navigation, dictionary, onJump, running, bytesWriting, setBytesWriting, assignment, onControl, busy, canRead }: {
+function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navigation, dictionary, onJump, running, bytesWriting, setBytesWriting, assignment, onControl, busy, canRead, requestState }: {
+  requestState: RequestSlaveState;
   assignment: ReturnType<typeof usePdoAssignment>; onControl: (index: number) => void; busy: boolean; canRead: boolean;
   slave: SlaveInfo; inCycle: boolean; knownState?: number; mappingState?: PdoMappingState; run: Run;
   navigation: ReturnType<typeof useDataView>; dictionary?: CoeDictionary; onJump: DataNavigation["onJump"]; running: boolean;
@@ -174,6 +177,8 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navi
   const [outputBase, setOutputBase] = useState("");
   const [pendingOutput, setPendingOutput] = useState<string>();
   const [bytesExpanded, setBytesExpanded] = useState(false);
+  const [stateError, setStateError] = useState("");
+  useEffect(() => { if (canRead) setStateError(""); }, [canRead]);
   const index = slave.position - 1;
   const inputInvalid = useSyncExternalStore(cycleStore.subscribe, () => cycleStore.snapshot()?.input_valid?.[index] === false);
   const rawInput = useSyncExternalStore(cycleStore.subscribe, () => cycleStore.snapshot()?.inputs?.[index]);
@@ -190,13 +195,14 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navi
     : !(mapping.rx.length || mapping.tx.length) ? "没有 PDO 映射，无法读取分配" : undefined;
   // Some slaves keep the last AL status code after the error is cleared, so only the ERROR flag counts.
   const alError = !inCycle && knownState !== undefined && Boolean((slave.raw_state ?? slave.state) & 0x10);
-  const notice = alError ? `AL 状态码 ${hex(slave.al_status)}，请到概览查看原因并清除错误`
-    : !mapping && (knownState === 1 || knownState === 3) ? `当前为 ${stateLabel(knownState)}，切换到 PREOP 后自动读取映射，切换到 OP 后显示在线值`
+  const canSwitch = knownState === 1 && !mapping && !alError;
+  const notice = stateError || (alError ? `AL 状态码 ${hex(slave.al_status)}，请到概览查看原因并清除错误`
+    : knownState === 1 || knownState === 3 ? `当前为 ${stateLabel(knownState)}，切换到 ${mapping ? "OP 后显示在线值" : "PREOP 后才能读取映射"}`
     : !inCycle && (knownState === 2 || knownState === 4) ? (mapping && "切换到 OP 后显示在线值")
-    : !inCycle ? (knownState === 1 || knownState === 3 ? `当前为 ${stateLabel(knownState)}，切换到 OP 后显示在线值` : "从站未在周期通信中")
+    : !inCycle ? "从站未在周期通信中"
     : inputInvalid ? "该从站输入数据无效，未显示在线值"
     : knownState === 4 && inputImage ? "当前为 SAFEOP，输入有效，输出可写入并在 OP 后生效"
-    : knownState === 4 && !outputImage ? "切换到 OP 后显示在线值" : undefined;
+    : knownState === 4 && !outputImage ? "切换到 OP 后显示在线值" : undefined);
 
   const outputBytes = output.match(/[\da-f]{2}/gi)?.length ?? 0;
   const parsedOutput = parseSdoString(output, "octets");
@@ -237,13 +243,20 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navi
       display = formatEntryValue(raw, entry).decimal ?? entryHex(raw, entry.bit_length);
     }
     const hexText = entryHex(raw, entry.bit_length);
+    const name = entry.name || entryIndex(entry);
+    const unconfirmedText = `从站 ${slave.position} · ${name} 写入 ${display} 没有确认`;
     let reason = "未能写入输出变量";
     const result = await run(async () => {
       try {
         return await bridgeRequest<{ data: string }>("set_output_entry", {
           position: slave.position, bit_offset: entry.bit_offset, bit_length: entry.bit_length, value: hexText.slice(2),
-        }, { successText: `${entry.name || entryIndex(entry)} 已写入 ${display}` });
+        }, { successText: `${name} 已写入 ${display}`, unconfirmedText });
       } catch (error) {
+        if (error instanceof BridgeRequestError && error.failure.operation_result === "unknown") {
+          // The history entry already supplies the warning toast.
+          reason = `${unconfirmedText}，请核对在线值`;
+          return undefined;
+        }
         if (error instanceof BridgeRequestError) reason = error.message;
         throw error;
       }
@@ -378,8 +391,10 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navi
           onClick={() => { select(); assignment.setOpen(!assigning); }}>PDO 分配</Button>
       </span>
     </div>
-    {notice && <div className="process-notice coe-notice" data-warn={alError || (inCycle && inputInvalid)}>
+    {notice && <div className="process-notice coe-notice" data-warn={alError || (inCycle && inputInvalid)} data-preop={canSwitch}>
       {alError ? <ErrorIcon color="error" /> : inCycle && inputInvalid && <WarningIcon color="warning" />}{notice}
+      {canSwitch && <Button size="small" variant="outlined" disabled={busy} sx={{ ml: "auto", height: 28, fontSize: 12, flexShrink: 0 }}
+        onClick={() => { setStateError(""); void requestState(2, setStateError, slave); }}>切换到 PREOP</Button>}
     </div>}
     <div className="data-workspace">
       <Card className="data-list" variant="outlined">

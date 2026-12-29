@@ -29,6 +29,24 @@ export function registerNumber(data: string): bigint {
   return data.trim().split(/\s+/).filter(Boolean).reduceRight((value, byte) => (value << 8n) | BigInt(`0x${byte}`), 0n);
 }
 
+/** Raw ranges remain whole unsigned integers even beyond eight bytes. */
+export function formatRawValue(data: string, format: "hex" | "decimal"): string {
+  const value = registerNumber(data);
+  return format === "decimal" ? value.toString() : `0x${value.toString(16).toUpperCase().padStart(data.trim().split(/\s+/).length * 2, "0")}`;
+}
+
+export function registerReadbackDifference(written: string, readback: string) {
+  const bytes = (data: string) => data.replace(/\s+/g, "").toUpperCase().match(/../g)?.join(" ") ?? "";
+  const target = bytes(written), actual = bytes(readback);
+  if (target && actual && target !== actual) return `写入 ${formatRawValue(target, "hex")}，回读 ${formatRawValue(actual, "hex")}`;
+}
+
+export function rawWriteProblem(writeWkc: unknown, readWkc: unknown, writeError: unknown, readError: unknown) {
+  if (writeWkc !== 1 || writeError) return "写入没有应答";
+  if (readWkc !== 1 || readError) return "已写入，但没有读回来，请点“读取”核对";
+  return "";
+}
+
 /** Present scalars as numbers and retain byte display for larger memory ranges. */
 export function formatRegisterValue(data: string, format: ValueFormat = "hex"): string {
   const bytes = data.trim().split(/\s+/).filter(Boolean);

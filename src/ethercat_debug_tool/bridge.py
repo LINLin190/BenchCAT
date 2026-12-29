@@ -462,13 +462,17 @@ _OPERATION_LABELS = {
 }
 
 
-# These automatic reads leave no history entry, so the message itself says what to do.
-_UNRECORDED_READ_FAILURES = {
+# These messages say what to do themselves: automatic reads leave no history entry,
+# and the EEPROM page shows them as its result.
+_FAILURE_MESSAGES = {
     "bus_topology": "拓扑读取失败，请在总线页点“刷新拓扑”",
     "sync_mapping": "同步与映射读取失败，请刷新状态",
     "sdo_read_batch": "对象值读取失败，请检查连接",
     "bus_counters": "错误计数读取失败，请检查连接",
     "frame_stats": "主站帧统计读取失败，请检查网卡连接",
+    "eeprom_read": "读取 EEPROM 失败，请检查连接后重试",
+    "eeprom_backup": "导出 BIN 失败，请检查连接和保存位置后重试",
+    "eeprom_flash": "烧录未完成，请重新读取从站确认",
 }
 
 
@@ -563,11 +567,11 @@ def _user_error_message(exc: BaseException, code: str, method: str, mutating: bo
         return f"{action}失败：{rust_reason}"
     if method == "sdo_write" and code == "COMMUNICATION":
         return "没有收到应答，请重新读取，确认是否写入"
-    if mutating and code == "COMMUNICATION":
+    if mutating and code == "COMMUNICATION" and method not in _FAILURE_MESSAGES:
         return f"无法确认{action}结果，请先刷新状态"
     if code == "VALIDATION":
         return f"{action}失败，请检查输入参数"
-    return _UNRECORDED_READ_FAILURES.get(method, f"{action}失败，详情见“消息”")
+    return _FAILURE_MESSAGES.get(method, f"{action}失败，详情见“消息”")
 
 
 def _structured_error(

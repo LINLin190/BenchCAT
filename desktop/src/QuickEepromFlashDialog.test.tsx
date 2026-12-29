@@ -1,12 +1,24 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { normalizeConfigData } from "./eepromConfig";
-import { ConfigDataComparison, writtenConfigData } from "./QuickEepromFlashDialog";
+import { ConfigDataComparison, EepromProgress, writtenConfigData } from "./QuickEepromFlashDialog";
 
 vi.mock("./api", () => ({}));
 
 const current = normalizeConfigData("05 0E 03 44 10 27 00 00 00 00 00 00 00 00");
 const written = (draft: string, original = draft) => writtenConfigData(normalizeConfigData(draft).bytes!, normalizeConfigData(original).bytes!);
+
+it("shows byte progress and a power warning only for programming", () => {
+  const progress = { operation: "eeprom-flash", phase: "write-verify", stage: "正在写入…", completed: 3, total: 10, percent: 22, detail: "" };
+  const flash = renderToStaticMarkup(<EepromProgress progress={progress} size={20} autoReset={false} />);
+  expect(flash).toContain("6 / 20 B");
+  expect(flash).toContain("烧录时不要断开从站电源");
+  const read = renderToStaticMarkup(<EepromProgress progress={{ ...progress, operation: "eeprom-read", stage: "正在读取…" }}
+    autoReset={false} onCancel={() => {}} />);
+  expect(read).toContain("正在读取…");
+  expect(read).toContain("取消");
+  expect(read).not.toContain("断开从站电源");
+});
 
 describe("quick flash ConfigData comparison", () => {
   it("uses the retained station alias instead of the XML value, including alias zero", () => {

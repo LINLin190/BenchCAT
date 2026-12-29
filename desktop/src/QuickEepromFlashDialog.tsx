@@ -33,7 +33,7 @@ export interface EepromProgressState extends OperationProgress {
 const FLASH_STEPS = { "write-verify": "写入", "full-verify": "回读校验", reset: "复位 ESC", "reload-verify": "核对" };
 
 /** All programming steps in order: finished, current with its byte count, and still to come. */
-export function FlashSteps({ progress, size, autoReset }: { progress: EepromProgressState; size: number; autoReset: boolean }) {
+function FlashSteps({ progress, size, autoReset }: { progress: EepromProgressState; size: number; autoReset: boolean }) {
   const steps = Object.entries(FLASH_STEPS).slice(0, autoReset ? 4 : 2);
   const current = Math.max(0, steps.findIndex(([phase]) => phase === progress.phase));
   // The write step counts 16-bit words.
@@ -43,6 +43,22 @@ export function FlashSteps({ progress, size, autoReset }: { progress: EepromProg
     const amount = phase === "reset" || !tone ? "" : tone === "ok" ? `${size} B` : `${bytes} / ${size} B`;
     return <span key={phase} data-tone={tone}><i className="led" data-tone={tone} />{label}{amount && <span className="mono">{amount}</span>}</span>;
   })}</div>;
+}
+
+export function EepromProgress({ progress, size, autoReset, onCancel }: {
+  progress: EepromProgressState; size?: number; autoReset: boolean; onCancel?: () => void;
+}) {
+  const flashing = progress.operation === "eeprom-flash";
+  return <Box sx={{ flexShrink: 0, px: 1.5, py: 1, borderRadius: 1, bgcolor: "var(--bc-selected)", border: 1, borderColor: "var(--bc-line)" }}>
+    <Stack direction="row" alignItems="center" gap={2}>
+      {flashing && size ? <FlashSteps progress={progress} size={size} autoReset={autoReset} />
+        : <Typography fontWeight={600} sx={{ flex: 1 }}>{progress.stage}</Typography>}
+      {flashing ? <Typography variant="caption" color="text.secondary" noWrap>烧录时不要断开从站电源</Typography>
+        : onCancel && progress.cancellable !== false && <Button size="small" onClick={onCancel}>取消</Button>}
+      <Typography className="mono" fontWeight={600}>{progress.percent}%</Typography>
+    </Stack>
+    <LinearProgress variant="determinate" value={progress.percent} sx={{ mt: 0.75 }} />
+  </Box>;
 }
 
 export interface TargetResult {
@@ -242,6 +258,7 @@ export function QuickEepromFlashDialog({ open, batchMode, onBatchMode, slave, on
   const [configSaving, setConfigSaving] = useState(false);
   const [generationError, setGenerationError] = useState("");
   const [result, setResult] = useState<{ severity: "success" | "warning" | "error" | "info"; text: string }>();
+  const [lastFlash, setLastFlash] = useState<{ position: number; sha256: string; severity: "success" | "warning"; text: string }>();
   const [sourcePath, setSourcePath] = useState(() => initialSource?.path ?? "");
   const sourceRequestRef = useRef<{ path: string; ordinal?: number; configData?: string } | undefined>(undefined);
   const requestRef = useRef(0);
@@ -327,6 +344,7 @@ export function QuickEepromFlashDialog({ open, batchMode, onBatchMode, slave, on
 
   // BIN selection freezes the original bytes in the same target store as XML.
   const loadFile = useCallback(async (path: string, preferredOrdinal?: number, overrideConfig?: string, record = true) => {
+    if (record) setLastFlash(undefined);
     if (!isBinFile(path)) return loadXml(path, preferredOrdinal, overrideConfig, record);
     sourceRequestRef.current = { path };
     setSourcePath(path);
@@ -368,6 +386,7 @@ export function QuickEepromFlashDialog({ open, batchMode, onBatchMode, slave, on
     openedContextRef.current = contextKey;
     // Reload shared favorites when opening after a main-page source-list edit.
     if (firstOpen) {
+      setLastFlash(undefined);
       setFixedState(loadFixedEsiState());
       setHistory(loadFlashHistory());
     }
@@ -497,7 +516,7 @@ export function QuickEepromFlashDialog({ open, batchMode, onBatchMode, slave, on
 
   // The reset switch is only on the EEPROM page.
   const resetBlocker = autoResetEsc && resetCycleBlocker(status.cycle_positions, slave?.position) && "请先停止周期通信，或到 EEPROM 页关闭“烧录后复位 ESC”";
-  const blocker = operationInProgress ? progress?.operation === "eeprom-flash" ? "烧录时不要断开从站电源" : "EEPROM 操作正在执行"
+  const blocker = operationInProgress ? "EEPROM 操作正在执行"
     : configSaving ? "正在修改 XML 文件"
     : blockedByOp ? (switchToSafeOp ? `从站 ${position} ${slave?.state === 8 ? "处于 OP" : "正在周期通信"}，不能烧录` : "周期通信运行中，请先停止")
       : resetBlocker || (!slave ? status.slaves.length ? "请选择从站" : "没有从站，请先扫描"
@@ -509,11 +528,15 @@ export function QuickEepromFlashDialog({ open, batchMode, onBatchMode, slave, on
                   : !flashTarget || targetContextRef.current !== contextKey ? "正在准备烧录目标"
                     : "");
 
-  const flashed = result?.severity === "success";
+  // Reset can change the session and regenerate the same image under a new target ID.
+  const flashed = lastFlash && lastFlash.position === position && lastFlash.sha256 === flashTarget?.sha256;
+  const notice = result ?? (flashed ? lastFlash : undefined);
+  const resetHint = flashed || (result && result.severity !== "success") ? "" : autoResetEsc ? "烧录后复位 ESC" : "烧录后需重启从站";
 
   // Both file formats share one programming command and one history list.
   const flash = async () => {
     if (!slave || !flashTarget || blocker) return;
+    setLastFlash(undefined);
     setResult(undefined);
     setProgress({ operation: "eeprom-flash", stage: "准备", completed: 0, total: 100, percent: 0, detail: "准备写入与完整回读", tone: "info", cancellable: true });
     try {
@@ -553,7 +576,8 @@ export function QuickEepromFlashDialog({ open, batchMode, onBatchMode, slave, on
       const problem = flashProblem(payload.result);
       const text = problem || flashDoneText(autoResetEsc);
       const severity = problem ? "warning" : "success";
-      setResult({ severity, text });
+      setLastFlash({ position: slave.position, sha256: flashTarget.sha256, severity, text });
+      if (payload.result.rediscovered === false) setResult({ severity, text });
       setProgress({ operation: "eeprom-flash", stage: "烧录完成", completed: 100, total: 100, percent: 100, detail: text, tone: severity, cancellable: false });
     } catch (error) {
       const text = error instanceof BridgeRequestError ? error.message : "烧录未完成，请重新读取从站确认";
@@ -695,23 +719,16 @@ export function QuickEepromFlashDialog({ open, batchMode, onBatchMode, slave, on
           {batch.content}
           {batch.comparison && <ConfigDataComparison {...batch.comparison} written={writtenConfigData(batch.comparison.xml.bytes ?? [], [])} />}
         </div> : <div className="quick-flash">
-          {progress && operationInProgress && <Box sx={{ px: 1.5, py: 0.5, borderRadius: 1, bgcolor: "var(--bc-selected)", border: 1, borderColor: "var(--bc-line)" }}>
-            <Stack direction="row" alignItems="center" gap={2}>
-              {progress.operation === "eeprom-flash" && flashTarget ? <FlashSteps progress={progress} size={flashTarget.size} autoReset={autoResetEsc} /> : <>
-                <Typography fontWeight={600}>{progress.stage}</Typography>
-                <Typography variant="caption" color="text.secondary" sx={{ flex: 1 }}>{progress.detail}</Typography>
-              </>}
-              <Typography className="mono" fontWeight={600}>{progress.percent}%</Typography>
-            </Stack>
-            <LinearProgress variant="determinate" value={progress.percent} sx={{ mt: 0.75 }} />
-          </Box>}
-          {result && <Alert severity={result.severity}>{result.text}</Alert>}
+          {progress && operationInProgress && <EepromProgress progress={progress} size={flashTarget?.size} autoReset={autoResetEsc} />}
+          {notice && <Alert severity={notice.severity}>{notice.text}</Alert>}
           {generationError && <Alert severity="error">{generationError}</Alert>}
           <div className="eeprom-comparison">
             <Card className="eeprom-summary" variant="outlined">
               <div className="eeprom-summary-head">当前从站</div>
               <SummaryRow label="从站">
-                <TextField select fullWidth size="small" value={slave?.position ?? ""} disabled={operationInProgress || configSaving || status.slaves.length === 0} onChange={(event) => onSelectSlave(Number(event.target.value))} SelectProps={{ displayEmpty: true }} inputProps={{ "aria-label": "选择烧录从站" }}>
+                <TextField select fullWidth size="small" value={slave?.position ?? ""} disabled={operationInProgress || configSaving || status.slaves.length === 0} onChange={(event) => {
+                  setLastFlash(undefined); setResult(undefined); onSelectSlave(Number(event.target.value));
+                }} SelectProps={{ displayEmpty: true }} inputProps={{ "aria-label": "选择烧录从站" }}>
                   {status.slaves.length === 0 && <MenuItem value="">未发现从站</MenuItem>}
                   {status.slaves.map((item) => <MenuItem key={item.position} value={item.position}>从站 {item.position} · {slaveDisplayName(item)}</MenuItem>)}
                 </TextField>
@@ -731,6 +748,7 @@ export function QuickEepromFlashDialog({ open, batchMode, onBatchMode, slave, on
                     onChange={(event) => {
                       const selected = Number(event.target.value);
                       const config = deviceConfigData(esi.devices[selected]);
+                      setLastFlash(undefined); setResult(undefined);
                       setOrdinal(selected); setOriginalConfigData(config); setConfigData(config);
                       void generate(esi, selected, config);
                     }}>
@@ -765,7 +783,10 @@ export function QuickEepromFlashDialog({ open, batchMode, onBatchMode, slave, on
             {currentDevice ? <Stack direction="row" gap={0.5} alignItems="flex-start">
               <TextField size="small" fullWidth value={configData} disabled={operationInProgress || configSaving || loading || ordinal < 0}
                 error={Boolean(parsedConfig.error)} helperText={parsedConfig.error}
-                onChange={(event) => { requestRef.current += 1; generatedConfigRef.current = ""; setConfigData(event.target.value.toUpperCase()); setTarget(undefined); }}
+                onChange={(event) => {
+                  requestRef.current += 1; generatedConfigRef.current = "";
+                  setLastFlash(undefined); setResult(undefined); setConfigData(event.target.value.toUpperCase()); setTarget(undefined);
+                }}
                 onBlur={() => parsedConfig.formatted && setConfigData(parsedConfig.formatted)}
                 inputProps={{ "aria-label": "快速烧录 ConfigData", className: "mono", spellCheck: false }} FormHelperTextProps={{ sx: { fontSize: 12, mt: 0.45 } }} />
               <Button size="small" sx={{ flexShrink: 0, pr: 0 }} startIcon={configSaving ? <CircularProgress size={14} color="inherit" /> : <SaveIcon />} disabled={operationInProgress || configSaving || loading || ordinal < 0 || Boolean(parsedConfig.error) || parsedConfig.formatted === originalConfigData} onClick={() => void saveConfigToFile()}>保存到 XML</Button>
@@ -780,9 +801,15 @@ export function QuickEepromFlashDialog({ open, batchMode, onBatchMode, slave, on
         <Button className="text-action-start" disabled={(!bin && (!esi || ordinal < 0 || (Boolean(parsedConfig.error) && configData !== originalConfigData))) || operationInProgress || loading || configSaving} onClick={() => onOpenDetails({ path: bin?.path ?? esi!.path, ordinal: bin ? -1 : ordinal, configData: bin ? "" : configData })}>进入 EEPROM 详情</Button>
       </span></Tooltip>
       <Stack direction="row" gap={1} alignItems="center">
-        <Typography variant="caption" color="text.secondary" className={stateError && "failed-text"} role={stateError ? "alert" : undefined} sx={{ maxWidth: 420, textAlign: "right" }}>{stateError || blocker || (result ? "" : autoResetEsc ? "烧录后复位 ESC" : "烧录后需重启从站")}</Typography>
+        <Typography variant="caption" color="text.secondary" className={stateError && "failed-text"} role={stateError ? "alert" : undefined} sx={{ maxWidth: 420, textAlign: "right" }}>{stateError || (operationInProgress ? "" : blocker || resetHint)}</Typography>
         {switchToSafeOp && <Button size="small" variant="outlined" className="quick-flash-safeop" disabled={stateRequestBlocked || operationInProgress || configSaving} onClick={switchToSafeOp}>切换到 SAFEOP</Button>}
-        <Button disabled={operationInProgress || configSaving} onClick={() => handleClose()}>{flashed ? "关闭" : "取消"}</Button><Button variant="contained" disableRipple={false} startIcon={operationInProgress ? <CircularProgress size={16} color="inherit" /> : <ChipIcon />} disabled={Boolean(blocker)} onClick={flash}>烧录</Button>
+        {flashed ? <>
+          <Button disabled={Boolean(blocker)} onClick={flash}>再烧录一次</Button>
+          <Button variant="contained" disabled={sourceLocked} onClick={handleClose}>关闭</Button>
+        </> : <>
+          <Button disabled={operationInProgress || configSaving} onClick={handleClose}>取消</Button>
+          <Button variant="contained" disableRipple={false} startIcon={operationInProgress ? <CircularProgress size={16} color="inherit" /> : <ChipIcon />} disabled={Boolean(blocker)} onClick={flash}>烧录</Button>
+        </>}
       </Stack>
     </DialogActions>}
   </Dialog>;

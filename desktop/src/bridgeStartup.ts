@@ -38,7 +38,7 @@ export function createBridgeStartup(handlers: StartupHandlers) {
       receivedGeneration = status.host_generation;
       // Browser SSE admission has no host clock until the first status response.
       if (expectedGeneration > 0 && receivedGeneration !== expectedGeneration) {
-        throw new Error("通信服务状态异常，请重启软件");
+        throw new BridgeRequestError({ code: "INVALID_GENERATION", message: "Unexpected host generation", user_message: "通信服务状态异常，请重启软件" });
       }
       if (!status.connected && !reloadAdapters) {
         stage = "自动扫描网卡和从站";
@@ -57,8 +57,7 @@ export function createBridgeStartup(handlers: StartupHandlers) {
       if (!isCurrent()) return;
       if (reloadAdapters && stage === "读取设备状态") messageHistory.append({ operation: "重新加载网卡", result: "error", text: error instanceof Error ? error.message : "网卡列表刷新未完成" });
       console.error("Bridge device initialization failed", { stage, expectedGeneration, receivedGeneration, error });
-      handlers.onError(error instanceof BridgeRequestError && (error.code === "ISOLATION_FAILED" || error.code === "NPCAP_MISSING")
-        ? error.message : "无法加载网卡，请重试或重启软件");
+      handlers.onError(error instanceof BridgeRequestError ? error.message : "无法加载网卡，请重试或重启软件");
     } finally {
       inFlight = false;
       if (isCurrent()) handlers.onLoading(false);
