@@ -56,6 +56,11 @@ export function normalizeConfigData(value: string): { formatted?: string; bytes?
   return { bytes, formatted: bytes.map((item) => item.toString(16).toUpperCase().padStart(2, "0")).join(" ") };
 }
 
+// Both values are normalized hex strings. Keep the XML suffix without padding to 14 bytes.
+export function configDataForSave(draft: string, original: string) {
+  return draft + original.slice(draft.length);
+}
+
 export interface DecodedConfigData {
   formatted: string;
   pdiCode: number;

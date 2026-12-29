@@ -1,11 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
-  addFixedEsiEntry, decodeConfigData, eepromSourceIndex, fixedEsiEntries, fixedEsiKey, loadEepromAutoReset, loadFixedEsiState, loadFlashHistory, loadQuickFlashTab, loadRecentEsi,
+  addFixedEsiEntry, configDataForSave, decodeConfigData, eepromSourceIndex, fixedEsiEntries, fixedEsiKey, loadEepromAutoReset, loadFixedEsiState, loadFlashHistory, loadQuickFlashTab, loadRecentEsi,
   normalizeConfigData, pdiMeaning, removeFixedEsiEntry, removeFlashHistory, saveEepromAutoReset, saveFixedEsiState, saveFlashHistory, saveQuickFlashTab, writeRecentEsi,
   type FixedEsiEntry, type FlashHistoryEntry,
 } from "./eepromConfig";
 
 describe("EEPROM ConfigData helpers", () => {
+  it("retains the XML suffix only when saving a shorter draft", () => {
+    expect(configDataForSave("8D", "05 0E 03 44 10 27 00 00 00 00")).toBe("8D 0E 03 44 10 27 00 00 00 00");
+    expect(configDataForSave("8D 0E 03", "05 0E")).toBe("8D 0E 03");
+  });
   // Repeated Device rows and slash variants do not invent duplicate filenames.
   it("indexes Windows paths and flags only filenames at separate locations", () => {
     const entries = [{ path: "C:\\XML\\Drive.xml", ordinal: 0 }, { path: "c:/xml/DRIVE.XML", ordinal: 1 }, { path: "D:\\XML\\Drive.xml", ordinal: 2 }, { path: "C:\\XML\\Unique.bin", ordinal: -1 }];

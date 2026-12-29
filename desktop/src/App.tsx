@@ -751,7 +751,7 @@ export default function App() {
   useEffect(() => {
     if (!pendingFlashSource || eepromExclusive || configSaveBusy || quickFlashBusy || updating) return;
     setBatchMode(false);
-    setSelectedPosition(1);
+    setSelectedPosition(current => current ?? 1);
     setQuickFlashSource(pendingFlashSource);
     setPendingFlashSource(undefined);
   }, [pendingFlashSource, eepromExclusive, configSaveBusy, quickFlashBusy, updating]);

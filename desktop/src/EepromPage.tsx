@@ -36,7 +36,7 @@ import { EepromSources } from "./EepromSources";
 import type { ImageSnapshot } from "./eepromViewModel";
 import { BridgeRequestError, bridgeRequest, onFileDrop, pickDirectory, pickFile, revealPath } from "./api";
 import {
-  decodeConfigData,
+  configDataForSave, decodeConfigData,
   resetCycleBlocker, flashDoneText, flashProblem,
   isBinFile,
   loadRecentEsi,
@@ -176,11 +176,11 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
   contextRef.current = contextKey;
   const currentDevice = esi?.devices[ordinal];
   const configDataResult = normalizeConfigData(configDraft ?? configData);
-  const { inCycle, error: stateError, switchToSafeOp } = useEepromSafeOp(status, slave?.position, requestState);
+  const { blockedByOp, error: stateError, switchToSafeOp } = useEepromSafeOp(status, slave, requestState);
   const operationInProgress = isEepromOperation(progress?.operation) && progress!.percent < 100;
   const resetBlocker = autoResetEsc && resetCycleBlocker(status.cycle_positions, slave?.position);
-  const canFlash = Boolean(!resetBlocker && slave && flashTarget && !configEditing && !configSaving && (!esi || !configDataResult.error) && !generationError && targetContextRef.current === contextKey && !inCycle && !operationInProgress && !deviceOperationsBlocked);
-  const blockers = [resetBlocker, deviceOperationsBlocked && "软件正在更新", operationInProgress && "EEPROM 操作进行中", inCycle && (switchToSafeOp ? "需要将该从站切换到 SAFEOP" : "需要停止周期通信"), configEditing && "请先保存或取消 ConfigData 编辑", configSaving && "正在保存 XML", !slave && "请选择从站", esi && ordinal < 0 && "请选择设备型号", esi && ordinal >= 0 && configDataResult.error, generationError, !flashTarget && "需要准备 XML/BIN 目标", flashTarget && targetContextRef.current !== contextKey && "目标从站或连接已变化"].filter(Boolean) as string[];
+  const canFlash = Boolean(!resetBlocker && slave && flashTarget && !configEditing && !configSaving && (!esi || !configDataResult.error) && !generationError && targetContextRef.current === contextKey && !blockedByOp && !operationInProgress && !deviceOperationsBlocked);
+  const blockers = [resetBlocker, deviceOperationsBlocked && "软件正在更新", operationInProgress && "EEPROM 操作进行中", blockedByOp && (switchToSafeOp ? "需要将该从站切换到 SAFEOP" : "需要停止周期通信"), configEditing && "请先保存或取消 ConfigData 编辑", configSaving && "正在保存 XML", !slave && "请选择从站", esi && ordinal < 0 && "请选择设备型号", esi && ordinal >= 0 && configDataResult.error, generationError, !flashTarget && "需要准备 XML/BIN 目标", flashTarget && targetContextRef.current !== contextKey && "目标从站或连接已变化"].filter(Boolean) as string[];
   const cancelConfigEdit = useCallback(() => {
     setConfigDraft(undefined);
     setConfigSaveError("");
@@ -330,7 +330,10 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
     try {
       const saved = await run(async () => {
         try {
-          return await bridgeRequest<EsiResult>("esi_config_save", { document_id: esi.document_id, ordinal: selectedOrdinal, config_data: configDataResult.formatted }, { file: esi.path, device: esiDeviceDisplayName(esi.devices[selectedOrdinal]), successText: "ConfigData 已保存到 XML" });
+          return await bridgeRequest<EsiResult>("esi_config_save", {
+            document_id: esi.document_id, ordinal: selectedOrdinal,
+            config_data: configDataForSave(configDataResult.formatted!, deviceConfigData(esi.devices[selectedOrdinal])),
+          }, { file: esi.path, device: esiDeviceDisplayName(esi.devices[selectedOrdinal]), successText: "ConfigData 已保存到 XML" });
         } catch (error) {
           if (contextRef.current === context && loadRequestRef.current === requestId) setConfigSaveError(error instanceof BridgeRequestError ? error.message : "无法保存 XML，请检查文件写入权限");
           throw error;
@@ -389,7 +392,7 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
       const severity = error instanceof BridgeRequestError ? error.severity : "error";
       const title = severity === "warning" ? "结果未确认" : failure;
       setProgress({ operation: "eeprom", stage: title, completed: 100, total: 100, percent: 100, detail: text, tone: severity });
-      setOperationResult({ title, severity, error: text });
+      setOperationResult({ title: text, severity });
       return undefined;
     }
   };
@@ -443,7 +446,7 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
     byte_size: flashTarget?.size ?? currentDevice?.byte_size ?? 0, config_data: currentDevice ? deviceConfigData(currentDevice) : "",
   } : undefined, [sourcePath, bin, esi, ordinal, currentDevice, flashTarget?.size]);
   const readBlocker = deviceOperationsBlocked ? "软件正在更新" : operationInProgress ? "EEPROM 操作进行中"
-    : inCycle ? (switchToSafeOp ? (slave?.state === 8 ? "该从站处于 OP，不能读取和烧录" : "该从站正在周期通信，不能读取和烧录") : "请先停止周期通信") : !slave ? "请选择从站" : readLengthHint;
+    : blockedByOp ? (switchToSafeOp ? (slave?.state === 8 ? "该从站处于 OP，不能读取和烧录" : "该从站正在周期通信，不能读取和烧录") : "请先停止周期通信") : !slave ? "请选择从站" : readLengthHint;
   const readDisabled = Boolean(readBlocker);
   const activeProgress = progress && isEepromOperation(progress.operation) && operationInProgress;
   const sourceDisabled = operationInProgress || configSaving || deviceOperationsBlocked;

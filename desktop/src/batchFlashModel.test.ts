@@ -41,7 +41,19 @@ describe("batch XML assignment", () => {
     expect(replaced[2]).toBe(filled[2]);
   });
 
-  it("prefers a valid favorite, otherwise matches all three fields or asks for an ordinal", () => {
+  it("preserves completed rows on replacement or failure until the whole selection succeeds", () => {
+    const rows = assignBatchXml(initialBatchRows(slaves, slaves[1]), slaves, xml);
+    rows[1].result = "success";
+    rows[2].result = "skipped";
+    const failed = assignBatchXml(rows, slaves);
+    expect(failed[1]).toBe(rows[1]);
+    expect(failed[2]).toMatchObject({ ordinal: -1, document: undefined, result: undefined });
+    expect(assignBatchXml(rows, slaves, single).map(row => row.document)).toEqual([undefined, xml, single]);
+    rows[2].result = "success";
+    expect(assignBatchXml(rows, slaves, single).map(row => row.result)).toEqual([undefined, undefined, undefined]);
+  });
+
+  it("prefers a valid history selection, otherwise matches all three fields or asks for an ordinal", () => {
     expect(selectDeviceOrdinal(xml, slaves[2], 0)).toBe(0);
     expect(selectDeviceOrdinal(xml, slaves[2], 99)).toBe(1);
     expect(selectDeviceOrdinal(xml, slaves[0])).toBe(-1);
@@ -72,6 +84,7 @@ describe("batch recovery", () => {
       { position: 1, checked: true, ordinal: 0, result: "success" },
     ];
     expect(batchTargets(rows, true)).toEqual([rows[2], rows[0]]);
+    expect(batchTargets([{ ...rows[2], result: "unverified" }], true)).toHaveLength(1);
     const edited: BatchRow = { position: 5, checked: true, ordinal: 0 };
     expect(batchTargets([...rows, edited], false).map(row => row.position)).toEqual([2, 4, 5]);
   });

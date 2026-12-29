@@ -32,6 +32,7 @@ export interface SlaveInfo {
   esc_config?: number | null;
   sync_latch_config?: number | null;
   eeprom_written?: boolean;
+  eeprom_readback_mismatch?: boolean;
   diagnostic_profile?: string;
   pdo_size_source?: "mapped" | "cache" | "sii" | "sm" | "unknown";
   esc_info?: string | null;
@@ -296,3 +297,6 @@ export const hex = (value: number, width = 4) =>
 // Rust sessions gate operations per slave; the original engine gates on the whole bus.
 export const slaveInCycle = (status: WorkbenchStatus, position?: number) =>
   status.cycle_positions ? position !== undefined && status.cycle_positions.includes(position) : status.cycle_running;
+
+export const eepromBlockedByOp = (status: WorkbenchStatus, slave?: SlaveInfo) =>
+  slave?.state === 8 || slaveInCycle(status, slave?.position);

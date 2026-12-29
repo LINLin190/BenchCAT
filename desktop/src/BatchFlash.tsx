@@ -9,7 +9,7 @@ import { ChipIcon } from "./lineIcons";
 import { esiDeviceSelectionLabel, slaveDisplayName, slaveIdentityKey } from "./pageShared";
 import type { EepromProgressState, FlashPayload, RequestSlaveState, TargetResult } from "./QuickEepromFlashDialog";
 import { isSlaveStateUnknown } from "./slaveState";
-import { slaveInCycle, type SlaveInfo, type WorkbenchStatus } from "./types";
+import { eepromBlockedByOp, type SlaveInfo, type WorkbenchStatus } from "./types";
 
 interface BatchProps {
   open: boolean;
@@ -35,12 +35,13 @@ const withoutPrefix = (message: string) => message.replace(/^(?:烧录失败[：
 
 function failureMessage(error: unknown) {
   if (!(error instanceof BridgeRequestError)) return "烧录结果未确认，请重新读取从站确认";
-  return error.code === "EEPROM_WRITE_INTERRUPTED" ? "写入中断，EEPROM 可能只写入了一部分" : withoutPrefix(error.message);
+  return withoutPrefix(error.message);
 }
 
 function rowStatus(row: BatchRow, slave: SlaveInfo, inCycle: boolean, running: boolean, progress?: EepromProgressState) {
   let label = "—", tone = "";
   if (row.result === "success") { label = "已烧录"; tone = "ok"; }
+  else if (row.result === "unverified") { label = "未核对"; tone = "warn"; }
   else if (row.result === "failed") { label = "烧录失败"; tone = "err"; }
   else if (progress?.batchPosition === row.position) {
     const percent = Math.round(100 * progress.completed / progress.total);
@@ -83,20 +84,21 @@ export function useBatchFlash({ open, active, status, slave, progress, setProgre
   }, [active, open, session]);
 
   const locked = Boolean(run || loading || switching);
-  const loadXml = useCallback(async (path: string, preferred?: number) => {
+  const loadXml = useCallback(async (path: string) => {
     const id = ++request.current;
+    if (!rows.some(row => row.checked)) { setError("请勾选从站"); return; }
     if (!/\.xml$/i.test(path)) {
+      setRows(assignBatchXml(rows, status.slaves));
       setError("批量烧录只支持 XML，BIN 请单个烧录");
       return;
     }
-    if (!rows.some(row => row.checked)) { setError("请勾选从站"); return; }
     setError("");
     setLoading(true);
     try {
       const document = await bridgeRequest<EsiResult>("esi_load", { path });
       if (id !== request.current) return;
       writeRecentEsi([document.path, ...loadRecentEsi()]);
-      const next = assignBatchXml(rows, status.slaves, document, preferred);
+      const next = assignBatchXml(rows, status.slaves, document);
       setRows(next);
       if (next.some(row => row.position === (focus ?? slave?.position) && row.document === document)) {
         setFocus(focus ?? slave?.position);
@@ -104,7 +106,9 @@ export function useBatchFlash({ open, active, status, slave, progress, setProgre
         setFocus(next.find(row => row.document === document)?.position);
       }
     } catch (err) {
-      if (id === request.current) setError(err instanceof BridgeRequestError ? err.message : "无法打开所选 XML，请检查文件");
+      if (id !== request.current) return;
+      setRows(assignBatchXml(rows, status.slaves));
+      setError(err instanceof BridgeRequestError ? err.message : "无法打开所选 XML，请检查文件");
     } finally {
       if (id === request.current) setLoading(false);
     }
@@ -114,7 +118,7 @@ export function useBatchFlash({ open, active, status, slave, progress, setProgre
   const done = !run && selected.length > 0 && selected.every(row => row.result);
   const targets = batchTargets(rows, done);
   const pending = status.slaves.filter(s => targets.some(row => row.position === s.position));
-  const cyclic = pending.filter(s => slaveInCycle(status, s.position));
+  const cyclic = pending.filter(s => eepromBlockedByOp(status, s));
   const missing = pending.filter(isSlaveStateUnknown);
   const numbers = (items: SlaveInfo[]) => items.map(item => item.position).join("、");
   const blocker = !selected.length ? "请勾选从站"
@@ -167,6 +171,7 @@ export function useBatchFlash({ open, active, status, slave, progress, setProgre
         setRun({ index, total: targets.length, position });
         setProgress({ operation: "eeprom-flash", batchPosition: position, stage: "prepare", completed: 0, total: 1, detail: "", percent: 0, cancellable: false });
         let reason = "";
+        let failure: BatchRow["result"] = "failed";
         try {
           const generated = await bridgeRequest<TargetResult & { preserve_identity: PreservedIdentity }>("sii_generate", {
             document_id: document.document_id, ordinal, position, preserve_identity: row.identity ?? true,
@@ -191,10 +196,11 @@ export function useBatchFlash({ open, active, status, slave, progress, setProgre
           reason = withoutPrefix(payload.result.image_verification);
         } catch (err) {
           reason = failureMessage(err);
+          if (err instanceof BridgeRequestError && err.code === "EEPROM_READBACK_FAILED") failure = "unverified";
         }
         if (id !== request.current) break;
         // Record it even if the connection is gone: this slave may already be partly written.
-        update(position, { result: "failed", reason });
+        update(position, { result: failure, reason });
         try {
           const states = await bridgeRequest<SlaveInfo[]>("read_states", { check_topology: true }, { automatic: true });
           if (!current() || !canContinueBatch(status, currentBusSnapshot() ?? status, states)) break;
@@ -225,8 +231,9 @@ export function useBatchFlash({ open, active, status, slave, progress, setProgre
   } : undefined;
   const successes = selected.filter(row => row.result === "success").length;
   const failures = selected.filter(row => row.result === "failed").length;
-  const skipped = selected.length - successes - failures;
-  const summary = done ? [successes && `已烧录 ${successes} 个`, failures && `失败 ${failures} 个`, skipped && `未烧录 ${skipped} 个`].filter(Boolean).join("，")
+  const unverified = selected.filter(row => row.result === "unverified").length;
+  const skipped = selected.length - successes - failures - unverified;
+  const summary = done ? [successes && `已烧录 ${successes} 个`, failures && `失败 ${failures} 个`, unverified && `未核对 ${unverified} 个`, skipped && `未烧录 ${skipped} 个`].filter(Boolean).join("，")
     : `已选 ${selected.length} 个，共 ${rows.length} 个`;
   const percent = run ? Math.min(99, Math.round((run.index + (progress?.percent ?? 0) / 95) * 100 / run.total)) : 0;
   const completion = done && successes > 0 ? "重启从站后生效" : "";
@@ -271,7 +278,7 @@ export function useBatchFlash({ open, active, status, slave, progress, setProgre
             <td className="data-name" title={slaveDisplayName(item)}>{slaveDisplayName(item) || "—"}</td>
             <td className="batch-file">{document ? <>
               <span title={document.path}>{document.path.split(/[\\/]/).at(-1)}</span>
-              {row.chooseModel && <TextField select fullWidth size="small" value={ordinal} disabled={locked}
+              {document.devices.length > 1 && <TextField select fullWidth size="small" value={ordinal} disabled={locked}
                 inputProps={{ "aria-label": `从站 ${position} 的设备型号` }}
                 onChange={event => {
                   setError("");
@@ -284,7 +291,7 @@ export function useBatchFlash({ open, active, status, slave, progress, setProgre
               {row.reason && <small>{row.reason}</small>}
             </> : row.checked ? <span className="batch-hint">点左侧的文件</span> : "—"}</td>
             <td className="mono data-number">{originalAlias(item) ?? "—"}</td>
-            <td>{rowStatus(row, item, slaveInCycle(status, position), Boolean(run), progress)}</td>
+            <td>{rowStatus(row, item, eepromBlockedByOp(status, item), Boolean(run), progress)}</td>
           </tr>;
         })}</tbody>
       </table>

@@ -1361,6 +1361,34 @@ def test_register_reset_failure_refreshes_states_without_invalidating_topology(t
         runtime.shutdown()
 
 
+def test_eeprom_readback_mismatch_lasts_until_success_or_scan(tmp_path):
+    class MismatchBackend(MockBackend):
+        def eeprom_write(self, position, word_address, data):
+            if word_address == 9:
+                data = b"\xAB\x00"
+            super().eeprom_write(position, word_address, data)
+
+    runtime = BridgeRuntime(RecordingWriter(), backend_factory=MismatchBackend, audit_path=tmp_path / "audit.jsonl")
+    try:
+        runtime.dispatch("auto_scan", {"preferred_adapter": "demo0"})
+        path = tmp_path / "image.bin"
+        path.write_bytes(bytes(20))
+        target = runtime.dispatch("eeprom_bin_load", {"path": str(path)})
+        params = {"position": 1, "target_id": target["target_id"]}
+        assert not runtime.dispatch("eeprom_flash", params)["success"]
+        runtime.dispatch("read_states", {})
+        slaves = _json_value(runtime.snapshot()["slaves"])
+        assert slaves[0]["eeprom_readback_mismatch"] and not slaves[1].get("eeprom_readback_mismatch")
+        path.write_bytes(bytes(18) + b"\xAB\x00")
+        assert runtime.dispatch("eeprom_restore", {"position": 1, "path": str(path)})["success"]
+        assert not _json_value(runtime.snapshot()["slaves"])[0].get("eeprom_readback_mismatch")
+        assert not runtime.dispatch("eeprom_flash", params)["success"]
+        runtime.dispatch("scan", {})
+        assert not _json_value(runtime.snapshot()["slaves"])[0].get("eeprom_readback_mismatch")
+    finally:
+        runtime.shutdown()
+
+
 def test_bin_target_is_frozen_and_writes_over_changed_old_sii(tmp_path):
     runtime = BridgeRuntime(RecordingWriter(), backend_factory=MockBackend, audit_path=tmp_path / "audit.jsonl")
     try:
@@ -1407,9 +1435,9 @@ def test_bin_library_accepts_raw_images_and_rejects_empty_files(tmp_path):
 
 
 @pytest.mark.parametrize(("stage", "code", "user_message", "detail"), [
-    ("write", "EEPROM_WRITE_INTERRUPTED", "写入中断，请重新烧录",
+    ("write", "EEPROM_WRITE_INTERRUPTED", "写入中断，EEPROM 可能只写入了一部分，请检查连接后重新烧录",
      "word 0x0001（字节地址 0x0002）写入失败；已写入 1 Word：WKC=0"),
-    ("readback", "EEPROM_READBACK_FAILED", "未能回读核对，请重新烧录", "完整回读失败：WKC=0"),
+    ("readback", "EEPROM_READBACK_FAILED", "已写入，但没有读回来核对，请检查连接后重新读取", "完整回读失败：WKC=0"),
     ("not_sent", "COMMUNICATION", "EEPROM 操作失败：从站不在线", "已写入 0 Word：从站不在线"),
     ("offline", "VALIDATION", "EEPROM 操作失败，请检查输入参数", "Slave 4 is not available"),
     ("oversize", "VALIDATION", "EEPROM 操作失败，请检查输入参数", "128 KB"),
@@ -1970,6 +1998,17 @@ def test_eeprom_reset_rejects_other_cyclic_stations_before_write(monkeypatch, me
         assert error["operation_result"] == "failed"
         assert error["user_message"] == "从站 1、3 正在周期通信，请先停止周期通信，或关闭“烧录后复位 ESC”"
         assert runtime.snapshot()["cycle_positions"] == [1, 3]
+    finally:
+        runtime.shutdown()
+
+
+def test_eeprom_blocks_op_without_cycle_membership(monkeypatch):
+    runtime = _rust_test_runtime(monkeypatch, RecordingWriter(), _rust_test_slaves(2, EtherCatState.OP))
+    try:
+        assert runtime.snapshot()["cycle_positions"] == []
+        for method, params in [("eeprom_flash", {"target_id": "unused"}), ("eeprom_restore", {"path": "unused"})]:
+            with pytest.raises(RuntimeError, match="从站处于 OP，请先切换到 SAFEOP"):
+                runtime.dispatch(method, {"position": 2, **params})
     finally:
         runtime.shutdown()
 

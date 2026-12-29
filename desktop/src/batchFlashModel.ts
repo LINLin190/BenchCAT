@@ -17,9 +17,8 @@ export interface BatchRow {
   checked: boolean;
   document?: EsiResult;
   ordinal: number;
-  chooseModel?: boolean;
   identity?: PreservedIdentity;
-  result?: "success" | "failed" | "skipped";
+  result?: "success" | "failed" | "unverified" | "skipped";
   reason?: string;
 }
 
@@ -44,18 +43,19 @@ export function selectDeviceOrdinal(document: EsiResult, slave?: SlaveInfo, pref
   return matches.length === 1 ? matches[0] : document.devices.length === 1 ? 0 : -1;
 }
 
-export function assignBatchXml(rows: BatchRow[], slaves: SlaveInfo[], document: EsiResult, preferred?: number) {
+export function assignBatchXml(rows: BatchRow[], slaves: SlaveInfo[], document?: EsiResult) {
   const fillEmpty = rows.some(row => row.checked && !row.document);
+  const newRound = rows.every(row => !row.checked || row.result === "success");
   return rows.map(row => {
-    if (!row.checked || (fillEmpty && row.document)) return row;
+    if (!row.checked || (fillEmpty && row.document) || (!newRound && row.result === "success")) return row;
     const slave = slaves.find(s => s.position === row.position);
-    const ordinal = selectDeviceOrdinal(document, slave?.identity_valid ? slave : undefined, preferred);
-    return { ...row, document, ordinal, chooseModel: ordinal < 0, result: undefined, reason: undefined };
+    const ordinal = document ? selectDeviceOrdinal(document, slave) : -1;
+    return { ...row, document, ordinal, result: undefined, reason: undefined };
   });
 }
 
 export function batchTargets(rows: BatchRow[], retry: boolean) {
-  return rows.filter(row => row.checked && row.result !== "success" && (!retry || row.result === "failed" || row.result === "skipped"))
+  return rows.filter(row => row.checked && row.result !== "success" && (!retry || row.result))
     .sort((a, b) => a.position - b.position);
 }
 

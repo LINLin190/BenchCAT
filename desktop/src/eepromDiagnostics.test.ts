@@ -186,6 +186,8 @@ describe("EEPROM diagnostics", () => {
     const changed = { ...station, pdi_config: 4 };
     expect(eepromDiagnostics(changed).tag.text).toBe("配置不一致");
     expect(eepromDiagnostics({ ...changed, eeprom_written: true }).action).toBe("复位 ESC");
+    expect(eepromDiagnostics({ ...changed, eeprom_written: true, eeprom_readback_mismatch: true }))
+      .toMatchObject({ tag: { text: "回读不一致", tone: "err" }, action: "去烧录" });
     const unloaded = { ...station, eeprom_status: 0x1880, dl_status: 0x5a30 };
     expect(eepromDiagnostics(unloaded).action).toBe("复位 ESC");
     expect(eepromDiagnostics({ ...unloaded, eeprom_prefix: PREFIX.replace("E4", "E5") }).action).toBe("去烧录");

@@ -282,6 +282,10 @@ export function eepromDiagnostics(slave: SlaveInfo, profile = slave.diagnostic_p
       value: byteHex(bytes?.[i]), current: byteHex(current), different };
   });
   const differences = rows.filter(row => row.different).length;
+  if (slave.eeprom_readback_mismatch) {
+    const tag: Check = { text: "回读不一致", tone: "err" };
+    return { family, prefix, type, read, crc, load, info, rows, tag, warning: "回读不一致，请重新烧录", action: "去烧录" };
+  }
   const pending = differences > 0 && slave.eeprom_written;
 
   let tag: Check = load;

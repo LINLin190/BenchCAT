@@ -490,6 +490,10 @@ def _state_read_message(slaves: list[SlaveInfo]) -> str:
 
 # Describe missing XML sources explicitly while preserving other operation errors.
 def _user_error_message(exc: BaseException, code: str, method: str, mutating: bool) -> str:
+    if code == "EEPROM_WRITE_INTERRUPTED":
+        return "写入中断，EEPROM 可能只写入了一部分，请检查连接后重新烧录"
+    if code == "EEPROM_READBACK_FAILED":
+        return "已写入，但没有读回来核对，请检查连接后重新读取"
     if isinstance(exc, PdoError):
         return str(exc)
     if method in {"sdo_read", "sdo_write"}:
@@ -530,10 +534,6 @@ def _user_error_message(exc: BaseException, code: str, method: str, mutating: bo
         return "操作已取消"
     if code == "EEPROM_BUSY":
         return "EEPROM 操作正在进行，请等待完成后再操作"
-    if code == "EEPROM_WRITE_INTERRUPTED":
-        return "写入中断，请重新烧录"
-    if code == "EEPROM_READBACK_FAILED":
-        return "未能回读核对，请重新烧录"
     if code == "SESSION_CHANGED":
         return "从站列表已更新，请重新操作"
     if code == "QUEUE_FULL":
@@ -701,6 +701,7 @@ class BridgeRuntime:
         self._register_jobs: dict[str, threading.Event] = {}
         self._register_capabilities: dict[tuple[int, int], tuple[int, int]] = {}
         self._eeprom_exclusive = False
+        self._eeprom_mismatches: set[int] = set()
         self._cycle_positions: set[int] = set()
         self._event_apply_lock = threading.RLock()
         self._next_process_data_at = 0.0
@@ -753,7 +754,11 @@ class BridgeRuntime:
             "cycle_running": bool(cycle_positions),
             "cycle_positions": cycle_positions,
             "cycle_run_id": snapshot.cycle_run_id if cycle_positions else None,
-            "slaves": list(snapshot.slaves),
+            "slaves": [
+                {**_json_value(slave), "eeprom_readback_mismatch": True}
+                if slave.position in self._eeprom_mismatches else slave
+                for slave in snapshot.slaves
+            ],
             "session_id": snapshot.session_id,
             "revision": snapshot.revision,
             "last_error": snapshot.last_error,
@@ -770,6 +775,7 @@ class BridgeRuntime:
 
     def _session_changed(self) -> None:
         self.write_plans.clear()
+        self._eeprom_mismatches.clear()
         self._cycle_positions.clear()
         self._last_dc_reference = None
         with self._worker_lock:
@@ -1761,6 +1767,10 @@ class BridgeRuntime:
 
     def _after_programming(self, position: int, result: Any) -> None:
         if result.reset_sequence is None:
+            if result.image_success:
+                self._eeprom_mismatches.discard(position)
+            else:
+                self._eeprom_mismatches.add(position)
             prefix = result.readback_prefix
             self._update_eeprom_info(position, eeprom_written=result.words_written > 0,
                                      eeprom_prefix=prefix.hex(" ").upper() if len(prefix) == 16 else None,
@@ -2684,6 +2694,8 @@ class BridgeRuntime:
         if method in {"eeprom_flash", "eeprom_restore"}:
             position = int(params["position"])
             slave = self._slave(position)
+            if slave.state == EtherCatState.OP:
+                raise BridgePreconditionError("从站处于 OP，请先切换到 SAFEOP")
             self._require_rust_station_out_of_cycle(position)
             # Reset invalidates the topology shared by all cyclic stations.
             if params.get("auto_reset") and self._cycle_positions:
