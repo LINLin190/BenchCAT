@@ -184,7 +184,7 @@ function WorkbenchShell({
     <path d={`M${cardLeft} ${cardY + (compact ? 54 : 66)}H${cardRight}`} stroke="var(--bc-line)" />
     <text x={cardLeft} y={cardY + (compact ? 72 : 86)} fontSize={small}>Realtek PCIe GbE</text>
     <text x={cardRight} y={cardY + (compact ? 72 : 86)} textAnchor="end" fontSize={compact ? 9 : 10.5} fontWeight="600" fill="var(--bc-ink-2)">断开</text>
-    {([["settings", "设置", 0], ["guide", "导览", 0.34], ["bell", "消息历史", 0.67]] as const).map(([kind, label, offset]) => <g key={kind}>
+    {([["settings", "设置", 0], ["guide", "导览", 0.385], ["bell", "消息", 0.77]] as const).map(([kind, label, offset]) => <g key={kind}>
       <Glyph kind={kind} x={left + (compact ? 6 : 10) + innerW * offset} y={footCy - (compact ? 6 : 7)} size={compact ? 12 : 14} color="var(--bc-ink-4)" />
       <text x={left + (compact ? 21 : 30) + innerW * offset} y={footCy + 4} fontSize={compact ? 9 : 10.5} fill="var(--bc-ink-4)">{label}</text>
     </g>)}

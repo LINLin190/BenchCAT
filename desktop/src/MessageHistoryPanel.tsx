@@ -128,18 +128,18 @@ export const MessageHistoryPanel = memo(function MessageHistoryPanel({ messages,
   };
 
   return <>
-    {triggerHost && createPortal(<Button ref={trigger} className="message-trigger" variant="text" aria-label={unread ? `消息历史，${unread} 条未读` : undefined} aria-expanded={open} aria-controls="message-history-panel"
-      data-unread={!unread ? undefined : unreadErrors ? "error" : "true"} onClick={() => open ? close() : setOpen(true)} onKeyDown={event => { if (open && event.key === "Escape") { event.stopPropagation(); close(); } }}>{lineIcons.bell}消息历史</Button>, triggerHost)}
+    {triggerHost && createPortal(<Button ref={trigger} className="message-trigger" variant="text" aria-label={unread ? `消息，${unread} 条未读` : undefined} aria-expanded={open} aria-controls="message-history-panel"
+      data-unread={!unread ? undefined : unreadErrors ? "error" : "true"} onClick={() => open ? close() : setOpen(true)} onKeyDown={event => { if (open && event.key === "Escape") { event.stopPropagation(); close(); } }}>{lineIcons.bell}消息</Button>, triggerHost)}
     <section id="message-history-panel" className="message-history" ref={panel} data-open={open} inert={!open} aria-labelledby="message-history-title" tabIndex={-1}
       onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); close(); } }}>
       <div className="message-history-card">
         <div className="message-history-head">
-          <Typography component="h2" id="message-history-title" className="panel-head-title">消息历史</Typography>
+          <Typography component="h2" id="message-history-title" className="panel-head-title">消息</Typography>
           <div className="message-filter" role="group" aria-label="消息类型">
             {filters.map(([key, label]) => <Button key={key} aria-pressed={result === key} onClick={() => setResult(key)}>{label}<span data-tone={counts[key] ? key : undefined}>{counts[key]}</span></Button>)}
           </div>
-          <Button className="message-clear" size="small" variant="text" aria-label="清空消息历史" disabled={!entries.length} onClick={() => { messageHistory.clear(); setCopyResult(undefined); showLatest(); }}>清空</Button>
-          <Tooltip title="关闭"><IconButton aria-label="关闭消息历史" onClick={close} className="close-end" size="small"><CloseIcon fontSize="small" /></IconButton></Tooltip>
+          <Button className="message-clear" size="small" variant="text" aria-label="清空消息" disabled={!entries.length} onClick={() => { messageHistory.clear(); setCopyResult(undefined); showLatest(); }}>清空</Button>
+          <Tooltip title="关闭"><IconButton aria-label="关闭消息" onClick={close} className="close-end" size="small"><CloseIcon fontSize="small" /></IconButton></Tooltip>
         </div>
         {!atLatest && newestEvent > seenEvent && <Button className="message-new" size="small" variant="contained" startIcon={<ArrowUpIcon />} onClick={showLatest}>有新消息</Button>}
         <div ref={viewport} className="message-list" data-dated={dated} onScroll={event => {

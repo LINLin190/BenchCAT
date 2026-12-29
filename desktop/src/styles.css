@@ -113,8 +113,8 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 /* A narrow sidebar drops the WKC; a mismatch still shows in the title and in the error count. */
 @container (max-width: 200px) { .cycle-metrics > :first-child { display: none; } }
 .cycle-metric:focus-visible { outline: 2px solid var(--bc-accent); outline-offset: 2px; border-radius: 2px; }
-.sidebar-foot { display: flex; justify-content: space-between; margin-top: 8px; padding: 0 6px; }
-.sidebar-foot .MuiButton-root { min-width: 0; height: 30px; padding: 0 4px; gap: 5px; font-size: 12px; font-weight: 400; color: var(--rail-ink-3); }
+.sidebar-foot { display: flex; justify-content: space-between; margin-top: 8px; }
+.sidebar-foot .MuiButton-root { min-width: 0; height: 30px; padding: 0 10px; gap: 5px; font-size: 12px; font-weight: 400; color: var(--rail-ink-3); }
 .sidebar-foot .MuiButton-root:hover { background: var(--bc-rail-hover); color: var(--bc-ink); }
 
 .page-header { display: flex; align-items: center; gap: 12px; height: 60px; padding: 0 16px; flex-shrink: 0; }
@@ -789,7 +789,7 @@ button.bus-topology-node:focus-visible { outline: 2px solid var(--bc-accent); ou
 .wkc-popover .data-row[data-error="true"] td { color: var(--bc-err); }
 .message-trigger.MuiButton-root { position: relative; }
 .message-trigger.MuiButton-root[aria-expanded="true"] { background: var(--bc-rail-selected); color: var(--bc-ink); }
-.message-trigger[data-unread]::after { content: ""; position: absolute; top: 5px; left: 16px; box-sizing: content-box; width: 6px; height: 6px; border: 1.5px solid var(--bc-rail); border-radius: 50%; background: var(--bc-warn-led); }
+.message-trigger[data-unread]::after { content: ""; position: absolute; top: 5px; left: 22px; box-sizing: content-box; width: 6px; height: 6px; border: 1.5px solid var(--bc-rail); border-radius: 50%; background: var(--bc-warn-led); }
 .message-trigger[data-unread="error"]::after { background: var(--bc-err-led); }
 
 /* The page gives up its space at once and the card rises into it; on closing the card leaves first. */

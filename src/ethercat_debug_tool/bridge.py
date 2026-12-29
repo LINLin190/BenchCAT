@@ -567,7 +567,7 @@ def _user_error_message(exc: BaseException, code: str, method: str, mutating: bo
         return f"无法确认{action}结果，请先刷新状态"
     if code == "VALIDATION":
         return f"{action}失败，请检查输入参数"
-    return _UNRECORDED_READ_FAILURES.get(method, f"{action}失败，详情见消息历史")
+    return _UNRECORDED_READ_FAILURES.get(method, f"{action}失败，详情见“消息”")
 
 
 def _structured_error(
