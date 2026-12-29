@@ -198,7 +198,7 @@ function consumeBridgeEvent(handler: Handler, event: BridgeEvent) {
 }
 
 export async function bridgeRequest<T>(method: string, params: Record<string, unknown> = {}, historyOptions: HistoryOptions = {}): Promise<T> {
-  const operation = operationStore.begin(method, historyOptions.watch);
+  const operation = operationStore.begin(method, historyOptions.watch, Number(params.position) || undefined);
   const before = latestSnapshot;
   const adapterName = String(params.adapter ?? before?.adapter ?? "");
   let history: ReturnType<typeof createHistoryRequest>;

@@ -282,6 +282,12 @@ export function CoePage({ slave, busy, scanning, notify, run, actionsHost, cache
   const progress = useMemo(() => dictionary && round && bit !== undefined
     ? planCoeRead(dictionary, bit, round) : undefined, [dictionary, bit, round]);
   const update = useCallback((change: (previous: CoeCache) => CoeCache) => onCache(cacheKey, change), [cacheKey, onCache]);
+  // Values that were typed but not written do not survive a state without a mailbox.
+  useEffect(() => {
+    if (bit !== undefined) return;
+    setEdit(undefined);
+    setAddressOpen(false);
+  }, [bit, setEdit]);
   const [more, setMore] = useState<HTMLElement | null>(null);
   const monitor = category === categories.length;
   const search = monitor ? view.watchSearch ?? "" : view.search;

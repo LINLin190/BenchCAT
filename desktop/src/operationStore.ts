@@ -7,6 +7,7 @@ export interface ManagedOperation {
   lane: "control" | "metadata" | "hardware";
   mutating: boolean;
   watch?: boolean;
+  position?: number;
   hostGeneration?: number;
   sessionId?: number;
   pageGeneration: number;
@@ -52,16 +53,25 @@ interface OperationActivity {
   connecting: boolean;
   configSaveBusy: boolean;
   disconnectHardwareBusy: boolean;
+  /** What the running request is doing, shown beside the slave list. */
+  busyText: string;
 }
-let activity: OperationActivity = { stateRequestBusy: false, hardwareBusy: false, scanning: false, connecting: false, configSaveBusy: false, disconnectHardwareBusy: false };
+const busyTexts: Record<string, string> = {
+  connect: "正在连接…", disconnect: "正在断开…", stop_cycle: "正在停止…", read_states: "正在刷新状态…", clear_error: "正在清除错误…",
+  clear_counters: "正在清零…", clear_frame_stats: "正在清零…", bus_topology: "正在刷新拓扑…", register_reset: "正在复位 ESC…",
+  reconfig: "正在切换型号…", pdo_assign: "正在应用分配…",
+};
+let activity: OperationActivity = { stateRequestBusy: false, hardwareBusy: false, scanning: false, connecting: false, configSaveBusy: false, disconnectHardwareBusy: false, busyText: "" };
 
 function publish(next: Map<string, ManagedOperation>) {
   operations = next;
   listeners.forEach((listener) => listener());
-  const nextActivity: OperationActivity = { stateRequestBusy: false, hardwareBusy: false, scanning: false, connecting: false, configSaveBusy: false, disconnectHardwareBusy: false };
+  const nextActivity: OperationActivity = { stateRequestBusy: false, hardwareBusy: false, scanning: false, connecting: false, configSaveBusy: false, disconnectHardwareBusy: false, busyText: "" };
   for (const op of next.values()) {
     if (terminal.has(op.phase)) continue;
     nextActivity.stateRequestBusy ||= op.method === "request_state";
+    if (!op.watch) nextActivity.busyText ||= op.method !== "request_state" ? busyTexts[op.method] ?? ""
+      : op.position ? `正在切换从站 ${op.position}…` : "正在切换状态…";
     // Background polling (register monitor, bus error counters) must not mark the device busy.
     nextActivity.hardwareBusy ||= op.lane === "hardware" && !op.watch && !["register_watch", "bus_counters", "frame_stats", "request_state"].includes(op.method);
     nextActivity.scanning ||= ["scan", "auto_scan"].includes(op.method);
@@ -110,7 +120,7 @@ export const operationStore = {
     this.invalidate("PAGE_CHANGED", "页面已切换，当前操作已停止", (op) => !op.mutating && op.pageGeneration < pageGeneration
       && !["status", "bus_topology", "scan", "auto_scan", "enumerate_adapters"].includes(op.method));
   },
-  begin(method: string, watch = false) {
+  begin(method: string, watch = false, position?: number) {
     const spec = specs[method];
     if (!spec) throw new Error(`未注册前端命令：${method}`);
     // The updater still needs to stop communication and disconnect safely.
@@ -119,7 +129,7 @@ export const operationStore = {
     }
     const id = `ui-${Date.now()}-${++sequence}`;
     if (operations.size > 200) operations = new Map([...operations].filter(([, op]) => !terminal.has(op.phase)).slice(-100));
-    const operation: ManagedOperation = { id, method, lane: spec.lane, mutating: spec.mutating, watch, hostGeneration, sessionId, pageGeneration, phase: "queued" };
+    const operation: ManagedOperation = { id, method, lane: spec.lane, mutating: spec.mutating, watch, position, hostGeneration, sessionId, pageGeneration, phase: "queued" };
     publish(new Map(operations).set(id, operation));
     return operation;
   },

@@ -40,7 +40,7 @@ export function registerView(state: RegisterView, action: RegisterTab | "start" 
   return { view: action, watch: "off" };
 }
 
-interface Props { slave?: SlaveInfo; actionsHost: HTMLElement | null; run: Run; onError: (text: string) => void; registerProfile: string; onOfflineProfileChange: (profile: string) => void; deviceOperationsBlocked: boolean; sessionContext: string }
+interface Props { slave?: SlaveInfo; actionsHost: HTMLElement | null; run: Run; onError: (text: string) => void; registerProfile: string; onOfflineProfileChange: (profile: string) => void; deviceOperationsBlocked: boolean; busy: boolean; cycleRunning: boolean; sessionContext: string }
 interface WriteContext { definition?: RegisterDefinition; address: number; width: number; access: string; name: string; current?: string; conflict?: boolean }
 interface ValueChange { previous: string; timestamp: number }
 interface ReadJob { definition: RegisterDefinition; automatic: boolean; context: string }
@@ -50,7 +50,8 @@ interface RegisterSnapshot {
   catalog?: RegisterDefinition[]; catalog_version?: string; error?: string;
 }
 interface RegisterCatalog { catalog: RegisterDefinition[] | null; catalog_version: string }
-interface CachedRegisters { catalog: RegisterDefinition[]; catalogVersion: string; details: Map<string, RegisterDefinition>; values: Record<string, RegisterValue>; errors: Record<string, string>; snapshot?: RegisterSnapshot }
+interface CachedRegisters { catalog: RegisterDefinition[]; catalogVersion: string; details: Map<string, RegisterDefinition>; values: Record<string, RegisterValue>; errors: Record<string, string>; snapshot?: RegisterSnapshot; alState: string }
+const alStateKey = (slave?: SlaveInfo) => slave ? `${slave.state}:${slave.raw_state ?? slave.state}:${slave.al_status}` : "";
 const snapshots = new Map<string, CachedRegisters>();
 interface RegisterNavigation { view: CatalogView; group: string; query: string; showReservedAddresses: boolean; selectedKey: string; scrollTop: number }
 const navigation = new Map<string, RegisterNavigation>();
@@ -361,10 +362,12 @@ const VirtualRegisterTable = memo(function VirtualRegisterTable({ ref, definitio
 });
 
 /** A session snapshot serves all list views; only explicit monitoring repeats reads. */
-export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, run, onError, registerProfile, onOfflineProfileChange, deviceOperationsBlocked, sessionContext }: Props) {
+export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, run, onError, registerProfile, onOfflineProfileChange, deviceOperationsBlocked, busy, cycleRunning, sessionContext }: Props) {
   const offline = !slave;
   const identity = slave ? `${slave.position}:${slave.configured_address}:${Object.values(slave.identity).join(":")}` : "none";
   const context = `${sessionContext}:${identity}:${registerProfile}`;
+  const alState = alStateKey(slave);
+  const lastAlState = useRef(snapshots.get(context)?.alState ?? alState);
   const savedNavigation = useRef(cachedSession === sessionContext ? navigation.get(context) : undefined);
   const scrollPosition = useRef(savedNavigation.current?.scrollTop ?? 0);
   // 只有用户自己点开详情才播动画，程序自动选中时直接显示。
@@ -415,6 +418,9 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
   const [showReservedAddresses, setShowReservedAddresses] = useState(savedNavigation.current?.showReservedAddresses ?? false);
   const [format, setFormat] = useState<ValueFormat>(preferences.format);
   const [reading, setReading] = useState(false);
+  // A click made during a monitor read waits for it, so the buttons do not blink on every round.
+  const monitorRead = useRef<Promise<void>>(undefined);
+  const [loadingDetail, setLoadingDetail] = useState(false);
   const [intervalMs, setIntervalMs] = useState(preferences.intervalMs);
   const [manualTarget, setManualTarget] = useState<ManualTarget>();
   const [manualOpen, setManualOpen] = useState(false);
@@ -540,7 +546,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
     window.localStorage.setItem(`benchcat-registers:${registerProfile}`, JSON.stringify({ favorites: [...favorites], pinned: persistedPinned.current, intervalMs, format }));
   }, [favorites, pinned, intervalMs, format, registerProfile]);
   useEffect(() => {
-    if (catalog.length) snapshots.set(context, { catalog, catalogVersion: catalogVersion.current, details: resolvedDefinitions.current, values, errors, snapshot: snapshotInfo });
+    if (catalog.length) snapshots.set(context, { catalog, catalogVersion: catalogVersion.current, details: resolvedDefinitions.current, values, errors, snapshot: snapshotInfo, alState: lastAlState.current });
   }, [catalog, values, errors, snapshotInfo, context]);
 
   // Reference-only groups are explicit choices and always appear at the end of the menu.
@@ -647,6 +653,14 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
     ? `${rawSize} B ${rawFormat === "hex" ? "十六" : "十"}进制无符号整数` : "";
   const writeBytes = writeContext ? encodeRegisterInput(writeInput, writeContext.width, writeFormat) : undefined;
   const controlsBlocked = deviceOperationsBlocked || reading || writing;
+  const accessBlocked = controlsBlocked || busy || !slave;
+  const busyHint = accessBlocked ? "请等当前操作完成" : "";
+  const detailBlocked = accessBlocked || loadingDetail;
+  const detailHint = detailBlocked ? "请等当前操作完成" : "";
+  const resetHint = cycleRunning ? "请先停止周期通信，再复位 ESC" : detailHint;
+  const resetBlocked = detailBlocked || cycleRunning;
+  const rawReadBlocked = accessBlocked || !rawValid;
+  const rawWriteBlocked = rawReadBlocked || !rawWriteBytes;
   const rawHint = deviceOperationsBlocked ? "当前不可操作从站" : writing ? "正在写入" : reading ? "正在读取" : !rawWriteInput && rawValid ? "请输入写入值" : "";
   const writable = Boolean(selected?.direct_write_allowed && selected.access !== "RO");
   const editorVisible = Boolean(selected && (offline || writable) && !rawOpen);
@@ -657,6 +671,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
   const fieldData = fieldEditing || offline ? targetData : selectedValue?.data;
   const selectedFields = parsedDefinition && fieldData && (!selected?.field_variants?.length || variantFields) ? decodeRegisterFields(parsedDefinition, fieldData) : [];
   const editorBlocked = (!offline && controlsBlocked) || Boolean(detailError) || !writeContext || writeContext.conflict === true;
+  const writeBlocked = detailBlocked || editorBlocked || !writeBytes;
   const needsCurrent = !offline && fieldEditing && selected && canRead(selected) && !["W1C", "W1S"].includes(selected.access)
     && (!writeContext?.current || selectedValue?.wkc !== 1 || Boolean(errors[selectedKey]));
   const fieldsBlocked = editorBlocked || needsCurrent;
@@ -792,8 +807,17 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
     }
   }, [catalog, slave, deviceOperationsBlocked, writing, rawOpen]);
 
+  useEffect(() => {
+    if (!catalog.length || accessBlocked || lastAlState.current === alState) return;
+    lastAlState.current = alState;
+    const changed = catalog.filter(item => item.address_space === "esc_core" && [0x0120, 0x0130, 0x0134].includes(item.address)
+      && valuesRef.current[definitionKey(item)] && canRead(item));
+    for (const item of changed) attempted.current.delete(definitionKey(item));
+    enqueueReads(changed, true);
+  }, [alState, catalog, accessBlocked]);
+
   /** Drop a selection whose definition is still loading. */
-  const cancelSelection = () => { requestSequence.current += 1; pendingKey.current = ""; };
+  const cancelSelection = () => { requestSequence.current += 1; pendingKey.current = ""; setLoadingDetail(false); };
 
   /** Selecting a register fetches missing values without requiring a second button. */
   const selectDefinition = async (definition: RegisterDefinition) => {
@@ -811,10 +835,12 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
     let detail = resolvedDefinitions.current.get(definitionKey(definition)), failure = "";
     if (!detail) {
       pendingKey.current = definitionKey(definition);
+      setLoadingDetail(true);
       try { detail = await loadDefinition(definition); }
       catch (error) { failure = failureText(error); }
       if (!mounted.current || contextRef.current !== requestedContext || sequence !== requestSequence.current) return;
       pendingKey.current = "";
+      setLoadingDetail(false);
     }
     dirtyRef.current = false; setSelected(detail ?? definition); setWriteContext(undefined); setWriteInput("");
     setWriteError(""); setWriteMessage(""); setDetailError(failure);
@@ -907,10 +933,11 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
         }
       } finally {
         if (acquired) { requestId = undefined; busyRef.current = false; void drainRef.current(); }
-        if (active) timer = window.setTimeout(poll, intervalMs);
+        if (active) timer = window.setTimeout(start, intervalMs);
       }
     };
-    void poll();
+    const start = () => { monitorRead.current = poll(); };
+    start();
     return () => {
       active = false; if (timer !== undefined) window.clearTimeout(timer);
       if (requestId) void bridgeRequest("register_cancel", { request_id: requestId }).catch(() => {});
@@ -926,7 +953,9 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
 
   /** Raw writes and their single readback share one session-bound hardware operation. */
   const writeRaw = async () => {
-    if (!slave || !rawValid || !rawWriteBytes || controlsBlocked || busyRef.current || operationStore.activeHardware()) return;
+    if (rawWriteBlocked) return;
+    await monitorRead.current;
+    if (busyRef.current || operationStore.activeHardware()) return;
     const requestedContext = context;
     const address = rawNumericAddress!, size = rawSize;
     busyRef.current = true; setWriting(true); changeView("pause"); setRawResult(undefined); setRawError(""); setRawWriteWkc(undefined); setRawReadWkc(undefined);
@@ -959,7 +988,9 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
   /** Writes retain declared semantics and reject a changed editing baseline. */
   const executeWrite = async () => {
     // While another register is loading, the editor still belongs to the previous one.
-    if (!slave || !writeContext || !writeBytes || editorBlocked || pendingKey.current || busyRef.current || operationStore.activeHardware()) return;
+    if (writeBlocked || !writeContext || pendingKey.current) return;
+    await monitorRead.current;
+    if (pendingKey.current || busyRef.current || operationStore.activeHardware()) return;
     const target = writeContext, requestedContext = context;
     busyRef.current = true; setWriting(true); changeView("pause"); setWriteError(""); setWriteMessage("");
     try {
@@ -1010,7 +1041,9 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
 
   /** Explicit reads bypass catalog permissions and preserve the requested byte range. */
   const readRaw = async () => {
-    if (!slave || !rawValid || controlsBlocked || busyRef.current || operationStore.activeHardware()) return;
+    if (rawReadBlocked) return;
+    await monitorRead.current;
+    if (busyRef.current || operationStore.activeHardware()) return;
     const requestedContext = context;
     busyRef.current = true; setReading(true); changeView("pause"); setRawResult(undefined); setRawError(""); setRawWriteWkc(undefined); setRawReadWkc(undefined);
     try {
@@ -1071,9 +1104,9 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
           <MenuItem value="hex">HEX</MenuItem><MenuItem value="decimal">DEC</MenuItem>
         </Select></FormControl>}
       </>}
-      {!offline && <Button variant="contained" size="small" sx={{ width: 64, height: 30, px: 0, flexShrink: 0 }} disabled={editorBlocked || !writeBytes} onClick={() => void executeWrite()}>
+      {!offline && <Tooltip title={detailHint}><span><Button variant="contained" size="small" sx={{ width: 64, height: 30, px: 0, flexShrink: 0 }} disabled={writeBlocked} onClick={() => void executeWrite()}>
         {writing ? "写入中…" : clearCounter ? "清零" : "写入"}
-      </Button>}
+      </Button></span></Tooltip>}
     </Stack>
     {writeFormat === "bytes" && !clearCounter && <Typography fontSize={11} color="text.secondary">按低地址在前输入 {writeContext?.width} B 十六进制数据</Typography>}
     {writeInput && !writeBytes && <Typography fontSize={11} color="error.main">数值格式不正确或超出寄存器范围</Typography>}
@@ -1081,11 +1114,11 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
       : !offline && writeContext && !writeContext.current && <Typography fontSize={11} color="text.secondary">{fieldEditing && selectedFields.some(field => !/^R(?:O|$)/.test(field.access)) ? "未读取当前值，未改动的位按 0 写入" : "未读取当前值"}</Typography>}
     {offline && targetData && selected && registerMeaning(selected, targetData) && <Typography fontSize={12} color="text.secondary">{registerMeaning(selected, targetData)}</Typography>}
     {!offline && <>
-      {writeContext && (writeContext.conflict || (needsCurrent && writeInput)) && selected && <Button size="small" variant="outlined" disabled={controlsBlocked} onClick={() => {
+      {writeContext && (writeContext.conflict || (needsCurrent && writeInput)) && selected && <Tooltip title={detailHint}><span><Button size="small" variant="outlined" disabled={detailBlocked} onClick={() => {
         changeView("pause");
         initializeEditor({ ...writeContext, current: undefined, conflict: false });
         enqueueReads([selected]);
-      }}>重新载入当前值</Button>}
+      }}>重新载入当前值</Button></span></Tooltip>}
       {writeError ? <Typography fontSize={12} color="error.main" role="alert">{writeError}</Typography>
         : writeDisabledReason && <Typography fontSize={11} color="text.secondary">{writeDisabledReason}</Typography>}
       {writeMessage && <Typography fontSize={12} color={`${writeTone}.main`}>{writeMessage}</Typography>}
@@ -1209,7 +1242,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
             <div className="data-value-actions">
               <Box sx={{ flex: 1 }}>{errors[selectedKey] ? "上次读取值" : "当前值"}</Box>
               <Tooltip title="加入监视"><span><IconButton size="small" aria-label="加入监视" disabled={writing || !canRead(selected) || Boolean(detailError)} onClick={() => pinned.some((item) => definitionKey(item) === selectedKey) ? selectTab("monitor") : addWatch(selected)}><ListAddIcon /></IconButton></span></Tooltip>
-              <Tooltip title={readHint(selected) || "刷新此寄存器"}><span><IconButton size="small" aria-label="刷新此寄存器" disabled={controlsBlocked || !canRead(selected) || Boolean(detailError) || selected.is_reserved} onClick={() => { changeView("pause"); setWriteError(""); setWriteMessage(""); enqueueReads([selected]); }}><RefreshIcon /></IconButton></span></Tooltip>
+              <Tooltip title={detailHint || readHint(selected) || "刷新此寄存器"}><span><IconButton size="small" aria-label="刷新此寄存器" disabled={detailBlocked || !canRead(selected) || Boolean(detailError)} onClick={() => { changeView("pause"); setWriteError(""); setWriteMessage(""); enqueueReads([selected]); }}><RefreshIcon /></IconButton></span></Tooltip>
               <Tooltip title={copied ? "已复制" : "复制值"}><span><IconButton size="small" aria-label="复制寄存器值" disabled={!selectedValue} onClick={() => void copyValue()}>{copied ? <CheckIcon className="register-copy-confirmed" color="success" /> : <CopyIcon />}</IconButton></span></Tooltip>
             </div>
             <Typography className="mono" fontSize={20} sx={{ overflowWrap: "anywhere", mt: 0.25 }}>{selectedValue ? formatRegisterValue(selectedValue.data, format) : reading ? "…" : "—"}</Typography>
@@ -1268,7 +1301,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
             })}</TableBody></Table> : <Typography fontSize={11} color="text.secondary">{selected.field_variants?.length && !fieldVariant ? "请先选择字段适用条件" : fieldData ? "此寄存器没有位字段定义" : editorVisible ? "请输入有效数值" : "获取当前值后显示字段解析"}</Typography>}
           </Stack></Disclosure> : null}
           {!offline && editorVisible && renderWriteDetails()}
-          {!offline && selected.address_space === "esc_core" && selected.address === 0x0040 && <Button size="small" variant="outlined" disabled={controlsBlocked} onClick={() => setResetConfirm(true)}>复位 ESC</Button>}
+          {!offline && selected.address_space === "esc_core" && selected.address === 0x0040 && <Tooltip title={resetHint}><span><Button size="small" variant="outlined" disabled={resetBlocked} onClick={() => setResetConfirm(true)}>复位 ESC</Button></span></Tooltip>}
           <Disclosure title="完整说明"><Stack spacing={1.5} divider={<Divider />} sx={{ "& p": { lineHeight: 1.7 } }}>
             {(documentationText(selected.description) || visibleDocumentationItems.length > 0) && <DocumentationSection title="基本信息">
               {documentationText(selected.description) && <Typography fontSize={12} color="text.secondary" sx={{ whiteSpace: "pre-line" }}>{documentationText(selected.description)}</Typography>}
@@ -1344,7 +1377,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
         <Stack direction="row" spacing={1.25} alignItems="flex-start">
           <TextField className="label-left" label="读取值" size="small" multiline maxRows={4} value={rawResult ? spaceHexValue(formatRawValue(rawResult.data, rawFormat)) : ""} placeholder="—" InputLabelProps={{ shrink: true }}
             InputProps={{ readOnly: true }} inputProps={{ className: "mono", style: { fontSize: 13 } }} sx={{ flex: 1, "& .MuiInputBase-root": { bgcolor: "var(--bc-well)" } }} />
-          <Button variant="outlined" sx={{ minWidth: 76, height: 30, flexShrink: 0 }} disabled={controlsBlocked || !rawValid} onClick={() => void readRaw()}>{reading ? "读取中…" : "读取"}</Button>
+          <Tooltip title={busyHint}><span><Button variant="outlined" sx={{ minWidth: 76, height: 30, flexShrink: 0 }} disabled={rawReadBlocked} onClick={() => void readRaw()}>{reading ? "读取中…" : "读取"}</Button></span></Tooltip>
         </Stack>
         <Stack direction="row" spacing={1.25} alignItems="flex-start">
           <TextField className="label-left" label="写入值" size="small" multiline maxRows={4} value={rawWriteInput} disabled={controlsBlocked} placeholder={rawFormat === "hex" ? "例如：0x12" : "例如：18"}
@@ -1352,7 +1385,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
             onChange={(event) => { setRawWriteInput(event.target.value); setRawError(""); setRawWriteWkc(undefined); }}
             onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) { event.preventDefault(); if (!event.repeat) void writeRaw(); } }}
             inputProps={{ className: "mono", style: { fontSize: 13 } }} sx={{ flex: 1 }} />
-          <Button variant="contained" sx={{ minWidth: 76, height: 30, flexShrink: 0 }} disabled={controlsBlocked || !rawValid || !rawWriteBytes} onClick={() => void writeRaw()}>{writing ? "写入中…" : "写入"}</Button>
+          <Tooltip title={busyHint}><span><Button variant="contained" sx={{ minWidth: 76, height: 30, flexShrink: 0 }} disabled={rawWriteBlocked} onClick={() => void writeRaw()}>{writing ? "写入中…" : "写入"}</Button></span></Tooltip>
         </Stack>
         <Box sx={{ display: "grid", minHeight: 17 }}>
           {rawWriteBytes && <Typography fontSize={11} color="text.secondary" className="mono" sx={{ gridArea: "1 / 1", overflowWrap: "anywhere", maxHeight: 64, overflowY: "auto", visibility: rawError || rawHint ? "hidden" : "visible" }}>发送字节：{rawWriteBytes.match(/../g)!.join(" ")}</Typography>}
@@ -1365,12 +1398,12 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
       </Stack></DialogContent>
     </Dialog>
     <Dialog open={watchConfirmOpen} onClose={() => setWatchConfirmOpen(false)} fullWidth maxWidth="xs"><DialogTitle>加入监视</DialogTitle><DialogContent><Typography fontSize={13}>{watchConfirm && `${registerDisplayName(watchConfirm)}：${readDescription(watchConfirm)}`} 开始监视后会按所选周期重复读取</Typography></DialogContent><DialogActions><Button onClick={() => setWatchConfirmOpen(false)}>取消</Button><Button variant="contained" onClick={() => { if (watchConfirm && canRead(watchConfirm)) setPinned((current) => current.some((item) => definitionKey(item) === definitionKey(watchConfirm)) ? current : [...current, watchConfirm]); setWatchConfirmOpen(false); }}>加入监视</Button></DialogActions></Dialog>
-    <Dialog open={resetConfirm} onClose={() => { if (!writing) setResetConfirm(false); }}><DialogTitle>复位 ESC</DialogTitle><DialogContent><Alert severity="warning">复位会中断该从站及其后从站的通信，完成后自动重新扫描。从站程序的 ESC 设置会被清除，之后进不了 OP 时请重启从站</Alert></DialogContent><DialogActions><Button disabled={writing} onClick={() => setResetConfirm(false)}>取消</Button><Button color="error" variant="contained" disabled={controlsBlocked} onClick={async () => {
-      if (!slave) return;
+    <Dialog open={resetConfirm} onClose={() => { if (!writing) setResetConfirm(false); }}><DialogTitle>复位 ESC · 从站 {slave?.position}</DialogTitle><DialogContent><Alert severity="warning">复位会中断该从站及其后从站的通信，完成后自动重新扫描。从站程序的 ESC 设置会被清除，之后进不了 OP 时请重启从站</Alert></DialogContent><DialogActions><Button disabled={writing} onClick={() => setResetConfirm(false)}>取消</Button><Tooltip title={resetHint}><span><Button color="error" variant="contained" disabled={resetBlocked} onClick={async () => {
+      if (resetBlocked || !slave) return;
       const requestedContext = context; setWriting(true); changeView("pause");
       try { const value = await run(() => bridgeRequest("register_reset", { position: slave.position, profile: registerProfile })); if (value && mounted.current && contextRef.current === requestedContext) setResetConfirm(false); }
       finally { if (mounted.current && contextRef.current === requestedContext) setWriting(false); }
-    }}>复位</Button></DialogActions></Dialog>
+    }}>复位</Button></span></Tooltip></DialogActions></Dialog>
     {manualTarget && <Suspense fallback={null}>
       <PdfManualViewer target={manualTarget} open={manualOpen} onClose={closeManual} />
     </Suspense>}
@@ -1380,6 +1413,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
   const left = previous.slave, right = next.slave;
   return previous.actionsHost === next.actionsHost && previous.run === next.run && previous.onError === next.onError && previous.registerProfile === next.registerProfile
     && previous.deviceOperationsBlocked === next.deviceOperationsBlocked && previous.sessionContext === next.sessionContext
+    && previous.busy === next.busy && previous.cycleRunning === next.cycleRunning && alStateKey(left) === alStateKey(right)
     && left?.position === right?.position && left?.configured_address === right?.configured_address && left?.chip_model === right?.chip_model
     && left?.identity.vendor_id === right?.identity.vendor_id && left?.identity.product_code === right?.identity.product_code
     && left?.identity.revision === right?.identity.revision && left?.identity.serial_number === right?.identity.serial_number;

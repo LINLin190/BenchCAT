@@ -60,6 +60,7 @@ import { EscHardwareCard } from "./EscHardwareCard";
 import { defaultRegisterProfile, registerProfiles } from "./escHardware";
 import { alStatusInfo, type AlStatusLanguage } from "./alStatus";
 import {
+  currentBusSnapshot,
   isTauri,
   BridgeRequestError,
   bridgeRequest,
@@ -83,7 +84,7 @@ import { currentAlCode, isSlaveStateHealthy, isSlaveStateUnknown, slaveStateLabe
 import { messageHistory } from "./messageHistory";
 import { MessageHistoryPanel } from "./MessageHistoryPanel";
 import { ChipIcon, CloseIcon, lineIcons } from "./lineIcons";
-import { cycleFaultHistory } from "./bridgeHistory";
+import { cycleFaultHistory, escResetText } from "./bridgeHistory";
 import { createBridgeStartup } from "./bridgeStartup";
 import { loadEepromAutoReset, saveEepromAutoReset, type FixedEsiEntry } from "./eepromConfig";
 import { QuickEepromFlashDialog, type EepromDetailSelection, type EepromProgressState, type EepromLaunchSource } from "./QuickEepromFlashDialog";
@@ -166,7 +167,7 @@ function UnknownStateChip() {
   return <span className="state-tag" data-tone="warn"><span className="led" />未知状态</span>;
 }
 
-function StateSelector({ state, counts, disabled, onRequest, label, className = "" }: {
+function StateSelector({ state, counts, disabled, onRequest, label, className = "", syncInvalid = false }: {
   state?: number;
   /** Slaves per state, shown while they are not all in the same one. */
   counts?: ReadonlyMap<number, number>;
@@ -174,36 +175,27 @@ function StateSelector({ state, counts, disabled, onRequest, label, className = 
   onRequest: (state: number) => Promise<unknown>;
   label: string;
   className?: string;
+  /** SAFEOP and OP send the sync settings, so they wait until those are valid. */
+  syncInvalid?: boolean;
 }) {
   const [pendingState, setPendingState] = useState<number>();
   const requesting = useRef(false);
-  const group = useRef<HTMLDivElement>(null);
-  const [requestRunning, setRequestRunning] = useState(false);
   const displayedState = pendingState ?? state;
   const selectedIndex = controllableStates.indexOf(displayedState ?? 0);
-  useEffect(() => {
-    if (pendingState === undefined) return;
-    const timer = window.setTimeout(() => setPendingState(undefined), 1600);
-    return () => window.clearTimeout(timer);
-  }, [pendingState]);
-  useEffect(() => {
-    if (pendingState !== undefined && state === pendingState) setPendingState(undefined);
-  }, [state, pendingState]);
   const request = async (target: number) => {
     if (disabled || requesting.current) return;
     requesting.current = true;
-    setRequestRunning(true);
     setPendingState(target);
     try {
       await onRequest(target);
     } finally {
       requesting.current = false;
-      if (group.current) setRequestRunning(false);
+      setPendingState(undefined);
     }
   };
-  return <Box ref={group} role="group" aria-label={label} aria-busy={requestRunning} className={`state-selector ${className}`}>
+  return <Box role="group" aria-label={label} aria-busy={pendingState !== undefined} className={`state-selector ${className}`}>
     <Box aria-hidden="true" className="state-selector-thumb" sx={{ opacity: selectedIndex < 0 ? 0 : 1, transform: `translateX(${Math.max(0, selectedIndex) * 100}%)` }} />
-    {controllableStates.map((target) => <Button key={target} size="small" disableRipple aria-pressed={displayedState === target} disabled={disabled || requestRunning || pendingState !== undefined} className={pendingState === target ? "state-selector-pending" : undefined} onClick={() => void request(target)}>{stateLabel(target)}{displayedState === undefined && !!counts?.get(target) && <i>{counts.get(target)}</i>}</Button>)}
+    {controllableStates.map((target) => <Button key={target} size="small" disableRipple aria-pressed={displayedState === target} disabled={disabled || pendingState !== undefined || syncInvalid && target >= 4} className={pendingState === target ? "state-selector-pending" : undefined} onClick={() => void request(target)}>{stateLabel(target)}{displayedState === undefined && !!counts?.get(target) && <i>{counts.get(target)}</i>}</Button>)}
   </Box>;
 }
 
@@ -237,7 +229,7 @@ function DcStatusChip({ position }: { position: number }) {
   return <span className="status-text ov-sync-state" data-tone={dcStateTone(dc)}><span className="led" data-tone={dcStateTone(dc)} />{dcStateLabel(dc)}</span>;
 }
 
-function SyncSettingsRow({ slave, periodMs, disabled }: { slave: SlaveInfo; periodMs: number; disabled: boolean }) {
+function SyncSettingsRow({ slave, periodMs, disabled, onInvalid }: { slave: SlaveInfo; periodMs: number; disabled: boolean; onInvalid: (invalid: boolean) => void }) {
   const [settings, setSettings] = useState(() => loadSyncSettings(slave));
   const [activateText, setActivateText] = useState(() => hex(settings.assign_activate, 4));
   // Sync settings take effect at PRE-OP -> SAFE-OP, so they are locked once the slave is past PRE-OP.
@@ -248,6 +240,11 @@ function SyncSettingsRow({ slave, periodMs, disabled }: { slave: SlaveInfo; peri
     return value;
   });
   const activateValid = /^(0x)?[0-9a-f]{1,4}$/i.test(activateText.trim());
+  const invalid = settings.mode === "dc" && !activateValid;
+  useEffect(() => {
+    onInvalid(invalid);
+    return () => onInvalid(false);
+  }, [invalid, onInvalid]);
   const modes = [["sm", "SM 同步"], ["dc", "DC 同步"]] as const;
   const selectedIndex = modes.findIndex(([mode]) => mode === settings.mode);
   return <Box className="ov-sync">
@@ -269,12 +266,13 @@ function SyncSettingsRow({ slave, periodMs, disabled }: { slave: SlaveInfo; peri
           if (/^(0x)?[0-9a-f]{1,4}$/i.test(event.target.value.trim())) update({ assign_activate: parseInt(event.target.value.trim().replace(/^0x/i, ""), 16) });
         }} slotProps={{ htmlInput: { "aria-label": "AssignActivate", className: "mono" } }} sx={{ width: 96 }} />
       </Box>
-      <DcStatusChip position={slave.position} />
+      {invalid ? <span className="status-text ov-sync-state"><span className="led" data-tone="err" />{/^(0x)?[0-9a-f]+$/i.test(activateText.trim()) ? "最多 4 位" : "请输入十六进制数"}</span>
+        : <DcStatusChip position={slave.position} />}
     </>}
   </Box>;
 }
 
-const OverviewPage = memo(function OverviewPage({ slave, status, busy, stateRequestBusy, run, requestState, mappingRevision, openEeprom, registerProfile, onRegisterProfileChange, alLanguage, opCyclePeriodMs, portsCard }: { slave?: SlaveInfo; status: WorkbenchStatus; busy: boolean; stateRequestBusy: boolean; run: Run; requestState: (state: number) => Promise<unknown>; mappingRevision: number; openEeprom: () => void; registerProfile: string; onRegisterProfileChange: (profile: string) => void; alLanguage: AlStatusLanguage; opCyclePeriodMs: number; portsCard?: ReactNode }) {
+const OverviewPage = memo(function OverviewPage({ slave, status, busy, stateRequestBusy, run, requestState, mappingRevision, openEeprom, registerProfile, onRegisterProfileChange, alLanguage, opCyclePeriodMs, portsCard, syncInvalid, onSyncInvalid }: { syncInvalid: boolean; onSyncInvalid: (invalid: boolean) => void; slave?: SlaveInfo; status: WorkbenchStatus; busy: boolean; stateRequestBusy: boolean; run: Run; requestState: (state: number) => Promise<unknown>; mappingRevision: number; openEeprom: () => void; registerProfile: string; onRegisterProfileChange: (profile: string) => void; alLanguage: AlStatusLanguage; opCyclePeriodMs: number; portsCard?: ReactNode }) {
   const cards = useRef<HTMLDivElement>(null);
   const [confirmReset, setConfirmReset] = useState(false);
   const warning = slave && eepromDiagnostics(slave, registerProfile).warning;
@@ -285,6 +283,7 @@ const OverviewPage = memo(function OverviewPage({ slave, status, busy, stateRequ
     try {
       const result = await run(
         () => bridgeRequest<{ succeeded: boolean; slaves: SlaveInfo[] }>("reconfig", { position: slave.position }, { profileChange: { from: registerProfile, to: profile } }),
+        `ESC 型号已切换为 ${profile}`,
       );
       if (result) onRegisterProfileChange(profile);
     } finally {
@@ -323,12 +322,12 @@ const OverviewPage = memo(function OverviewPage({ slave, status, busy, stateRequ
               </Box>
               <Box className="ov-runtime-actions">
                 <Typography className="section-label">状态请求</Typography>
-                <StateSelector key={`${status.session_id}:${slaveIdentityKey(slave)}`} state={isSlaveStateUnknown(slave) ? undefined : slave.state} disabled={busy || stateRequestBusy} onRequest={requestState} label="从站状态请求" className="overview-state-buttons" />
+                <StateSelector key={`${status.session_id}:${slaveIdentityKey(slave)}`} state={isSlaveStateUnknown(slave) ? undefined : slave.state} disabled={busy || stateRequestBusy} syncInvalid={syncInvalid} onRequest={requestState} label="从站状态请求" className="overview-state-buttons" />
                 <Tooltip title={clearErrorBlocked ? "请先切换到 SAFEOP，再清除错误" : "清除当前从站的状态错误，保持当前状态"}>
                   <span><Button className="overview-clear-error" size="small" variant="outlined" disabled={busy || clearErrorBlocked} onClick={() => run(() => bridgeRequest<SlaveInfo[]>("clear_error", { position: slave.position }, { successText: "已清除状态错误" }), result => result.some(item => item.position === slave.position && isSlaveStateHealthy(item)) ? "已清除状态错误" : undefined)}>清除错误</Button></span>
                 </Tooltip>
               </Box>
-              <SyncSettingsRow key={`${status.session_id}:${slaveIdentityKey(slave)}:${slave.position}`} slave={slave} periodMs={opCyclePeriodMs} disabled={busy || stateRequestBusy} />
+              <SyncSettingsRow key={`${status.session_id}:${slaveIdentityKey(slave)}:${slave.position}`} slave={slave} periodMs={opCyclePeriodMs} disabled={busy || stateRequestBusy} onInvalid={onSyncInvalid} />
             </CardContent></Card>
 
             {portsCard}
@@ -371,7 +370,7 @@ const OverviewPage = memo(function OverviewPage({ slave, status, busy, stateRequ
                 <Button onClick={() => setConfirmReset(false)}>取消</Button>
                 <Button color="error" variant="contained" disabled={resetBlocked} onClick={() => {
                   setConfirmReset(false);
-                  void run(() => bridgeRequest("register_reset", { position: slave.position, profile: registerProfile }));
+                  void run(() => bridgeRequest("register_reset", { position: slave.position, profile: registerProfile }), escResetText);
                 }}>复位</Button>
               </DialogActions>
             </Dialog>
@@ -503,6 +502,7 @@ export default function App() {
   // ESI files in the library folder, used only to show device icons.
   const [esiLibrary, setEsiLibrary] = useState<FixedEsiEntry[]>([]);
   const preopPositions = useRef(new Set<number>());
+  const noMailboxPositions = useRef(new Set<number>());
   const pdoReadAttempts = useRef(new Set<string>());
   const [pdoMappings, setPdoMappings] = useState<Record<string, { version: number; value?: PdoMappingState; writing?: boolean }>>({});
   const storePdoMapping = useCallback((key: string, version: number, value?: PdoMappingState) => {
@@ -610,8 +610,16 @@ export default function App() {
   const eepromReadCacheKey = `${status.host_generation}:${status.session_id}:${slave?.position}`;
   const eeprom = eepromReadCache[eepromReadCacheKey];
   const registerProfile = slave ? registerProfileOverrides[selectedSlaveKey] ?? defaultRegisterProfile(slave.chip_model) : "ET1100";
-  const { stateRequestBusy, hardwareBusy, scanning, connecting, configSaveBusy, disconnectHardwareBusy } = useSyncExternalStore(operationStore.subscribeActivity, operationStore.activitySnapshot);
+  const { stateRequestBusy, hardwareBusy, scanning, connecting, configSaveBusy, disconnectHardwareBusy, busyText } = useSyncExternalStore(operationStore.subscribeActivity, operationStore.activitySnapshot);
   const eepromExclusive = isEepromOperation(progress?.operation) && progress!.percent < 100;
+  // Most requests finish at once; only a longer wait needs a word.
+  const [shownBusyText, setShownBusyText] = useState("");
+  useEffect(() => {
+    if (!busyText) { setShownBusyText(""); return; }
+    const timer = window.setTimeout(() => setShownBusyText(busyText), 300);
+    return () => window.clearTimeout(timer);
+  }, [busyText]);
+  const [syncInvalid, setSyncInvalid] = useState(false);
   const [closeBlocked, setCloseBlocked] = useState(false);
   useEffect(() => {
     if (!eepromExclusive) setCloseBlocked(false);
@@ -669,7 +677,7 @@ export default function App() {
           return text ? [`从站 ${slave.position}：${text}`] : [];
         });
         await bridgeRequest("clear_counters", {}, { history: false });
-        if (details.length) messageHistory.append({ operation: "网卡隔离", result: "success", text: "已清零连接前的错误计数", details, context });
+        if (details.length) messageHistory.append({ operation: "网卡隔离", result: "success", text: "已清零连接前的错误计数", details, context }, true);
       } catch (error) {
         messageHistory.append({ operation: "网卡隔离", result: "error", text: "清零错误计数失败",
           reason: error instanceof Error ? error.message : String(error), context });
@@ -779,6 +787,7 @@ export default function App() {
       setEepromReadCache({});
       setEepromResult(undefined);
       preopPositions.current.clear();
+      noMailboxPositions.current.clear();
       pdoReadAttempts.current.clear();
       setPdoMappings({});
       coeReadAttempts.current.clear();
@@ -787,12 +796,18 @@ export default function App() {
     }
     for (const item of next.slaves) {
       if (isSlaveStateUnknown(item)) continue;
+      if (item.state !== 1 && item.state !== 3) noMailboxPositions.current.delete(item.position);
+      else if (!noMailboxPositions.current.has(item.position)) {
+        noMailboxPositions.current.add(item.position);
+        // The empty round reads every value again once the mailbox is back, whichever page is open.
+        updateCoeCache(`${next.host_generation}:${next.session_id}:${item.position}`, previous => previous.dictionary ? { dictionary: previous.dictionary, round: {} } : {});
+      }
       if (item.state === 2) preopPositions.current.add(item.position);
       else if (preopPositions.current.delete(item.position) && (item.state === 4 || item.state === 8)) {
         mappingChange(`${next.host_generation}:${next.session_id}:${item.position}`, "changed");
       }
     }
-  }), [clearCycleSnapshot, mappingChange]);
+  }), [clearCycleSnapshot, mappingChange, updateCoeCache]);
 
   const refresh = useCallback(async () => {
     await bridgeRequest<WorkbenchStatus>("status");
@@ -955,7 +970,8 @@ export default function App() {
             phase: "bus_scanned",
             adapter: data.adapter ?? current.adapter,
             connected: true,
-            slaves: discovered,
+            // A rescan keeps the old list, so its cached values never appear under a new name.
+            slaves: current.slaves.length ? current.slaves : discovered,
           }));
           setSelectedPosition((current) => current !== undefined && discovered.some((item) => item.position === current)
             ? current
@@ -1201,7 +1217,10 @@ export default function App() {
   const scan = async () => {
     setScanAttempts([]);
     const found = await run(() => bridgeRequest<SlaveInfo[]>("scan"));
-    if (found?.length && found.every(slave => isSlaveStateHealthy(slave) && !slave.scan_errors?.length)) setMessage({ text: `扫描完成，发现 ${found.length} 个从站`, severity: "success", record: false });
+    // The states are read again after the scan; that read can fail on its own.
+    const unread = currentBusSnapshot()?.slaves.filter(isSlaveStateUnknown) ?? [];
+    if (found?.length && unread.length) setMessage({ text: `发现 ${found.length} 个从站，没有读到状态，请到概览点“刷新状态”`, severity: "warning" });
+    else if (found?.length && found.every(slave => isSlaveStateHealthy(slave) && !slave.scan_errors?.length)) setMessage({ text: `扫描完成，发现 ${found.length} 个从站`, severity: "success", record: false });
   };
   const requestBusState = (state: number) => run(
     () => bridgeRequest<SlaveInfo[]>("request_state", { position: 0, state, ...stateRequestParams(status.slaves, state, opCyclePeriodMs) }, {
@@ -1320,7 +1339,7 @@ export default function App() {
       onSelect={setSelectedPosition} onOpenOverview={openBusSlave} onSlaveMenu={openSlaveContextMenu} onClear={clearBusCounters} onClearFrameStats={clearFrameStats} onRefresh={refreshTopology}
       onBatchFlash={() => { setBatchMode(true); setQuickFlashOpen(true); }}
       actionsHost={actionsHost} busy={busy || stateRequestBusy} />;
-    if (page === "overview") return <OverviewPage key={eepromReadCacheKey} {...props} status={status} busy={busy} stateRequestBusy={stateRequestBusy} requestState={requestSlaveState} mappingRevision={mappingRevision} openEeprom={() => navigate("eeprom")} registerProfile={registerProfile} alLanguage={alLanguage} opCyclePeriodMs={opCyclePeriodMs} onRegisterProfileChange={changeRegisterProfile}
+    if (page === "overview") return <OverviewPage key={eepromReadCacheKey} {...props} status={status} busy={busy} stateRequestBusy={stateRequestBusy} syncInvalid={syncInvalid} onSyncInvalid={setSyncInvalid} requestState={requestSlaveState} mappingRevision={mappingRevision} openEeprom={() => navigate("eeprom")} registerProfile={registerProfile} alLanguage={alLanguage} opCyclePeriodMs={opCyclePeriodMs} onRegisterProfileChange={changeRegisterProfile}
       portsCard={slave && <SlavePortsCard key={`${countersKey}:${slave.position}`} position={slave.position} node={topology?.slaves.find(node => node.position === slave.position)}
         topologyError={topologyError} connections={portConnections} enabled={busMonitoring} busy={busy || stateRequestBusy} onClear={clearBusCounters} />} />;
     if (page === "process") {
@@ -1372,10 +1391,11 @@ export default function App() {
     }
     if (page === "registers") {
       const profile = slave ? registerProfile : offlineRegisterProfile;
-      return <RegistersPage key={`${status.host_generation}:${status.session_id}:${selectedSlaveKey}:${profile}`} {...props} actionsHost={actionsHost} onError={reportRegisterError} registerProfile={profile} onOfflineProfileChange={value => { setOfflineRegisterProfile(value); localStorage.setItem("benchcat-registers:offline-profile", value); }} deviceOperationsBlocked={updating} sessionContext={`${status.host_generation}:${status.session_id}`} />;
+      return <RegistersPage key={`${status.host_generation}:${status.session_id}:${selectedSlaveKey}:${profile}`} {...props} actionsHost={actionsHost} onError={reportRegisterError} registerProfile={profile} onOfflineProfileChange={value => { setOfflineRegisterProfile(value); localStorage.setItem("benchcat-registers:offline-profile", value); }}
+        busy={busy || stateRequestBusy} cycleRunning={status.cycle_running} deviceOperationsBlocked={updating || !status.connected} sessionContext={`${status.host_generation}:${status.session_id}`} />;
     }
     return <EepromPage key={eepromReadCacheKey} {...props} status={status} progress={progress} setProgress={setProgress} readResult={eeprom} configurationChanged={Boolean(slave?.eeprom_written && !slave.eeprom_prefix)} setReadResult={setSelectedEepromReadResult} operationResult={eepromResult && eepromResult.position === slave?.position ? eepromResult.result : undefined} onOperationResult={showEepromResult} initialSelection={eepromDetailSelection} onInitialSelectionConsumed={consumeEepromDetailSelection} autoResetEsc={eepromAutoReset} onAutoResetChange={changeEepromAutoReset} fileDropEnabled={!quickFlashOpen} deviceOperationsBlocked={updating} requestState={requestSlaveState} stateRequestBlocked={busy || stateRequestBusy} />;
-  }, [page, actionsHost, pdoMappings, storePdoMapping, mappingChange, coeCache, updateCoeCache, changeRegisterProfile, registerProfile, offlineRegisterProfile, selectedSlaveKey, selectedPosition, slave, status, progress, mappingRevision, navigate, eepromExclusive, run, reportRegisterError, scanning, setMessage, busy, stateRequestBusy, requestSlaveState, updating, alLanguage, opCyclePeriodMs, eepromAutoReset, changeEepromAutoReset, quickFlashOpen, eeprom, eepromResult, showEepromResult, eepromReadCacheKey, eepromDetailSelection, setSelectedEepromReadResult, consumeEepromDetailSelection, busSession, busMonitoring, topology, topologyError, portConnections, branchLevels, adapterName, openBusSlave, clearBusCounters, clearFrameStats, refreshTopology]);
+  }, [page, syncInvalid, actionsHost, pdoMappings, storePdoMapping, mappingChange, coeCache, updateCoeCache, changeRegisterProfile, registerProfile, offlineRegisterProfile, selectedSlaveKey, selectedPosition, slave, status, progress, mappingRevision, navigate, eepromExclusive, run, reportRegisterError, scanning, setMessage, busy, stateRequestBusy, requestSlaveState, updating, alLanguage, opCyclePeriodMs, eepromAutoReset, changeEepromAutoReset, quickFlashOpen, eeprom, eepromResult, showEepromResult, eepromReadCacheKey, eepromDetailSelection, setSelectedEepromReadResult, consumeEepromDetailSelection, busSession, busMonitoring, topology, topologyError, portConnections, branchLevels, adapterName, openBusSlave, clearBusCounters, clearFrameStats, refreshTopology]);
 
   // Like TwinCAT's ESI cache lookup: vendor and product code must match; the same revision is preferred.
   const slaveIcon = (item: SlaveInfo) => {
@@ -1432,13 +1452,14 @@ export default function App() {
         <span>{status.slaves.length > 1 ? `全部从站（${status.slaves.length}）` : status.slaves.length ? "从站（1）" : "从站"}</span>
         {scanning ? <span className="sidebar-busy" role="status"><CircularProgress size={12} color="inherit" />正在扫描…</span>
           : eepromExclusive ? <span className="sidebar-busy">{progress?.operation === "eeprom-flash" ? `正在烧录从站 ${progress.batchPosition ?? selectedPosition}` : "EEPROM 操作进行中"}</span>
+          : shownBusyText ? <span className="sidebar-busy" role="status"><CircularProgress size={12} color="inherit" />{shownBusyText}</span>
           : status.connected && <Tooltip placement="right" title={status.cycle_running ? "请先停止周期通信，再扫描" : "扫描从站"}><span>
             <IconButton aria-label="扫描" size="small" disabled={!bridgeAvailable || adaptersLoading || busy || status.cycle_running} onClick={scan}>{lineIcons.scan}</IconButton>
           </span></Tooltip>}
       </div>
-      {status.connected && hasSlaves && <Tooltip placement="right" title={busStateBlockedReason || `${stateControlLabel} · 当前 ${mixedStates || (busState === undefined ? "未知状态" : stateLabel(busState))}`}>
+      {status.connected && hasSlaves && <Tooltip placement="right" title={busStateBlockedReason || (syncInvalid ? "同步参数有误，改好后才能切换到 SAFEOP 和 OP" : "") || `${stateControlLabel} · 当前 ${mixedStates || (busState === undefined ? "未知状态" : stateLabel(busState))}`}>
         <span className="sidebar-states">
-          <StateSelector key={status.session_id} state={busState} counts={busStateCounts} disabled={Boolean(busStateBlockedReason)} onRequest={singleSlave ? requestSlaveState : requestBusState} label={stateControlLabel} />
+          <StateSelector key={status.session_id} state={busState} counts={busStateCounts} disabled={Boolean(busStateBlockedReason)} syncInvalid={syncInvalid} onRequest={singleSlave ? requestSlaveState : requestBusState} label={stateControlLabel} />
         </span>
       </Tooltip>}
       <List className="slave-list" aria-label="从站" disablePadding data-compact={status.slaves.length > 8}>{status.slaves.map((item) => {

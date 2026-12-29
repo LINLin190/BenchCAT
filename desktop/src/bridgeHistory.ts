@@ -24,6 +24,8 @@ export interface HistoryOptions {
   adapterLabel?: string;
   operationId?: string;
 }
+// The part after "；" becomes the second line of the toast.
+export const escResetText = "ESC 已复位；从站程序的 ESC 设置已清除，进不了 OP 时请重启从站";
 const operations: Record<string, string> = {
   auto_scan: "扫描从站", scan: "扫描从站", enumerate_adapters: "重新加载网卡", connect: "连接网卡", disconnect: "断开连接",
   read_states: "刷新状态", request_state: "状态请求", clear_error: "清除错误", reconfig: "重新配置",
