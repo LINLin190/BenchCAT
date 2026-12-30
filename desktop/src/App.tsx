@@ -531,7 +531,7 @@ export default function App() {
   const [alLanguage, setAlLanguage] = useState<AlStatusLanguage>(() => window.localStorage.getItem(AL_LANGUAGE_KEY) === "en" ? "en" : "zh");
   const [opCyclePeriodMs, setOpCyclePeriodMs] = useState(loadOpCyclePeriod);
   const [eepromAutoReset, setEepromAutoReset] = useState(() => loadEepromAutoReset());
-  const [autoCheckUpdates, setAutoCheckUpdates] = useState(() => window.localStorage.getItem(AUTO_UPDATE_KEY) === "true");
+  const [autoCheckUpdates, setAutoCheckUpdates] = useState(() => window.localStorage.getItem(AUTO_UPDATE_KEY) !== "false");
   const [networkIsolation, setNetworkIsolation] = useState(() => window.localStorage.getItem(NETWORK_ISOLATION_KEY) !== "false");
   const networkIsolationRef = useRef(networkIsolation);
   networkIsolationRef.current = networkIsolation;
@@ -1170,11 +1170,12 @@ export default function App() {
       setPendingUpdateReminder(false);
       return;
     }
-    if (pendingUpdateReminder && updateState === "available" && !updateBlockedReason) {
+    // Do not cover the controls while outputs are live or a file is being programmed.
+    if (pendingUpdateReminder && updateState === "available" && !updateBlockedReason && !status.cycle_running && !quickFlashOpen) {
       setPendingUpdateReminder(false);
       setUpdateDialogOpen(true);
     }
-  }, [autoCheckUpdates, pendingUpdateReminder, updateState, updateBlockedReason]);
+  }, [autoCheckUpdates, pendingUpdateReminder, updateState, updateBlockedReason, status.cycle_running, quickFlashOpen]);
   const closeUpdateDialog = () => {
     setPendingUpdateReminder(false);
     setUpdateDialogOpen(false);
@@ -1224,6 +1225,7 @@ export default function App() {
       updateTaskRef.current = false;
     }
   };
+  // Check at once: network isolation may soon cut this PC's internet access.
   // Retry silent startup failures with increasing intervals, stopping on success or manual takeover.
   useEffect(() => {
     let cancelled = false;
@@ -1234,7 +1236,7 @@ export default function App() {
       timer = window.setTimeout(() => { void attempt(); }, retryDelay);
       retryDelay = Math.min(retryDelay * 2, 5 * 60_000);
     };
-    let timer = window.setTimeout(() => { void attempt(); }, 25_000);
+    let timer = window.setTimeout(() => { void attempt(); }, 0);
     return () => { cancelled = true; window.clearTimeout(timer); };
   }, [checkUpdate]);
   const scan = async () => {
