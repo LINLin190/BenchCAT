@@ -1798,10 +1798,14 @@ class BridgeRuntime:
                 self._eeprom_mismatches.discard(position)
             else:
                 self._eeprom_mismatches.add(position)
-            prefix = result.readback_prefix
+            header = result.readback_prefix
+            prefix = header[:16]
+            # Once the size word is rewritten the old size no longer applies; it is unknown without a valid header.
+            capacity = {"eeprom_capacity": inspect_sii_header(header).capacity} if len(header) > 0x7C else {}
             self._update_eeprom_info(position, eeprom_written=result.words_written > 0,
                                      eeprom_prefix=prefix.hex(" ").upper() if len(prefix) == 16 else None,
-                                     eeprom_prefix_error=None)
+                                     eeprom_prefix_error=None,
+                                     **capacity)
             return
         self._rescan_after_reset()
 

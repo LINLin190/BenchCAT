@@ -1259,6 +1259,26 @@ def test_interrupted_programming_invalidates_sii_until_rescan(tmp_path, method):
         runtime.shutdown()
 
 
+@pytest.mark.parametrize(("size", "version", "expected"), [
+    (128, 1, 1024), (128, 0, None), (126, 1, None), (64, 1, "unchanged"),
+])
+def test_programming_updates_the_declared_capacity(tmp_path, size, version, expected):
+    runtime = BridgeRuntime(RecordingWriter(), backend_factory=MockBackend, audit_path=tmp_path / "audit.jsonl")
+    try:
+        runtime.dispatch("auto_scan", {"preferred_adapter": "demo0"})
+        before = runtime.slaves[0]
+        image = bytearray(runtime.dispatch("eeprom_read", {"position": 1})["data"][:128])
+        image[0x7C:0x80] = (1024 // 128 - 1).to_bytes(2, "little") + version.to_bytes(2, "little")
+        source = tmp_path / "target.bin"
+        source.write_bytes(image[:size])
+        runtime.dispatch("eeprom_restore", {"position": 1, "path": str(source), "auto_reset": False})
+        assert before.eeprom_capacity not in (None, 1024)
+        assert runtime.slaves[0].eeprom_capacity == (before.eeprom_capacity if expected == "unchanged" else expected)
+        assert runtime.slaves[0].identity == before.identity
+    finally:
+        runtime.shutdown()
+
+
 def test_eeprom_write_and_reset_refresh_only_selected_station(tmp_path):
     runtime = BridgeRuntime(RecordingWriter(), backend_factory=MockBackend, audit_path=tmp_path / "audit.jsonl")
     try:

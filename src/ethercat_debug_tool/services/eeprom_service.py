@@ -323,7 +323,7 @@ class EepromService:
         return EepromFlashResult(
             len(readback), words_written, comparison, sii_valid,
             verification, reset, rediscovered, reload_verified, reload_error=reload_error,
-            readback_prefix=readback[:16],
+            readback_prefix=readback[:128],
         )
 
     def restore(self, position: int, backup_path: Path, **kwargs: object) -> EepromFlashResult:
