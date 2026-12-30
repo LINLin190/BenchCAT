@@ -43,6 +43,7 @@ import {
 } from "@mui/material";
 import packageInfo from "../package.json";
 import { eepromDiagnostics } from "./eepromDiagnostics";
+import { emergencyHistory, type CoeEmergency } from "./emergencyCodes";
 import { OverviewSync, SyncMappingCard } from "./OverviewSync";
 import { OverviewEeprom } from "./OverviewEeprom";
 import { EepromPage, type EepromOperationResult, type EepromReadResult } from "./EepromPage";
@@ -976,6 +977,7 @@ export default function App() {
           setMessage({ text: fault?.text ?? "周期通信已中断，请刷新状态", severity: "error", record: false, historyId: fault?.id });
         }
       }
+      if (event.kind === "coe_emergency") messageHistory.append(emergencyHistory(event.data as CoeEmergency));
       // Background observations update the snapshot without replacing operation notifications.
       if (event.kind === "worker_fatal") {
         const text = "通信服务已停止，请重启软件";

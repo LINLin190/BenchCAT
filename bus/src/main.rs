@@ -1,4 +1,4 @@
-use benchcat_bus::coe::{coe_session, Coe, CoeError, CoeSessions};
+use benchcat_bus::coe::{coe_session, Coe, CoeError, CoeSessions, Emergency};
 use benchcat_bus::dc::SyncConfig;
 use benchcat_bus::frame::Reply;
 use benchcat_bus::mailbox::{BusError, MailboxError};
@@ -188,10 +188,8 @@ fn coe_request(
     }
     let mut bus = channel.mailbox_bus(position, write)?;
     let coe = coe_session(sessions, position, &mut bus)?;
-    let result = run(coe, &mut bus);
-    let emergencies = coe.take_emergencies();
-    Ok(match result {
-        Ok(data) => json!({"data": data, "emergencies": emergencies}),
+    Ok(match run(coe, &mut bus) {
+        Ok(data) => json!({"data": data}),
         Err(error) => {
             let kind = match &error {
                 CoeError::Abort(_) => "sdo_abort",
@@ -207,7 +205,7 @@ fn coe_request(
                 ),
                 _ => (error.to_string(), None),
             };
-            json!({"error": {"kind": kind, "message": message, "abort_code": abort_code}, "emergencies": emergencies})
+            json!({"error": {"kind": kind, "message": message, "abort_code": abort_code}})
         }
     })
 }
@@ -534,6 +532,15 @@ impl Outbox {
         self.ready.notify_one();
     }
 
+    fn emergency(&self, position: i64, emergency: &Emergency) {
+        self.messages.lock().unwrap().ordered.push_back(Ordered::Json(json!({
+            "event": "coe_emergency", "data": {
+                "position": position, "code": emergency.code, "register": emergency.register, "data": emergency.data,
+            }
+        })));
+        self.ready.notify_one();
+    }
+
     fn close(&self) {
         self.messages.lock().unwrap().closed = true;
         self.ready.notify_one();
@@ -636,6 +643,12 @@ fn serve(input: impl Read, output: impl Write + Send) -> Result<(), Box<dyn std:
                 if generation.zip(channel.as_ref().map(Transport::topology_generation))
                     .is_some_and(|(previous, current)| previous != current) {
                     let _ = op_bus.dc_invalidate();
+                }
+                // Process data setup also uses the mailbox, so collect after every request.
+                for (position, (_, coe)) in &mut sessions {
+                    for emergency in coe.take_emergencies() {
+                        op_outbox.emergency(*position, &emergency);
+                    }
                 }
                 op_outbox.response(id, result);
             }

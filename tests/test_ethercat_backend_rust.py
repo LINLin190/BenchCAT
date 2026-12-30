@@ -619,13 +619,24 @@ def test_rust_session_routes_allowed_write_commands_through_raw_channel(monkeypa
         runtime.shutdown()
 
 
-def test_rust_coe_rpc_logs_emergency_and_preserves_abort(monkeypatch, caplog):
+def test_coe_emergency_is_logged_and_queued_in_order(caplog):
+    channel = RustBusTransport("adapter")
+    channel.set_event_session(7)
+    report = {"position": 2, "code": 0x1234, "register": 7, "data": [1, 2, 3, 4, 5]}
+    channel._record_event({"event": "coe_emergency", "data": report})
+    channel._record_event({"event": "coe_emergency", "data": {**report, "code": 0}})
+    assert "slave=2 code=0x1234 register=0x07 data=01 02 03 04 05" in caplog.text
+    assert channel.poll_events_with_session() == [
+        ("coe_emergency", report, 7), ("coe_emergency", {**report, "code": 0}, 7),
+    ]
+
+
+def test_rust_coe_rpc_preserves_abort(monkeypatch):
     process = FramedProcess.scripted(
             {"ok": True, "result": None},
-            {"ok": True, "result": {"data": "3400", "emergencies": []}},
+            {"ok": True, "result": {"data": "3400"}},
             {"ok": True, "result": {
                 "error": {"kind": "sdo_abort", "abort_code": 0x06010002, "message": "对象只读"},
-                "emergencies": [{"code": 0x1234, "register": 7, "data": [1, 2, 3, 4, 5]}],
             }},
             {"ok": False, "error": {"kind": "failed", "message": "从站 2 邮箱未就绪"}},
     )
@@ -638,7 +649,6 @@ def test_rust_coe_rpc_logs_emergency_and_preserves_abort(monkeypatch, caplog):
         assert str(ethercat_backend.EthercatBackend._normalize_error(
             caught.value, "写入 SDO 0x1000:00",
         )) == "写入 SDO 0x1000:00失败（0x06010002）：对象只读"
-        assert "slave=2 code=0x1234 register=0x07 data=01 02 03 04 05" in caplog.text
         with pytest.raises(PassiveDiscoveryError, match="从站 2 邮箱未就绪"):
             channel.read_coe_dictionary(2)
         requests = process.seen
@@ -658,7 +668,7 @@ def test_rust_dictionary_keeps_subindex_zero_and_full_name(monkeypatch):
     channel = RustBusTransport("adapter")
     monkeypatch.setattr(channel, "open", lambda: None)
     monkeypatch.setattr(
-        channel, "_request", lambda method, **params: {"data": [obj], "emergencies": []},
+        channel, "_request", lambda method, **params: {"data": [obj]},
     )
 
     assert _json_value(channel.read_coe_dictionary(2)) == [obj]
@@ -671,7 +681,7 @@ def test_rust_coe_entry_descriptions_rpc_forwards_items_and_errors(monkeypatch):
     }
     process = FramedProcess.scripted(
         {"ok": True, "result": None},
-        {"ok": True, "result": {"data": payload, "emergencies": []}},
+        {"ok": True, "result": {"data": payload}},
         {"ok": False, "error": {"kind": "coe_info_unavailable", "message": "从站不支持 SDO 信息"}},
     )
     monkeypatch.setattr(RustBusTransport, "_start", staticmethod(lambda: process))
@@ -694,10 +704,10 @@ def test_rust_coe_entry_descriptions_rpc_forwards_items_and_errors(monkeypatch):
 def test_rust_sdo_read_batch_preserves_item_order_and_raises_mailbox_error(monkeypatch):
     process = FramedProcess.scripted(
         {"ok": True, "result": None},
-        {"ok": True, "result": {"emergencies": [], "data": [
+        {"ok": True, "result": {"data": [
             {"data": "0102"}, {"error": "SDO 中止 0x06020000：对象不存在"}, {"data": "03"},
         ]}},
-        {"ok": True, "result": {"emergencies": [], "error": {
+        {"ok": True, "result": {"error": {
             "kind": "no_response", "message": "邮箱超时：等待 SM1 响应", "abort_code": None,
         }}},
     )

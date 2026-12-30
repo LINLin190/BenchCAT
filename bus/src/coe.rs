@@ -52,7 +52,7 @@ impl From<MailboxError> for CoeError {
     }
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct Emergency {
     pub code: u16,
     pub register: u8,

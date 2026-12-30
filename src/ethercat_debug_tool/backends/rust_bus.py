@@ -328,6 +328,11 @@ class RustBusTransport:
             self._apply_slave_changes(data.get("slaves", []))
             self._events.append(("slaves_changed", None, session))
         else:
+            if kind == "coe_emergency":
+                logger.warning(
+                    "CoE Emergency: slave=%d code=0x%04X register=0x%02X data=%s",
+                    data["position"], data["code"], data["register"], bytes(data["data"]).hex(" "),
+                )
             self._events.append((kind, data, session))
         if self.events_ready is not None:
             self.events_ready.set()
@@ -592,11 +597,6 @@ class RustBusTransport:
     def _coe_request(self, method: str, position: int, **params: Any) -> Any:
         self.open()
         result = self._request(method, position=position, **params)
-        for emergency in result["emergencies"]:
-            logger.warning(
-                "CoE Emergency: slave=%d code=0x%04X register=0x%02X data=%s",
-                position, emergency["code"], emergency["register"], bytes(emergency["data"]).hex(" "),
-            )
         if error := result.get("error"):
             if error["kind"] == "sdo_abort":
                 raise RustSdoAbort(error["abort_code"], error["message"])
