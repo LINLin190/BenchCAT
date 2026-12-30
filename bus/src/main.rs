@@ -4,7 +4,7 @@ use benchcat_bus::frame::Reply;
 use benchcat_bus::mailbox::{BusError, MailboxError};
 use benchcat_bus::npcap;
 use benchcat_bus::process::{ProcessDataSession, StateRequest};
-use benchcat_bus::runtime::{BusClient, CycleEvent, ProcessData};
+use benchcat_bus::runtime::{BusClient, CurveVariable, CycleEvent, ProcessData};
 use benchcat_bus::transport::{StationBus, Transport, TransportError};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -38,6 +38,7 @@ enum Request {
         sync: Option<SyncConfig>,
     },
     SetOutput { position: i64, data: String },
+    SetCurve { revision: u64, variables: Vec<CurveVariable> },
     SetOutputEntry { position: i64, bit_offset: i64, bit_length: i64, value: String },
     ProcessLayout { position: i64 },
     SmExpectations { position: i64, mailbox_ready: bool },
@@ -294,6 +295,7 @@ fn dispatch(
         Request::FrameStats {} => bus.frame_stats().map(|stats| json!(stats)),
         Request::ClearFrameStats {} => bus.clear_frame_stats().map(|stats| json!(stats)),
         Request::InvalidateTopology {} => {
+            bus.set_curve(0, Vec::new())?;
             if let Err(error) = process.clear_dc(channel, bus) {
                 eprintln!("DC cleanup before scan: {}", error.message);
             }
@@ -320,6 +322,7 @@ fn dispatch(
         ).map(|status| json!(status)),
         Request::StopStation { position, .. } =>
             process.stop_station(channel, position, deadline.unwrap()).map(|status| json!(status)),
+        Request::SetCurve { revision, variables } => bus.set_curve(revision, variables).map(|()| Value::Null),
         Request::SetOutput { position, data } => bus.set_output(position, unhex(&data)?, epoch)
             .map(|cycle_count| json!({"cycle_count": cycle_count})),
         Request::SetOutputEntry { position, bit_offset, bit_length, value } => bus
@@ -489,9 +492,14 @@ struct Job {
     epoch: u64,
 }
 
+enum Ordered {
+    Json(Value),
+    Event(CycleEvent),
+}
+
 #[derive(Default)]
 struct Messages {
-    ordered: VecDeque<Value>,
+    ordered: VecDeque<Ordered>,
     latest_cycle: Option<ProcessData>,
     closed: bool,
 }
@@ -508,7 +516,7 @@ impl Outbox {
             Ok(result) => json!({"id": id, "ok": true, "result": result}),
             Err(error) => json!({"id": id, "ok": false, "error": error}),
         };
-        self.messages.lock().unwrap().ordered.push_back(message);
+        self.messages.lock().unwrap().ordered.push_back(Ordered::Json(message));
         self.ready.notify_one();
     }
 
@@ -516,22 +524,11 @@ impl Outbox {
         let mut messages = self.messages.lock().unwrap();
         match event {
             CycleEvent::Snapshot(stats) => messages.latest_cycle = Some(stats),
-            CycleEvent::Fault { reason, positions } => {
-                messages.latest_cycle = None;
-                messages.ordered.push_back(json!({
-                    "event": "cycle_fault", "data": {"reason": reason, "positions": positions}
-                }));
-            }
-            CycleEvent::Members { period_ms, positions } => {
-                messages.latest_cycle = None;
-                messages.ordered.push_back(json!({
-                    "event": "cycle_members", "data": {"period_ms": period_ms, "positions": positions}
-                }));
-            }
-            CycleEvent::SlavesChanged(slaves) => {
-                messages.ordered.push_back(json!({
-                    "event": "slaves_changed", "data": {"slaves": slaves}
-                }));
+            event => {
+                if matches!(event, CycleEvent::Fault { .. } | CycleEvent::Members { .. }) {
+                    messages.latest_cycle = None;
+                }
+                messages.ordered.push_back(Ordered::Event(event));
             }
         }
         self.ready.notify_one();
@@ -548,13 +545,29 @@ impl Outbox {
             while messages.ordered.is_empty() && messages.latest_cycle.is_none() && !messages.closed {
                 messages = self.ready.wait(messages).unwrap();
             }
-            let ordered = messages.ordered.pop_front();
-            let latest = if ordered.is_none() { messages.latest_cycle.take() } else { None };
+            let next = messages.ordered.pop_front().or_else(|| messages.latest_cycle.take()
+                .map(|stats| Ordered::Event(CycleEvent::Snapshot(stats))));
             drop(messages);
-            let message = match (ordered, latest) {
-                (Some(message), _) => message,
-                (_, Some(stats)) => json!({"event": "process_data", "data": stats}),
-                _ => return Ok(()),
+            let message = match next {
+                Some(Ordered::Json(message)) => message,
+                Some(Ordered::Event(CycleEvent::Curve(mut batch))) => {
+                    batch.data.rotate_left(batch.head);
+                    json!({"event": "curve_batch", "data": {
+                        "revision": batch.revision, "anchor_us": batch.anchor_us, "period_us": batch.period_us,
+                        "widths": batch.widths, "fault": batch.fault, "fault_us": batch.fault_us, "rows": hex(&batch.data),
+                    }})
+                }
+                Some(Ordered::Event(CycleEvent::Fault { reason, positions })) => json!({
+                    "event": "cycle_fault", "data": {"reason": reason, "positions": positions}
+                }),
+                Some(Ordered::Event(CycleEvent::Members { period_ms, positions })) => json!({
+                    "event": "cycle_members", "data": {"period_ms": period_ms, "positions": positions}
+                }),
+                Some(Ordered::Event(CycleEvent::SlavesChanged(slaves))) => json!({
+                    "event": "slaves_changed", "data": {"slaves": slaves}
+                }),
+                Some(Ordered::Event(CycleEvent::Snapshot(stats))) => json!({"event": "process_data", "data": stats}),
+                None => return Ok(()),
             };
             let mut payload = serde_json::to_vec(&message)?;
             if payload.len() > MAX_FRAME_BYTES {
@@ -709,7 +722,7 @@ mod tests {
                 Ok(())
             }, &outbox).unwrap();
             let messages = outbox.messages.lock().unwrap();
-            let stop = messages.ordered.front().unwrap();
+            let Ordered::Json(stop) = messages.ordered.front().unwrap() else { panic!() };
             assert_eq!(stop["id"], 3);
             assert_eq!(messages.ordered.len(), 1);
             drop(messages);

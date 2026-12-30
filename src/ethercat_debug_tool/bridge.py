@@ -464,6 +464,8 @@ _OPERATION_LABELS = {
     "stop_cycle": "停止周期通信",
     "set_output": "写入输出",
     "set_output_entry": "写入输出变量",
+    "set_curve": "设置曲线变量",
+    "export_curve": "导出 CSV",
     "coe_dictionary": "读取对象字典",
     "sdo_read_batch": "读取对象值",
     "pdo_mapping": "读取 PDO 映射",
@@ -1665,7 +1667,7 @@ class BridgeRuntime:
             with self._command_lock:
                 if self._closing.is_set():
                     raise RuntimeError("软件正在退出")
-                if "position" in params and admitted_session != self.session_id:
+                if ("position" in params or method == "set_curve") and admitted_session != self.session_id:
                     raise StaleMasterSession("从站列表已更新，请重新操作")
                 if not exclusive_owner:
                     # Close the race where this request passed admission immediately
@@ -2219,6 +2221,19 @@ class BridgeRuntime:
             tx = self._submit("read_pdo_mapping", position, PdoDirection.TX)
             rx, tx = self._enrich_pdo_mapping(position, rx, tx)
             return {"rx": rx, "tx": tx, "device_type": self._read_device_type(position)}
+        if method == "set_curve":
+            return self._submit("set_curve", int(params["revision"]), params["variables"])
+        if method == "export_curve":
+            stem = datetime.now().strftime("BenchCAT-曲线-%Y%m%d-%H%M%S")
+            for number in itertools.count():
+                suffix = f"-{number}" if number else ""
+                path = Path(params["directory"]) / f"{stem}{suffix}.csv"
+                try:
+                    with path.open("x", encoding="utf-8-sig", newline="") as stream:
+                        stream.write(params["csv"])
+                    return {"path": str(path)}
+                except FileExistsError:
+                    continue
         if method == "set_output":
             data = bytes.fromhex(str(params["data"]))
             self._submit("set_output", int(params["position"]), data, bind_write=True)

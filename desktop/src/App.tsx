@@ -72,6 +72,7 @@ import {
   openExternal,
   previewMode,
   networkIsolationStatus,
+  revealPath,
   authorizeNetworkIsolation,
   subscribeBusSnapshot,
   type AdapterInfo,
@@ -79,10 +80,12 @@ import {
 import { busSlaveStatus, busStateSummary } from "./busState";
 import { operationStore } from "./operationStore";
 import { cycleStore, type DcStatus, type ProcessDataSnapshot } from "./cycleStore";
+import { curveStore, type CurveBatch } from "./curveStore";
 import { useFrameStats } from "./useFrameStats";
 import { currentAlCode, isSlaveStateHealthy, isSlaveStateUnknown, slaveStateLabel } from "./slaveState";
 import { messageHistory } from "./messageHistory";
 import { MessageHistoryPanel } from "./MessageHistoryPanel";
+import type { DockProgress } from "./MessageDock";
 import { ChipIcon, CloseIcon, lineIcons } from "./lineIcons";
 import { cycleFaultHistory, escResetText } from "./bridgeHistory";
 import { createBridgeStartup } from "./bridgeStartup";
@@ -497,6 +500,15 @@ export default function App() {
     const id = ++toastSequence.current;
     setMessages(queue => [...queue, { ...value, historyId, id }]);
   }, []);
+  const [exportNotice, setExportNotice] = useState<DockProgress>();
+  const showExported = useCallback((title: string, path: string) => setExportNotice({
+    key: `export-${Date.now()}`, running: false, percent: 100, severity: "success", title, detail: path.split(/[\\/]/).at(-1)!,
+    actionLabel: "打开导出位置", onDismiss: () => setExportNotice(undefined),
+    onAction: () => void revealPath(path).catch(() => setExportNotice({
+      key: "reveal-error", running: false, percent: 100, severity: "error", title: "无法打开导出位置", detail: path,
+      onDismiss: () => setExportNotice(undefined),
+    })),
+  }), []);
   const consumeMessages = useCallback((throughId: number) => setMessages(queue => queue.filter(message => message.id > throughId)), []);
   const [settings, setSettings] = useState(false);
   // ESI files in the library folder, used only to show device icons.
@@ -782,6 +794,7 @@ export default function App() {
       ? current
       : next.slaves[0]?.position);
     if (sessionChanged || previousClock?.cycleRunId !== cycleRunId) clearCycleSnapshot(sessionChanged);
+    if (sessionChanged || !next.connected) curveStore.reset();
     if (sessionChanged) {
       setRegisterProfileOverrides({});
       setEepromReadCache({});
@@ -832,6 +845,25 @@ export default function App() {
       return undefined;
     }
   }, [setMessage]);
+
+  useEffect(() => {
+    curveStore.configure = (revision, traces) => {
+      const variables = traces.map(({ position, direction, index, subindex, bit_offset }) =>
+        ({ position, direction, index, subindex, bit_offset }));
+      void run(async () => {
+        try {
+          await bridgeRequest("set_curve", { revision, variables }, { watch: true });
+        } catch (error) {
+          if (curveStore.open && curveStore.revision === revision) {
+            curveStore.paused = true;
+            curveStore.publish();
+          }
+          throw error;
+        }
+      });
+    };
+    return () => { curveStore.configure = undefined; };
+  }, [run]);
 
   const requestSlaveState = useCallback(async (state: number, onError?: (message: string) => void, target = slave) => {
     if (!target) return;
@@ -958,6 +990,7 @@ export default function App() {
         setRegisterProfileOverrides({});
         setProgress((previous) => previous && previous.percent < 100 ? { ...previous, completed: previous.total, percent: 100, stage: "通信服务已停止", detail: text, tone: "error", cancellable: false } : previous);
       }
+      if (event.kind === "curve_batch") curveStore.append(event.data as CurveBatch);
       if (event.kind === "process_data") {
         queueProcessData(event.data as ProcessDataSnapshot);
       }
@@ -1352,7 +1385,7 @@ export default function App() {
       const mappingKey = `${status.host_generation}:${status.session_id}:${slave?.position}`;
       const entry = pdoMappings[mappingKey];
       const version = entry?.version ?? 0;
-      return <ProcessDataPage key={mappingKey} {...props} status={status} actionsHost={actionsHost}
+      return <ProcessDataPage key={mappingKey} {...props} status={status} actionsHost={actionsHost} onExported={showExported}
         busy={busy || stateRequestBusy} requestState={requestSlaveState}
         onAssign={async changes => {
           if (!slave) return;
@@ -1547,7 +1580,7 @@ export default function App() {
         title: progress.stage, detail: progress.detail, severity: progress.tone ?? "info", percent: progress.percent, running: progress.percent < 100,
         actionLabel: "取消", onAction: progress.percent < 100 && progress.cancellable !== false ? () => { void bridgeRequest("cancel"); } : undefined,
         onDismiss: () => setProgress(undefined),
-      } : undefined} />
+      } : exportNotice} />
     </Box>
     <Menu
       open={slaveMenuOpen}

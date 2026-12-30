@@ -118,7 +118,7 @@ export const operationStore = {
     pageGeneration += 1;
     // Adapter discovery, topology and the startup status belong to the bus, not the current page.
     this.invalidate("PAGE_CHANGED", "页面已切换，当前操作已停止", (op) => !op.mutating && op.pageGeneration < pageGeneration
-      && !["status", "bus_topology", "scan", "auto_scan", "enumerate_adapters"].includes(op.method));
+      && !["status", "bus_topology", "scan", "auto_scan", "enumerate_adapters", "set_curve"].includes(op.method));
   },
   begin(method: string, watch = false, position?: number) {
     const spec = specs[method];

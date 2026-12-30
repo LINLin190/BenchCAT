@@ -1026,6 +1026,11 @@ class EthercatBackend:
             raise CommunicationError(f"从站 {position} 不可用")
         return channel
 
+    def set_curve(self, revision: int, variables: list[dict[str, Any]]) -> None:
+        if not isinstance(self._passive, RustBusTransport):
+            raise CommunicationError("请先连接网卡")
+        self._passive.set_curve(revision, variables)
+
     def set_output(self, position: int, data: bytes) -> None:
         channel = self._output_channel(position)
         try:

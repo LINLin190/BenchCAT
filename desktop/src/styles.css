@@ -638,8 +638,61 @@ body:has(.MuiDialog-root:not(.MuiModal-hidden)) .window-drag { display: block; }
 .data-links button:hover, .data-link:hover { text-decoration: underline; }
 .data-links .data-meta + button, .data-link { margin-top: 12px; }
 
+/* Process data curves */
+.curve-toggle.MuiButton-root { margin-left: auto; height: 30px; font-size: 12.5px; }
+.curve-links { display: flex; gap: 16px; }
+.curve-links button:disabled { color: var(--bc-ink-4); cursor: default; text-decoration: none; }
+.curve-dock { flex: none; height: 0; overflow: hidden; visibility: hidden; transition: height 0s 160ms, visibility 0s 160ms; }
+.curve-dock[data-open="true"] { height: 304px; visibility: visible; transition: none; }
+.curve-card.MuiCard-root { margin-top: 12px; height: 292px; display: flex; flex-direction: column; opacity: 0; transform: translateY(24px); transition: opacity 160ms ease, transform 160ms ease; }
+.curve-dock[data-open="true"] .curve-card { opacity: 1; transform: none; transition-duration: 220ms; }
+@starting-style { .curve-dock[data-open="true"] .curve-card { opacity: 0; transform: translateY(24px); } }
+main:has(.curve-card) + .message-history { --message-history-h: 232px; }
+.curve-head { display: flex; align-items: center; gap: 12px; height: 46px; flex: none; padding: 0 10px 0 16px; white-space: nowrap; }
+.curve-head .MuiTabs-root { flex: none; min-height: 28px; height: 28px; }
+.curve-head .MuiTabs-list, .curve-head .MuiTab-root { min-height: 22px; height: 22px; }
+.curve-head .MuiTab-root { padding: 0 11px; }
+.curve-head .MuiTabs-indicator { height: 22px; }
+.curve-head .status-text { margin-right: auto; }
+.curve-head .MuiButton-root { height: 28px; font-size: 12px; line-height: 20px; }
+.curve-head .MuiIconButton-root, .curve-label .MuiIconButton-root { width: 22px; height: 22px; padding: 0; color: var(--bc-ink-2); }
+.curve-head .MuiSvgIcon-root { font-size: 18px; }
+.curve-menu .MuiListSubheader-root { font-size: 12px; line-height: 28px; padding: 0 10px; color: var(--bc-ink-3); }
+.curve-menu .MuiMenuItem-root { display: grid; grid-template-columns: 16px minmax(175px, 270px) auto; gap: 8px; }
+.curve-menu .MuiMenuItem-root span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; }
+.curve-menu .mono { text-align: right; font-size: 12px; color: var(--bc-ink-3); }
+.curve-menu .MuiSvgIcon-root { vertical-align: middle; font-size: 16px; }
+.curve-empty { display: grid; place-items: center; flex: 1; border-top: 1px solid var(--bc-line-soft); color: var(--bc-ink-3); }
+.curve-area { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.curve-rows { flex: 1; display: grid; grid-auto-rows: 1fr; position: relative; min-height: 0; }
+.curve-row { display: grid; grid-template-columns: var(--curve-left) minmax(0, 1fr) var(--curve-right); align-items: center; min-height: 0; border-top: 1px solid var(--bc-line-soft); }
+.curve-label { position: relative; padding: 0 36px 0 16px; font-size: 12.5px; line-height: 20px; white-space: nowrap; }
+.curve-label > div, .curve-label b { overflow: hidden; text-overflow: ellipsis; }
+.curve-label > div:nth-child(2) { display: flex; align-items: baseline; gap: 8px; }
+.curve-label b, .curve-tip b { font-weight: 600; }
+.curve-label span { font-size: 12px; color: var(--bc-ink-3); }
+.curve-label .MuiIconButton-root { position: absolute; right: 10px; top: 0; color: var(--bc-ink-4); }
+.curve-label .MuiSvgIcon-root { font-size: 14px; }
+.curve-row canvas { display: block; width: 100%; height: 100%; min-height: 0; background: linear-gradient(to right, var(--bc-line-soft) 1px, transparent 1px) 0 0 / 20% 100%; box-shadow: inset -1px 0 var(--bc-line-soft); }
+.curve-range { align-self: stretch; display: flex; flex-direction: column; justify-content: space-between; text-align: right; color: var(--bc-ink-4); padding: 3px 16px 3px 0; font-size: 10.5px; line-height: 15px; }
+.curve-range span { overflow: hidden; text-overflow: ellipsis; }
+.curve-range:has(span:last-child:empty) { justify-content: center; }
+.curve-range span:empty { display: none; }
+.curve-axis { position: relative; height: 28px; margin: 0 var(--curve-right) 0 var(--curve-left); font-size: 10.5px; color: var(--bc-ink-3); }
+.curve-axis::before { content: ""; position: absolute; left: calc(-1 * var(--curve-left)); right: calc(-1 * var(--curve-right)); border-top: 1px solid var(--bc-line-soft); }
+.curve-axis span { position: absolute; top: 6px; transform: translateX(-50%); white-space: nowrap; }
+.curve-axis span:first-child { transform: none; }
+.curve-axis span:last-child { transform: translateX(-100%); }
+.curve-cursor, .curve-fault { position: absolute; inset: 0 var(--curve-right) 0 var(--curve-left); cursor: crosshair; }
+.curve-fault::before { content: ""; position: absolute; left: 76%; top: 0; bottom: 0; border-left: 1px dashed var(--bc-ink-4); }
+.curve-hair { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--bc-ink-4); pointer-events: none; }
+.curve-tip { position: absolute; width: max-content; max-width: 330px; left: 10px; top: 28px; padding: 8px 12px; border: 1px solid var(--bc-line); border-radius: 10px; background: var(--bc-surface); box-shadow: 0 8px 24px rgba(16,18,22,.12); font-size: 12px; line-height: 20px; white-space: nowrap; }
+.curve-tip[data-left="true"] { left: auto; right: 10px; }
+.curve-tip > .mono { color: var(--bc-ink-3); font-size: 11.5px; }
+.curve-tip > div { display: flex; gap: 16px; justify-content: space-between; }
+.curve-tip span { overflow: hidden; text-overflow: ellipsis; }
+
 /* PDO assignment */
-.assignment-open { margin-left: auto; }
 .assignment-open .MuiButton-root, .assignment-actions .MuiButton-root { height: 30px; white-space: nowrap; }
 .data-details.assignment { display: flex; flex-direction: column; overflow: hidden; scrollbar-gutter: auto; padding: 0; }
 .assignment-head, .assignment-info { padding: 16px 16px 12px; border-bottom: 1px solid var(--bc-line-soft); }

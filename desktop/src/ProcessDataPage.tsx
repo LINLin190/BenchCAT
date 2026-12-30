@@ -5,6 +5,8 @@ import { ChevronDownIcon, ErrorIcon, WarningIcon } from "./lineIcons";
 import { BridgeRequestError, bridgeRequest } from "./api";
 import { cia402Index, isCia402 } from "./cia402";
 import { cycleStore } from "./cycleStore";
+import { CurveDock } from "./CurveDock";
+import { curveStore, eligible, traceFor } from "./curveStore";
 import { EmptyState, RegisterDetailsPanel, searchIcon } from "./pageShared";
 import { jumpView, matchesEntry, pdoId, submitOnEnter, useDataView, type DataNavigation } from "./dataView";
 import { blockedDrive, PdoAssignment, usePdoAssignment, type Assign } from "./PdoAssignment";
@@ -84,7 +86,8 @@ function ImagePosition({ entry, image }: { entry: PdoEntry; image?: Uint8Array }
   </>;
 }
 
-export function ProcessDataPage({ slave, status, run, actionsHost, mappingKey, version, mappingState, readAttempts, onMapping, memory, onJump, dictionary, busy, requestState, onAssign }: DataNavigation & {
+export function ProcessDataPage({ slave, status, run, actionsHost, mappingKey, version, mappingState, readAttempts, onMapping, memory, onJump, dictionary, busy, requestState, onAssign, onExported }: DataNavigation & {
+  onExported: (title: string, path: string) => void;
   busy: boolean;
   requestState: RequestSlaveState;
   onAssign: Assign;
@@ -155,18 +158,19 @@ export function ProcessDataPage({ slave, status, run, actionsHost, mappingKey, v
     <ProcessDataPanels key={`${version}:${inCycle}`} slave={slave} inCycle={inCycle} knownState={knownState}
       assignment={assignment} onControl={onControl} busy={busy} canRead={canRead} requestState={requestState}
       mappingState={mappingState} run={run} navigation={navigation} dictionary={dictionary} onJump={onJump}
-      running={status.cycle_running} bytesWriting={bytesWriting} setBytesWriting={setBytesWriting} />
+      status={status} onExported={onExported} bytesWriting={bytesWriting} setBytesWriting={setBytesWriting} />
   </>;
 }
 
-function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navigation, dictionary, onJump, running, bytesWriting, setBytesWriting, assignment, onControl, busy, canRead, requestState }: {
+function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navigation, dictionary, onJump, status, onExported, bytesWriting, setBytesWriting, assignment, onControl, busy, canRead, requestState }: {
   requestState: RequestSlaveState;
   assignment: ReturnType<typeof usePdoAssignment>; onControl: (index: number) => void; busy: boolean; canRead: boolean;
   slave: SlaveInfo; inCycle: boolean; knownState?: number; mappingState?: PdoMappingState; run: Run;
-  navigation: ReturnType<typeof useDataView>; dictionary?: CoeDictionary; onJump: DataNavigation["onJump"]; running: boolean;
-  bytesWriting: boolean; setBytesWriting: (writing: boolean) => void;
+  navigation: ReturnType<typeof useDataView>; dictionary?: CoeDictionary; onJump: DataNavigation["onJump"]; status: WorkbenchStatus;
+  bytesWriting: boolean; setBytesWriting: (writing: boolean) => void; onExported: (title: string, path: string) => void;
 }) {
   const { view, setView, edit, setEdit, select, list, animate } = navigation;
+  const running = status.cycle_running;
   const period = useSyncExternalStore(cycleStore.subscribe, () => cycleStore.snapshot()?.period_us);
   const mounted = useRef(false);
   useLayoutEffect(() => {
@@ -285,6 +289,14 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navi
   const outputs = view.category === 1 ? [] : pdoRows(mapping?.rx ?? [], query, details);
   const visible = [...inputs, ...outputs].flatMap(row => row.entries).filter(entry => entry.index);
   const selected = visible.find(entry => pdoId(entry) === view.selected);
+  const trace = selected && eligible(selected) ? traceFor(slave.position, selected, cia402) : undefined;
+  const curveOpen = useSyncExternalStore(curveStore.subscribe, () => curveStore.open);
+  const traces = useSyncExternalStore(curveStore.subscribe, () => curveStore.traces);
+  const inCurve = trace && traces.some(t => t.key === trace.key);
+  const full = !inCurve && traces.length === 4;
+  useLayoutEffect(() => {
+    if (mapping) curveStore.remap(slave.position, mapping);
+  }, [mapping, slave.position]);
   const columns = details ? 3 : 6;
   useEffect(() => {
     if (mapping && view.selected && !selected) select();
@@ -386,6 +398,8 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navi
         onChange={event => filter(view.category, event.target.value)} placeholder="搜索名称或索引，例如 6041"
         inputProps={{ "aria-label": "搜索名称或索引" }}
         InputProps={{ startAdornment: searchIcon }} />
+      <Button className="curve-toggle" size="small" variant="outlined" aria-pressed={curveOpen}
+        onClick={() => curveOpen ? curveStore.close() : curveStore.show(trace)}>曲线</Button>
       <span className="assignment-open" title={assignmentHint}>
         <Button size="small" variant="outlined" aria-pressed={assigning} disabled={!!assignmentHint || edit?.writing || bytesWriting}
           onClick={() => { select(); assignment.setOpen(!assigning); }}>PDO 分配</Button>
@@ -419,10 +433,16 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navi
         meta: `${selected.data_type || "—"} · ${selected.bit_length} 位 · ${selected.direction === "rx" ? "输出" : "输入"}`,
         children: <>
           <ImagePosition entry={selected} image={selected.direction === "rx" ? outputImage : inputImage} />
-          {coeTarget && <div className="data-links"><button disabled={edit?.writing}
-            onClick={() => onJump(`${selected.index}:${selected.subindex}`, selected.index)}>在 CoE 中查看</button></div>}
+          {(coeTarget || trace) && <div className="data-links curve-links">
+            {coeTarget && <button disabled={edit?.writing}
+              onClick={() => onJump(`${selected.index}:${selected.subindex}`, selected.index)}>在 CoE 中查看</button>}
+            {trace && <button disabled={full} title={full ? "最多 4 个变量" : undefined}
+              onClick={() => inCurve ? curveStore.remove(trace) : curveStore.show(trace)}>{inCurve ? "移出曲线" : "加入曲线"}</button>}
+          </div>}
         </>,
       }} />}</RegisterDetailsPanel>
     </div>
+    <CurveDock mapping={mapping} position={slave.position} cia={cia402} run={run} onExported={onExported}
+      running={traces.length ? traces.some(t => slaveInCycle(status, t.position)) : running} />
   </>;
 }

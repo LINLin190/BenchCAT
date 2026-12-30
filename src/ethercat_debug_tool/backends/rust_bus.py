@@ -453,6 +453,9 @@ class RustBusTransport:
             **({"sync": sync} if sync is not None else {}),
         )
 
+    def set_curve(self, revision: int, variables: list[dict[str, Any]]) -> None:
+        self._request("set_curve", revision=revision, variables=variables)
+
     def set_output(self, position: int, data: bytes) -> dict[str, Any]:
         self.open()
         return self._request("set_output", position=position, data=bytes(data).hex())

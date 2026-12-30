@@ -13,6 +13,7 @@ use crate::sii::SiiData;
 use crate::transport::{StateError, Transport, TransportError};
 use serde::Serialize;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -73,7 +74,7 @@ struct Configured {
     address: u16,
     fingerprint: crate::transport::Fingerprint,
     revision: u64,
-    layout: SlaveLayout,
+    layout: Arc<SlaveLayout>,
     source: &'static str,
     segment: LogicalSegment,
     fmmus: Vec<(u8, FmmuConfig)>,
@@ -352,6 +353,7 @@ impl ProcessDataSession {
                     segment: configured.segment,
                     expected_wkc: configured.layout.expected_wkc(),
                     revision: configured.revision,
+                    layout: configured.layout.clone(),
                 };
                 let op = bus
                     .cycle_join(
@@ -619,7 +621,7 @@ impl ProcessDataSession {
                 address: station.address,
                 fingerprint: channel.station_fingerprint(position)?,
                 revision: 0,
-                layout,
+                layout: Arc::new(layout),
                 source,
                 segment,
                 fmmus: Vec::new(),
@@ -1069,7 +1071,7 @@ mod tests {
             address: 0x1001,
             fingerprint: channel.station_fingerprint(1).unwrap(),
             revision: 1,
-            layout: SlaveLayout { output: None, input: None, diagnostics: vec![] },
+            layout: Arc::new(SlaveLayout { output: None, input: None, diagnostics: vec![] }),
             source: "sii",
             segment: LogicalSegment { start: 0, output_length: 2, input_length: 0 },
             fmmus: vec![(0, fmmu)],

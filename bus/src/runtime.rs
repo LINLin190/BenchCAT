@@ -25,6 +25,9 @@ const CYCLE_LATE_AFTER: Duration = Duration::from_millis(2);
 const CYCLE_REPLY_MARGIN: Duration = Duration::from_micros(100);
 const READBACK_TIMEOUT: Duration = Duration::from_millis(2);
 pub(crate) mod cycle;
+mod curve;
+pub use curve::{CurveBatch, CurveVariable};
+use curve::Recorder;
 pub use cycle::{CycleEvent, ProcessData, SlaveStatus};
 use cycle::{
     not_in_cycle, status_datagram, transition_timeout, Boundary, Cycle, CycleReply, CycleStation,
@@ -86,6 +89,7 @@ enum Command {
     CycleTransition(i64, bool, u64, ResultSender<bool>),
     CycleOutput(i64, OutputUpdate, u64, ResultSender<AppliedOutput>),
     CycleStop(u64, ResultSender<()>),
+    SetCurve(Option<Box<Recorder>>, ResultSender<()>),
     DcGrid(Option<i64>, Option<Duration>, ResultSender<Option<SyncGrid>>),
     DcAttach(Station, Duration, Option<Timebase>, u64, ResultSender<SyncGrid>),
     DcConfirm(i64, ResultSender<()>),
@@ -208,6 +212,11 @@ impl BusClient {
         })?;
         let update = OutputUpdate::Entry { bit_offset, bit_length, value };
         self.request(|done| Command::CycleOutput(position, update, epoch, done))
+    }
+
+    pub fn set_curve(&self, revision: u64, variables: Vec<CurveVariable>) -> Result<(), TransportError> {
+        let recorder = Recorder::new(revision, variables)?;
+        self.request(|done| Command::SetCurve(recorder, done))
     }
 
     pub fn cycle_stop(&self, epoch: u64) -> Result<(), TransportError> {
@@ -412,6 +421,11 @@ fn run(
                         let _ = done.send(Err(not_in_cycle(position)));
                     }
                 }
+                Command::SetCurve(recorder, done) => {
+                    let result = link.as_mut().ok_or_else(bus_closed)
+                        .map(|(link, _)| link.set_curve(recorder, &mut events));
+                    let _ = done.send(result);
+                }
                 Command::CycleStop(epoch, done) => {
                     cycle_epoch = cycle_epoch.max(epoch);
                     if let Some((link, _)) = &mut link {
@@ -555,6 +569,7 @@ pub(crate) struct Link<T> {
     acyclic: Option<Acyclic>,
     cyclic: Vec<Cyclic>,
     cycle: Option<Cycle>,
+    curve: Option<Box<Recorder>>,
     readbacks: VecDeque<Readback>,
     dc_down: VecDeque<(Station, Option<Instant>)>,
     dc_diff: VecDeque<Station>,
@@ -572,6 +587,7 @@ impl<T: PacketIo> Link<T> {
             acyclic: None,
             cyclic: Vec::new(),
             cycle: None,
+            curve: None,
             readbacks: VecDeque::new(),
             dc_down: VecDeque::new(),
             dc_diff: VecDeque::new(),
@@ -628,6 +644,9 @@ impl<T: PacketIo> Link<T> {
         self.dc_diff.clear();
         if dc.lost { return }
         dc.lost = true;
+        if let Some(position) = self.curve.as_ref().and_then(|r| r.watched(|p| dc.members.contains_key(&p))) {
+            self.curve.take().unwrap().finish(Some(position), events);
+        }
         for station in &stations { cycle.remove(station.position); }
         events(cycle.members_event());
         if can_write {
@@ -659,7 +678,19 @@ impl<T: PacketIo> Link<T> {
         self.retired.push_back((wire.frame, cyclic));
     }
 
+    fn set_curve(&mut self, mut next: Option<Box<Recorder>>, events: &mut impl FnMut(CycleEvent)) {
+        if let Some(old) = self.curve.take() {
+            if let Some(recorder) = &mut next { recorder.continue_from(&old); }
+            old.finish(None, events);
+        }
+        if let (Some(recorder), Some(cycle)) = (&mut next, &self.cycle) {
+            recorder.bind(cycle);
+        }
+        self.curve = next;
+    }
+
     fn stop_cycle(&mut self, events: &mut impl FnMut(CycleEvent)) {
+        if let Some(curve) = &mut self.curve { curve.interrupt(events); }
         events(empty_members());
         self.dc_down.clear();
         self.dc_diff.clear();
@@ -678,6 +709,13 @@ impl<T: PacketIo> Link<T> {
     fn fault_cycle(&mut self, reason: &'static str, events: &mut impl FnMut(CycleEvent)) {
         if let Some(cycle) = &self.cycle {
             let stations = cycle.stations().collect();
+            if let Some(position) = self.curve.as_ref().and_then(|r| r.watched(|p| cycle.contains(p))) {
+                let mut recorder = self.curve.take().unwrap();
+                if let Some(frame) = self.cyclic.first() {
+                    recorder.record(cycle, frame.sent, false, events);
+                }
+                recorder.finish(Some(position), events);
+            }
             events(CycleEvent::Fault { reason, positions: Vec::new() });
             self.stop_cycle(events);
             self.queue_readback(stations);
@@ -691,6 +729,7 @@ impl<T: PacketIo> Link<T> {
         let cycle = self.cycle.as_mut().unwrap();
         let mut dc_fault = false;
         let mut dc_status_faults = Vec::new();
+        let sent = self.cyclic[0].sent;
         let frames = self.cyclic.drain(..).map(|mut frame| {
             if let Some(dc) = cycle.dc.as_mut().filter(|dc| !dc.lost) {
                 if frame.clock {
@@ -715,6 +754,12 @@ impl<T: PacketIo> Link<T> {
             (frame.positions, frame.reply)
         }).collect::<Vec<_>>();
         let result = cycle.record(frames);
+        if let Some(curve) = &mut self.curve {
+            curve.record(cycle, sent, true, events);
+            if let Some(position) = curve.watched(|p| result.faults.values().any(|positions| positions.contains(&p))) {
+                self.curve.take().unwrap().finish(Some(position), events);
+            }
+        }
         if dc_fault {
             self.lose_dc(true, events);
         }
@@ -897,6 +942,12 @@ impl<T: PacketIo> Link<T> {
         let cycle = self.cycle.as_mut().unwrap();
         let (changed, done) = cycle.boundary();
         if changed {
+            if let Some(curve) = &mut self.curve {
+                // Other active stations keep sampling when a member joins or leaves.
+                curve.flush(events);
+                curve.bind(cycle);
+                if curve.watched(|p| cycle.contains(p)).is_none() { curve.gap = true; }
+            }
             events(cycle.members_event());
         }
         if let Some(done) = done {
@@ -909,7 +960,9 @@ impl<T: PacketIo> Link<T> {
         let frames = cycle.frames();
         let late_after = CYCLE_LATE_AFTER.min(cycle.period / 2);
         let sent = Instant::now();
-        cycle.sent(sent);
+        if cycle.sent(sent) {
+            if let Some(curve) = &mut self.curve { curve.gap = true; }
+        }
         let next_tick = cycle.next_tick;
         for batch in frames {
             let clock = batch.datagrams[0].cmd == 0x0e;
@@ -1207,6 +1260,7 @@ mod tests {
         let (done, result) = mpsc::channel();
         let cycle = link.cycle.get_or_insert_with(|| Cycle::new(Duration::from_millis(50)));
         cycle.pending = Some(Boundary::Join(CycleStation {
+            layout: Arc::new(crate::pdo::SlaveLayout { output: None, input: None, diagnostics: vec![] }),
             station: Station { position, address: 0x1000 + position as u16 },
             segment: LogicalSegment {
                 start: (position as u32) << 16, output_length: bytes / 2, input_length: bytes - bytes / 2,
@@ -1653,6 +1707,102 @@ mod tests {
         assert_eq!(whole.try_recv().unwrap().unwrap(), (3, vec![0xa5, 0x5a]));
         assert_eq!(crossing.try_recv().unwrap().unwrap(), (3, vec![0xc5, 0x52]));
         assert_eq!(adjacent.try_recv().unwrap().unwrap(), (3, vec![0xc2, 0x52]));
+    }
+
+    fn join_curve_station(link: &mut Link<FakeLink>) {
+        use crate::pdo::{DirectionLayout, LayoutSource, PdoEntry};
+        let _ = join(link, 2, 2);
+        let Some(Boundary::Join(station, _, _)) = &mut link.cycle.as_mut().unwrap().pending else { panic!() };
+        let layout = Arc::make_mut(&mut station.layout);
+        layout.input = Some(DirectionLayout {
+            sm: 3, sm_start_address: 0, sm_control: 0, byte_length: 1, source: LayoutSource::Coe,
+            entries: vec![PdoEntry { pdo_index: 0x1a00, index: 0x6000, subindex: 1, bit_length: 8, bit_offset: 0 }],
+        });
+        layout.output = layout.input.clone();
+    }
+
+    #[test]
+    fn curve_selection_preserves_adjacent_rounds_without_a_gap() {
+        let mut link = Link::new(FakeLink::default());
+        join_curve_station(&mut link);
+        let variable = |direction| CurveVariable {
+            position: 2, direction, index: 0x6000, subindex: 1, bit_offset: 0,
+        };
+        let mut batches = Vec::new();
+        let mut events = |event| {
+            if let CycleEvent::Curve(batch) = event { batches.push(batch); }
+        };
+        link.set_curve(Recorder::new(1, vec![variable(curve::Direction::Tx)]).unwrap(), &mut events);
+        let initial = tick(&mut link, &mut events);
+        cycle_reply(&mut link, initial, &[(3, 8)], &mut events);
+        let sent = tick(&mut link, &mut events);
+        let first = link.cyclic[0].sent;
+        link.io.sent[sent][27] = 31;
+        cycle_reply(&mut link, sent, &[(3, 8)], &mut events);
+
+        link.set_curve(Recorder::new(2, vec![variable(curve::Direction::Tx), variable(curve::Direction::Rx)]).unwrap(), &mut events);
+        let sent = tick(&mut link, &mut events);
+        link.cyclic[0].sent = first + link.cycle.as_ref().unwrap().period;
+        link.io.sent[sent][27] = 32;
+        cycle_reply(&mut link, sent, &[(3, 8)], &mut events);
+        link.set_curve(None, &mut events);
+
+        assert_eq!(batches.len(), 2);
+        let (a, b) = (&batches[0], &batches[1]);
+        assert_eq!((a.revision, b.revision), (1, 2));
+        assert_eq!((a.data.len(), b.data.len()), (2 * 17, 25));
+        let before = &a.data[17..];
+        let after = &b.data[..];
+        let time = |row: &[u8]| u64::from_le_bytes(row[..8].try_into().unwrap());
+        assert_eq!(a.anchor_us, b.anchor_us);
+        assert_eq!(time(after) - time(before), a.period_us);
+        assert_eq!((before[9], after[9]), (31, 32));
+        assert_eq!((before[8], after[8]), (0b01, 0b11));
+    }
+
+    #[test]
+    fn curve_keeps_invalid_rows_and_flushes_before_station_fault() {
+        let mut link = Link::new(FakeLink::default());
+        join_curve_station(&mut link);
+        link.curve = Recorder::new(7, vec![CurveVariable {
+            position: 2, direction: curve::Direction::Tx, index: 0x6000, subindex: 1, bit_offset: 4,
+        }, CurveVariable {
+            position: 2, direction: curve::Direction::Rx, index: 0x6000, subindex: 1, bit_offset: 0,
+        }]).unwrap();
+        let mut observed = Vec::new();
+        let mut events = |e| observed.push(e);
+        for (round, status) in [(3, 8), (3, 8), (2, 8), (3, 4)].into_iter().enumerate() {
+            if round == 1 {
+                let (done, _) = mpsc::channel();
+                link.cycle.as_mut().unwrap().queue_output(2, OutputUpdate::Full(vec![0x53]), done);
+            }
+            let sent = tick(&mut link, &mut events);
+            link.cycle.as_mut().unwrap().set_transition(2, false);
+            link.io.sent[sent][27] = 0xFE;
+            cycle_reply(&mut link, sent, &[status], &mut events);
+        }
+        let index = observed.iter().position(|e| matches!(e, CycleEvent::Fault { .. })).unwrap();
+        let CycleEvent::Curve(batch) = &observed[index - 1] else { panic!() };
+        assert_eq!(batch.fault, Some(2));
+        assert_eq!(batch.revision, 7);
+        assert_eq!(batch.data.len(), 4 * 25);
+        assert_eq!(batch.data[8], 0x83);
+        assert_eq!(batch.data[9], 0xFE);
+        assert_eq!(batch.data[25 + 17], 0x53);
+        assert_eq!(batch.data[2 * 25 + 8], 0);
+        assert_eq!(batch.data[3 * 25 + 8], 0);
+        assert!(link.curve.is_none());
+    }
+
+    #[test]
+    fn no_curve_events_without_variables() {
+        let mut link = Link::new(FakeLink::default());
+        link.curve = Recorder::new(1, vec![]).unwrap();
+        let _ = join(&mut link, 1, 2);
+        let mut events = |event| assert!(!matches!(event, CycleEvent::Curve(_)));
+        let sent = tick(&mut link, &mut events);
+        cycle_reply(&mut link, sent, &[(3, 8)], &mut events);
+        link.stop_cycle(&mut events);
     }
 
     #[test]

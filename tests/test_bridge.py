@@ -1946,6 +1946,42 @@ def test_adapter_list_only_reports_missing_npcap_when_dll_absent(tmp_path, monke
         runtime.shutdown()
 
 
+def test_curve_batches_bypass_snapshot_throttle_and_keep_session(monkeypatch) -> None:
+    writer = RecordingWriter()
+    runtime = _rust_test_runtime(monkeypatch, writer, _rust_test_slaves(2))
+    session = runtime.session_id
+    try:
+        runtime._next_process_data_at = float("inf")
+        with pytest.raises(bridge.StaleMasterSession):
+            runtime.dispatch("set_curve", {"revision": 3, "variables": []}, session_id=session - 1)
+        runtime._apply_worker_events([
+            WorkerEvent("curve_batch", {"rows": "00"}, session - 1),
+            WorkerEvent("curve_batch", {"rows": "01"}, session),
+            WorkerEvent("curve_batch", {"rows": "02"}, session),
+            WorkerEvent("cycle_fault", {"reason": "al_state", "positions": [2]}, session),
+        ])
+        emitted = [(kind, data, sid) for (kind, data), sid in zip(writer.events, writer.event_sessions)
+                   if kind in {"curve_batch", "cycle_fault"}]
+        assert emitted[:2] == [("curve_batch", {"rows": "01"}, session), ("curve_batch", {"rows": "02"}, session)]
+        assert [kind for kind, _, _ in emitted] == ["curve_batch", "curve_batch", "cycle_fault"]
+    finally:
+        runtime.shutdown()
+
+
+def test_export_curve_uses_bom_and_never_overwrites(monkeypatch, tmp_path) -> None:
+    runtime = _rust_test_runtime(monkeypatch, RecordingWriter(), _rust_test_slaves())
+    try:
+        params = {"directory": str(tmp_path), "csv": "时间,值\r\n00:00:00.000,1\r\n"}
+        first = runtime.dispatch("export_curve", params)["path"]
+        second = runtime.dispatch("export_curve", {**params, "csv": "时间\r\n"})["path"]
+        assert first != second
+        assert len(list(tmp_path.glob("BenchCAT-曲线-*.csv"))) == 2
+        with open(first, "rb") as stream:
+            assert stream.read() == params["csv"].encode("utf-8-sig")
+    finally:
+        runtime.shutdown()
+
+
 def test_rust_bridge_tags_process_data_with_each_cycle_run(monkeypatch) -> None:
     writer = RecordingWriter()
     runtime = _rust_test_runtime(monkeypatch, writer, _rust_test_slaves(2))

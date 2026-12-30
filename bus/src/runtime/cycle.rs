@@ -24,6 +24,7 @@ pub(crate) struct Station {
 }
 
 pub(crate) struct CycleStation {
+    pub layout: std::sync::Arc<crate::pdo::SlaveLayout>,
     pub station: Station,
     pub segment: LogicalSegment,
     pub expected_wkc: u16,
@@ -75,6 +76,7 @@ pub struct SlaveStatus {
 }
 
 pub enum CycleEvent {
+    Curve(super::CurveBatch),
     Snapshot(ProcessData),
     Members {
         period_ms: Option<u64>,
@@ -301,6 +303,18 @@ impl Cycle {
         self.members.contains_key(&position)
     }
 
+    pub fn curve_layout(&self, position: i64) -> Option<&crate::pdo::SlaveLayout> {
+        Some(&self.members.get(&position)?.config.layout)
+    }
+
+    pub fn curve_image(&self, position: i64, direction: super::curve::Direction) -> Option<&[u8]> {
+        let member = self.members.get(&position).filter(|m| m.input_valid)?;
+        Some(match direction {
+            super::curve::Direction::Rx => &member.outputs,
+            super::curve::Direction::Tx => &member.inputs,
+        })
+    }
+
     pub fn has_traffic(&self) -> bool {
         !self.members.is_empty() || self.dc.as_ref().is_some_and(|dc| !dc.lost && !dc.members.is_empty())
     }
@@ -416,7 +430,7 @@ impl Cycle {
         frames
     }
 
-    pub fn sent(&mut self, now: Instant) {
+    pub fn sent(&mut self, now: Instant) -> bool {
         let candidate = self.next_tick + self.period;
         if candidate > now {
             self.next_tick = candidate;
@@ -441,6 +455,7 @@ impl Cycle {
             }
             self.jitter_samples.push_back((now, jitter));
         }
+        candidate <= now
     }
 
     pub fn record(

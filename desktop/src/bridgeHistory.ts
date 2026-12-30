@@ -33,6 +33,7 @@ const operations: Record<string, string> = {
   read_states: "刷新状态", request_state: "状态请求", clear_error: "清除错误", reconfig: "重新配置",
   esi_load: "打开 XML", eeprom_bin_load: "打开 BIN", esi_config_save: "保存 XML", sii_generate: "准备烧录目标",
   eeprom_flash: "烧录 EEPROM", eeprom_restore: "恢复 EEPROM", eeprom_read: "读取 EEPROM", eeprom_backup: "导出 BIN",
+  export_curve: "导出 CSV",
   sdo_read: "SDO 读取", sdo_write: "SDO 写入", coe_dictionary: "读取对象字典", pdo_mapping: "读取 PDO 映射",
   pdo_options: "读取 PDO 分配", pdo_assign: "应用 PDO 分配",
   register_read: "寄存器读取", register_raw_read: "寄存器读取", register_raw_write: "寄存器写入",
@@ -333,6 +334,9 @@ export function createHistoryRequest(method: string, params: Data, before?: Work
             details: [written ? `写入值：${written}` : "", typeof value.readback === "string" ? `回读值：${value.readback}` : ""].filter(Boolean) });
           return;
         }
+      } else if (method === "export_curve") {
+        record({ result: "success", text: "CSV 文件导出完成", details: [`文件路径：${value.path}`] });
+        return;
       } else if (method === "set_output_entry") {
         if (options.successText) {
           record({ result: "success", text: options.successText,
