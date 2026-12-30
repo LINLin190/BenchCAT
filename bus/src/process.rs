@@ -59,12 +59,14 @@ pub struct ProcessLayout<'a> {
 
 #[derive(Serialize)]
 struct LayoutEntries<'a> {
+    sm: Option<u8>,
     bytes: u16,
     entries: &'a [pdo::PdoEntry],
 }
 
 fn entries(direction: Option<&DirectionLayout>) -> LayoutEntries<'_> {
     LayoutEntries {
+        sm: direction.map(|layout| layout.sm),
         bytes: direction.map_or(0, |layout| layout.byte_length),
         entries: direction.map_or(&[], |layout| layout.entries.as_slice()),
     }

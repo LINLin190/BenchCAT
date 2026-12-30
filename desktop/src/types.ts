@@ -200,6 +200,7 @@ export interface PdoEntry {
   name?: string;
   data_type?: string;
   pdo_name?: string;
+  sm?: number | null;
 }
 
 export interface PdoMapping {

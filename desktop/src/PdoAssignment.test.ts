@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { assignmentDiff, assignmentOrder, listedPdos, selectionError, togglePdo } from "./PdoAssignment";
+import { assignmentDiff, assignmentOrder, listedPdos, selectionError, smRows, togglePdo } from "./PdoAssignment";
 
 vi.mock("./api", () => ({}));
 
@@ -43,6 +43,14 @@ describe("PDO assignment", () => {
     expect(found({}, "607b")).toEqual([0x1601]);
     expect(found({}, "torque")).toEqual([0x1602]);
     expect(found({ editable: false, assigned: [0x1600] }, "")).toEqual([0x1600]);
+  });
+
+  it("ties SM2 and SM3 to their PDOs and keeps both rows when the slave reports nothing for them", () => {
+    const options = { rx: { assignment: 0x1C12 }, tx: { assignment: 0x1C13 } };
+    const sm = (index: number) => ({ index, kind: 1, start: 0x1000, expected: 128, length: 128, active: true, watchdog: false });
+    const rows = (...indexes: number[]) => smRows(options, indexes.map(sm)).map(row => [row.index, row.dir, row.sm?.index]);
+    expect(rows(0, 1, 2, 3, 4)).toEqual([[0, undefined, 0], [1, undefined, 1], [2, "rx", 2], [3, "tx", 3], [4, undefined, 4]]);
+    expect(rows(0, 1)).toEqual([[0, undefined, 0], [1, undefined, 1], [2, "rx", undefined], [3, "tx", undefined]]);
   });
 
   it("distinguishes equal variables from a different variable order when changing PDOs", () => {

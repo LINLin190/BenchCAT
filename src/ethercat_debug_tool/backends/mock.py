@@ -346,7 +346,9 @@ class MockBackend:
             for item in range(1, values[index, 0][0] + 1):
                 raw = int.from_bytes(values[index, item], "little")
                 obj, bits = raw >> 16, raw & 0xFF
-                entries.append(PdoEntry(direction, index, obj, (raw >> 8) & 0xFF, bits, offset))
+                entries.append(PdoEntry(
+                    direction, index, obj, (raw >> 8) & 0xFF, bits, offset, sm=assignment - 0x1C10,
+                ))
                 offset += bits
         return entries
 

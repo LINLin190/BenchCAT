@@ -4,6 +4,7 @@ import { BridgeRequestError, bridgeRequest } from "./api";
 import { assignmentFailure } from "./bridgeHistory";
 import { cia402Description, cia402Index } from "./cia402";
 import { matchesEntry, type useDataView } from "./dataView";
+import type { SyncMapping } from "./OverviewSync";
 import { hex, type PdoEntry } from "./types";
 
 type Entry = { index: number; subindex: number; name: string; data_type?: string | null; bit_length: number };
@@ -13,6 +14,7 @@ export type PdoSelection = { rx: number[]; tx: number[] };
 type Options = { rx: Direction; tx: Direction; presets: (PdoSelection & { name: string })[]; exclusions_known: boolean };
 type Failure = { title: string; reason: string; unknown: boolean };
 export type Assign = (changes: Partial<PdoSelection> & { expected_rx: number[]; expected_tx: number[] }) => Promise<void>;
+type SyncManager = SyncMapping["sms"][number];
 type Assignment = ReturnType<typeof usePdoAssignment>;
 const directions = ["tx", "rx"] as const;
 const labels = { rx: "输出", tx: "输入" };
@@ -115,12 +117,20 @@ export function listedPdos(direction: Direction, query: string) {
       || pdo.entries.some(entry => entry.index && matchesEntry(entry.index, entry.subindex, entry.name, entry.data_type ?? "", query))));
 }
 
+/** One row per sync manager. The two that hold PDOs are always there, because their rows pick which PDOs are listed. */
+export function smRows(options: { rx: Pick<Direction, "assignment">; tx: Pick<Direction, "assignment"> }, sms: SyncManager[]) {
+  const holders = new Map(directions.map(dir => [options[dir].assignment - 0x1C10, dir]));
+  return [...new Set([...sms.map(sm => sm.index), ...holders.keys()])].sort((a, b) => a - b)
+    .map(index => ({ index, dir: holders.get(index), sm: sms.find(sm => sm.index === index) }));
+}
+
 /** The unapplied selection lives in the page's view, so it survives going to another page and back. */
-export function usePdoAssignment(position: number | undefined, version: number, canRead: boolean, onAssign: Assign,
+export function usePdoAssignment(position: number | undefined, version: number, state: number | undefined, canRead: boolean, onAssign: Assign,
   { view: { assignment: draft }, setView }: ReturnType<typeof useDataView>) {
   const [open, setOpen] = useState(false);
   const [loaded, setLoaded] = useState<{ key: string; options?: Options; error?: string }>();
-  const [shown, setShown] = useState<number>();
+  const [sync, setSync] = useState<{ sms: SyncManager[]; error?: string }>();
+  const [shown, setShown] = useState<{ dir: "rx" | "tx"; index?: number }>();
   const [failure, setFailure] = useState<Failure>();
   const [applying, setApplying] = useState(false);
   const [refresh, setRefresh] = useState(0);
@@ -129,7 +139,9 @@ export function usePdoAssignment(position: number | undefined, version: number, 
   const reading = wanted && canRead && !applying && position !== undefined && loaded?.key !== key;
   useEffect(() => {
     // A slave may fall back to its default assignment in INIT.
-    if (!canRead && !applying) setLoaded(undefined);
+    if (canRead || applying) return;
+    setLoaded(undefined);
+    setSync(undefined);
   }, [canRead, applying]);
   useEffect(() => {
     if (!reading) return;
@@ -143,6 +155,17 @@ export function usePdoAssignment(position: number | undefined, version: number, 
     });
     return () => { active = false; };
   }, [reading, key, position, setView]);
+  // The master sets up SM2 and SM3 on a state change, so the assignment alone does not tell when to read them again.
+  useEffect(() => {
+    if (!open || !canRead || applying) return;
+    let active = true;
+    void bridgeRequest<SyncMapping>("sync_mapping", { position }, { history: false }).then(({ sms }) => {
+      if (active) setSync({ sms });
+    }, error => {
+      if (active) setSync({ sms: [], error: error instanceof BridgeRequestError ? error.message : "未能读取 SM" });
+    });
+    return () => { active = false; };
+  }, [open, canRead, applying, key, state, position]);
 
   useEffect(() => {
     if (!open) return;
@@ -190,7 +213,7 @@ export function usePdoAssignment(position: number | undefined, version: number, 
     setRefresh(value => value + 1);
   }
   return {
-    open, setOpen, shown, setShown, options, selected, changed, invalid, choose, apply, applying, reading, reload, failure,
+    open, setOpen, ready: Boolean(options && sync), sync, shown, setShown, options, selected, changed, invalid, choose, apply, applying, reading, reload, failure,
     readingError: wanted && !reading ? loaded?.error : undefined, locked: applying || reading || Boolean(failure?.unknown),
     fixed: Boolean(options && !options.rx.editable && !options.tx.editable),
   };
@@ -210,14 +233,14 @@ function layout(direction: Direction, ids: number[]) {
 }
 
 export function PdoPresets({ assignment }: { assignment: Assignment }) {
-  const { options, selected, fixed, locked, choose, setShown } = assignment;
+  const { options, selected, fixed, locked, choose, shown, setShown } = assignment;
   if (fixed) return <span className="assignment-fixed">分配固定，不能修改</span>;
   if (!options?.presets.length || !selected) return null;
   const { presets } = options;
   return <label className="assignment-preset"><span>预设</span>
     <Select size="small" value={presets.findIndex(preset => matches(preset, selected))} disabled={locked}
       renderValue={value => value < 0 ? "自定义" : presets[value].name}
-      onChange={event => { setShown(undefined); choose(presets[Number(event.target.value)]); }}>
+      onChange={event => { setShown(shown && { dir: shown.dir }); choose(presets[Number(event.target.value)]); }}>
       <MenuItem value={-1} disabled sx={{ display: "none" }}>自定义</MenuItem>
       {presets.map((preset, i) => <MenuItem key={i} value={i} disabled={!!(selectionError(options.rx, preset.rx) || selectionError(options.tx, preset.tx))}>
         {preset.name}{matches(preset, assignedOf(options)) && <Typography component="span" variant="caption" color="text.secondary" sx={{ ml: "auto", pl: 3 }}>使用中</Typography>}
@@ -228,24 +251,52 @@ export function PdoPresets({ assignment }: { assignment: Assignment }) {
 function moveRow(event: KeyboardEvent<HTMLTableRowElement>, toggle?: () => void) {
   const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
   if (step) {
-    const rows = Array.from(event.currentTarget.closest("table")?.querySelectorAll<HTMLElement>(".assignment-row") ?? []);
+    const rows = Array.from(event.currentTarget.closest("table")?.querySelectorAll<HTMLElement>("tbody tr[tabindex]") ?? []);
     rows[rows.indexOf(event.currentTarget) + step]?.focus();
   } else if (event.key !== " " || event.target !== event.currentTarget) return;
   else if (!event.repeat) toggle?.();
   event.preventDefault();
 }
 
-function PdoRows({ assignment, dir, pdos, shown }: { assignment: Assignment; dir: "rx" | "tx"; pdos: Pdo[]; shown: number }) {
+const smPurposes = ["—", "邮箱输出", "邮箱输入", "输出", "输入"];
+
+function SmTable({ assignment, rows, side }: { assignment: Assignment; rows: ReturnType<typeof smRows>; side?: "rx" | "tx" }) {
+  const { selected, sync, setShown } = assignment;
+  const options = assignment.options!;
+  return <table className="data-table sm-table">
+    <colgroup><col style={{ width: 104 }} /><col /><col style={{ width: 64 }} /><col style={{ width: 140 }} /></colgroup>
+    <thead><tr><th scope="col">SM</th><th scope="col">用途</th><th scope="col">起始地址</th><th scope="col" className="data-number">长度</th></tr></thead>
+    <tbody>{rows.map(({ index, dir, sm }) => {
+      const active = sm?.active && sm.start ? sm : undefined;
+      const wrong = active && active.expected !== null && active.length !== active.expected;
+      const before = dir && layout(options[dir], options[dir].assigned).bytes;
+      const after = dir && layout(options[dir], selected![dir]).bytes;
+      const pick = dir && (() => { if (dir !== side) setShown({ dir }); });
+      return <tr key={index} className={dir ? "data-row value-row sm-row" : "data-row sm-row"} data-selected={dir && dir === side}
+        tabIndex={dir && 0} onClick={pick} onFocus={pick} onKeyDown={dir && (event => moveRow(event))}>
+        <td>SM{index}</td>
+        <td>{dir ? <><span className="sm-use">{dir === "rx" ? "输出 · RxPDO" : "输入 · TxPDO"}</span><span className="mono process-size">{hex(options[dir].assignment)}</span></> : smPurposes[sm?.kind ?? 0]}</td>
+        <td className="mono">{active ? hex(active.start) : "—"}</td>
+        <td className="mono data-number" title={wrong ? `当前 ${active.length} B，应为 ${active.expected} B` : undefined}>
+          {wrong && <i className="led" data-tone="err" />}
+          {before !== after ? <><span className="assignment-was">{before} B → </span>{after} B</>
+            : wrong ? <>{active.length}<span className="process-size">，应为 {active.expected} B</span></>
+            : dir ? `${after} B` : active ? `${active.length} B` : "—"}</td>
+      </tr>;
+    })}
+    {sync!.error && <tr className="data-row sm-row"><td colSpan={4} title={sync!.error}><i className="led" data-tone="err" />{sync!.error}</td></tr>}</tbody></table>;
+}
+
+function PdoRows({ assignment, dir, pdos, shown, titled }: { assignment: Assignment; dir: "rx" | "tx"; pdos: Pdo[]; shown?: number; titled: boolean }) {
   const { options, selected, locked, choose, setShown } = assignment;
   const direction = options![dir];
   const chosen = selected![dir];
   const before = layout(direction, direction.assigned);
   const after = layout(direction, assignmentOrder(direction, chosen));
   return <tbody>
-    <tr className="pdo-section"><td colSpan={5}><div className="pdo-section-head">
-      <strong>{dir === "rx" ? "输出 · RxPDO" : "输入 · TxPDO"}</strong><span className="mono process-size">{hex(direction.assignment)}</span>
-      <span className="mono assignment-total">{before.bytes !== after.bytes && <span className="assignment-was">{before.bytes} B → </span>}{after.bytes} B</span>
-    </div></td></tr>
+    {titled && <tr className="pdo-section"><td colSpan={5}><div className="pdo-section-head">
+      <strong>{dir === "rx" ? "输出 · RxPDO" : "输入 · TxPDO"}</strong></div></td></tr>}
+    {!pdos.length && <tr><td colSpan={5} className="pdo-empty">没有 PDO</td></tr>}
     {pdos.map(pdo => {
       const { index } = pdo;
       const used = direction.assigned.includes(index);
@@ -256,7 +307,7 @@ function PdoRows({ assignment, dir, pdos, shown }: { assignment: Assignment; dir
       const start = after.starts.get(index);
       const was = before.starts.get(index);
       return <tr key={index} className="data-row value-row assignment-row" data-on={checked} data-selected={index === shown} tabIndex={0}
-        onClick={() => setShown(index)} onFocus={() => setShown(index)} onKeyDown={event => moveRow(event, toggle)}>
+        onClick={() => setShown({ dir, index })} onFocus={() => setShown({ dir, index })} onKeyDown={event => moveRow(event, toggle)}>
         <td className="mono"><div className="assignment-index">
           {direction.editable && <label title={reason}><input type="checkbox" tabIndex={-1} aria-label={`分配 ${hex(index)}`}
             checked={checked} disabled={!toggle} onChange={toggle} /></label>}
@@ -302,21 +353,30 @@ function PdoContent({ assignment, index }: { assignment: Assignment; index: numb
     </tbody></table></div>;
 }
 
-/** Left: every PDO with its checkbox. Right: the variables of the PDO picked on the left. */
-export const PdoAssignmentView = memo(function PdoAssignmentView({ assignment, category, query }: { assignment: Assignment; category: number; query: string }) {
-  const { options, selected, fixed } = assignment;
-  if (!options || !selected) return null;
-  const groups = directions.filter(dir => category !== (dir === "tx" ? 2 : 1)).map(dir => ({ dir, pdos: listedPdos(options[dir], query) }));
-  const listed = groups.flatMap(({ dir, pdos }) => pdos.map(pdo => ({ index: pdo.index, on: selected[dir].includes(pdo.index) })));
-  const shown = (listed.find(item => item.index === assignment.shown) ?? listed.find(item => item.on) ?? listed[0])?.index;
-  if (shown === undefined && query) return <div className="data-scroll"><div className="pdo-empty">没有匹配的条目</div></div>;
+/** Top left: the sync managers. Below: the PDOs of the picked one with their checkboxes. Right: the variables of the picked PDO. */
+export const PdoAssignmentView = memo(function PdoAssignmentView({ assignment, query }: { assignment: Assignment; query: string }) {
+  const { options, selected, sync, fixed, shown } = assignment;
+  if (!options || !selected || !sync) return null;
+  const rows = smRows(options, sync.sms);
+  const groups = rows.flatMap(({ dir }) => dir ? { dir, pdos: listedPdos(options[dir], query) } : []);
+  const listed = groups.flatMap(({ dir, pdos }) => pdos.map(pdo => ({ dir, index: pdo.index, on: selected[dir].includes(pdo.index) })));
+  if (query && !listed.length) return <div className="data-scroll"><div className="pdo-empty">没有匹配的条目</div></div>;
+  const wanted = shown?.dir ?? listed[0]?.dir;
+  const own = listed.filter(item => item.dir === wanted);
+  // A search lists the matches of both sync managers.
+  const current = own.find(item => item.index === shown?.index) ?? own.find(item => item.on) ?? own[0] ?? (query ? listed[0] : undefined);
+  const side = current?.dir ?? wanted;
   return <div className="assignment-view">
-    <div className="data-scroll"><table className="data-table" data-fixed={fixed}>
-      <colgroup><col style={{ width: 104 }} /><col /><col style={{ width: 44 }} /><col style={{ width: 98 }} /><col style={{ width: 62 }} /></colgroup>
-      <thead><tr><th scope="col">索引</th><th scope="col">名称</th><th scope="col" /><th scope="col" className="data-number">偏移</th><th scope="col" className="data-number">大小</th></tr></thead>
-      {groups.map(({ dir, pdos }) => (pdos.length > 0 || !query) && <PdoRows key={dir} assignment={assignment} dir={dir} pdos={pdos} shown={shown} />)}
-    </table></div>
-    {shown !== undefined && <PdoContent assignment={assignment} index={shown} />}
+    <div className="assignment-left">
+      <div className="data-scroll sm-scroll"><SmTable assignment={assignment} rows={rows} side={side} /></div>
+      <div className="data-scroll"><table className="data-table" data-fixed={fixed}>
+        <colgroup><col style={{ width: 104 }} /><col /><col style={{ width: 44 }} /><col style={{ width: 98 }} /><col style={{ width: 62 }} /></colgroup>
+        <thead><tr><th scope="col">PDO</th><th scope="col">名称</th><th scope="col" /><th scope="col" className="data-number">偏移</th><th scope="col" className="data-number">大小</th></tr></thead>
+        {groups.filter(({ dir, pdos }) => query ? pdos.length : dir === side).map(({ dir, pdos }) =>
+          <PdoRows key={dir} assignment={assignment} dir={dir} pdos={pdos} shown={current?.index} titled={Boolean(query)} />)}
+      </table></div>
+    </div>
+    {current ? <PdoContent assignment={assignment} index={current.index} /> : <div className="assignment-content" />}
   </div>;
 });
 

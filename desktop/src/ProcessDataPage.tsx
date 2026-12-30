@@ -112,7 +112,7 @@ export function ProcessDataPage({ slave, status, run, actionsHost, mappingKey, v
   const knownState = slave && !isSlaveStateUnknown(slave) ? slave.state : undefined;
   const canRead = knownState === 2 || knownState === 4 || knownState === 8;
   // After leaving the page mid-write, wait for the write to end instead of reading a half-written assignment.
-  const assignment = usePdoAssignment(position, version, canRead && mappingState !== "writing", onAssign, navigation);
+  const assignment = usePdoAssignment(position, version, knownState, canRead && mappingState !== "writing", onAssign, navigation);
   const mappingBusy = mappingState === "loading" || mappingState === "writing" || assignment.applying;
   useLayoutEffect(() => {
     setEdit(undefined);
@@ -198,7 +198,7 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navi
   const mappingMessage = mappingState === "writing" ? "正在写入 PDO 映射…"
     : mappingState === "loading" ? "正在读取映射…"
     : mappingState === "failed" ? "映射读取失败，请点“刷新映射”" : !mapping ? "尚未读取映射" : undefined;
-  const assigning = assignment.open && (canRead || assignment.applying) && Boolean(assignment.options);
+  const assigning = assignment.open && (canRead || assignment.applying) && assignment.ready;
   const assignmentHint = !canRead ? `${knownState ? "当前为 " + stateLabel(knownState) : "从站状态未确认"}，切换到 PREOP 后才能读取 PDO 分配`
     : mappingMessage;
   // Some slaves keep the last AL status code after the error is cleared, so only the ERROR flag counts.
@@ -330,13 +330,14 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navi
   function section(outputSection: boolean, rows: ReturnType<typeof pdoRows>) {
     if (view.category === (outputSection ? 1 : 2) || (query && !rows.length)) return null;
     const size = outputSection ? slave.output_size : slave.input_size;
+    const sm = (outputSection ? mapping?.rx : mapping?.tx)?.[0]?.sm;
     const image = outputSection ? outputImage : inputImage;
     const imageText = image ? Array.from(image, byte => hex(byte, 2).slice(2)).join(" ")
       : !inCycle || knownState !== 8 ? "—" : !outputSection && inputInvalid ? "数据已失效" : "尚无周期数据";
     return <tbody>
       <tr className="pdo-section"><td colSpan={columns}><div className="pdo-section-head">
         <strong>{outputSection ? "输出 · RxPDO" : "输入 · TxPDO"}</strong>
-        <span className="mono process-size">{byteSize(mapping && slave.pdo_size_source !== "unknown" ? size : undefined)}</span>
+        <span className="mono process-size">{sm != null && `SM${sm} · `}{byteSize(mapping && slave.pdo_size_source !== "unknown" ? size : undefined)}</span>
         <span className="mono process-image-bytes" title={imageText}>{imageText}</span>
         {outputSection && inCycle && Boolean(slave.output_size) && <Button size="small" variant="text" className="process-byte-toggle" disabled={assignment.applying}
           aria-expanded={bytesExpanded} endIcon={<ChevronDownIcon />} onClick={() => {
@@ -401,15 +402,15 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navi
         onChange={event => filter(view.category, event.target.value)} placeholder="搜索名称或索引，例如 6041"
         inputProps={{ "aria-label": "搜索名称或索引" }}
         InputProps={{ startAdornment: searchIcon }} />
-      <Tabs className="register-view-tabs" value={view.category} onChange={(_, category) => filter(category, view.search)} aria-label="过程数据方向">
-        {["全部", "输入", "输出"].map(label => <Tab key={label} label={label} />)}
-      </Tabs>
-      {assigning && <PdoPresets assignment={assignment} />}
+      {assigning ? <PdoPresets assignment={assignment} />
+        : <Tabs className="register-view-tabs" value={view.category} onChange={(_, category) => filter(category, view.search)} aria-label="过程数据方向">
+          {["全部", "输入", "输出"].map(label => <Tab key={label} label={label} />)}
+        </Tabs>}
       <Button className="curve-toggle" size="small" variant="outlined" aria-pressed={curveOpen}
         onClick={() => curveOpen ? curveStore.close() : curveStore.show(trace)}>曲线</Button>
       <span className="assignment-open" title={assignmentHint}>
         <Button size="small" variant="outlined" aria-pressed={assigning} disabled={!!assignmentHint || edit?.writing || bytesWriting}
-          onClick={() => { select(); assignment.setOpen(!assignment.open); }}>{assignment.open && assignment.reading && !assigning ? "读取中…" : "PDO 分配"}</Button>
+          onClick={() => { select(); assignment.setOpen(!assignment.open); }}>{assignment.open && canRead && !assignment.ready && !assignment.readingError ? "读取中…" : "PDO 分配"}</Button>
       </span>
     </div>
     {notice && !blank && (!assigning || alError) && <div className="process-notice coe-notice" data-warn={alError || (inCycle && inputInvalid)} data-preop={canSwitch || alError}>
@@ -420,7 +421,7 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navi
     </div>}
     <div className="data-workspace">
       <Card className="data-list" variant="outlined">
-        {assigning && <PdoAssignmentView assignment={assignment} category={view.category} query={query} />}
+        {assigning && <PdoAssignmentView assignment={assignment} query={query} />}
         <div ref={list} className="data-scroll" hidden={assigning}>
           {blank ? <div className="pdo-empty">{notice || mappingMessage}
             {alError && <Button size="small" variant="outlined" sx={{ display: "flex", mx: "auto", height: 28, fontSize: 12 }} onClick={onOpenOverview}>打开概览</Button>}

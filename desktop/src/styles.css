@@ -736,6 +736,20 @@ main:has(.curve-dock[data-open="true"]) + .message-history .message-empty { padd
 .assignment-preset .MuiOutlinedInput-root { width: 170px; height: 30px; font-size: 13px; }
 .assignment-view { display: flex; flex: 1; min-height: 0; }
 .assignment-view .data-scroll { min-width: 0; }
+.assignment-left { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+.assignment-left .sm-scroll { flex: none; border-bottom: 1px solid var(--bc-line); }
+.sm-row:not(.value-row):hover { background: none; }
+.sm-row.value-row td { color: var(--bc-ink-2); }
+.sm-row.value-row :is(td:nth-child(-n + 2), .data-number) { color: var(--bc-ink); }
+.sm-row.value-row td:nth-child(-n + 2) { font-weight: 600; }
+.sm-row td:nth-child(-n + 2) { font-size: 13px; }
+.sm-use { display: inline-block; width: 86px; }
+.sm-row td:nth-child(2) .mono { font-weight: 400; }
+.sm-table :is(th, td):nth-child(3) { padding-right: 0; }
+.sm-row .led { width: 7px; height: 7px; margin-right: 7px; }
+.sm-table tbody tr:last-child td { border-bottom: 0; }
+/* A little more room above the header keeps the PDO list apart from the sync managers. */
+.sm-scroll + .data-scroll th { height: 40px; padding-top: 10px; }
 .assignment-view .assignment-content { flex: 0 0 456px; border-left: 1px solid var(--bc-line); }
 .assignment-view :is(th, td):nth-child(3) { padding-left: 8px; }
 .assignment-view tr > .data-number:nth-last-child(2) { padding-right: 8px; }

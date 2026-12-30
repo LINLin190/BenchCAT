@@ -948,6 +948,7 @@ class EthercatBackend:
                     int(entry["subindex"]),
                     int(entry["bit_length"]),
                     int(entry["bit_offset"]),
+                    sm=section.get("sm"),
                 )
                 for entry in section.get("entries", [])
             ]
@@ -961,7 +962,9 @@ class EthercatBackend:
             for entry_sub in range(1, entry_count + 1):
                 value = int.from_bytes(self.sdo_read(position, pdo_index, entry_sub), "little")
                 index, subindex, bits = (value >> 16) & 0xFFFF, (value >> 8) & 0xFF, value & 0xFF
-                result.append(PdoEntry(direction, pdo_index, index, subindex, bits, bit_offset))
+                result.append(PdoEntry(
+                    direction, pdo_index, index, subindex, bits, bit_offset, sm=assignment - 0x1C10,
+                ))
                 bit_offset += bits
         return result
 

@@ -1189,11 +1189,11 @@ def test_rust_pdo_layout_output_and_process_data_routes():
             self.layout_calls.append(position)
             return {
                 "revision": 3, "source": "coe", "expected_wkc": 3,
-                "outputs": {"bytes": 2, "entries": [
+                "outputs": {"sm": 0, "bytes": 2, "entries": [
                     {"pdo_index": 0x1600, "index": 0x6040, "subindex": 0,
                      "bit_offset": 0, "bit_length": 16},
                 ]},
-                "inputs": {"bytes": 2, "entries": [
+                "inputs": {"sm": 1, "bytes": 2, "entries": [
                     {"pdo_index": 0x1A00, "index": 0x6041, "subindex": 0,
                      "bit_offset": 0, "bit_length": 16},
                 ]},
@@ -1223,6 +1223,7 @@ def test_rust_pdo_layout_output_and_process_data_routes():
             for entry in rx] == [(ethercat_backend.PdoDirection.RX, 0x1600, 0x6040, 0, 0, 16)]
     assert [(entry.direction, entry.pdo_index, entry.index, entry.subindex, entry.bit_offset, entry.bit_length)
             for entry in tx] == [(ethercat_backend.PdoDirection.TX, 0x1A00, 0x6041, 0, 0, 16)]
+    assert (rx[0].sm, tx[0].sm) == (0, 1)
 
     device.set_output(1, b"\x01\x02")
     assert channel.outputs == [(1, b"\x01\x02")]

@@ -113,6 +113,7 @@ class PdoEntry:
     name: str | None = None
     data_type: str | None = None
     pdo_name: str | None = None
+    sm: int | None = None
 
     @property
     def byte_offset(self) -> int:
