@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type Dispatch, type KeyboardEvent, type ReactNode, type SetStateAction } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type Dispatch, type KeyboardEvent, type ReactNode, type RefObject, type SetStateAction } from "react";
 import { Button, Card, CircularProgress, IconButton, Paper, Popper } from "@mui/material";
 import { CheckIcon, CloseIcon, CopyIcon, RefreshIcon } from "./lineIcons";
 import { tokens } from "./theme";
@@ -49,6 +49,8 @@ export type ValueEditorProps = {
   tile?: string;
   selected?: boolean;
   onSelect?: () => void;
+  /** With the details open, a switch also shows its own entry there. */
+  followToggle?: boolean;
   details?: {
     name: string; address: string; meta: string; close: () => void;
     refresh?: () => void; refreshDisabled?: boolean; watch?: ReactNode; children?: ReactNode;
@@ -56,7 +58,7 @@ export type ValueEditorProps = {
 };
 
 export function ValueEditor({ id, edit, setEdit, spec, mode, raw, data, text, readError, readReason, hint, label, ciaIndex, currentMode,
-  toggle, changed, write, writeDisabled, before, after, tile, selected, onSelect, details, description, encoded }: ValueEditorProps) {
+  toggle, changed, write, writeDisabled, before, after, tile, selected, onSelect, followToggle, details, description, encoded }: ValueEditorProps) {
   const row = useRef<HTMLTableRowElement>(null);
   const [channel, setChannel] = useState<HTMLDivElement | null>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -77,6 +79,8 @@ export function ValueEditor({ id, edit, setEdit, spec, mode, raw, data, text, re
   const formatted = raw !== undefined && spec ? formatEntryValue(raw, spec) : undefined;
   const value = text ?? formatted?.decimal ?? formatted?.hex;
   const boolean = spec?.bit_length === 1 || spec?.data_type === "BOOL";
+  // Using a switch alone does not open the details, which would move every other switch.
+  const quiet = boolean && toggle && !followToggle;
   const bits = spec?.bit_length ?? 0;
   const blocked = !write || Boolean(edit?.writing);
   const displayed = raw !== undefined && boolean && !readError ? raw !== 0n : undefined;
@@ -171,13 +175,13 @@ export function ValueEditor({ id, edit, setEdit, spec, mode, raw, data, text, re
       }
     } else if (event.key === "Enter" || event.key === "F2" || (boolean && event.key === " ")) {
       event.preventDefault();
-      onSelect?.();
+      if (event.key !== " " || !quiet) onSelect?.();
       if (!boolean) open();
       else if (!tile || event.key !== "Enter") open(event.key);
     } else if (!event.ctrlKey && !event.metaKey && !event.altKey && event.key.length === 1 && !blocked) {
       if (boolean && event.key !== "0" && event.key !== "1") return;
       event.preventDefault();
-      onSelect?.();
+      if (!quiet) onSelect?.();
       open(event.key);
     }
   }
@@ -203,7 +207,7 @@ export function ValueEditor({ id, edit, setEdit, spec, mode, raw, data, text, re
     aria-label={[label, action ?? hint].filter(Boolean).join("，")} aria-checked={displayed} disabled={blocked || writeDisabled}
     data-on={displayed === true} data-missing={displayed === undefined}
     onKeyDown={details ? rowKey : undefined}
-    onClick={event => { event.stopPropagation(); onSelect?.(); focusRow(); open("click"); }}><span /></button>
+    onClick={event => { event.stopPropagation(); if (!quiet) onSelect?.(); focusRow(); open("click"); }}><span /></button>
     : <span className="value-lamp" data-on={displayed === true} data-missing={displayed === undefined} />;
   // Only the main value is marked, so the row stays calm and its editable background stays visible.
   const mark = changed ? " value-different" : "";
@@ -233,6 +237,9 @@ export function ValueEditor({ id, edit, setEdit, spec, mode, raw, data, text, re
     const draftRaw = parsed && "raw" in parsed ? parsed.raw : undefined;
     const bitNames = spec && integerKind(spec) && [8, 16, 32].includes(bits) ? cia402BitNames(ciaIndex, currentMode) : undefined;
     const bitGrid = write && spec && !bitNames && !encoded && ciaIndex !== 0x6060 && integerKind(spec) && [8, 16, 32].includes(bits);
+    // Strings and raw bytes wrap once they outgrow the line, so all of it stays visible while editing.
+    const Field = mode ? "textarea" : "input";
+    const long = Boolean(mode) && draft.length > 26;
     const current = encoded ? formatted?.hex : value;
     const binary = raw?.toString(2).padStart(bits, "0").replace(/(.)(?=(.{4})+$)/g, "$1 ");
     return <Card className="data-details" variant="outlined">
@@ -263,10 +270,12 @@ export function ValueEditor({ id, edit, setEdit, spec, mode, raw, data, text, re
         </div>}
         {failure && boolean && toggle && switchControl}
       </div>
-      {write && !boolean && <div className="data-write">
-        <label><input ref={input} className="mono" aria-label={`详情${label}`} value={draft} readOnly={blocked}
-          onFocus={() => { if (!blocked) setEdit({ ...(pending ?? start()), inline: false }); }}
-          onChange={event => change(event.target.value)} onKeyDown={editorKey} />
+      {write && !boolean && <div className="data-write" data-long={long}>
+        <label>
+          <Field ref={input as RefObject<never>} className="mono" aria-label={`详情${label}`} value={draft} readOnly={blocked}
+            rows={mode ? Math.max(1, Math.min(4, Math.ceil(draft.length / 33))) : undefined}
+            onFocus={() => { if (!blocked) setEdit({ ...(pending ?? start()), inline: false }); }}
+            onChange={(event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => change(event.target.value.replace(/[\r\n]/g, ""))} onKeyDown={editorKey} />
           {draftRaw !== undefined && bits <= 32 && <span className="mono">{entryHex(draftRaw, bits)}</span>}
         </label>
         <Button size="small" variant="contained" disabled={blocked || writeDisabled} onClick={() => void submit(draft)}>{pending?.writing ? "写入中…" : "写入"}</Button>

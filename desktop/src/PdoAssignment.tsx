@@ -187,7 +187,7 @@ export const PdoAssignment = memo(function PdoAssignment({ assignment, state, bu
   return <Card variant="outlined" className="data-details assignment">
     <div className="assignment-head">
       <IconButton className="details-close" size="small" aria-label="关闭 PDO 分配" onClick={() => setOpen(false)}><CloseIcon /></IconButton>
-      <h3>PDO 分配</h3><div className="data-meta">{fixed ? "该从站的分配固定，不能修改" : "选择从站收发哪些变量"}</div>
+      <h3>PDO 分配</h3>{fixed && <div className="data-meta">该从站的分配固定，不能修改</div>}
     </div>
     {!options || !selected ? <div className="assignment-info" role="status">
       {message}<span>{readingError || "正在读取 PDO 分配…"}</span>

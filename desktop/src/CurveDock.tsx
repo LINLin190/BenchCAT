@@ -32,7 +32,7 @@ function CurveMenu({ mapping, position, cia }: Pick<Props, "mapping" | "position
       anchorOrigin={{ horizontal: "right", vertical: "top" }} transformOrigin={{ horizontal: "right", vertical: "bottom" }}
       slotProps={{ paper: { className: "curve-menu" } }}>
       {groups.flatMap(({ label, entries }) => [
-        <ListSubheader key={label} disableSticky>{label}</ListSubheader>,
+        <ListSubheader key={label} disableSticky>{store.traces.some(t => t.position !== position) ? `从站 ${position} · ${label}` : label}</ListSubheader>,
         ...entries.map(t => {
           const checked = store.traces.some(item => item.key === t.key);
           return <MenuItem key={t.key + t.bit_offset} role="menuitemcheckbox" aria-checked={checked} disabled={full && !checked}
@@ -144,13 +144,13 @@ function CurveCard({ version, ...props }: Props & { version: number }) {
   };
   return <Card variant="outlined" className="curve-card">
     <div className="curve-head">
-      <span className="panel-head-title">曲线</span>
+      <span className="panel-head-title">曲线{traces.length > 0 && traces.every(t => t.position === traces[0].position) && ` · 从站 ${traces[0].position}`}</span>
       <Tabs value={seconds} aria-label="显示时长" onChange={(_, value) => { store.seconds = value; store.publish(); }}>
         {[10, 30, 60].map(s => <Tab key={s} value={s} label={s === 60 ? "1 分钟" : s + " 秒"} />)}
       </Tabs>
       <span className="status-text" data-tone={fault ? "err" : undefined}>
         {fault ? <><i className="led" data-tone="err" />{store.faultTime !== undefined && clockTime(store.faultTime) + " "}从站 {fault} 退出周期通信，已停在这一刻</>
-          : paused ? "已暂停" : recording ? "每个周期记录一次" : "周期通信未运行"}
+          : paused ? "已暂停" : recording ? "" : "周期通信未运行"}
       </span>
       <CurveMenu {...props} />
       <Button variant="outlined" size="small" onClick={() => store.pause()} disabled={!traces.length && !paused}>{paused ? "继续记录" : "暂停"}</Button>

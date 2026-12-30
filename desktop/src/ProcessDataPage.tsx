@@ -12,6 +12,7 @@ import { jumpView, matchesEntry, pdoId, submitOnEnter, useDataView, type DataNav
 import { blockedDrive, PdoAssignment, usePdoAssignment, type Assign } from "./PdoAssignment";
 import { isSlaveStateUnknown } from "./slaveState";
 import type { RequestSlaveState } from "./QuickEepromFlashDialog";
+import { alStatusInfo } from "./alStatus";
 import { hex, slaveInCycle, stateLabel, type CoeDictionary, type PdoEntry, type PdoMapping, type SlaveInfo, type WorkbenchStatus } from "./types";
 import { entryHex, followImage, formatEntryValue, formatSdoString, littleEndianHex, littleEndianValue, parseSdoString, type StringMode } from "./valueCodec";
 import { ValueEditor, type EditorValue, type ValueEditorProps } from "./ValueEditor";
@@ -86,10 +87,11 @@ function ImagePosition({ entry, image }: { entry: PdoEntry; image?: Uint8Array }
   </>;
 }
 
-export function ProcessDataPage({ slave, status, run, actionsHost, mappingKey, version, mappingState, readAttempts, onMapping, memory, onJump, dictionary, busy, requestState, onAssign, onExported }: DataNavigation & {
+export function ProcessDataPage({ slave, status, run, actionsHost, mappingKey, version, mappingState, readAttempts, onMapping, memory, onJump, dictionary, busy, requestState, onOpenOverview, onAssign, onExported }: DataNavigation & {
   onExported: (title: string, path: string) => void;
   busy: boolean;
   requestState: RequestSlaveState;
+  onOpenOverview: () => void;
   onAssign: Assign;
   dictionary?: CoeDictionary;
   slave?: SlaveInfo;
@@ -156,14 +158,15 @@ export function ProcessDataPage({ slave, status, run, actionsHost, mappingKey, v
   return <>
     {actions}
     <ProcessDataPanels key={`${version}:${inCycle}`} slave={slave} inCycle={inCycle} knownState={knownState}
-      assignment={assignment} onControl={onControl} busy={busy} canRead={canRead} requestState={requestState}
+      assignment={assignment} onControl={onControl} busy={busy} canRead={canRead} requestState={requestState} onOpenOverview={onOpenOverview}
       mappingState={mappingState} run={run} navigation={navigation} dictionary={dictionary} onJump={onJump}
       status={status} onExported={onExported} bytesWriting={bytesWriting} setBytesWriting={setBytesWriting} />
   </>;
 }
 
-function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navigation, dictionary, onJump, status, onExported, bytesWriting, setBytesWriting, assignment, onControl, busy, canRead, requestState }: {
+function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navigation, dictionary, onJump, status, onExported, bytesWriting, setBytesWriting, assignment, onControl, busy, canRead, requestState, onOpenOverview }: {
   requestState: RequestSlaveState;
+  onOpenOverview: () => void;
   assignment: ReturnType<typeof usePdoAssignment>; onControl: (index: number) => void; busy: boolean; canRead: boolean;
   slave: SlaveInfo; inCycle: boolean; knownState?: number; mappingState?: PdoMappingState; run: Run;
   navigation: ReturnType<typeof useDataView>; dictionary?: CoeDictionary; onJump: DataNavigation["onJump"]; status: WorkbenchStatus;
@@ -200,7 +203,7 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navi
   // Some slaves keep the last AL status code after the error is cleared, so only the ERROR flag counts.
   const alError = !inCycle && knownState !== undefined && Boolean((slave.raw_state ?? slave.state) & 0x10);
   const canSwitch = knownState === 1 && !mapping && !alError;
-  const notice = stateError || (alError ? `AL 状态码 ${hex(slave.al_status)}，请到概览查看原因并清除错误`
+  const notice = stateError || (alError ? slave.al_status ? `${alStatusInfo(slave.al_status).name}（${hex(slave.al_status)}）` : "AL 状态错误，从站未说明原因"
     : knownState === 1 || knownState === 3 ? `当前为 ${stateLabel(knownState)}，切换到 ${mapping ? "OP 后显示在线值" : "PREOP 后才能读取映射"}`
     : !inCycle && (knownState === 2 || knownState === 4) ? (mapping && "切换到 OP 后显示在线值")
     : !inCycle ? "从站未在周期通信中"
@@ -208,6 +211,8 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navi
     : knownState === 4 && inputImage ? "当前为 SAFEOP，输入有效，输出可写入并在 OP 后生效"
     : knownState === 4 && !outputImage ? "切换到 OP 后显示在线值" : undefined);
 
+  // Without a mapping there is nothing to list, so the reason and the button take the place of the table.
+  const blank = !mapping && mappingState !== "writing";
   const outputBytes = output.match(/[\da-f]{2}/gi)?.length ?? 0;
   const parsedOutput = parseSdoString(output, "octets");
   const outputError = "error" in parsedOutput ? parsedOutput.error : outputBytes !== slave.output_size ? "长度不符" : "";
@@ -316,7 +321,7 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navi
       text: data !== undefined && mode ? formatSdoString(data, mode) : undefined,
       selected: entry === selected, onSelect: () => { assignment.setOpen(false); select(id); }, label: `写入 ${name}`, ciaIndex,
       currentMode: ciaIndex === undefined ? undefined : modes.get(entry.index - ciaIndex),
-      toggle: outputSection,
+      toggle: outputSection, followToggle: details,
       write: writable ? value => writeEntry(entry, value) : undefined,
     };
   }
@@ -391,13 +396,13 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navi
   };
   return <>
     <div className="coe-toolbar pdo-toolbar">
-      <Tabs className="register-view-tabs" value={view.category} onChange={(_, category) => filter(category, view.search)} aria-label="过程数据方向">
-        {["全部", "输入", "输出"].map(label => <Tab key={label} label={label} />)}
-      </Tabs>
       <TextField className="register-search" size="small" value={view.search} disabled={edit?.writing}
         onChange={event => filter(view.category, event.target.value)} placeholder="搜索名称或索引，例如 6041"
         inputProps={{ "aria-label": "搜索名称或索引" }}
         InputProps={{ startAdornment: searchIcon }} />
+      <Tabs className="register-view-tabs" value={view.category} onChange={(_, category) => filter(category, view.search)} aria-label="过程数据方向">
+        {["全部", "输入", "输出"].map(label => <Tab key={label} label={label} />)}
+      </Tabs>
       <Button className="curve-toggle" size="small" variant="outlined" aria-pressed={curveOpen}
         onClick={() => curveOpen ? curveStore.close() : curveStore.show(trace)}>曲线</Button>
       <span className="assignment-open" title={assignmentHint}>
@@ -405,15 +410,20 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navi
           onClick={() => { select(); assignment.setOpen(!assigning); }}>PDO 分配</Button>
       </span>
     </div>
-    {notice && <div className="process-notice coe-notice" data-warn={alError || (inCycle && inputInvalid)} data-preop={canSwitch}>
+    {notice && !blank && <div className="process-notice coe-notice" data-warn={alError || (inCycle && inputInvalid)} data-preop={canSwitch || alError}>
       {alError ? <ErrorIcon color="error" /> : inCycle && inputInvalid && <WarningIcon color="warning" />}{notice}
+      {alError && <Button size="small" variant="outlined" sx={{ ml: "auto", height: 28, fontSize: 12, flexShrink: 0 }} onClick={onOpenOverview}>打开概览</Button>}
       {canSwitch && <Button size="small" variant="outlined" disabled={busy} sx={{ ml: "auto", height: 28, fontSize: 12, flexShrink: 0 }}
         onClick={() => { setStateError(""); void requestState(2, setStateError, slave); }}>切换到 PREOP</Button>}
     </div>}
     <div className="data-workspace">
       <Card className="data-list" variant="outlined">
         <div ref={list} className="data-scroll">
-          <table className="data-table pdo-table" data-details={details}>
+          {blank ? <div className="pdo-empty">{notice || mappingMessage}
+            {alError && <Button size="small" variant="outlined" sx={{ display: "flex", mx: "auto", height: 28, fontSize: 12 }} onClick={onOpenOverview}>打开概览</Button>}
+            {canSwitch && <Button size="small" variant="outlined" disabled={busy} sx={{ display: "flex", mx: "auto", height: 28, fontSize: 12 }}
+              onClick={() => { setStateError(""); void requestState(2, setStateError, slave); }}>切换到 PREOP</Button>}
+          </div> : <table className="data-table pdo-table" data-details={details}>
             <colgroup><col style={{ width: 106 }} /><col /><col style={{ width: 276 }} />
               {!details && <><col style={{ width: 126 }} /><col style={{ width: 86 }} /><col style={{ width: 84 }} /></>}</colgroup>
             <thead><tr><th scope="col">索引</th><th scope="col">名称</th><th scope="col">在线值</th>
@@ -421,9 +431,9 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navi
             </tr></thead>
             {section(false, inputs)}{section(true, outputs)}
             {(mappingMessage || (query && !visible.length)) && <tbody><tr><td colSpan={columns} className="pdo-empty">{mappingMessage ?? "没有匹配的条目"}</td></tr></tbody>}
-          </table>
+          </table>}
         </div>
-        <footer className="data-footer"><span>{visible.length} 项</span>
+        <footer className="data-footer"><span>{!blank && `${visible.length} 项`}</span>
           <span>{inCycle ? `通信周期 ${period ? `${period / 1000} ms` : "—"}` : !running && "周期通信未运行"}</span></footer>
       </Card>
       <RegisterDetailsPanel open={!!selected || assigning} animate={animate}>{assigning
@@ -431,13 +441,13 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navi
         : selected && <ValueEditor key={pdoId(selected)} {...editor(selected)} details={{
         name: selected.name || "—", address: entryIndex(selected), close: () => select(),
         meta: `${selected.data_type || "—"} · ${selected.bit_length} 位 · ${selected.direction === "rx" ? "输出" : "输入"}`,
+        watch: trace && <button className="value-action" disabled={full} title={full ? "最多 4 个变量" : undefined}
+          onClick={() => inCurve ? curveStore.remove(trace) : curveStore.show(trace)}>{inCurve ? "移出曲线" : "加入曲线"}</button>,
         children: <>
           <ImagePosition entry={selected} image={selected.direction === "rx" ? outputImage : inputImage} />
-          {(coeTarget || trace) && <div className="data-links curve-links">
+          {coeTarget && <div className="data-links">
             {coeTarget && <button disabled={edit?.writing}
               onClick={() => onJump(`${selected.index}:${selected.subindex}`, selected.index)}>在 CoE 中查看</button>}
-            {trace && <button disabled={full} title={full ? "最多 4 个变量" : undefined}
-              onClick={() => inCurve ? curveStore.remove(trace) : curveStore.show(trace)}>{inCurve ? "移出曲线" : "加入曲线"}</button>}
           </div>}
         </>,
       }} />}</RegisterDetailsPanel>

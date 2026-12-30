@@ -1390,7 +1390,7 @@ export default function App() {
       const entry = pdoMappings[mappingKey];
       const version = entry?.version ?? 0;
       return <ProcessDataPage key={mappingKey} {...props} status={status} actionsHost={actionsHost} onExported={showExported}
-        busy={busy || stateRequestBusy} requestState={requestSlaveState}
+        busy={busy || stateRequestBusy} requestState={requestSlaveState} onOpenOverview={() => navigate("overview")}
         onAssign={async changes => {
           if (!slave) return;
           mappingChange(mappingKey, "pending");
@@ -1423,7 +1423,7 @@ export default function App() {
     if (page === "coe") {
       const cacheKey = `${status.host_generation}:${status.session_id}:${slave?.position}`;
       const mapping = pdoMappings[cacheKey];
-      return <CoePage key={`${cacheKey}:${selectedSlaveKey}`} {...props} busy={busy || stateRequestBusy} requestState={requestSlaveState} scanning={scanning} notify={setMessage} actionsHost={actionsHost} cacheKey={cacheKey}
+      return <CoePage key={`${cacheKey}:${selectedSlaveKey}`} {...props} busy={busy || stateRequestBusy} requestState={requestSlaveState} onRefreshStates={() => void run(refreshStates)} scanning={scanning} notify={setMessage} actionsHost={actionsHost} cacheKey={cacheKey}
         memory={dataViews.current} mapping={!mapping?.writing && typeof mapping?.value === "object" ? mapping.value : undefined}
         onJump={id => {
           const key = `process:${cacheKey}`;
@@ -1438,7 +1438,7 @@ export default function App() {
         busy={busy || stateRequestBusy} cycleRunning={status.cycle_running} deviceOperationsBlocked={updating || !status.connected} sessionContext={`${status.host_generation}:${status.session_id}`} />;
     }
     return <EepromPage key={eepromReadCacheKey} {...props} status={status} progress={progress} setProgress={setProgress} readResult={eeprom} configurationChanged={Boolean(slave?.eeprom_written && !slave.eeprom_prefix)} setReadResult={setSelectedEepromReadResult} operationResult={eepromResult && eepromResult.position === slave?.position ? eepromResult.result : undefined} onOperationResult={showEepromResult} initialSelection={eepromDetailSelection} onInitialSelectionConsumed={consumeEepromDetailSelection} autoResetEsc={eepromAutoReset} onAutoResetChange={changeEepromAutoReset} fileDropEnabled={!quickFlashOpen} deviceOperationsBlocked={updating} requestState={requestSlaveState} stateRequestBlocked={busy || stateRequestBusy} />;
-  }, [page, syncInvalid, actionsHost, pdoMappings, storePdoMapping, mappingChange, coeCache, updateCoeCache, changeRegisterProfile, registerProfile, offlineRegisterProfile, selectedSlaveKey, selectedPosition, slave, status, progress, mappingRevision, navigate, eepromExclusive, run, reportRegisterError, scanning, setMessage, busy, stateRequestBusy, requestSlaveState, updating, alLanguage, opCyclePeriodMs, eepromAutoReset, changeEepromAutoReset, quickFlashOpen, eeprom, eepromResult, showEepromResult, eepromReadCacheKey, eepromDetailSelection, setSelectedEepromReadResult, consumeEepromDetailSelection, busSession, busMonitoring, topology, topologyError, portConnections, branchLevels, adapterName, openBusSlave, clearBusCounters, clearFrameStats, refreshTopology]);
+  }, [page, syncInvalid, actionsHost, pdoMappings, storePdoMapping, mappingChange, coeCache, updateCoeCache, changeRegisterProfile, registerProfile, offlineRegisterProfile, selectedSlaveKey, selectedPosition, slave, status, progress, mappingRevision, navigate, eepromExclusive, run, reportRegisterError, scanning, setMessage, busy, stateRequestBusy, requestSlaveState, updating, alLanguage, opCyclePeriodMs, eepromAutoReset, changeEepromAutoReset, quickFlashOpen, eeprom, eepromResult, showEepromResult, eepromReadCacheKey, eepromDetailSelection, setSelectedEepromReadResult, consumeEepromDetailSelection, busSession, busMonitoring, topology, topologyError, portConnections, branchLevels, adapterName, openBusSlave, clearBusCounters, clearFrameStats, refreshTopology, refreshStates]);
 
   // Like TwinCAT's ESI cache lookup: vendor and product code must match; the same revision is preferred.
   const slaveIcon = (item: SlaveInfo) => {

@@ -3,14 +3,14 @@ import { createPortal } from "react-dom";
 import {
   Accordion, AccordionDetails, AccordionSummary, Alert, Box, Button, Card,
   CircularProgress, Collapse, Dialog, DialogActions, DialogContent, DialogTitle, Divider,
-  FormControl, IconButton, Menu, MenuItem, Select, Stack,
+  FormControl, IconButton, MenuItem, Select, Stack,
   Link, Tab, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Tabs,
   TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography,
 } from "@mui/material";
 import { createTheme, ThemeProvider, useTheme } from "@mui/material/styles";
 import {
-  CheckIcon, ChevronRightIcon, CloseIcon, CopyIcon, ChevronDownIcon, MoreIcon,
-  ListAddIcon, ListRemoveIcon, RefreshIcon, StarIcon, StarFilledIcon,
+  CheckIcon, ChevronRightIcon, CloseIcon, CopyIcon, ChevronDownIcon,
+  ListRemoveIcon, RefreshIcon, StarIcon, StarFilledIcon,
 } from "./lineIcons";
 import { BridgeRequestError, bridgeRequest } from "./api";
 import { escResetText } from "./bridgeHistory";
@@ -32,13 +32,13 @@ import {
 type Run = <T>(operation: () => Promise<T>, success?: string) => Promise<T | undefined>;
 type CatalogView = "common" | "all" | "favorites";
 type RegisterTab = CatalogView | "monitor";
-interface RegisterView { view: CatalogView; watch: "off" | "paused" | "running" }
+interface RegisterView { view: CatalogView; watch: "off" | "idle" | "paused" | "running" }
 
 // Keep the last catalog tab while monitoring, and require an explicit start on every visit.
 export function registerView(state: RegisterView, action: RegisterTab | "start" | "pause"): RegisterView {
-  if (action === "monitor") return { view: state.view, watch: "paused" };
+  if (action === "monitor") return { view: state.view, watch: "idle" };
   if (action === "start" || action === "pause") {
-    return state.watch === "off" ? state : { ...state, watch: action === "start" ? "running" : "paused" };
+    return state.watch === "off" ? state : { ...state, watch: action === "start" ? "running" : state.watch === "running" ? "paused" : state.watch };
   }
   return { view: action, watch: "off" };
 }
@@ -426,7 +426,6 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
   const [watchConfirm, setWatchConfirm] = useState<RegisterDefinition>();
   // Separate from its register, so the text stays while the dialog fades out.
   const [watchConfirmOpen, setWatchConfirmOpen] = useState(false);
-  const [moreAnchor, setMoreAnchor] = useState<HTMLElement | null>(null);
   const [rawOpen, setRawOpen] = useState(false);
   const [rawAddress, setRawAddress] = useState("0x0000");
   const [rawSize, setRawSize] = useState(1);
@@ -434,6 +433,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
   const [rawWriteInput, setRawWriteInput] = useState("");
   const [rawWriteWkc, setRawWriteWkc] = useState<number | null>();
   const [rawReadWkc, setRawReadWkc] = useState<number | null>();
+  const clearRaw = () => { setRawWriteInput(""); setRawResult(undefined); setRawError(""); setRawWriteWkc(undefined); setRawReadWkc(undefined); };
   const [rawResult, setRawResult] = useState<RegisterValue>();
   const [rawError, setRawError] = useState("");
   const [writeContext, setWriteContext] = useState<WriteContext>();
@@ -509,6 +509,8 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
   useEffect(() => {
     let active = true;
     if (cachedSession !== sessionContext) { snapshots.clear(); navigation.clear(); cachedSession = sessionContext; }
+    // Another model of the same slave is read again when it is chosen, not shown from an earlier read.
+    for (const key of snapshots.keys()) if (key !== context && key.startsWith(`${sessionContext}:${identity}:`)) snapshots.delete(key);
     const saved = snapshots.get(context);
     cache.current = new Map(); resolvedDefinitions.current = saved?.details ?? new Map();
     catalogVersion.current = saved?.catalogVersion ?? ""; queue.current = []; queued.current.clear(); attempted.current.clear();
@@ -520,7 +522,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
     setChanges({}); setSnapshotInfo(saved?.snapshot); setReadbackKeys(new Set());
     setReading(false);
     setPageError(""); setDetailError(""); setManualOpen(false); setWriteContext(undefined); setWatchConfirmOpen(false);
-    setRawOpen(false); setRawResult(undefined); setRawError(""); setRawWriteInput(""); setRawWriteWkc(undefined); setRawReadWkc(undefined); setResetConfirm(false); changeView(view);
+    setRawOpen(false); clearRaw(); setResetConfirm(false); changeView(view);
     setCatalogLoading(true);
     bridgeRequest<RegisterCatalog>("register_catalog", { position: slave?.position, profile: registerProfile, catalog_version: catalogVersion.current })
       .then((data) => { if (active) acceptCatalog(data.catalog, data.catalog_version); })
@@ -661,7 +663,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
   const resetBlocked = detailBlocked || cycleRunning;
   const rawReadBlocked = accessBlocked || !rawValid;
   const rawWriteBlocked = rawReadBlocked || !rawWriteBytes;
-  const rawHint = deviceOperationsBlocked ? "当前不可操作从站" : writing ? "正在写入" : reading ? "正在读取" : !rawWriteInput && rawValid ? "请输入写入值" : "";
+  const rawHint = deviceOperationsBlocked ? "当前不可操作从站" : writing ? "正在写入" : reading ? "正在读取" : "";
   const writable = Boolean(selected?.direct_write_allowed && selected.access !== "RO");
   const editorVisible = Boolean(selected && (offline || writable) && !rawOpen);
   const fieldEditing = editorVisible && selected?.access !== "WAC" && Boolean(selected && registerWidth(selected) <= 8);
@@ -1099,7 +1101,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
 
   /** Edit catalog registers with their documented write semantics. */
   const clearCounter = !offline && writeContext?.access === "WAC";
-  const renderEditorInput = () => <Stack spacing={0.75} useFlexGap sx={{ mb: clearCounter ? 1.5 : 0.75 }}>
+  const renderEditorInput = () => <Stack spacing={0.75} useFlexGap sx={{ mb: 1.75 }}>
     <Stack direction="row" alignItems="center" spacing={1}>
       {clearCounter ? <Typography fontSize={12} color="text.secondary" sx={{ flex: 1 }}>写入后清零此计数器</Typography> : <>
         <TextField fullWidth className="label-left" size="small" label={offline ? "解析值" : writeContext?.access === "W1C" ? "清除位掩码" : writeContext?.access === "W1S" ? "置位掩码" : undefined} value={writeInput}
@@ -1175,6 +1177,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
     }
   }, []);
 
+  const selectedPinned = pinned.some(item => definitionKey(item) === selectedKey);
   const selectTab = (next: RegisterTab) => {
     if (writing || (monitor && next === "monitor")) return;
     if (next !== "monitor" && next !== view) {
@@ -1182,6 +1185,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
       setGroup("");
       scrollPosition.current = 0;
     }
+    if (next === "monitor" && selected && !selectedPinned) closeDetails();
     setMonitorQuery("");
     changeView(next);
   };
@@ -1192,10 +1196,6 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
       <Button size="small" variant="outlined" disabled={writing} onClick={() => { setRawOpen(true); changeView("pause"); }}>原始地址访问</Button>
     </>, actionsHost)}
     <div className="coe-toolbar">
-      <Tabs className="register-view-tabs" data-offline={offline} value={monitor ? "monitor" : view} onChange={(_, next: RegisterTab) => selectTab(next)} aria-label="寄存器列表范围">
-        <Tab value="common" label="常用" disabled={writing} /><Tab value="all" label="全部" disabled={writing} /><Tab value="favorites" label="收藏" disabled={writing} />
-        {!offline && <Tab value="monitor" label={pinned.length ? `监视 ${pinned.length}` : "监视"} disabled={writing} />}
-      </Tabs>
       <TextField className="register-search" size="small" placeholder="搜索名称、地址或地址范围" inputProps={{ "aria-label": "搜索寄存器" }} value={monitor ? monitorQuery : query} disabled={writing}
         onChange={(event) => {
           if (monitor) setMonitorQuery(event.target.value);
@@ -1203,6 +1203,10 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
           closeDetails();
         }}
         InputProps={{ startAdornment: searchIcon }} />
+      <Tabs className="register-view-tabs" data-offline={offline} value={monitor ? "monitor" : view} onChange={(_, next: RegisterTab) => selectTab(next)} aria-label="寄存器列表范围">
+        <Tab value="common" label="常用" disabled={writing} /><Tab value="all" label="全部" disabled={writing} /><Tab value="favorites" label="收藏" disabled={writing} />
+        {!offline && <Tab value="monitor" label={pinned.length ? `监视 ${pinned.length}` : "监视"} disabled={writing} />}
+      </Tabs>
       {!monitor && view === "all" && <FormControl size="small" sx={{ width: 108, flexShrink: 0 }}><Select value={group} displayEmpty disabled={writing} inputProps={{ "aria-label": "功能分组" }} onChange={(event) => { setGroup(event.target.value); closeDetails(); }} sx={{ fontSize: 12, height: 30 }} MenuProps={{ slotProps: { paper: { sx: { "& .MuiMenuItem-root": { fontSize: 12, minHeight: 30, py: 0.5 }, "& .MuiList-root": { py: 0.5 } } } } }}><MenuItem value="">全部功能</MenuItem>{groups.map((item) => <MenuItem key={item} value={item}>{groupLabels[item] ?? item}</MenuItem>)}</Select></FormControl>}
       {offline && <FormControl size="small" sx={{ width: 112, flexShrink: 0 }}><Select value={registerProfile} inputProps={{ "aria-label": "ESC 型号" }} onChange={event => onOfflineProfileChange(event.target.value)} sx={{ height: 30, fontSize: 12 }}>
         {registerProfiles.map(profile => <MenuItem key={profile} value={profile}>{profile}</MenuItem>)}
@@ -1213,9 +1217,13 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
             setPageError("");
             changeView(watching ? "pause" : "start");
           }}>{watching ? "暂停监视" : "开始监视"}</Button>
-          <FormControl size="small" sx={{ width: 102 }}><Select inputProps={{ "aria-label": "刷新周期" }} value={intervalMs} onChange={(event) => setIntervalMs(Number(event.target.value))} sx={{ fontSize: 12 }}>{[500, 1000, 2000, 5000].map((value) => <MenuItem key={value} value={value}>{value / 1000} 秒</MenuItem>)}</Select></FormControl>
+          <FormControl size="small" sx={{ width: 84 }}><Select inputProps={{ "aria-label": "刷新周期" }} value={intervalMs} onChange={(event) => setIntervalMs(Number(event.target.value))} sx={{ fontSize: 12 }}>{[500, 1000, 2000, 5000].map((value) => <MenuItem key={value} value={value}>{value / 1000} 秒</MenuItem>)}</Select></FormControl>
         </>}
-        <IconButton size="small" aria-label="更多操作" disabled={writing} onClick={(event) => setMoreAnchor(event.currentTarget)}><MoreIcon sx={{ fontSize: 21 }} /></IconButton>
+        {monitor && <Button size="small" variant="outlined" disabled={writing || !pinned.length} onClick={() => { setPinned([]); changeView("pause"); }}>清空</Button>}
+        {!monitor && view === "all" && <Button size="small" variant="outlined" aria-pressed={showReservedAddresses} disabled={writing} onClick={() => setShowReservedAddresses(!showReservedAddresses)}>保留地址</Button>}
+        <ToggleButtonGroup size="small" exclusive value={format} onChange={(_, next: ValueFormat | null) => { if (next) setFormat(next); }} aria-label="值显示格式">
+          <ToggleButton value="hex">HEX</ToggleButton><ToggleButton value="decimal">DEC</ToggleButton>
+        </ToggleButtonGroup>
       </div>
     </div>
     <Box className="data-workspace">
@@ -1228,8 +1236,8 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
           onSelect={selectRow} onFavorite={favoriteRow} />
         <footer className="data-footer">
           <span>{displayed.length} 项</span>
-          {!offline && <Typography fontSize={11} color="text.secondary" className={pageError && "failed-text"} title={pageError}>
-            {monitor && (watching ? "监视中 · " : "监视已暂停 · ")}
+          {!offline && (!monitor || pinned.length > 0 || pageError) && <Typography fontSize={11} color="text.secondary" className={pageError && "failed-text"} title={pageError}>
+            {watch === "running" ? "监视中 · " : watch === "paused" ? "监视已暂停 · " : ""}
             {reading ? "正在读取…" : snapshotInfo ? `${snapshotInfo.cancelled ? "读取已取消 · " : ""}${new Date(snapshotInfo.timestamp * 1000).toLocaleTimeString("zh-CN", { hour12: false })} · ${snapshotInfo.duration_ms.toFixed(1)} ms` : "尚未读取"}
           </Typography>}
         </footer>
@@ -1246,7 +1254,10 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
           {!offline && <Box className="register-value-well">
             <div className="data-value-actions">
               <Box sx={{ flex: 1 }}>{errors[selectedKey] ? "上次读取值" : "当前值"}</Box>
-              <Tooltip title="加入监视"><span><IconButton size="small" aria-label="加入监视" disabled={writing || !canRead(selected) || Boolean(detailError)} onClick={() => pinned.some((item) => definitionKey(item) === selectedKey) ? selectTab("monitor") : addWatch(selected)}><ListAddIcon /></IconButton></span></Tooltip>
+              <button className="value-action" disabled={writing || !canRead(selected) || Boolean(detailError)} onClick={() => {
+                if (!selectedPinned) addWatch(selected);
+                else { favoriteRow(selected, true, false); if (monitor) closeDetails(); }
+              }}>{selectedPinned ? "移出监视" : "加入监视"}</button>
               <Tooltip title={detailHint || readHint(selected) || "刷新此寄存器"}><span><IconButton size="small" aria-label="刷新此寄存器" disabled={detailBlocked || !canRead(selected) || Boolean(detailError)} onClick={() => { changeView("pause"); setWriteError(""); setWriteMessage(""); enqueueReads([selected]); }}><RefreshIcon /></IconButton></span></Tooltip>
               <Tooltip title={copied ? "已复制" : "复制值"}><span><IconButton size="small" aria-label="复制寄存器值" disabled={!selectedValue} onClick={() => void copyValue()}>{copied ? <CheckIcon className="register-copy-confirmed" color="success" /> : <CopyIcon />}</IconButton></span></Tooltip>
             </div>
@@ -1340,18 +1351,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
         </Box>
       </Card>}</RegisterDetailsPanel>
     </Box>
-    <Menu anchorEl={moreAnchor} open={Boolean(moreAnchor)} onClose={() => setMoreAnchor(null)} slotProps={{ paper: { sx: { minWidth: 190 } } }}>
-      {/* Keep list presentation controls alongside the optional reserved-address view. */}
-      <Box sx={{ px: 1.25, py: 0.75 }}><Stack direction="row" alignItems="center" justifyContent="space-between" spacing={2}>
-        <Typography fontSize={12} color="text.secondary">显示格式</Typography>
-        <ToggleButtonGroup size="small" exclusive value={format} onChange={(_, next: ValueFormat | null) => { if (next) setFormat(next); }} aria-label="值显示格式">
-          <ToggleButton value="hex">HEX</ToggleButton><ToggleButton value="decimal">DEC</ToggleButton>
-        </ToggleButtonGroup>
-      </Stack></Box><Divider />
-      {monitor && <MenuItem disabled={!pinned.length} onClick={() => { setPinned([]); changeView("pause"); setMoreAnchor(null); }}>清空监视列表</MenuItem>}
-      {!monitor && <MenuItem onClick={() => { setShowReservedAddresses(!showReservedAddresses); setMoreAnchor(null); }}>{showReservedAddresses ? "隐藏保留地址" : "显示保留地址"}</MenuItem>}
-    </Menu>
-    <Dialog open={rawOpen} aria-labelledby="raw-register-title" onClose={() => { if (!controlsBlocked) setRawOpen(false); }} fullWidth maxWidth="sm" slotProps={{ paper: { sx: { maxWidth: 540, borderRadius: 1.5 } } }}>
+    <Dialog open={rawOpen} aria-labelledby="raw-register-title" onClose={() => { if (!controlsBlocked) setRawOpen(false); }} fullWidth maxWidth="sm" slotProps={{ paper: { sx: { maxWidth: 540, borderRadius: 1.5 } }, transition: { onExited: clearRaw } }}>
       <DialogTitle id="raw-register-header" sx={{ px: 2.5, pt: 2, pb: 1.5 }}><Stack direction="row" alignItems="center" justifyContent="space-between" spacing={2}>
         <Typography id="raw-register-title" component="span" fontSize={15} fontWeight={600}>原始地址访问{slave && ` · 从站 ${slave.position}`}</Typography>
         <Stack direction="row" alignItems="center" spacing={1}>
@@ -1365,14 +1365,14 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
         <Stack direction="row" useFlexGap spacing={1} alignItems="flex-start">
           <TextField className="label-left" label="地址（HEX）" size="small" value={rawAddress} disabled={controlsBlocked} error={rawNumericAddress === undefined}
             slotProps={{ input: { endAdornment: rawNumericAddress === undefined && <span className="field-error">请输入 0000–FFFF</span> } }}
-            onChange={(event) => { setRawAddress(event.target.value); setRawWriteInput(""); setRawResult(undefined); setRawError(""); setRawWriteWkc(undefined); setRawReadWkc(undefined); }}
+            onChange={(event) => { setRawAddress(event.target.value); clearRaw(); }}
             onKeyDown={(event) => { if (event.key === "Enter") void readRaw(); }} inputProps={{ className: "mono" }} sx={{ flex: 1 }} />
           <TextField className="label-left" label="长度（B）" size="small" type="number" value={rawSize || ""} disabled={controlsBlocked} error={Boolean(rawSizeError)}
             slotProps={{ input: { endAdornment: rawSizeError && <span className="field-error" title="须为 1–256 B，地址不能越界">{rawSizeError}</span> } }}
-            onChange={(event) => { setRawSize(Number(event.target.value)); setRawWriteInput(""); setRawResult(undefined); setRawError(""); setRawWriteWkc(undefined); setRawReadWkc(undefined); }} inputProps={{ min: 1, max: 256, step: 1 }} sx={{ width: 164, "& .MuiInputBase-adornedEnd": { pr: 0.75 }, "& input": { pr: 0.5 } }} />
+            onChange={(event) => { setRawSize(Number(event.target.value)); clearRaw(); }} inputProps={{ min: 1, max: 256, step: 1 }} sx={{ width: 164, "& .MuiInputBase-adornedEnd": { pr: 0.75 }, "& input": { pr: 0.5 } }} />
         </Stack>
         <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={1} sx={{ minHeight: 28 }}>
-          <Typography noWrap fontSize={11} color="text.secondary" title={rawEffect}>{rawLabel}{rawEffect && <Box component="span" sx={{ color: "var(--bc-warn)" }}> · {rawEffect}</Box>}</Typography>
+          <Typography noWrap fontSize={13} title={rawEffect}><Box component="span" sx={{ display: "inline-block", width: 82, fontSize: 12, color: "text.secondary" }}>寄存器</Box>{rawLabel}{rawEffect && <Box component="span" sx={{ color: "var(--bc-warn)" }}> · {rawEffect}</Box>}</Typography>
           {rawDefinition && <button type="button" className="data-link raw-register-link" disabled={controlsBlocked} onClick={() => {
             setRawOpen(false); changeView("all"); setGroup(referenceGroups.includes(functionGroup(rawDefinition)) ? functionGroup(rawDefinition) : ""); setQuery(hex(rawDefinition.address));
             if (rawDefinition.is_reserved) setShowReservedAddresses(true);
@@ -1396,8 +1396,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
           {rawWriteBytes && <Typography fontSize={11} color={rawReadback ? "var(--bc-ink-2)" : "text.secondary"} className={rawReadback ? undefined : "mono"} sx={{ gridArea: "1 / 1", overflowWrap: "anywhere", maxHeight: 64, overflowY: "auto", visibility: rawError || rawHint ? "hidden" : "visible" }}>{rawReadback || `发送字节：${rawWriteBytes.match(/../g)!.join(" ")}`}</Typography>}
           {(rawError || rawHint) && <Typography noWrap role={rawError ? "alert" : undefined} title={rawError} fontSize={11} color={rawError ? "error.main" : "text.secondary"} sx={{ gridArea: "1 / 1" }}>{rawError || rawHint}</Typography>}
         </Box>
-        <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1} sx={{ pt: 1.25, borderTop: 1, borderColor: "divider" }}>
-          <Typography fontSize={11} color="text.secondary">地址框按 Enter 读取，写入框按 Enter 写入并回读</Typography>
+        <Stack direction="row" justifyContent="flex-end" alignItems="center" spacing={1} sx={{ "&:empty": { display: "none" } }}>
           {(rawWriteWkc !== undefined || rawReadWkc !== undefined) && <Typography fontSize={11} color="text.secondary" className="mono">{rawWriteWkc !== undefined ? `写入 WKC：${rawWriteWkc ?? "—"} · ` : ""}读取 WKC：{rawReadWkc ?? "—"}</Typography>}
         </Stack>
       </Stack></DialogContent>
