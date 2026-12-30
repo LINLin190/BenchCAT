@@ -1532,7 +1532,7 @@ export default function App() {
             <Select size="small" fullWidth displayEmpty title={adapterName} inputProps={{ "aria-label": "网卡" }} renderValue={() => shortAdapterName(adapterName)} value={adapter} disabled={adaptersLoading || eepromExclusive || busy} onChange={(event) => selectAdapter(event.target.value)}>
               {adapters.map((item) => <MenuItem value={item.name} key={item.name}>{item.description || item.name}</MenuItem>)}
             </Select>
-            <Button fullWidth variant="contained" disabled={eepromExclusive || busy || adaptersLoading || !adapter} onClick={() => connect(adapter)}>连接</Button>
+            <Button fullWidth variant="outlined" disabled={eepromExclusive || busy || adaptersLoading || !adapter} onClick={() => connect(adapter)}>连接</Button>
           </> : adapterLoadError && <Button fullWidth variant="outlined" disabled={adaptersLoading || eepromExclusive || busy} onClick={() => reloadAdaptersRef.current()}>重新加载网卡</Button>}
         </>}
       </div>

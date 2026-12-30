@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type Dispatch, type KeyboardEvent, type ReactNode, type RefObject, type SetStateAction } from "react";
-import { Button, Card, CircularProgress, IconButton, Paper, Popper } from "@mui/material";
-import { CheckIcon, CloseIcon, CopyIcon, RefreshIcon } from "./lineIcons";
+import { Button, Card, CircularProgress, Collapse, IconButton, Paper, Popper } from "@mui/material";
+import { CheckIcon, ChevronDownIcon, CloseIcon, CopyIcon, RefreshIcon } from "./lineIcons";
 import { tokens } from "./theme";
 import { cia402BitNames, cia402Description, cia402Modes } from "./cia402";
 import { entryHex, formatEntryValue, integerKind, parseDraft, parseSdoString, type StringMode, type ValueSpec } from "./valueCodec";
@@ -64,6 +64,7 @@ export function ValueEditor({ id, edit, setEdit, spec, mode, raw, data, text, re
   const input = useRef<HTMLInputElement>(null);
   const [success, setSuccess] = useState(false);
   const [copy, setCopy] = useState("");
+  const [bitsOpen, setBitsOpen] = useState(false);
   useEffect(() => {
     if (!success) return;
     const timer = setTimeout(() => setSuccess(false), 1500);
@@ -293,14 +294,14 @@ export function ValueEditor({ id, edit, setEdit, spec, mode, raw, data, text, re
             : on === undefined ? "—" : Number(on)}</td></tr>;
         })}</tbody></table>
       </>}
-      {bitGrid && <>
-        <h4>位<small>点选后点写入</small></h4>
+      {bitGrid && <Button size="small" className="value-bits-toggle" aria-expanded={bitsOpen} endIcon={<ChevronDownIcon />} onClick={() => setBitsOpen(!bitsOpen)}>按位修改</Button>}
+      {bitGrid && <Collapse in={bitsOpen} unmountOnExit>
         <div className="image-bits value-bit-grid mono">{Array.from({ length: bits }, (_, i) => bits - 1 - i).map(bit => {
           const on = draftRaw === undefined ? undefined : Boolean(draftRaw & (1n << BigInt(bit)));
           return <button type="button" key={bit} data-on={on} aria-pressed={on} aria-label={`第 ${bit} 位`} disabled={blocked || on === undefined}
             onClick={() => change(bitDraft(draftRaw!, bit, spec, draft))}><small>{bit}</small>{on === undefined ? "—" : Number(on)}</button>;
         })}</div>
-      </>}
+      </Collapse>}
       {(ciaIndex === 0x6060 || ciaIndex === 0x6061) && <>
         <h4>运行模式{write && <small>选择后点写入</small>}</h4><div className="value-mode-list">{cia402Modes.map(item => <button type="button" key={item.value}
           aria-pressed={(write ? draftRaw : raw) === BigInt(item.value)} disabled={blocked}

@@ -12,10 +12,10 @@ const ISSUES_URL = `${PROJECT_URL}/issues`;
 const features = [
   [lineIcons.bus, "总线", "拓扑、链路和错误计数"],
   [lineIcons.overview, "概览", "状态切换和硬件信息"],
-  [lineIcons.registers, "寄存器", "读写、监视和参考手册"],
+  [lineIcons.registers, "寄存器", "读写、收藏和参考手册"],
   [lineIcons.eeprom, "EEPROM", "读取、对照和烧录"],
   [lineIcons.process, "过程数据", "在线值和 PDO 分配"],
-  [lineIcons.coe, "CoE", "对象字典读写和监视"],
+  [lineIcons.coe, "CoE", "对象字典读写和收藏"],
 ] as const;
 
 interface Props {
@@ -53,7 +53,7 @@ export function SettingsDialog({ onClose, alLanguage, onLanguageChange, opCycleP
     : updating ? ["busy", `正在更新到 v${availableVersion}`]
     : updateState === "error" ? ["err", `v${availableVersion} 更新失败`] : ["new", `有新版本 v${availableVersion}`];
   return <Dialog open={open} onClose={close} fullWidth maxWidth="sm" aria-labelledby="settings-title" slotProps={{ paper: { sx: { height: 500 } }, transition: { onExited: onClose } }}>
-    <DialogTitle component="div" sx={{ display: "flex", alignItems: "center", height: 56, py: 0, fontSize: 16 }}>
+    <DialogTitle component="div" sx={{ display: "flex", alignItems: "center", height: 52, py: 0 }}>
       <span id="settings-title">设置</span>
       <Tabs value={settingsTab} onChange={(_, value) => setSettingsTab(value)} aria-label="设置页面" sx={{ ml: 2.5, mr: "auto", "& .MuiTab-root": { width: 68 } }}>
         <Tab label="通用" />

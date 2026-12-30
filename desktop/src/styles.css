@@ -74,7 +74,7 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .app-sidebar > .slave-list { flex: 1 1 0; min-height: 0; overflow: hidden auto; scrollbar-width: thin; }
 /* Fourteen compact rows fit the default window without scrolling. */
 .slave-list[data-compact="true"] .slave-item.MuiListItemButton-root { height: 28px; }
-.slave-item-position { width: 18px; flex-shrink: 0; text-align: center; font-size: 12px; font-weight: 400; color: var(--rail-ink-3); }
+.slave-item-position { width: 18px; flex-shrink: 0; text-align: right; padding-right: 3px; font-size: 12px; font-weight: 400; color: var(--rail-ink-3); }
 .slave-item .esi-icon { display: grid; place-items: center; box-sizing: border-box; width: 20px; height: 20px; padding: 2px; border: 1px solid var(--bc-line); border-radius: 5px; background: var(--bc-surface); object-fit: contain; }
 .slave-item .esi-icon-empty .line-icon { width: 12px; height: 12px; color: inherit; }
 /* The slave being programmed stays readable while the rest of the list is disabled. */
@@ -300,7 +300,7 @@ main:has(+ .message-history[data-open="true"]) .empty-state { min-height: calc(1
 .ov-eeprom-details { display: grid; gap: 16px; }
 .ov-disclosure.MuiButton-root { min-height: 26px; padding: 2px 6px; margin-left: -6px; font-weight: 600; font-size: 12.5px; color: var(--bc-ink); }
 .ov-disclosure.MuiButton-root:hover { background: var(--bc-selected); }
-:is(.ov-disclosure, .process-byte-toggle, .message-details-toggle, .register-bit-name button) .MuiSvgIcon-root { transition: transform 240ms ease; }
+:is(.ov-disclosure, .value-bits-toggle, .process-byte-toggle, .message-details-toggle, .register-bit-name button) .MuiSvgIcon-root { transition: transform 240ms ease; }
 .ov-disclosure[aria-expanded="true"] .MuiSvgIcon-root { transform: rotate(180deg); }
 /* Label beside a text field instead of on its border. An error goes into the field as an end adornment (.field-error),
    so neither the field nor the row changes size. */
@@ -635,7 +635,7 @@ main:has(+ .message-history[data-open="true"]) .empty-state { min-height: calc(1
 .data-write { display: flex; gap: 8px; height: 30px; margin-top: 12px; }
 .data-write + .coe-read-failed { margin-top: 5px; }
 .data-write label { flex: 1; min-width: 0; display: flex; align-items: center; border: 1px solid var(--bc-line-strong); border-radius: 8px; padding: 0 10px; gap: 6px; }
-.data-write label:focus-within { border-color: var(--bc-accent); }
+.data-write label:focus-within { border-color: var(--bc-accent); box-shadow: 0 0 0 1px var(--bc-accent); }
 /* A long byte string wraps in the field and the button moves below it. */
 .data-write[data-long="true"] { height: auto; flex-wrap: wrap; justify-content: flex-end; }
 .data-write[data-long="true"] label { flex: 1 0 100%; padding-block: 5px; }
@@ -659,6 +659,10 @@ main:has(+ .message-history[data-open="true"]) .empty-state { min-height: calc(1
 .image-bits { display: grid; grid-template-columns: repeat(8, 1fr); margin-top: 8px; border: 1px solid var(--bc-line-soft); border-radius: 6px; overflow: hidden; text-align: center; font-size: 13px; }
 .image-bits div { padding: 3px 0 5px; }
 .image-bits div + div { border-left: 1px solid var(--bc-line-soft); }
+.value-bits-toggle.MuiButton-root { min-width: 0; margin-top: 8px; padding: 0; color: var(--bc-ink-2); font-size: 12px; font-weight: 400; }
+.value-bits-toggle.MuiButton-root:hover { background: none; color: var(--bc-ink); }
+.value-bits-toggle .MuiButton-endIcon { margin: 0 0 0 4px; }
+.value-bits-toggle[aria-expanded="true"] .MuiSvgIcon-root { transform: rotate(180deg); }
 .value-bit-grid button { padding: 3px 0 5px; border: 0; border-left: 1px solid var(--bc-line-soft); background: transparent; color: var(--bc-ink); font: inherit; cursor: pointer; }
 .value-bit-grid button:nth-child(8n + 1) { border-left: 0; }
 .value-bit-grid button:nth-child(n + 9) { border-top: 1px solid var(--bc-line-soft); }
@@ -706,11 +710,11 @@ main:has(.curve-dock[data-open="true"]) + .message-history .message-empty { padd
 .curve-label .MuiIconButton-root { position: absolute; right: 10px; top: 0; width: 22px; height: 22px; padding: 0; color: var(--bc-ink-4); }
 .curve-label .MuiSvgIcon-root { font-size: 14px; }
 .curve-row canvas { display: block; width: 100%; height: 100%; min-height: 0; background: linear-gradient(to right, var(--bc-line-soft) 1px, transparent 1px) 0 0 / 20% 100%; box-shadow: inset -1px 0 var(--bc-line-soft); }
-.curve-range { align-self: stretch; display: flex; flex-direction: column; justify-content: space-between; text-align: right; color: var(--bc-ink-4); padding: 3px 16px 3px 0; font-size: 10.5px; line-height: 15px; }
+.curve-range { align-self: stretch; display: flex; flex-direction: column; justify-content: space-between; text-align: right; color: var(--bc-ink-4); padding: 3px 16px 3px 0; font-size: 11.5px; line-height: 15px; }
 .curve-range span { overflow: hidden; text-overflow: ellipsis; }
 .curve-range:has(span:last-child:empty) { justify-content: center; }
 .curve-range span:empty { display: none; }
-.curve-axis { position: relative; height: 28px; margin: 0 var(--curve-right) 0 var(--curve-left); font-size: 10.5px; color: var(--bc-ink-3); }
+.curve-axis { position: relative; height: 28px; margin: 0 var(--curve-right) 0 var(--curve-left); font-size: 11.5px; color: var(--bc-ink-3); }
 .curve-axis::before { content: ""; position: absolute; left: calc(-1 * var(--curve-left)); right: calc(-1 * var(--curve-right)); border-top: 1px solid var(--bc-line-soft); }
 .curve-axis span { position: absolute; top: 6px; transform: translateX(-50%); white-space: nowrap; }
 .curve-axis span:first-child { transform: none; }
@@ -736,8 +740,8 @@ main:has(.curve-dock[data-open="true"]) + .message-history .message-empty { padd
 .assignment-body label:has(input:enabled):hover { background: var(--bc-hover); }
 .assignment-body label[data-on="true"], .assignment-body label[data-on="true"]:hover { background: var(--bc-selected); }
 .assignment-body input { accent-color: var(--bc-action); width: 14px; height: 14px; margin: 2px 0 0; }
-.assignment-title { display: flex; align-items: center; justify-content: space-between; font-size: 13px; line-height: 18px; font-weight: 500; }
-.assignment-used { font-size: 11px; font-weight: 400; color: var(--bc-ok); display: flex; align-items: center; gap: 5px; flex-shrink: 0; }
+.assignment-title { display: flex; align-items: center; justify-content: space-between; font-size: 13px; line-height: 18px; font-weight: 600; }
+.assignment-used { font-size: 12px; font-weight: 400; color: var(--bc-ink-2); display: flex; align-items: center; gap: 5px; flex-shrink: 0; }
 .assignment-used::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--bc-ok-led); }
 .assignment-name { display: inline-block; max-width: 100%; vertical-align: top; }
 .assignment-body > :last-child { border-bottom: 0; }
@@ -756,8 +760,8 @@ main:has(.curve-dock[data-open="true"]) + .message-history .message-empty { padd
 .assignment-foot { max-height: 50%; overflow: auto; scrollbar-width: thin; border-top: 1px solid var(--bc-line); padding: 12px 16px 16px; line-height: 18px; color: var(--bc-ink-3); }
 .assignment-diff { display: grid; grid-template-columns: 30px minmax(0, 1fr); row-gap: 3px; color: var(--bc-ink-2); }
 .assignment-message { margin-bottom: 8px; color: var(--bc-ink-2); }
-.assignment-message strong { display: block; font-weight: 600; color: var(--bc-warn); }
-.assignment-message[role="alert"] strong { color: var(--bc-err); }
+.assignment-message strong { display: block; font-weight: 600; color: var(--bc-ink); }
+.assignment-message .led { width: 7px; height: 7px; margin-right: 8px; vertical-align: 1px; }
 .assignment-message .data-link, .raw-register-link.data-link { margin: 0; }
 .raw-register-link:disabled { color: var(--bc-ink-4); cursor: default; text-decoration: none; }
 .assignment-actions { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
@@ -1007,7 +1011,12 @@ body:has(.curve-dock[data-open="true"]) .message-dock.MuiPaper-root[data-raised=
 .about-links { margin-top: 12px; }
 .about-links .MuiButton-root .MuiButton-endIcon > svg:first-child { font-size: 13px; }
 .about-foot { display: flex; justify-content: space-between; margin-top: auto; padding: 0 16px; color: var(--bc-ink-3); font-size: 12px; }
+
+/* Five slaves; the comparison below stays in view on longer buses. */
+.batch-scroll { max-height: 254px; overflow-y: auto; }
+.batch-scroll thead th { position: sticky; top: 0; z-index: 1; background: #fff; }
 .register-side-effects { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 14px; margin-top: 12px; font-size: 12.5px; }
 .register-side-effects small { display: block; margin-top: 2px; font-size: 12px; color: var(--bc-ink-3); }
 .ov-mapping-grid .data-number { text-align: right; }
 .ov-mapping-grid .data-number + td:not(.data-number), .ov-mapping-grid .data-number + th:not(.data-number) { padding-left: 28px; }
+:is(.value-action, .data-link, .bus-chevron, .coe-expand, .value-switch, .value-bit-grid button):focus-visible { outline: 2px solid var(--bc-accent); outline-offset: 2px; border-radius: 4px; }

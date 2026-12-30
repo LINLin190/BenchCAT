@@ -137,11 +137,11 @@ export const MessageHistoryPanel = memo(function MessageHistoryPanel({ messages,
       <div className="message-history-card">
         <div className="message-history-head">
           <Typography component="h2" id="message-history-title" className="panel-head-title">消息</Typography>
-          <div className="message-filter" role="group" aria-label="消息类型">
+          {entries.length > 0 && <div className="message-filter" role="group" aria-label="消息类型">
             {filters.map(([key, label]) => <Button key={key} aria-pressed={result === key} onClick={() => setResult(key)}>{label}<span data-tone={counts[key] ? key : undefined}>{counts[key]}</span></Button>)}
-          </div>
+          </div>}
           <DiagnosticExport collect={collect} onSaved={path => onExported("已导出诊断信息", path)} />
-          <Button className="message-clear" size="small" variant="outlined" aria-label="清空消息" disabled={!entries.length} onClick={() => { messageHistory.clear(); setCopyResult(undefined); showLatest(); }}>清空</Button>
+          {entries.length > 0 && <Button className="message-clear" size="small" variant="outlined" aria-label="清空消息" disabled={!entries.length} onClick={() => { messageHistory.clear(); setCopyResult(undefined); showLatest(); }}>清空</Button>}
           <Tooltip title="关闭"><IconButton aria-label="关闭消息" onClick={close} className="close-end" size="small"><CloseIcon fontSize="small" /></IconButton></Tooltip>
         </div>
         {!atLatest && newestEvent > seenEvent && <Button className="message-new" size="small" variant="contained" startIcon={<ArrowUpIcon />} onClick={showLatest}>有新消息</Button>}

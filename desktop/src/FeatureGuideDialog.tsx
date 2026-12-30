@@ -388,15 +388,14 @@ function QuickFlashModal({
 function OverviewContent() {
   return <g>
     {/* Top Status card */}
-    <rect x="304" y="106" width="644" height="112" rx="10" fill="var(--bc-surface)" stroke="var(--bc-line)" />
-    <text x="320" y="129" fontSize="12.5" fontWeight="600">从站 1 状态</text>
-    <path d="M320 177H932" stroke="var(--bc-line-soft)" />
+    <rect x="304" y="106" width="644" height="84" rx="10" fill="var(--bc-surface)" stroke="var(--bc-line)" />
+    <path d="M320 149H932" stroke="var(--bc-line-soft)" />
 
-    <path d="M746 151V169" stroke="var(--bc-line-soft)" />
-    <text x="320" y="164" fontSize="11" fill="var(--bc-ink-3)">AL 状态码</text>
-    <text className="guide-mono" x="380" y="164" fontSize="11.5">0x0000</text>
-    <text x="428" y="164" fontSize="11.5">· 无错误</text>
-    <text x="932" y="164" textAnchor="end" fontSize="10.5" fill="var(--bc-ink-3)">
+    <path d="M746 123V141" stroke="var(--bc-line-soft)" />
+    <text x="320" y="136" fontSize="11" fill="var(--bc-ink-3)">AL 状态码</text>
+    <text className="guide-mono" x="380" y="136" fontSize="11.5">0x0000</text>
+    <text x="428" y="136" fontSize="11.5">· 无错误</text>
+    <text x="932" y="136" textAnchor="end" fontSize="10.5" fill="var(--bc-ink-3)">
       <tspan>过程数据</tspan>
       <tspan dx="12">输入</tspan>
       <tspan dx="6" className="guide-mono" fontSize="11" fontWeight="600" fill="var(--bc-ink)">0 B</tspan>
@@ -405,23 +404,20 @@ function OverviewContent() {
       <tspan dx="6" className="guide-mono" fontSize="11" fontWeight="600" fill="var(--bc-ink)">0 B</tspan>
     </text>
 
-    <text x="320" y="200" fontSize="11" fill="var(--bc-ink-3)">状态请求</text>
-    <rect x="378" y="184" width="212" height="24" rx="6" fill="var(--bc-track)" />
-    <rect x="380" y="186" width="50" height="20" rx="4" fill="var(--bc-surface)" />
-    {["INIT", "PREOP", "SAFEOP", "OP"].map((s, i) => <text key={s} className="guide-mono" x={378 + 212 * (i + 0.5) / 4} y="200" textAnchor="middle" fontSize="10" fontWeight={i === 0 ? "600" : undefined} fill={i === 0 ? "var(--bc-ink)" : "var(--bc-ink-3)"}>{s}</text>)}
-    <rect x="600" y="184" width="76" height="24" rx="6" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
-    <text x="638" y="200" textAnchor="middle" fontSize="10.5">清除错误</text>
-
-    <path d="M690 187V205" stroke="var(--bc-line-soft)" />
-    <text x="704" y="200" fontSize="11" fill="var(--bc-ink-3)">同步方式</text>
-    <rect x="760" y="184" width="118" height="24" rx="6" fill="var(--bc-track)" />
-    <rect x="762" y="186" width="57" height="20" rx="4" fill="var(--bc-surface)" />
-    <text x="790.5" y="200" textAnchor="middle" fontSize="10" fontWeight="600">SM 同步</text>
-    <text x="848" y="200" textAnchor="middle" fontSize="10" fill="var(--bc-ink-3)">DC 同步</text>
+    <text x="320" y="172" fontSize="11" fill="var(--bc-ink-3)">状态请求</text>
+    <rect x="378" y="156" width="212" height="24" rx="6" fill="var(--bc-track)" />
+    <rect x="380" y="158" width="50" height="20" rx="4" fill="var(--bc-surface)" />
+    {["INIT", "PREOP", "SAFEOP", "OP"].map((s, i) => <text key={s} className="guide-mono" x={378 + 212 * (i + 0.5) / 4} y="172" textAnchor="middle" fontSize="10" fontWeight={i === 0 ? "600" : undefined} fill={i === 0 ? "var(--bc-ink)" : "var(--bc-ink-3)"}>{s}</text>)}
+    <path d="M604 159V177" stroke="var(--bc-line-soft)" />
+    <text x="618" y="172" fontSize="11" fill="var(--bc-ink-3)">同步方式</text>
+    <rect x="674" y="156" width="118" height="24" rx="6" fill="var(--bc-track)" />
+    <rect x="676" y="158" width="57" height="20" rx="4" fill="var(--bc-surface)" />
+    <text x="704.5" y="172" textAnchor="middle" fontSize="10" fontWeight="600">SM 同步</text>
+    <text x="762" y="172" textAnchor="middle" fontSize="10" fill="var(--bc-ink-3)">DC 同步</text>
 
     {/* Bottom-left: Device & Hardware card */}
-    <rect x="304" y="228" width="270" height="254" rx="10" fill="var(--bc-surface)" stroke="var(--bc-line)" />
-    <text x="320" y="251" fontSize="12.5" fontWeight="600">设备与硬件</text>
+    <rect x="304" y="200" width="270" height="222" rx="10" fill="var(--bc-surface)" stroke="var(--bc-line)" />
+    <text x="320" y="223" fontSize="12.5" fontWeight="600">设备与硬件</text>
     {([
       ["站地址", "0x1001"],
       ["Vendor ID", "0x00000009"],
@@ -430,7 +426,7 @@ function OverviewContent() {
       ["类型", "示例从站"],
       ["ESC 型号", "LAN9252"],
     ] as const).map(([k, v], i) => {
-      const ry = 284 + i * 29;
+      const ry = 256 + i * 29;
       return <g key={k}>
         <text x="320" y={ry} fontSize="10.5" fill="var(--bc-ink-3)">{k}</text>
         {k === "ESC 型号" ? <g>
@@ -443,27 +439,27 @@ function OverviewContent() {
     })}
 
     {/* Bottom-right: EEPROM Diagnostics card */}
-    <rect x="584" y="228" width="364" height="254" rx="10" fill="var(--bc-surface)" stroke="var(--bc-line)" />
-    <text x="600" y="251" fontSize="12.5" fontWeight="600">EEPROM 诊断</text>
+    <rect x="584" y="200" width="364" height="222" rx="10" fill="var(--bc-surface)" stroke="var(--bc-line)" />
+    <text x="600" y="223" fontSize="12.5" fontWeight="600">EEPROM 诊断</text>
     {[
       ["EEPROM 类型", "物理 I²C", "2 B 地址"],
       ["EEPROM 读取", "正常", "0x0502 = 0x0081"],
       ["EEPROM 加载", "已加载", "0x0110 = 0x5A37"],
       ["XML 设备信息", "正常", "声明容量 2048 B"],
       ["CRC 校验", "正确", "0x9D"],
+      ["配置对照", "一致", ""],
     ].map(([name, result, detail], i) => {
-      const ry = 284 + i * 29;
+      const ry = 256 + i * 29;
       return <g key={name}>
         <text x="600" y={ry} fontSize="11" fill="var(--bc-ink-3)">{name}</text>
-        {i > 0 && <circle cx="758" cy={ry - 4} r="3.2" fill="var(--bc-ok-led)" />}
-        <text x={i > 0 ? 767 : 754} y={ry} fontSize="11">{result}</text>
+        <text x="754" y={ry} fontSize="11">{result}</text>
         <text className={i === 0 || i === 3 ? undefined : "guide-mono"} x="834" y={ry} fontSize="10" fill="var(--bc-ink-3)">{detail}</text>
-        {i < 4 && <path d={`M600 ${ry + 10}H932`} stroke="var(--bc-line-soft)" />}
+        {i < 5 && <path d={`M600 ${ry + 10}H932`} stroke="var(--bc-line-soft)" />}
       </g>;
     })}
-    {[320, 600].map(x => <g key={x}>
-      <text x={x} y="469" fontSize="11" fontWeight="600" fill="var(--bc-ink)">展开详情</text>
-      <ChevronDownIcon x={x + 48} y="458" style={{ color: "var(--bc-ink)" }} width={14} height={14} />
+    {[494, 868].map(x => <g key={x}>
+      <text x={x} y="223" fontSize="11" fontWeight="600" fill="var(--bc-ink)">展开详情</text>
+      <ChevronDownIcon x={x + 48} y="212" style={{ color: "var(--bc-ink)" }} width={14} height={14} />
     </g>)}
   </g>;
 }
@@ -599,14 +595,14 @@ function RegisterManualScene({ step }: { step: number }) {
   const tableW = details ? 336 : 644;
   const rows: [string, string, string, string, string][] = details ? [
     ["0x0500", "EEPROM 控制权", "0x0000", "RW", "2 B"],
-    ["0x0502", "EEPROM 控制 / 状态", "0x0080", "按位", "2 B"],
+    ["0x0502", "EEPROM 控制 / 状态", "0x0080", "RW", "2 B"],
     ["0x0504", "EEPROM 地址", "0x00000000", "RW", "4 B"],
   ] : [
-    ["0x0004", "FMMU 数量", "0x03", "RO", "1 B"],
-    ["0x0120", "AL 控制", "0x0001", "RW (条件)", "2 B"],
+    ["0x0110", "链路状态", "0x5A37", "RO", "2 B"],
+    ["0x0120", "AL 控制", "0x0001", "RW", "2 B"],
     ["0x0134", "AL 状态码", "0x0000 无错误", "RO", "2 B"],
     ["0x0140", "PDI 控制", "0x80", "RO", "1 B"],
-    ["0x0502", "EEPROM 控制 / 状态", "0x0080", "按位", "2 B"],
+    ["0x0502", "EEPROM 控制 / 状态", "0x0080", "RW", "2 B"],
     ["0x0805", "SyncManager 0 状态", "0x30", "RO", "1 B"],
     ["0x0981", "SYNC 激活", "0x00", "RW", "1 B"],
   ];
@@ -618,9 +614,9 @@ function RegisterManualScene({ step }: { step: number }) {
       <rect x="862" y="51" width="86" height="26" rx="7" fill="var(--bc-surface)" stroke="var(--bc-line-strong)" />
       <text x="905" y="68" textAnchor="middle" fontSize="11">原始地址访问</text>
       {/* Filter and search toolbar */}
-      <rect x="516" y="104" width="176" height="26" rx="6" fill="var(--bc-track)" />
+      <rect x="516" y="104" width="132" height="26" rx="6" fill="var(--bc-track)" />
       <rect x="518" y="106" width="42" height="22" rx="4" fill="var(--bc-surface)" />
-      {["常用", "全部", "收藏", "监视"].map((label, i) => <text key={label} x={539 + i * 44} y="121" textAnchor="middle" fontSize="10.5" fontWeight={i === 0 ? 600 : undefined} fill={i === 0 ? undefined : "var(--bc-ink-3)"}>{label}</text>)}
+      {["常用", "全部", "收藏"].map((label, i) => <text key={label} x={539 + i * 44} y="121" textAnchor="middle" fontSize="10.5" fontWeight={i === 0 ? 600 : undefined} fill={i === 0 ? undefined : "var(--bc-ink-3)"}>{label}</text>)}
 
       <rect x="304" y="104" width="204" height="26" rx="4" fill="var(--bc-surface)" stroke={step === 1 ? "var(--bc-action)" : "var(--bc-line-strong)"} />
       <SearchIcon x="310" y="110" width={14} height={14} />
@@ -652,7 +648,7 @@ function RegisterManualScene({ step }: { step: number }) {
           <path d={`M304 ${ry + 30}H${304 + tableW}`} stroke="var(--bc-line-soft)" />
         </g>;
       })}
-      <text x="318" y="473" fontSize="10" fill="var(--bc-ink-3)">{details ? "3 项" : "23 项"}</text>
+      <text x="318" y="473" fontSize="10" fill="var(--bc-ink-3)">{details ? "3 项" : "18 项"}</text>
       <text className="guide-mono" x={304 + tableW - 14} y="473" textAnchor="end" fontSize="10" fill="var(--bc-ink-3)">14:16:31 · 0.4 ms</text>
 
       {/* Right register detail panel */}
@@ -666,7 +662,7 @@ function RegisterManualScene({ step }: { step: number }) {
 
         <rect x="666" y="208" width="266" height="64" rx="4" fill="var(--bc-well)" stroke="var(--bc-line-soft)" />
         <text x="678" y="225" fontSize="10" fill="var(--bc-ink-3)">当前值</text>
-        <text x="878" y="225" textAnchor="end" fontSize="10">加入监视</text>
+        <text x="878" y="225" textAnchor="end" fontSize="10">收藏</text>
         <RefreshIcon x="886" y="215" width={14} height={14} />
         <CopyIcon x="907" y="215" width={14} height={14} />
         <text className="guide-mono" x="678" y="246" fontSize="14" fontWeight="600">0x0080</text>

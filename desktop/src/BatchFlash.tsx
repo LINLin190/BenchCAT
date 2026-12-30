@@ -38,7 +38,14 @@ function failureMessage(error: unknown) {
   return withoutPrefix(error.message);
 }
 
-function rowStatus(row: BatchRow, slave: SlaveInfo, inCycle: boolean, running: boolean, progress?: EepromProgressState) {
+/** Name the first identity field that differs: the model names alone may well be equal. */
+function identityDifference(slave: SlaveInfo, document: EsiResult, device: EsiResult["devices"][number]) {
+  if (document.vendor_id !== slave.identity.vendor_id) return "Vendor ID 不同";
+  if (device.product_code !== slave.identity.product_code) return "型号不同";
+  return matchesDevice(slave, document, device) ? "" : "Revision 不同";
+}
+
+function rowStatus(row: BatchRow, slave: SlaveInfo, inCycle: boolean, running: boolean, progress?: EepromProgressState, difference = "") {
   let label = "—", tone = "";
   if (row.result === "success") { label = "已烧录"; tone = "ok"; }
   else if (row.result === "unverified") { label = "未核对"; tone = "warn"; }
@@ -51,7 +58,7 @@ function rowStatus(row: BatchRow, slave: SlaveInfo, inCycle: boolean, running: b
   else if (row.checked && isSlaveStateUnknown(slave)) { label = "无应答"; tone = "err"; }
   else if (row.checked && inCycle) { label = "处于 OP"; tone = "warn"; }
   else if (row.checked && running) label = "等待";
-  else if (row.checked && row.document) label = row.ordinal < 0 ? "请选择型号" : "可以烧录";
+  else if (row.checked && row.document) { if (row.ordinal < 0) label = "请选择型号"; else if (difference) { label = difference; tone = "warn"; } }
   return tone ? <span className="batch-state"><i className="led" data-tone={tone} />{label}</span> : label;
 }
 
@@ -260,8 +267,8 @@ export function useBatchFlash({ open, active, status, slave, progress, setProgre
     </Box>}
     <Card className="eeprom-summary" variant="outlined">
       <div className="eeprom-summary-head">从站<span>{summary}</span></div>
-      <table className="data-table batch-table">
-        <colgroup><col style={{ width: 44 }} /><col style={{ width: 44 }} /><col style={{ width: 128 }} /><col /><col style={{ width: 92 }} /><col style={{ width: 112 }} /></colgroup>
+      <div className="batch-scroll"><table className="data-table batch-table">
+        <colgroup><col style={{ width: 44 }} /><col style={{ width: 44 }} /><col style={{ width: 128 }} /><col /><col style={{ width: 92 }} /><col style={{ width: 138 }} /></colgroup>
         <thead><tr>
           <th><Checkbox size="small" inputProps={{ "aria-label": "全选从站" }} checked={selected.length === rows.length}
             indeterminate={selected.length > 0 && selected.length < rows.length} disabled={locked} onChange={(_, checked) => check(checked)} /></th>
@@ -288,14 +295,14 @@ export function useBatchFlash({ open, active, status, slave, progress, setProgre
                 <MenuItem value={-1} disabled>请选择设备型号</MenuItem>
                 {document.devices.map((option, index) => <MenuItem key={index} value={index}>{esiDeviceSelectionLabel(option, document.devices)}</MenuItem>)}
               </TextField>}
-              {model && item.identity_valid && !matchesDevice(item, document, model) && <small>{model.type_name || model.name} · 型号不同</small>}
+              {model && item.identity_valid && !matchesDevice(item, document, model) && <small>{model.type_name || model.name}</small>}
               {row.reason && <small>{row.reason}</small>}
             </> : row.checked ? <span className="batch-hint">点左侧的文件</span> : "—"}</td>
             <td className="mono data-number">{originalAlias(item) ?? "—"}</td>
-            <td>{rowStatus(row, item, eepromBlockedByOp(status, item), Boolean(run), progress)}</td>
+            <td>{rowStatus(row, item, eepromBlockedByOp(status, item), Boolean(run), progress, model && item.identity_valid ? identityDifference(item, document!, model) : "")}</td>
           </tr>;
         })}</tbody>
-      </table>
+      </table></div>
     </Card>
   </>;
   const actions = <DialogActions sx={{ px: 2, py: 1, justifyContent: "flex-end" }}>

@@ -180,7 +180,7 @@ export const PdoAssignment = memo(function PdoAssignment({ assignment, state, bu
   const invalid = selected && error(selected);
   const locked = applying || !!failure?.unknown;
   const message = failure && <div className="assignment-message" role="alert">
-    <strong>{failure.title}</strong>{failure.reason}
+    <strong><i className="led" data-tone="err" />{failure.title}</strong>{failure.reason}
     {failure.unknown && <Button size="small" onClick={reload} disabled={busy}>重新读取</Button>}
   </div>;
 
@@ -245,7 +245,7 @@ export const PdoAssignment = memo(function PdoAssignment({ assignment, state, bu
       {!fixed && <div className="assignment-foot">
         {message}
         {driveState && controlIndex !== undefined && !applying && <div className="assignment-message" role="status">
-          <strong>驱动处于{driveState}，不能应用</strong>先停用驱动，再应用。<button className="data-link" onClick={() => onControl(controlIndex)}>打开 Control Word</button>
+          <strong><i className="led" data-tone="warn" />驱动处于{driveState}，不能应用</strong>先停用驱动，再应用。<button className="data-link" onClick={() => onControl(controlIndex)}>打开 Control Word</button>
         </div>}
         {invalid && <div role="alert">{invalid}</div>}
         {changed && <div className="assignment-diff">{directions.map(key => <Fragment key={key}>

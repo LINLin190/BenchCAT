@@ -547,10 +547,10 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
               config={effectiveConfig} configTag={configUnsaved && <span className="state-tag eeprom-unsaved" data-tone="warn"><span className="led" />未保存</span>} compareConfig={actualConfig} placeholder={bin ? "BIN 按原始字节写入，不编辑 ConfigData" : ordinal < 0 && esi ? "请选择设备型号" : "选择 XML 后显示配置"}
               rows={[
                 { label: "文件", value: <Stack direction="row" alignItems="center" justifyContent="space-between" gap={1}><Typography variant="body2" fontWeight={600} noWrap title={sourcePath}>{sourcePath?.split(/[\\/]/).at(-1)}</Typography>{revealButton}</Stack> },
-                { label: "设备型号", value: esi ? <Stack direction="row" alignItems="center" gap={1}><EsiIcon icon={currentDevice?.icon} /><FormControl fullWidth size="small" sx={{ minWidth: 0 }}><Select value={ordinal} inputProps={{ "aria-label": "设备型号" }} disabled={operationInProgress || configSaving || deviceOperationsBlocked} onChange={(event) => void changeDevice(Number(event.target.value))}
+                { label: "设备型号", value: esi ? <Stack direction="row" alignItems="center" gap={1}><EsiIcon icon={currentDevice?.icon} />{esi.devices.length === 1 && currentDevice ? <Typography variant="body2" noWrap>{esiDeviceDisplayName(currentDevice)}</Typography> : <FormControl fullWidth size="small" sx={{ minWidth: 0 }}><Select value={ordinal} inputProps={{ "aria-label": "设备型号" }} disabled={operationInProgress || configSaving || deviceOperationsBlocked} onChange={(event) => void changeDevice(Number(event.target.value))}
                   renderValue={() => currentDevice ? esiDeviceSelectionLabel(currentDevice, esi.devices) : "请选择设备型号"}>
                   <MenuItem value={-1} disabled>请选择设备型号</MenuItem>{esi.devices.map((device, index) => <MenuItem key={index} value={index}>{esiDeviceDisplayName(device)}<Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 1 }}>· {hex(device.product_code, 8)} · Rev {hex(deviceRevision(device), 8)}</Typography></MenuItem>)}
-                </Select></FormControl></Stack> : "—" },
+                </Select></FormControl>}</Stack> : "—" },
                 { label: "Vendor ID", value: currentDevice && esi ? <TargetIdentity value={esi.vendor_id} current={identityKnown ? currentIdentity?.vendor_id : undefined} /> : "—" },
                 { label: "Product Code", value: currentDevice ? <TargetIdentity value={currentDevice.product_code} current={identityKnown ? currentIdentity?.product_code : undefined} /> : "—" },
                 { label: "Revision", value: currentDevice ? <TargetIdentity value={deviceRevision(currentDevice)} current={identityKnown ? currentIdentity?.revision : undefined} /> : "—" },
@@ -576,7 +576,7 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
         safeOpButton={!sourcePath && safeOpButton} stateError={stateError} />
       </Box>
     </>}
-    <Dialog open={detailsOpen} onClose={() => setDetailsOpen(false)} maxWidth="md" fullWidth>
+    <Dialog open={detailsOpen} onClose={() => setDetailsOpen(false)} maxWidth="sm" fullWidth>
       <DialogTitle>{operationResult?.flash ? "烧录" : operationResult?.backup ? "导出" : "读取"}详情</DialogTitle>
       <DialogContent dividers><Stack spacing={2}>
         {operationResult && <Alert severity={operationResult.severity}>{operationResult.title}</Alert>}
