@@ -22,7 +22,6 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
-  Divider,
   Fade,
   FormControl,
   IconButton,
@@ -56,7 +55,6 @@ import { jumpView, type ViewMemory } from "./dataView";
 import { ProcessDataPage, type PdoMappingState } from "./ProcessDataPage";
 import { BusPage, SlavePortsCard, type BusView } from "./BusPage";
 import { BUS_COUNTER_MAX, busPortConnections, calculateBranchLevels } from "./useBusCounters";
-import { CardHeading } from "./OverviewDisclosure";
 import { EscHardwareCard } from "./EscHardwareCard";
 import { defaultRegisterProfile, registerProfiles } from "./escHardware";
 import { alStatusInfo, type AlStatusLanguage } from "./alStatus";
@@ -295,14 +293,16 @@ const OverviewPage = memo(function OverviewPage({ slave, status, busy, stateRequ
           {slave.scan_errors?.some(error => !error.includes("0x0130") && !error.includes("0x0134") && !error.includes("AL 状态值")) && <Alert severity="warning">部分从站信息读取失败，可重新扫描</Alert>}
           <Box className="overview-grid">
             <Card sx={cardSx} className="ov-runtime"><CardContent className="ov-card-body">
-              <CardHeading title={`从站 ${slave.position} 状态`} />
               <Box className="ov-runtime-facts">
                 <Typography className="section-label">AL 状态码</Typography>
-                <Typography className="ov-strong">{alCode === undefined ? "—" : <><span className="mono">{hex(alCode)}</span> · {alError && !alCode ? "从站未说明原因" : alInfo.name}{!alError && !!alCode && slave.raw_state != null && "（非当前错误）"}</>}</Typography>
+                <Typography className="ov-strong">{alCode === undefined ? "—" : <><span className="mono">{hex(alCode)}</span> {!(alError && !alCode) && <> · {alInfo.name}</>}{!alError && !!alCode && slave.raw_state != null && "（非当前错误）"}</>}</Typography>
                 <Typography className="ov-pdo-label"><span>过程数据</span>输入<b className="mono">{slave.input_size == null ? "—" : `${slave.input_size} B`}</b><i>·</i>输出<b className="mono">{slave.output_size == null ? "—" : `${slave.output_size} B`}</b></Typography>
-                {alError && !!alCode && <>
+                {alError && <>
                   <Typography className="section-label">错误说明</Typography>
-                  <div className="ov-fault">{alStatusInfo(alCode).detail}</div>
+                  <div className="ov-fault">{alCode ? alStatusInfo(alCode).detail : "从站未说明原因"}</div>
+                <Tooltip title={clearErrorBlocked ? "请先切换到 SAFEOP，再清除错误" : "清除当前从站的状态错误，保持当前状态"}>
+                  <span className="ov-clear"><Button className="overview-clear-error" size="small" variant="contained" disabled={busy || clearErrorBlocked} onClick={() => run(() => bridgeRequest<SlaveInfo[]>("clear_error", { position: slave.position }, { successText: "已清除状态错误" }), result => result.some(item => item.position === slave.position && isSlaveStateHealthy(item)) ? "已清除状态错误" : undefined)}>清除错误</Button></span>
+                </Tooltip>
                 </>}
                 {warning && <>
                   <Typography className="section-label">EEPROM</Typography>
@@ -312,9 +312,6 @@ const OverviewPage = memo(function OverviewPage({ slave, status, busy, stateRequ
               <Box className="ov-runtime-actions">
                 <Typography className="section-label">状态请求</Typography>
                 <StateSelector key={`${status.session_id}:${slaveIdentityKey(slave)}`} state={isSlaveStateUnknown(slave) ? undefined : slave.state} disabled={busy || stateRequestBusy} syncInvalid={syncInvalid} onRequest={requestState} label="从站状态请求" className="overview-state-buttons" />
-                <Tooltip title={clearErrorBlocked ? "请先切换到 SAFEOP，再清除错误" : "清除当前从站的状态错误，保持当前状态"}>
-                  <span><Button className="overview-clear-error" size="small" variant={alError ? "contained" : "outlined"} disabled={busy || clearErrorBlocked} onClick={() => run(() => bridgeRequest<SlaveInfo[]>("clear_error", { position: slave.position }, { successText: "已清除状态错误" }), result => result.some(item => item.position === slave.position && isSlaveStateHealthy(item)) ? "已清除状态错误" : undefined)}>清除错误</Button></span>
-                </Tooltip>
               <SyncSettingsRow key={`${status.session_id}:${slaveIdentityKey(slave)}:${slave.position}`} slave={slave} periodMs={opCyclePeriodMs} disabled={busy || stateRequestBusy} onInvalid={onSyncInvalid} />
               </Box>
             </CardContent></Card>
@@ -326,8 +323,7 @@ const OverviewPage = memo(function OverviewPage({ slave, status, busy, stateRequ
               slave={slave}
               profile={registerProfile}
               identity={<>
-                <Typography className="ov-section-title">从站标识</Typography>
-              <Box>
+              <Box className="ov-identity">
                 {([
                   ["站地址", slave.configured_address == null ? "—" : hex(slave.configured_address)],
                   ["Vendor ID", slave.identity_valid === false ? "—" : hex(slave.identity.vendor_id, 8)],
@@ -336,7 +332,6 @@ const OverviewPage = memo(function OverviewPage({ slave, status, busy, stateRequ
                   ["类型", slave.product_type || "—"],
                 ] as const).map(([label, value]) => <Box className="kv-identity" key={label}><Typography className="section-label">{label}</Typography><Typography variant="body2" className="mono ov-strong" noWrap title={value}>{value}</Typography></Box>)}
               </Box>
-                <Divider sx={{ my: 1.5 }} />
               </>}
               // The model only selects how registers are read; the slave itself is left alone.
               modelControl={<FormControl size="small" sx={{ width: 140, maxWidth: "100%" }}>

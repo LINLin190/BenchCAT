@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import * as disclosure from "./OverviewDisclosure";
 import { OverviewEeprom } from "./OverviewEeprom";
 import type { SlaveInfo } from "./types";
 
@@ -11,7 +12,13 @@ const slave: SlaveInfo = {
 };
 
 describe("overview EEPROM card", () => {
-  it("shows the four configuration bytes in the default view", () => {
+  // The collapsed card unmounts its details, so render that state explicitly for field assertions.
+  function expandDetails() {
+    vi.spyOn(disclosure, "useDisclosure").mockReturnValueOnce({ expanded: true, controls: "eeprom-details", button: <span /> });
+  }
+
+  it("compares the four configuration bytes in the details", () => {
+    expandDetails();
     const html = renderToStaticMarkup(<OverviewEeprom slave={slave} profile="LAN9252" />);
     expect(html).toContain("PDI 控制");
     expect(html).toContain("0x0140");
@@ -20,12 +27,24 @@ describe("overview EEPROM card", () => {
     expect(html).toContain("PDI 配置");
     expect(html).toContain("0x0150");
     expect(html).toContain("0x03");
-    // The full word decode is part of the expanded detail, not the default view.
-    expect(html).not.toContain("0x0E8D");
-    expect(html).not.toContain("SYNC 脉宽");
+  });
+
+  it("names the only difference on the comparison row and lists several by address", () => {
+    const row = (changes: Partial<SlaveInfo>) => {
+      const html = renderToStaticMarkup(<OverviewEeprom slave={{ ...slave, pdi_type: 5, esc_config: 0x0E, pdi_config: 3, eeprom_prefix: "05 0E 03 44 10 27 00 00 00 00 00 00 00 00 3C 00", ...changes }} profile="ET1100" />);
+      return html.slice(html.indexOf("配置对照"));
+    };
+    expect(row({})).toContain(">一致<");
+    expect(row({ esc_config: 0x0C })).toContain("0x0141：EEPROM 0x0E，寄存器 0x0C");
+    const several = row({ esc_config: 0x0C, sync_latch_config: 0 });
+    expect(several).toContain("0x0141、0x0151");
+    expect(several).not.toContain("寄存器 0x0C");
+    // Nothing is called equal until every value has been read.
+    expect(row({ esc_config: null })).not.toContain("一致");
   });
 
   it("shows the checks, comparison and byte range together", () => {
+    expandDetails();
     const html = renderToStaticMarkup(<OverviewEeprom slave={{ ...slave, sii_status: "header_valid", eeprom_capacity: 2048 }} profile="LAN9252" />);
     for (const value of ["EEPROM 类型", "2 B 地址（32 Kbit–4 Mbit）", "EEPROM 读取", "CRC 校验", "0xE4", "EEPROM 加载", "XML 设备信息", "声明容量 2048 B",
       "寄存器值", "0x0000–0x000F", "0x0141", "0x0151"]) expect(html).toContain(value);
@@ -33,7 +52,9 @@ describe("overview EEPROM card", () => {
 
   it("puts a summary in the header only when something is wrong", () => {
     expect(renderToStaticMarkup(<OverviewEeprom slave={slave} profile="LAN9252" />).match(/已加载/g)).toHaveLength(1);
-    expect(renderToStaticMarkup(<OverviewEeprom slave={{ ...slave, sync_latch_config: 0 }} profile="LAN9252" />)).toContain("配置不一致");
+    // A mismatch is on the comparison row already, and there is nothing to press for it.
+    expect(renderToStaticMarkup(<OverviewEeprom slave={{ ...slave, sync_latch_config: 0 }} profile="LAN9252" />)).not.toContain("配置不一致");
+    expect(renderToStaticMarkup(<OverviewEeprom slave={{ ...slave, sync_latch_config: 0, eeprom_written: true }} profile="LAN9252" />)).toMatch(/待复位.*复位 ESC/);
   });
 
   it("renders collapsed by default with a single card-level disclosure", () => {
@@ -44,6 +65,7 @@ describe("overview EEPROM card", () => {
   });
 
   it("keeps failures distinct from a zero prefix", () => {
+    expandDetails();
     const html = renderToStaticMarkup(<OverviewEeprom slave={{ ...slave, eeprom_prefix: null, eeprom_prefix_error: "timeout" }} profile="LAN9252" />);
     expect(html).toContain("读取失败");
     expect(html).not.toContain("timeout");

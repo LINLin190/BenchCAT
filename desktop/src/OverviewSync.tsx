@@ -37,14 +37,13 @@ export function SyncMappingCard({ data, error }: { data?: SyncMapping; error?: s
       <div className="ov-mapping-grid">
         <Table size="small" className="overview-data-table">
           <TableHead><TableRow>{["SM 与用途", "起始地址", "预期长度", "当前长度", "结果"].map(label =>
-            <TableCell key={label}>{label}</TableCell>)}</TableRow></TableHead>
+            <TableCell key={label} className={label.endsWith("长度") ? "data-number" : undefined}>{label}</TableCell>)}</TableRow></TableHead>
           <TableBody>{rows.map(sm => <TableRow key={sm.index}>
             <TableCell>SM{sm.index} {purposes[sm.kind ?? 0]}</TableCell>
             <TableCell className="mono">{sm.start ? hex(sm.start) : "—"}</TableCell>
-            <TableCell className="mono">{sm.expected == null ? "—" : `${sm.expected} B`}</TableCell>
-            <TableCell className="mono">{!sm.start && !sm.length ? "—" : `${sm.length} B`}</TableCell>
+            <TableCell className="mono data-number">{sm.expected == null ? "—" : `${sm.expected} B`}</TableCell>
+            <TableCell className="mono data-number">{!sm.start && !sm.length ? "—" : `${sm.length} B`}</TableCell>
             <TableCell><span className="ov-result">
-              {sm.result === "一致" && <i className="led" data-tone="ok" />}
               {sm.result === "不一致" && <i className="led" data-tone="err" />}{sm.result}</span></TableCell>
           </TableRow>)}
           {!rows.length && <TableRow><TableCell colSpan={5}>未配置</TableCell></TableRow>}</TableBody>

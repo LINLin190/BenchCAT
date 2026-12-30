@@ -200,12 +200,11 @@ main:has(+ .message-history[data-open="true"]) .empty-state { min-height: calc(1
 .overview-cards .slave-ports-card .panel-head { margin-bottom: 0; }
 .overview-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 12px; align-items: stretch; }
 .overview-grid > .MuiCard-root { min-width: 0; }
-/* Details open below and span both columns; the raw bytes and disclosure buttons of the two cards share one line. */
+/* Details open below and span both columns. */
 .overview-diagnostics { grid-column: 1 / -1; display: grid; grid-template-columns: inherit; column-gap: 12px; }
 .overview-diagnostics > .ov-diagnostic-card { grid-row: 1; min-width: 0; display: flex; flex-direction: column; }
 .overview-diagnostics > .ov-diagnostic-card > .ov-card-body { flex: 1; }
-.overview-diagnostics .ov-card-tail { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; margin-top: auto; padding-top: 10px; }
-.ov-card-tail .ov-raw-row { width: 100%; }
+.overview-diagnostics .panel-head .ov-disclosure { margin: 0 -6px 0 0; }
 .overview-diagnostics > .ov-diagnostic-card:first-child { grid-column: 1; }
 .overview-diagnostics > .ov-diagnostic-card ~ .ov-diagnostic-card { grid-column: 2; }
 .ov-details { grid-column: 1 / -1; min-width: 0; }
@@ -213,7 +212,9 @@ main:has(+ .message-history[data-open="true"]) .empty-state { min-height: calc(1
 .ov-details .MuiCollapse-wrapperInner { padding-top: 12px; }
 .ov-card-summary { min-width: 0; display: flex; flex-direction: column; }
 .ov-runtime { grid-column: 1 / -1; }
-.ov-runtime-facts { display: grid; grid-template-columns: 48px minmax(0, 1fr) max-content; align-items: baseline; gap: 8px 14px; padding-block: 4px; }
+.ov-runtime-facts { display: grid; grid-template-columns: 56px minmax(0, 1fr) max-content; align-items: baseline; gap: 8px 14px; }
+.ov-runtime-facts:has(.ov-clear) { padding-bottom: 6px; }
+.ov-clear { justify-self: end; align-self: center; }
 .ov-runtime-facts > :nth-child(3) { border-left: 1px solid var(--bc-line-soft); padding-left: 18px; }
 .ov-runtime-facts > .MuiTypography-root { line-height: 20px; }
 .ov-runtime-facts .ov-strong { font-size: 13px; }
@@ -235,7 +236,7 @@ main:has(+ .message-history[data-open="true"]) .empty-state { min-height: calc(1
 .ov-section-title { font-size: 12px !important; font-weight: 600 !important; color: var(--bc-ink-2); margin: 2px 0 6px !important; }
 .ov-section-title + * { margin-top: 0 !important; }
 .ov-strong { font-weight: 400; color: var(--bc-ink); }
-.ov-runtime-actions .overview-clear-error { height: 30px; }
+.overview-clear-error.MuiButton-root { height: 28px; margin-block: -4px; }
 
 /* Key/value rows share one label column and hairline separators. */
 .kv-identity { display: grid; grid-template-columns: 128px minmax(0, 1fr); gap: 0 16px; align-content: center; align-items: baseline; min-height: 32px; border-bottom: 1px solid var(--bc-line-soft); }
@@ -247,6 +248,10 @@ main:has(+ .message-history[data-open="true"]) .empty-state { min-height: calc(1
 .kv-compact > :nth-child(even) { padding-left: 16px; }
 .kv-compact > :nth-last-child(-n+2) { border-bottom: 0; }
 .kv-compact .ov-esc-model-label { color: var(--bc-ink-3); }
+.kv-compact .ov-model-control { justify-content: space-between; gap: 12px; }
+.ov-chip-revision { font-size: 12px; color: var(--bc-ink-3); white-space: nowrap; }
+.ov-chip-revision b { font-weight: 400; font-size: 12.5px; color: var(--bc-ink); margin-left: 6px; }
+.ov-identity .kv-identity:last-child { border-bottom: 1px solid var(--bc-line-soft); }
 .kv-compact .ov-model-control .MuiInputBase-root { height: 28px; font-size: 12.5px; }
 .kv-compact .ov-model-control .MuiSelect-select { padding-top: 3px; padding-bottom: 3px; }
 
@@ -270,7 +275,7 @@ main:has(+ .message-history[data-open="true"]) .empty-state { min-height: calc(1
 .ov-detail-table .ov-col-text { overflow-wrap: anywhere; }
 .ov-card-body { display: flex; flex-direction: column; }
 .ov-eeprom-head > .status-text { margin-left: auto; }
-.ov-fault { grid-column: 2 / -1; font-size: 13px; line-height: 20px; }
+.ov-fault { grid-column: 2; font-size: 13px; line-height: 20px; }
 .ov-fault .led { margin-right: 8px; }
 .ov-fault > span { margin-left: 12px; color: var(--bc-ink-3); }
 .ov-check.kv-identity, .ov-config.kv-identity { height: 32px; gap: 8px; font-size: 12px; color: var(--bc-ink-3); }
@@ -280,12 +285,10 @@ main:has(+ .message-history[data-open="true"]) .empty-state { min-height: calc(1
 .ov-check > span:last-child, .ov-config > span:last-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ov-result { display: inline-flex; align-items: baseline; gap: 6px; line-height: 20px; font-size: 12.5px; color: var(--bc-ink); }
 .ov-result .led { align-self: center; }
-.ov-hexline [data-tone="err"] { color: var(--bc-err); }
 .ov-config [data-tone="warn"] { color: var(--bc-warn); }
 /* As wide as "不一致", so a mismatch does not move the columns. */
 .ov-mapping .ov-result { min-width: 52px; }
-.ov-diagnostic-card .ov-raw-row { min-height: 34px; }
-.ov-diagnostic-card .ov-hexline { font-size: 12px; letter-spacing: 0; }
+.ov-details .ov-raw-row { margin-bottom: 8px; }
 .ov-mapping { grid-column: 1 / -1; }
 .ov-mapping-grid { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: 28px; font-size: 12.5px; }
 .ov-mapping-grid .ov-mapping-title, .ov-mapping-grid .MuiTableCell-head { background: transparent; color: var(--bc-ink-3); font-size: 12px; height: 32px; line-height: 23px; padding-block: 4px; border-bottom: 1px solid var(--bc-line-soft); }
@@ -1005,3 +1008,5 @@ body:has(.curve-dock[data-open="true"]) .message-dock.MuiPaper-root[data-raised=
 .about-links { margin-top: 12px; }
 .about-links .MuiButton-root .MuiButton-endIcon > svg:first-child { font-size: 13px; }
 .about-foot { display: flex; justify-content: space-between; margin-top: auto; padding: 0 16px; color: var(--bc-ink-3); font-size: 12px; }
+.ov-mapping-grid .data-number { text-align: right; }
+.ov-mapping-grid .data-number + td:not(.data-number), .ov-mapping-grid .data-number + th:not(.data-number) { padding-left: 28px; }

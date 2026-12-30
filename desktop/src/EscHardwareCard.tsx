@@ -16,60 +16,40 @@ export function EscHardwareCard({ slave, profile, modelControl, identity }: { sl
   const disclosure = useDisclosure("详情", "esc-hardware-details");
   const decoded = slave.esc_hardware ? decodeEscHardware(profile, slave.esc_hardware) : undefined;
   const info = decodeEscInfo(slave.esc_info);
-  const details = [...info, ...(decoded?.fields.filter((field) => !field.reserved) ?? [])];
-  const eepromSize = decoded?.fields.find((field) => field.name === "EEPROM_SIZE_STRAP" || field.name === "E2PSIZE");
+  // SPRUIZ1B §26.1.2 and Table 26-2: fixed in the chip, so there is no register to read for these.
+  const fixed = profile !== "F28P65" ? [] : [["PDI · DC", "16 位异步 · 64 位"],
+    ...(info.length ? [] : [["端口 0 · 1", "MII"], ["FMMU · SM · RAM", "8 · 8 · 16 KB"]])]
+    .map(([name, value]) => ({ location: "—", name, value, meaning: "芯片固定" }));
+  // Only LAN925x carries a revision and a strap word in this ID; ET1100 has pin settings there.
+  const lan = decoded?.family.startsWith("LAN");
+  const strap = lan ? [{ location: "0x0E04–0x0E05", name: "Strap", value: decoded!.strap, meaning: "引脚配置合并值" }] : [];
+  const details = [...info, ...strap, ...(decoded?.fields.filter((field) => !field.reserved) ?? []), ...fixed];
   return <>
     <Card variant="outlined" className="ov-diagnostic-card">
     <CardContent className="ov-card-body">
       <div className="ov-card-summary">
-      <CardHeading title="设备与硬件" />
+      <CardHeading title="设备与硬件" action={details.length > 0 && disclosure.button} />
       {identity}
-      <Typography className="ov-section-title">ESC 硬件信息</Typography>
       {hardwareFamily(profile) !== profile && <Typography variant="caption" color="text.secondary">按 {hardwareFamily(profile)} 兼容定义解析</Typography>}
       <Box className="kv-compact">
         {modelControl && <>
           <Typography className="section-label ov-esc-model-label">ESC 型号</Typography>
-          <Box className="ov-model-control">{modelControl}</Box>
-        </>}
-        {/* SPRUIZ1B §26.1.2 and Table 26-2 specify the fixed IP core configuration. */}
-        {profile === "F28P65" ? <>
-          <Typography className="section-label">Product ID</Typography>
-          <Typography variant="body2" className="mono ov-strong">{decoded?.value ?? "—"}</Typography>
-          <Typography className="section-label">端口 0 · 1</Typography>
-          <Typography variant="body2" className="mono ov-strong">MII</Typography>
-          <Typography className="section-label">PDI · DC</Typography>
-          <Typography variant="body2" className="mono ov-strong">16 位异步 · 64 位</Typography>
-          <Typography className="section-label">FMMU · SM · RAM</Typography>
-          <Typography variant="body2" className="mono ov-strong">{info.length ? `${info[3].value} · ${info[4].value} · ${info[5].value} KB` : "8 · 8 · 16 KB"}</Typography>
-        </> : decoded && <>
-          <Typography className="section-label">{decoded.family === "ET1100" ? "Product ID" : "Chip ID"}</Typography>
-          <Typography variant="body2" className="mono ov-strong">{decoded.chipId}</Typography>
-          <Typography className="section-label">芯片版本</Typography>
-          <Typography variant="body2" className="mono ov-strong">{decoded.revision}</Typography>
-          <Typography className="section-label">Strap</Typography>
-          <Typography variant="body2" className="mono ov-strong">{decoded.strap}</Typography>
-          {eepromSize && <>
-            <Typography className="section-label">EEPROM 容量引脚</Typography>
-            <Typography variant="body2" className="mono ov-strong">{eepromSize.meaning.replace("EEPROM 容量范围 ", "")}</Typography>
-          </>}
+          <Box className="ov-model-control">{modelControl}{lan && <span className="ov-chip-revision">版本 <b className="mono">{decoded!.revision}</b></span>}</Box>
         </>}
       </Box>
       {!decoded ? <Alert severity={slave.esc_hardware_error ? "warning" : "info"} sx={{ mt: 1 }}>
           {slave.esc_hardware_error ? "无法读取硬件信息，可重新扫描" : "无硬件信息"}
         </Alert> : null}
       </div>
-      {details.length > 0 && <div className="ov-card-tail">
-        {decoded && <div className="ov-raw-row">
-          <Typography variant="caption" className="mono">0x0E00–0x0E07</Typography>
-          <Typography variant="body2" className="mono ov-strong ov-hexline">{decoded.bytes.join(" ")}</Typography>
-        </div>}
-        {disclosure.button}
-      </div>}
     </CardContent>
     </Card>
       {details.length > 0 && <Collapse className="ov-details" in={disclosure.expanded} id={disclosure.controls} unmountOnExit>
         <Card variant="outlined"><CardContent>
           <Typography className="ov-section-title">ESC 硬件信息</Typography>
+          {decoded && <div className="ov-raw-row">
+            <Typography variant="caption" className="mono">0x0E00–0x0E07</Typography>
+            <Typography variant="body2" className="mono ov-strong ov-hexline">{decoded.bytes.join(" ")}</Typography>
+          </div>}
           <TableContainer sx={{ mt: 0.75 }}>
             <Table size="small" className="overview-data-table ov-detail-table">
               <colgroup><col style={{ width: 148 }} /><col style={{ width: 180 }} /><col style={{ width: 148 }} /><col /></colgroup>
