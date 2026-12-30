@@ -799,7 +799,6 @@ main:has(.curve-dock[data-open="true"]) + .message-history .message-empty { padd
 .bus-card.MuiCard-root { overflow-x: auto; }
 .bus-card > .panel-head { margin: 0; }
 .bus-topology-card { margin-bottom: 12px; }
-.bus-master-card { margin-bottom: 12px; }
 /* Three equal groups with the same row height, so their row lines meet. */
 .bus-master-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 40px; padding: 4px 16px 12px; }
 .bus-master-table :is(th, td):first-child { padding-left: 0; }
@@ -841,7 +840,7 @@ button.bus-topology-node:focus-visible { outline: 2px solid var(--bc-accent); ou
 .bus-slave-actions [data-tone="warn"] { color: var(--bc-warn); }
 .bus-slave-actions [data-tone="err"] { color: var(--bc-err); }
 /* Rules and the selected row run to the card edges, as in every other list. */
-.bus-slaves-card { container-type: inline-size; }
+.bus-slaves-card { container-type: inline-size; margin-bottom: 12px; }
 .bus-table { table-layout: auto; }
 .bus-table th, .bus-table td { padding: 0 6px; }
 .bus-table th:first-child, .bus-table td:first-child { padding: 0 0 0 16px; }

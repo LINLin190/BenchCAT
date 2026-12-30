@@ -37,6 +37,14 @@ function portTone(port: BusPort, index: number, dlStatus?: number) {
   return link ? !loopClosed && communication ? "ok" : "warn" : undefined;
 }
 
+/** The first slave whose upstream port answers but reports no link. Behind a break the bus
+ * renumbers its slaves, so later readings no longer belong to this topology. */
+const brokenLink = (topology: BusTopology | undefined, readings: ReturnType<typeof useBusCounters>["readings"]) =>
+  topology?.slaves.find(({ parent, parent_port }) => {
+    const reading = parent && parent_port !== null ? readings?.get(parent) : undefined;
+    return Boolean(reading && !("error" in reading) && !(reading.dl_status & (1 << (4 + parent_port!))));
+  });
+
 function PortLed({ tone }: { tone?: "ok" | "warn" | "err" }) {
   return <span className="led bus-led" data-tone={tone} aria-hidden="true" />;
 }
@@ -101,17 +109,18 @@ function linkErrorSummary(errors: SuspiciousLinks[number]["errors"]) {
   }).join(" · ");
 }
 
-function BusLinkStatus({ topology, topologyError, counters, links, slaveCount }: {
+function BusLinkStatus({ topology, topologyError, counters, links, broken, slaveCount, linkDown }: {
   topology?: BusTopology; topologyError?: string; counters: ReturnType<typeof useBusCounters>;
-  links: SuspiciousLinks; slaveCount: number;
+  links: SuspiciousLinks; broken?: BusTopologySlave; slaveCount: number; linkDown: boolean;
 }) {
   const { readings, increments, ready, error } = counters;
   const status = (text: string, tone?: "ok" | "warn" | "err", title = text) => <span className="status-text" data-tone={tone} title={title}>
     {tone && <PortLed tone={tone} />}<span>{text}</span>
   </span>;
   if (topology?.warning) return status(`无法确定完整拓扑：${topology.warning}`, "warn");
-  if (topologyError !== undefined) return null;
+  if (linkDown || topologyError !== undefined) return null;
   if (error !== undefined) return status(error, "err");
+  if (broken) return status(`链路断开：从站 ${broken.parent}–${broken.position}`, "err");
   if (links.length) {
     const segments = links.slice(0, 3).map(({ from, to }, index) => {
       if (to === "master") return `主站–${from.position}`;
@@ -160,8 +169,8 @@ function TopologyCycleStatus({ running, stations }: { running: boolean; stations
 
 type SlaveMenuHandler = (event: MouseEvent, position: number) => void;
 
-function TopologyGraph({ topology, slaves, connections, links, readings, adapterName, running, stations, selectedPosition, menuPosition, onSelect, onOpenOverview, onSlaveMenu }: {
-  topology: BusTopology; slaves: SlaveInfo[]; connections: Connections; links: SuspiciousLinks;
+function TopologyGraph({ topology, slaves, connections, links, brokenPosition, readings, adapterName, running, stations, selectedPosition, menuPosition, onSelect, onOpenOverview, onSlaveMenu }: {
+  topology: BusTopology; slaves: SlaveInfo[]; connections: Connections; links: SuspiciousLinks; brokenPosition?: number;
   readings: ReturnType<typeof useBusCounters>["readings"]; adapterName: string; running: boolean; stations?: string;
   selectedPosition?: number; menuPosition?: number; onSelect: (position: number) => void; onOpenOverview: (position: number) => void; onSlaveMenu: SlaveMenuHandler;
 }) {
@@ -223,7 +232,8 @@ function TopologyGraph({ topology, slaves, connections, links, readings, adapter
           const startY = parent.row * rowHeight + (branch || below ? nodeHeight : nodeHeight / 2);
           const errors = (entryPort === null ? undefined : suspiciousPorts.get(`${node.position}:${entryPort}`))
             ?? (parentPort === null ? undefined : suspiciousPorts.get(`${parent.position}:${parentPort}`));
-          const tone = errors ? "err" : toneAt(node.position, entryPort) === "warn" || toneAt(parent.position, parentPort) === "warn" ? "warn" : undefined;
+          const broken = node.position === brokenPosition;
+          const tone = errors || broken ? "err" : toneAt(node.position, entryPort) === "warn" || toneAt(parent.position, parentPort) === "warn" ? "warn" : undefined;
           const label = errors && (isLinkSaturated(errors)
             ? "255+" : `+${errors.reduce((sum, { increase }) => sum + linkCounters.reduce((total, field) => total + (increase?.[field] ?? 0), 0), 0)}`);
           const labelX = below ? startX : x - side * gap / 2;
@@ -232,7 +242,7 @@ function TopologyGraph({ topology, slaves, connections, links, readings, adapter
           const portLabelX = startX + (below && label ? 6 + label.length * 3.5 : 3);
           const source = parentPort === null ? "主站" : portLabel({ position: parent.position, port: parentPort });
           const target = entryPort === null ? `从站 ${node.position}` : portLabel({ position: node.position, port: entryPort });
-          const detail = errors ? ` · 链路异常 · ${linkErrorSummary(errors)}` : tone === "warn" ? " · 有链路，未通信" : "";
+          const detail = broken ? " · 链路断开" : errors ? ` · 链路异常 · ${linkErrorSummary(errors)}` : tone === "warn" ? " · 有链路，未通信" : "";
           const title = `${source} → ${target}${detail}`;
           let path = `M ${startX} ${startY}`;
           if (below) {
@@ -245,7 +255,9 @@ function TopologyGraph({ topology, slaves, connections, links, readings, adapter
 
           return <g key={node.position}>
             <title>{title}</title>
-            <path className="bus-topology-line" data-tone={tone} d={path} />
+            {broken && !node.detached && !branch && !below
+              ? <path className="bus-topology-line" data-tone="err" d={`M ${startX} ${y} H ${x - side * (gap / 2 + 5)} M ${x - side * (gap / 2 - 5)} ${y} H ${x} M ${x - side * gap / 2 - 3} ${y - 6} v 12 M ${x - side * gap / 2 + 3} ${y - 6} v 12`} />
+              : <path className="bus-topology-line" data-tone={tone} data-unknown={broken || undefined} d={path} />}
             {node.detached && <text className="bus-topology-unknown" x={x - gap - 15} y={y} textAnchor="end" dominantBaseline="middle">从站 {parent.position} · 端口 {parentPort}</text>}
             {parentPort !== null && (branch || below
               ? <text className="bus-topology-port" x={node.detached ? startX + 5 : portLabelX} y={startY + (below ? 12 : 13)}>{parentPort}</text>
@@ -364,8 +376,8 @@ function MasterStatsCard({ enabled, busy, running, stations, onClear }: {
 export interface BusView { session?: string; expanded: Set<number>; scrollTop: number }
 
 export function BusPage({ view, session, slaves, topology, topologyError, connections, levels, enabled, adapterName, running, stations, selectedPosition, menuPosition, alLanguage,
-  onSelect, onOpenOverview, onSlaveMenu, onBatchFlash, onClear, onClearFrameStats, onRefresh, actionsHost, busy }: {
-  view: BusView; session?: string;
+  onSelect, onOpenOverview, onSlaveMenu, onBatchFlash, onClear, onClearFrameStats, onRefresh, actionsHost, busy, linkDown }: {
+  linkDown: boolean; view: BusView; session?: string;
   slaves: SlaveInfo[]; topology?: BusTopology; topologyError?: string; connections: Connections; levels: ReadonlyMap<number, number>;
   enabled: boolean; adapterName: string; running: boolean; stations?: string; selectedPosition?: number; menuPosition?: number; alLanguage: AlStatusLanguage;
   onSelect: (position: number) => void; onOpenOverview: (position: number) => void; onSlaveMenu: SlaveMenuHandler; onClear: ClearCounters;
@@ -402,6 +414,7 @@ export function BusPage({ view, session, slaves, topology, topologyError, connec
   });
   const { readings, increments } = counters;
   const links = useMemo(() => findSuspiciousLinks(topologyByPosition, connections, readings?.values() ?? [], increments), [topologyByPosition, connections, readings, increments]);
+  const broken = counters.error === undefined ? brokenLink(topology, readings) : undefined;
   const actionsDisabled = !enabled || busy;
   // A saturated (255) counter stops counting new errors until it is cleared.
   const anySaturated = [...(readings?.values() ?? [])].some(slave => !("error" in slave) && (
@@ -413,19 +426,18 @@ export function BusPage({ view, session, slaves, topology, topologyError, connec
   };
 
   return <>
-    {actionsHost && createPortal(<Button size="small" variant="outlined" disabled={actionsDisabled} onClick={onRefresh}>刷新拓扑</Button>, actionsHost)}
+    {actionsHost && createPortal(<Button size="small" variant="outlined" disabled={actionsDisabled} onClick={() => { counters.reset(); onRefresh(); }}>刷新拓扑</Button>, actionsHost)}
     {slaves.length > 0 && <>
       <Card className="bus-card bus-topology-card">
         <div className="panel-head"><Typography className="panel-head-title">拓扑</Typography>
-          <BusLinkStatus topology={topology} topologyError={topologyError} counters={counters} links={links} slaveCount={slaves.length} />
+          <BusLinkStatus topology={topology} topologyError={topologyError} counters={counters} links={links} broken={broken} slaveCount={slaves.length} linkDown={linkDown} />
         </div>
         {topologyError !== undefined || !topology
           ? <div className="bus-topology-empty">{topologyError ?? "正在读取拓扑…"}</div>
-          : <TopologyGraph topology={topology} slaves={slaves} connections={connections} links={links} readings={readings}
+          : <TopologyGraph topology={topology} slaves={slaves} connections={connections} links={links} brokenPosition={broken?.position} readings={readings}
             adapterName={adapterName} running={running} stations={stations} selectedPosition={selectedPosition} menuPosition={menuPosition}
             onSelect={onSelect} onOpenOverview={onOpenOverview} onSlaveMenu={onSlaveMenu} />}
       </Card>
-      <MasterStatsCard enabled={enabled} busy={busy} running={running} stations={stations} onClear={onClearFrameStats} />
       <Card className="bus-card bus-slaves-card">
         <div className="panel-head"><Typography className="panel-head-title">从站</Typography>
           <div className="bus-slave-actions">
@@ -496,7 +508,7 @@ export function BusPage({ view, session, slaves, topology, topologyError, connec
                     <PortLed tone={tone} />
                   </span>;
                 })}</td>
-                <BusCounterCells node={node} counts={counts} delta={delta} error={error} />
+                <BusCounterCells node={node} counts={counts} delta={delta} error={shortState === "未知" ? undefined : error} />
                 </tr>
                 {node && isExpanded && existingPortIndexes(node).map((index, row, shown) => {
                   const tone = error === undefined ? portTone(node.ports[index], index, counts?.dl_status) : undefined;
@@ -518,6 +530,7 @@ export function BusPage({ view, session, slaves, topology, topologyError, connec
           </tbody>
         </table>
       </Card>
+      <MasterStatsCard enabled={enabled} busy={busy} running={running} stations={stations} onClear={onClearFrameStats} />
     </>}
   </>;
 }

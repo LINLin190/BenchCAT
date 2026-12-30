@@ -1372,7 +1372,7 @@ export default function App() {
     };
     const countersKey = busMonitoring ? busSession : undefined;
     const inCycle = status.cycle_positions?.length ?? status.slaves.length;
-    if (page === "bus") return <BusPage key={countersKey} view={busView.current} session={countersKey} slaves={status.slaves} topology={topology} topologyError={topologyError} connections={portConnections} levels={branchLevels}
+    if (page === "bus") return <BusPage key={countersKey} linkDown={linkDisconnected} view={busView.current} session={countersKey} slaves={status.slaves} topology={topology} topologyError={topologyError} connections={portConnections} levels={branchLevels}
       enabled={busMonitoring} adapterName={adapterName} running={status.cycle_running} stations={inCycle < status.slaves.length ? `${inCycle} / ${status.slaves.length} 站` : undefined} selectedPosition={selectedPosition} menuPosition={slaveMenuOpen ? slaveContextMenu?.position : undefined} alLanguage={alLanguage}
       onSelect={setSelectedPosition} onOpenOverview={openBusSlave} onSlaveMenu={openSlaveContextMenu} onClear={clearBusCounters} onClearFrameStats={clearFrameStats} onRefresh={refreshTopology}
       onBatchFlash={() => { setBatchMode(true); setQuickFlashOpen(true); }}
