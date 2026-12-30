@@ -94,4 +94,6 @@ GitHub Actions 是 GitHub 提供的自动化运行平台。仓库中的 `.github
 4. 使用 `TAURI_SIGNING_PRIVATE_KEY` 为更新包生成签名。
 5. 创建 GitHub Draft Release，并上传安装包、`.sig` 和 `latest.json`。
 
+另一个工作流 `.github/workflows/cache.yml` 在 `master` 上保存 Rust 编译缓存，供新的 tag 使用，缩短构建时间。
+
 因此发布者只需维护源代码、版本号、tag 和 Release 说明；无需在本地构建后再上传安装包。用户安装 `1.3.0` 后，之后每个已发布的正式 Release 都会成为客户端可检测的在线更新。

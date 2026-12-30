@@ -1,0 +1,44 @@
+name: Cache Rust build
+
+# Tags cannot read each other's caches, but every tag can read those saved on master.
+on:
+  push:
+    branches: [master]
+    paths:
+      - "desktop/src-tauri/Cargo.lock"
+      - ".github/workflows/cache.yml"
+  schedule:
+    # GitHub deletes caches that are not read for 7 days.
+    - cron: "0 20 */5 * *"
+
+permissions:
+  contents: read
+
+jobs:
+  cache:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # The path and key must match release.yml.
+      - name: Cache Rust build artifacts
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            desktop/src-tauri/target
+          key: ${{ runner.os }}-cargo-release-${{ hashFiles('desktop/src-tauri/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-release-
+
+      - name: Build Rust dependencies
+        if: steps.cache.outputs.cache-hit != 'true'
+        working-directory: desktop/src-tauri
+        shell: pwsh
+        run: |
+          # Tauri needs the frontend folder to exist at compile time.
+          New-Item -ItemType Directory -Force ../dist | Out-Null
+          cargo test --release --locked --no-run
