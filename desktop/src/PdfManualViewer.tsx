@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Box, Button, CircularProgress, Dialog, IconButton, MenuItem, Select, Stack, TextField, Typography } from "@mui/material";
 import { CloseIcon, BookIcon, ChevronLeftIcon, ChevronRightIcon } from "./lineIcons";
 import { getDocument, GlobalWorkerOptions, type PDFDocumentLoadingTask, type PDFDocumentProxy } from "pdfjs-dist";
@@ -8,7 +8,7 @@ import "pdfjs-dist/web/pdf_viewer.css";
 import "./pdfManualViewer.css";
 import { readRegisterManual } from "./api";
 import type { RegisterManualReference } from "./types";
-import { PdfManualOutline, type ManualDestination, type ManualOutline } from "./PdfManualOutline";
+import { bookmarks, PdfManualOutline, sectionPath, type Bookmark, type ManualDestination } from "./PdfManualOutline";
 
 GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -49,17 +49,39 @@ const PdfManualViewer = memo(function PdfManualViewer({ target, open, onClose }:
   const [search, setSearch] = useState("");
   const [matches, setMatches] = useState("");
   const searchInput = useRef<HTMLInputElement>(null);
-  const [outline, setOutline] = useState<ManualOutline | null>(null);
+  const [outline, setOutline] = useState<Bookmark[] | null>(null);
+  const path = useMemo(() => outline && target.manual.section ? sectionPath(outline, target.manual.section) : undefined, [outline, target]);
   const [outlineOpen, setOutlineOpen] = useState(false);
+  const needsOutline = Boolean(target.manual.section) || outlineOpen;
   const [outlineError, setOutlineError] = useState("");
   const [outlineLoading, setOutlineLoading] = useState(true);
 
   const matchesTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const pendingMatches = useRef("");
   const submittedSearch = useRef("");
-  // Bookmark callbacks remain stable while toolbar or register values change.
-  const navigateBookmark = useCallback((destination: ManualDestination) => {
-    void session.current?.links.goToDestination(destination);
+  const pendingBookmark = useRef<{ top: number } | null>(null);
+  const cancelBookmark = () => { pendingBookmark.current = null; };
+  const navigateBookmark = useCallback(async (destination: ManualDestination) => {
+    const active = session.current;
+    if (!active?.ready || !active.document) return;
+    const { document, viewer } = active;
+    const request = { top: viewer.container.scrollTop };
+    pendingBookmark.current = request;
+    try {
+      // Resolve first so user navigation can still cancel the jump while PDF.js reads the destination.
+      const destArray = typeof destination === "string" ? await document.getDestination(destination) : destination;
+      if (!destArray) return;
+      const ref = destArray[0];
+      const pageNumber = typeof ref === "number" ? ref + 1 : (await document.getPageIndex(ref)) + 1;
+      if (pendingBookmark.current !== request || session.current !== active || !visible.current) return;
+      viewer.scrollPageIntoView({ pageNumber, destArray });
+      viewer.container.scrollTop -= 16;
+      viewer.update();
+    } catch (failure) {
+      if (pendingBookmark.current === request) console.error("Unable to resolve PDF bookmark", failure);
+    } finally {
+      if (pendingBookmark.current === request) pendingBookmark.current = null;
+    }
   }, []);
 
   /** Physical page numbers deliberately ignore printed PDF page labels. */
@@ -69,6 +91,7 @@ const PdfManualViewer = memo(function PdfManualViewer({ target, open, onClose }:
     if (fitWidth) active.viewer.currentScaleValue = "page-width";
     active.viewer.scrollPageIntoView({ pageNumber: destination });
     active.viewer.update();
+    pendingBookmark.current = fitWidth && currentTarget.current.manual.section ? { top: active.viewer.container.scrollTop } : null;
     setPage(String(destination));
   };
 
@@ -137,10 +160,12 @@ const PdfManualViewer = memo(function PdfManualViewer({ target, open, onClose }:
   useEffect(() => {
     const active = session.current;
     if (!active) return;
+    cancelBookmark();
     submittedSearch.current = "";
     if (!open) {
       // Detaching cancels rendering/search and drops all canvases while keeping one parsed PDF.
       active.ready = false;
+      setLoading(true);
       active.viewer.setDocument(null);
       active.links.setDocument(null);
       clearTimeout(matchesTimer.current); matchesTimer.current = undefined;
@@ -152,7 +177,7 @@ const PdfManualViewer = memo(function PdfManualViewer({ target, open, onClose }:
     active.events.dispatch("findbarclose", { source: active });
     if (active.documentKey === documentKey && active.document) {
       if (manual.pdf_page != null && (!Number.isInteger(manual.pdf_page) || manual.pdf_page < 1 || manual.pdf_page > active.document.numPages)) {
-        setError("手册定位页码超出文档范围");
+        setError("手册定位页码超出文档范围"); setLoading(false);
         return;
       }
       setError("");
@@ -218,17 +243,22 @@ const PdfManualViewer = memo(function PdfManualViewer({ target, open, onClose }:
 
   useEffect(() => {
     const active = session.current, document = active?.document;
-    if (!open || !outlineOpen || loading || !active || !document || outline !== null || outlineError) return;
-    // Request directory metadata only when the user opens the directory panel.
+    if (!open || !needsOutline || loading || !active || !document || outline !== null || outlineError) return;
     void document.getOutline().then((items) => {
-      if (session.current === active && active.document === document) { setOutline(items ?? []); setOutlineLoading(false); }
+      if (session.current === active && active.document === document) { setOutline(bookmarks(items ?? [])); setOutlineLoading(false); }
     }).catch(() => {
       if (session.current === active && active.document === document) { setOutlineError("无法加载手册目录，请使用页码或搜索"); setOutlineLoading(false); }
     });
-  }, [open, outlineOpen, loading, outline, outlineError]);
+  }, [open, needsOutline, loading, outline, outlineError]);
+
+  useEffect(() => {
+    const destination = path?.at(-1)?.destination;
+    if (open && !loading && pendingBookmark.current && destination) void navigateBookmark(destination);
+  }, [open, loading, path, navigateBookmark]);
 
   /** Search the text layer using the official find controller. */
   const find = (previous = false) => {
+    cancelBookmark();
     submittedSearch.current = search.trim();
     setMatches("搜索中…");
     session.current?.events.dispatch("find", { source: session.current, type: "again", query: search,
@@ -253,7 +283,7 @@ const PdfManualViewer = memo(function PdfManualViewer({ target, open, onClose }:
         <Button startIcon={<BookIcon />} aria-expanded={outlineOpen} onClick={() => setOutlineOpen((value) => !value)}>目录</Button>
         <IconButton aria-label="上一页" disabled={disabled || numericPage <= 1} onClick={() => session.current && navigate(session.current, numericPage - 1)}><ChevronLeftIcon sx={{ fontSize: 18 }} /></IconButton>
         <TextField className="label-left" label="PDF 页码" size="small" value={page} disabled={disabled} sx={{ width: 112 }}
-          inputProps={{ inputMode: "numeric", "aria-label": "PDF 页码" }} onChange={(event) => setPage(event.target.value)}
+          inputProps={{ inputMode: "numeric", "aria-label": "PDF 页码" }} onChange={(event) => { cancelBookmark(); setPage(event.target.value); }}
           onBlur={() => { if (session.current) { navigate(session.current, Number(page)); setPage(String(session.current.viewer.currentPageNumber)); } }}
           onKeyDown={(event) => { if (event.key === "Enter" && session.current) navigate(session.current, Number(page)); }} />
         <Typography fontSize={13}>/ {count || "—"}</Typography>
@@ -267,6 +297,7 @@ const PdfManualViewer = memo(function PdfManualViewer({ target, open, onClose }:
         <Box sx={{ flex: 1 }} />
         <TextField size="small" placeholder="搜索名称或地址" inputRef={searchInput} value={search} disabled={disabled} sx={{ width: 260 }}
           inputProps={{ "aria-label": "搜索手册" }} onChange={(event) => {
+            cancelBookmark();
             submittedSearch.current = ""; clearTimeout(matchesTimer.current); matchesTimer.current = undefined;
             setSearch(event.target.value); setMatches("");
           }}
@@ -280,9 +311,13 @@ const PdfManualViewer = memo(function PdfManualViewer({ target, open, onClose }:
     </Stack>
     <Box className="benchcat-manual" sx={{ display: "flex", flex: 1, minHeight: 0, bgcolor: "#E9E8E4", borderTop: 1, borderColor: "divider" }}
       onKeyDown={(event) => { if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") { event.preventDefault(); searchInput.current?.focus(); } }}>
-      {outlineOpen && <PdfManualOutline outline={outline} target={target} disabled={disabled} loading={outlineLoading} error={outlineError} onNavigate={navigateBookmark} />}
+      {outlineOpen && <PdfManualOutline nodes={outline} path={path} disabled={disabled} loading={outlineLoading} error={outlineError} onNavigate={navigateBookmark} />}
       <Box sx={{ position: "relative", flex: 1, minWidth: 0 }}>
-        <div ref={setContainer} className="benchcat-manual-container" tabIndex={0}><div ref={setPages} className="pdfViewer" /></div>
+        <div ref={setContainer} className="benchcat-manual-container" tabIndex={0} onWheel={cancelBookmark}
+          onScroll={(event) => {
+            // Ignore the scroll event queued by the initial page jump.
+            if (pendingBookmark.current && event.currentTarget.scrollTop !== pendingBookmark.current.top) cancelBookmark();
+          }}><div ref={setPages} className="pdfViewer" /></div>
         {loading && <Stack sx={{ position: "absolute", inset: 0, alignItems: "center", justifyContent: "center", bgcolor: "#E9E8E4", color: "text.secondary" }} spacing={2}>
           <CircularProgress color="inherit" size={30} /><Typography fontSize={13}>正在加载离线手册…</Typography>
         </Stack>}
