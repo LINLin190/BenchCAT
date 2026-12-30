@@ -99,14 +99,14 @@ MANUAL_STATE_REQUEST_TIMEOUT_US = 2_000_000
 # The host allows 5 s for a clean exit.
 EXIT_STATE_REQUEST_TIMEOUT_US = 500_000
 RUST_STOP_FOR_SAFE_OP = "请先将该从站切换到 SAFEOP"
-RUST_WHOLE_CYCLE_FAULT = "周期通信已中断，请刷新状态"
+RUST_WHOLE_CYCLE_FAULT = "周期通信已中断"
 _WHOLE_CYCLE_FAULTS = {
     "media_disconnected": "周期通信中断：网线断开，请检查网线和从站电源",
-    "timeout": "周期通信中断：从站没有返回数据，请刷新状态",
+    "timeout": "周期通信中断：从站没有返回数据，请检查连接",
 }
 _STATION_FAULTS = {
     "al_state": "AL 状态异常，请看概览",
-    "wkc_mismatch": "WKC 错误，请刷新状态",
+    "wkc_mismatch": "WKC 错误",
     "station_address": "站地址无应答，请检查从站后重新扫描",
     "timeout": "没有收到返回帧，请检查连接",
 }
@@ -162,10 +162,11 @@ def _rust_cycle_fault_message(payload: Any) -> str:
         if payload.get("reason") == "dc_safe_op":
             return "；".join(f"从站 {int(position)} 时钟同步已中断，已切换到 SAFEOP" for position in positions)
         if payload.get("reason") == "dc_lost":
-            return "；".join(f"从站 {int(position)} 时钟同步已中断，请刷新状态" for position in positions)
+            return "；".join(f"从站 {int(position)} 时钟同步已中断" for position in positions)
         if positions:
             stations = "、".join(str(int(position)) for position in positions)
-            return f"从站 {stations} 已退出周期通信：{_STATION_FAULTS.get(payload.get('reason'), '请刷新状态')}"
+            reason = _STATION_FAULTS.get(payload.get("reason"))
+            return f"从站 {stations} 已退出周期通信" + (f"：{reason}" if reason else "")
         return _WHOLE_CYCLE_FAULTS.get(payload.get("reason"), RUST_WHOLE_CYCLE_FAULT)
     if isinstance(payload, str):
         return payload
@@ -487,6 +488,8 @@ _FAILURE_MESSAGES = {
     "sdo_read_batch": "对象值读取失败，请检查连接",
     "bus_counters": "错误计数读取失败，请检查连接",
     "frame_stats": "主站帧统计读取失败，请检查网卡连接",
+    # Preparing only reads the current value, so nothing has been written yet.
+    "register_prepare_write": "没有写入：读不到从站的当前值，请检查连接",
     "eeprom_read": "读取 EEPROM 失败，请检查连接后重试",
     "eeprom_backup": "导出 BIN 失败，请检查连接和保存位置后重试",
     "eeprom_flash": "烧录未完成，请重新读取从站确认",

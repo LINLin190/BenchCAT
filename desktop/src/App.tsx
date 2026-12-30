@@ -372,8 +372,9 @@ const cycleMetric = (name: string, value: ReactNode, onClick: (event: ReactMouse
   <button type="button" className="cycle-metric" disabled={value === undefined} aria-haspopup={dialog ? "dialog" : undefined} onClick={onClick}>{name}<b>{value ?? "—"}</b></button>;
 
 /** Without a cycle the bridge still reads every AL status twice a second, and pages read and write registers. */
-function AcyclicMetrics({ slaves, onOpenBus }: { slaves: SlaveInfo[]; onOpenBus: () => void }) {
-  const { stats, rates } = useFrameStats(true);
+function AcyclicMetrics({ slaves, paused, onOpenBus }: { slaves: SlaveInfo[]; paused: boolean; onOpenBus: () => void }) {
+  // An EEPROM operation has the bus to itself; the last counts stay until it ends.
+  const { stats, rates } = useFrameStats(!paused);
   const answered = slaves.filter(slave => !slave.state_error || slave.state_error_kind === "invalid_state").length;
   // DC synchronisation already sends cyclic frames in SAFEOP.
   const rate = rates?.cyclic === undefined || rates.acyclic === undefined ? undefined : rates.cyclic + rates.acyclic;
@@ -386,7 +387,7 @@ function AcyclicMetrics({ slaves, onOpenBus }: { slaves: SlaveInfo[]; onOpenBus:
 }
 
 /** Bus-wide cycle health on every page; TwinCAT keeps the same counters on the master's Online tab. */
-function CycleStatus({ running, slaves, positions, busy, onStop, onOpenBus }: { running: boolean; slaves: SlaveInfo[]; positions?: number[] | null; busy: boolean; onStop: () => void; onOpenBus: () => void }) {
+function CycleStatus({ running, slaves, positions, paused, busy, onStop, onOpenBus }: { paused: boolean; running: boolean; slaves: SlaveInfo[]; positions?: number[] | null; busy: boolean; onStop: () => void; onOpenBus: () => void }) {
   const snapshot = useSyncExternalStore(cycleStore.subscribe, cycleStore.snapshot);
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const runId = snapshot?.cycle_run_id;
@@ -404,7 +405,7 @@ function CycleStatus({ running, slaves, positions, busy, onStop, onOpenBus }: { 
         <span><Button size="small" variant="text" disabled={busy} onClick={onStop}>停止</Button></span>
       </Tooltip>}
     </div>
-    {!running && slaves.length > 0 && <AcyclicMetrics slaves={slaves} onOpenBus={onOpenBus} />}
+    {!running && slaves.length > 0 && <AcyclicMetrics slaves={slaves} paused={paused} onOpenBus={onOpenBus} />}
     {running && <div className="cycle-metrics" onKeyDown={event => {
       if (wkcOpen && event.key === "Escape") { event.stopPropagation(); setAnchor(null); }
     }}>
@@ -962,7 +963,7 @@ export default function App() {
         if (stationText || !cycleFaultRecorded.current) {
           if (!stationText) cycleFaultRecorded.current = true;
           const fault = messageHistory.append(cycleFaultHistory(event.data));
-          setMessage({ text: fault?.text ?? "周期通信已中断，请刷新状态", severity: "error", record: false, historyId: fault?.id });
+          setMessage({ text: fault?.text ?? "周期通信已中断", severity: "error", record: false, historyId: fault?.id });
         }
       }
       if (event.kind === "coe_emergency") messageHistory.append(emergencyHistory(event.data as CoeEmergency));
@@ -1524,7 +1525,7 @@ export default function App() {
           <div className="link-line"><span><i className="led" data-tone={bridgeStarting ? "busy" : "err"} />{bridgeStarting ? "正在启动通信服务…" : bridgeExit ? "通信服务已停止" : "通信服务不可用"}</span></div>
           {!bridgeStarting && <div className="link-note">请重启软件</div>}
         </> : status.connected ? <>
-          <CycleStatus running={status.cycle_running} slaves={status.slaves} positions={status.cycle_positions} busy={busy || stateRequestBusy} onStop={stopCycle} onOpenBus={() => navigate("bus")} />
+          <CycleStatus paused={eepromExclusive} running={status.cycle_running} slaves={status.slaves} positions={status.cycle_positions} busy={busy || stateRequestBusy} onStop={stopCycle} onOpenBus={() => navigate("bus")} />
           <div className="link-line">
             <span title={adapterName}>{linkDisconnected ? <><i className="led" data-tone="err" />网卡没有链路</> : shortAdapterName(adapterName)}</span>
             <Button size="small" variant="text" disabled={eepromExclusive || disconnectBusy} onClick={() => connect(adapter)}>断开</Button>

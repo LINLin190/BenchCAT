@@ -6,6 +6,11 @@ export function isSlaveStateUnknown(slave: SlaveInfo): boolean {
   return Boolean(slave.state_error) || slave.state === 0;
 }
 
+/** The slave is known not to reply. One with an invalid or unread state can still be written. */
+export function isSlaveUnanswered(slave: SlaveInfo): boolean {
+  return slave.state_error_kind === "no_response" || slave.state_error_kind === "link_disconnected";
+}
+
 export function isSlaveStateHealthy(slave: SlaveInfo): boolean {
   // A slave may retain the previous AL status code after clearing ERROR.
   return !isSlaveStateUnknown(slave) && !((slave.raw_state ?? slave.state) & 0x10);

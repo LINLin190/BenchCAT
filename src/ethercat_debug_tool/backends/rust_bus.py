@@ -277,9 +277,12 @@ class RustBusTransport:
             raw_value = item.get("al_status")
             code_value = item.get("al_code")
             if raw_value is None or code_value is None or int(raw_value) & 0x0F not in {1, 2, 3, 4, 8}:
+                answered = raw_value is not None and code_value is not None
                 self._slaves[slot] = replace(
-                    old, state=EtherCatState.NONE, raw_state=None, observed_al_status=None,
-                    state_error=f"从站 {position} 状态未确认", state_error_kind="no_response",
+                    old, state=EtherCatState.NONE,
+                    raw_state=int(raw_value) if answered else None, observed_al_status=int(code_value) if answered else None,
+                    state_error=f"AL 状态值无效：0x{int(raw_value):04X}" if answered else f"从站 {position} 状态未确认",
+                    state_error_kind="invalid_state" if answered else "no_response",
                     last_confirmed_state=old.last_confirmed_state if old.state_error else old.state,
                     last_confirmed_raw_state=old.last_confirmed_raw_state if old.state_error else old.raw_state,
                     last_confirmed_al_status=old.last_confirmed_al_status if old.state_error else old.al_status,

@@ -81,10 +81,11 @@ export function MessageDock({ entries, messages, onMessagesConsumed, progress, h
       }
     }
     if (throughId !== undefined) onMessagesConsumed?.(throughId);
-    // The same operation on the same target has succeeded since: its failure gives way at once.
+    // The same operation on the same target has succeeded or recovered since: its failure gives way at once.
     const overtaken = (id?: number) => {
       const failed = entries.find(entry => entry.id === id && entry.result === "error");
-      return Boolean(failed && incoming.some(entry => isSuccessfulRetry(failed, entry)));
+      return Boolean(failed && incoming.some(entry => isSuccessfulRetry(failed, entry)
+        || entry.result === "recovered" && failed === entries.find(item => item.result === "error" && item.operation === entry.operation && item.context === entry.context)));
     };
     if (overtaken(previous.notice?.historyId)) setNotice(current => current && { ...current, overtaken: true });
     setPending(queue => queue.some(item => overtaken(item.historyId)) ? queue.filter(item => !overtaken(item.historyId)) : queue);
@@ -195,9 +196,9 @@ export function MessageDock({ entries, messages, onMessagesConsumed, progress, h
     // A waiting message replaces this one; closing at the same moment would drop it.
     if (!showNotice || pending.length || autoHidePaused || !settled || displayed?.key !== notice?.key) return;
     const started = Date.now();
-    const timer = window.setTimeout(() => { clock.current.remaining = 0; setShowNotice(false); }, clock.current.remaining);
+    const timer = window.setTimeout(() => { clock.current.remaining = 0; setShowNotice(false); }, notice?.overtaken ? minimumVisibleTime : clock.current.remaining);
     return () => { window.clearTimeout(timer); clock.current.remaining = Math.max(0, clock.current.remaining - (Date.now() - started)); };
-  }, [notice?.key, showNotice, pending.length, autoHidePaused, settled, displayed?.key]);
+  }, [notice?.key, showNotice, pending.length, autoHidePaused, settled, displayed?.key, notice?.overtaken]);
   useEffect(() => {
     if (!visibleProgress || visibleProgress.running || hovered || focused || !settled || displayed?.key !== `progress:${visibleProgress.key}`) return;
     const timer = window.setTimeout(() => { setDismissedProgress(visibleProgress.key); visibleProgress.onDismiss?.(); }, duration[visibleProgress.severity]);

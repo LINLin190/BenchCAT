@@ -2114,7 +2114,7 @@ def test_rust_bridge_cycle_fault_uses_approved_single_and_whole_link_texts(monke
         WorkerEvent("cycle_members", {"period_ms": 10, "positions": [1, 2]}, runtime.session_id),
     ])
     single = "从站 2 已退出周期通信：没有收到返回帧，请检查连接"
-    whole = "周期通信已中断，请刷新状态"
+    whole = "周期通信已中断"
     try:
         writer.events.clear()
         runtime._apply_worker_events([

@@ -938,6 +938,14 @@ def test_rust_bus_converts_events_to_worker_payloads():
     assert unknown[1][1].state_error_kind == "no_response"
     assert unknown[1][1].last_confirmed_raw_state == 0x14
 
+    # A slave that replied with an invalid state did answer.
+    channel._record_event({"event": "slaves_changed", "data": {
+        "slaves": [{"position": 2, "al_status": 0x1606, "al_code": 0}],
+    }})
+    (_, changed, _), = channel.poll_events_with_session()
+    assert (changed[1].state_error_kind, changed[1].raw_state, changed[1].observed_al_status) == ("invalid_state", 0x1606, 0)
+    assert changed[1].last_confirmed_raw_state == 0x14
+
 
 @pytest.mark.parametrize("readback", [[], [{"position": 2, "al_status": 0x14, "al_code": 0x1B}]])
 def test_cycle_dropout_survives_other_station_state_changes(readback):

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { normalizeBridgeFailure } from "./operationStore";
-import { currentAlCode, isSlaveStateHealthy, slaveStateLabel } from "./slaveState";
+import { currentAlCode, isSlaveStateHealthy, isSlaveUnanswered, slaveStateLabel } from "./slaveState";
 import type { SlaveInfo } from "./types";
 
 const slave: SlaveInfo = {
@@ -32,6 +32,10 @@ describe("slave state observations", () => {
     expect(slaveStateLabel({ ...missing, state_error_kind: "read_failed" })).toBe("未知状态");
     expect(slaveStateLabel({ ...missing, state_error_kind: "link_disconnected" })).toBe("未知状态");
     expect(currentAlCode(slave)).toBe(0x11);
+    // Writing stays possible to a slave that replied, whatever state it reported.
+    expect([missing, slave, { ...slave, state: 0 }, { ...slave, state_error: "AL 状态值无效", state_error_kind: "invalid_state" as const },
+      { ...missing, state_error_kind: "read_failed" as const }, { ...missing, state_error_kind: "link_disconnected" as const }].map(isSlaveUnanswered))
+      .toEqual([true, false, false, false, false, true]);
   });
 
   it("retains the operation phase and historical readings across error normalization", () => {

@@ -32,6 +32,7 @@ import { operationStore } from "./operationStore";
 import { EepromDataView } from "./EepromDataView";
 import { messageTime } from "./messageHistory";
 import { EepromSources } from "./EepromSources";
+import { isSlaveUnanswered } from "./slaveState";
 import type { ImageSnapshot } from "./eepromViewModel";
 import { BridgeRequestError, bridgeRequest, onFileDrop, pickDirectory, pickFile, revealPath } from "./api";
 import {
@@ -232,8 +233,9 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
   const operationInProgress = isEepromOperation(progress?.operation) && progress!.percent < 100;
   const flashing = operationInProgress && progress?.operation === "eeprom-flash";
   const resetBlocker = autoResetEsc && resetCycleBlocker(status.cycle_positions, slave?.position);
-  const canFlash = Boolean(!resetBlocker && slave && flashTarget && !configEditing && !configSaving && (!esi || !configDataResult.error) && !generationError && targetContextRef.current === contextKey && !blockedByOp && !operationInProgress && !deviceOperationsBlocked);
-  const blockers = [resetBlocker, deviceOperationsBlocked && "软件正在更新", operationInProgress && "EEPROM 操作进行中", blockedByOp && (switchToSafeOp ? "需要将该从站切换到 SAFEOP" : "需要停止周期通信"), configEditing && "请先保存或取消 ConfigData 编辑", configSaving && "正在保存 XML", !slave && "请选择从站", esi && ordinal < 0 && "请选择设备型号", esi && ordinal >= 0 && configDataResult.error, generationError, !flashTarget && "需要准备 XML/BIN 目标", flashTarget && targetContextRef.current !== contextKey && "目标从站或连接已变化"].filter(Boolean) as string[];
+  const unanswered = Boolean(slave && isSlaveUnanswered(slave));
+  const canFlash = Boolean(!resetBlocker && !unanswered && slave && flashTarget && !configEditing && !configSaving && (!esi || !configDataResult.error) && !generationError && targetContextRef.current === contextKey && !blockedByOp && !operationInProgress && !deviceOperationsBlocked);
+  const blockers = [resetBlocker, unanswered && "从站没有应答", deviceOperationsBlocked && "软件正在更新", operationInProgress && "EEPROM 操作进行中", blockedByOp && (switchToSafeOp ? "需要将该从站切换到 SAFEOP" : "需要停止周期通信"), configEditing && "请先保存或取消 ConfigData 编辑", configSaving && "正在保存 XML", !slave && "请选择从站", esi && ordinal < 0 && "请选择设备型号", esi && ordinal >= 0 && configDataResult.error, generationError, !flashTarget && "需要准备 XML/BIN 目标", flashTarget && targetContextRef.current !== contextKey && "目标从站或连接已变化"].filter(Boolean) as string[];
   const cancelConfigEdit = useCallback(() => {
     setConfigDraft(undefined);
     setConfigSaveError("");

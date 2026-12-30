@@ -17,6 +17,7 @@ import {
 } from "./eepromConfig";
 import { EepromFileText, EsiIcon, TargetIdentity, esiDeviceSelectionLabel, searchIcon } from "./pageShared";
 import { messageTime } from "./messageHistory";
+import { isSlaveUnanswered } from "./slaveState";
 import type { EsiDevice, OperationProgress, SlaveInfo, WorkbenchStatus } from "./types";
 import { hex, eepromBlockedByOp } from "./types";
 import { useBatchFlash } from "./BatchFlash";
@@ -521,6 +522,7 @@ export function QuickEepromFlashDialog({ open, batchMode, onBatchMode, slave, on
   // The reset switch is only on the EEPROM page.
   const resetBlocker = autoResetEsc && resetCycleBlocker(status.cycle_positions, slave?.position) && "请先停止周期通信，或到 EEPROM 页关闭“烧录后复位 ESC”";
   const blocker = operationInProgress ? "EEPROM 操作正在执行"
+    : slave && isSlaveUnanswered(slave) ? `从站 ${position} 没有应答，不能烧录`
     : configSaving ? "正在修改 XML 文件"
     : blockedByOp ? (switchToSafeOp ? `从站 ${position} ${slave?.state === 8 ? "处于 OP" : "正在周期通信"}，不能烧录` : "周期通信运行中，请先停止")
       : resetBlocker || (!slave ? status.slaves.length ? "请选择从站" : "没有从站，请先扫描"
