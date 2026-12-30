@@ -532,6 +532,7 @@ main:has(+ .message-history[data-open="true"]) .empty-state { min-height: calc(1
 .process-byte-cell .process-byte-editor { padding-top: 8px; }
 
 .data-scroll:has(> .pdo-empty) { display: grid; place-items: center; }
+.data-scroll[hidden] { display: none; }
 .data-scroll > .pdo-empty { padding-bottom: 56px; }
 .data-scroll > .pdo-empty .MuiButton-root { margin-top: 12px; }
 .pdo-empty, .data-table td.pdo-empty { padding: 28px 16px; text-align: center; color: var(--bc-ink-3); font-size: 13px !important; }
@@ -729,44 +730,47 @@ main:has(.curve-dock[data-open="true"]) + .message-history .message-empty { padd
 .curve-tip span { overflow: hidden; text-overflow: ellipsis; }
 
 /* PDO assignment */
-.assignment-open .MuiButton-root, .assignment-actions .MuiButton-root { height: 30px; white-space: nowrap; }
-.data-details.assignment { display: flex; flex-direction: column; overflow: hidden; scrollbar-gutter: auto; padding: 0; }
-.assignment-head, .assignment-info { padding: 16px 16px 12px; border-bottom: 1px solid var(--bc-line-soft); }
-.assignment-info { color: var(--bc-ink-2); }
-.assignment-body { flex: 1; min-height: 0; overflow: auto; scrollbar-width: thin; }
-.assignment-preset, .assignment-item { display: grid; border-bottom: 1px solid var(--bc-line-soft); }
-.assignment-preset { grid-template-columns: 24px minmax(0, 1fr); padding: 11px 16px 12px; }
-.assignment-body label:has(input:enabled) { cursor: pointer; }
-.assignment-body label:has(input:enabled):hover { background: var(--bc-hover); }
-.assignment-body label[data-on="true"], .assignment-body label[data-on="true"]:hover { background: var(--bc-selected); }
-.assignment-body input { accent-color: var(--bc-action); width: 14px; height: 14px; margin: 2px 0 0; }
-.assignment-title { display: flex; align-items: center; justify-content: space-between; font-size: 13px; line-height: 18px; font-weight: 600; }
-.assignment-used { font-size: 12px; font-weight: 400; color: var(--bc-ink-2); display: flex; align-items: center; gap: 5px; flex-shrink: 0; }
-.assignment-used::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--bc-ok-led); }
-.assignment-name { display: inline-block; max-width: 100%; vertical-align: top; }
-.assignment-body > :last-child { border-bottom: 0; }
-.assignment-summary { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; row-gap: 1px; margin-top: 7px; line-height: 17px; color: var(--bc-ink-2); }
-.assignment-summary > :first-child, .assignment-diff > :nth-child(odd) { color: var(--bc-ink-3); }
-.assignment-summary > :nth-child(3) { text-align: right; color: var(--bc-ink); }
-.assignment-summary > :last-child { grid-column: 2/-1; color: var(--bc-ink-3); }
-.assignment-section { display: flex; justify-content: space-between; padding: 9px 16px 7px; background: var(--bc-well); border-bottom: 1px solid var(--bc-line-soft); font-weight: 600; color: var(--bc-ink-2); }
-.assignment-section span { font-weight: 400; color: var(--bc-ink-3); }
-.assignment-item { grid-template-columns: 24px 56px minmax(0, 1fr) auto; padding: 8px 16px 9px; font-size: 13px; line-height: 18px; }
-.assignment-item[data-fixed="true"] { grid-template-columns: 56px minmax(0, 1fr) auto; }
-.assignment-entries { grid-column: 2/-1; margin-top: 3px; font-size: 12px; line-height: 17px; color: var(--bc-ink-3); }
-.assignment-item[data-fixed="true"] .assignment-entries { grid-column: 1/-1; }
-.assignment-size { display: flex; gap: 10px; align-items: center; }
-.assignment-size .mono { font-size: 12px; min-width: 30px; text-align: right; }
-.assignment-foot { max-height: 50%; overflow: auto; scrollbar-width: thin; border-top: 1px solid var(--bc-line); padding: 12px 16px 16px; line-height: 18px; color: var(--bc-ink-3); }
-.assignment-diff { display: grid; grid-template-columns: 30px minmax(0, 1fr); row-gap: 3px; color: var(--bc-ink-2); }
-.assignment-message { margin-bottom: 8px; color: var(--bc-ink-2); }
-.assignment-message strong { display: block; font-weight: 600; color: var(--bc-ink); }
-.assignment-message .led { width: 7px; height: 7px; margin-right: 8px; vertical-align: 1px; }
-.assignment-message .data-link, .raw-register-link.data-link { margin: 0; }
+.assignment-open .MuiButton-root { min-width: 76px; height: 30px; white-space: nowrap; }
+.assignment-preset { display: flex; align-items: center; gap: 8px; }
+.assignment-preset, .assignment-fixed { margin-left: 8px; font-size: 12px; color: var(--bc-ink-3); white-space: nowrap; }
+.assignment-preset .MuiOutlinedInput-root { width: 170px; height: 30px; font-size: 13px; }
+.assignment-view { display: flex; flex: 1; min-height: 0; }
+.assignment-view .data-scroll { min-width: 0; }
+.assignment-view .assignment-content { flex: 0 0 456px; border-left: 1px solid var(--bc-line); }
+.assignment-view :is(th, td):nth-child(3) { padding-left: 8px; }
+.assignment-view tr > .data-number:nth-last-child(2) { padding-right: 8px; }
+.assignment-view .pdo-section td { padding-right: 16px; border-bottom: 1px solid var(--bc-line-soft); background: none; }
+.assignment-view .pdo-section-head { height: 35px; padding-right: 0; }
+.assignment-total { flex: none; margin-left: auto; font-size: 12px; }
+.assignment-was { color: var(--bc-ink-4); }
+.assignment-row td { color: var(--bc-ink-4); }
+.assignment-row .data-name { color: var(--bc-ink-2); }
+.assignment-row[data-on="true"] :is(td:first-child, .data-name), .assignment-row td[data-moved="true"] { color: var(--bc-ink); }
+.assignment-row[data-on="true"] .data-name { font-weight: 600; }
+.assignment-row td:has(> .assignment-index) { overflow: visible; }
+.assignment-index { display: flex; align-items: center; height: 29px; }
+/* The whole area left of the index ticks the box, not just its 14 px. */
+.assignment-index label { display: flex; align-items: center; width: 23px; height: 100%; margin-left: -16px; padding-left: 16px; box-sizing: content-box; }
+.assignment-index label:has(input:enabled) { cursor: pointer; }
+.assignment-index input { width: 14px; height: 14px; margin: 0; cursor: inherit; accent-color: var(--bc-action); }
+.data-table[data-fixed="false"] .assignment-index > span:only-child { padding-left: 23px; }
+.assignment-change { color: var(--bc-warn); }
+.assignment-content .pdo-section td { vertical-align: baseline; background: var(--bc-selected); }
+.assignment-content .pdo-section td.mono { font-size: 12.5px; color: var(--bc-ink); }
+.assignment-content strong { overflow: hidden; text-overflow: ellipsis; }
+.assignment-rivals { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 12px; color: var(--bc-ink-3); }
+.assignment-bar { display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-top: 1px solid var(--bc-line); }
+.assignment-bar .MuiButton-root { flex: none; height: 30px; }
+.assignment-bar-text { flex: 1; min-width: 0; margin-right: 16px; font-size: 12.5px; line-height: 20px; color: var(--bc-ink-2); }
+.assignment-bar-text > div:not([role]) { display: grid; grid-template-columns: 34px minmax(0, 1fr); }
+.assignment-bar-text > div > span:first-child, .assignment-bar-text > p { color: var(--bc-ink-3); }
+.assignment-bar-text > div > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.assignment-bar-text p { margin: 0; }
+.assignment-bar-text strong { margin-right: 10px; font-weight: 600; color: var(--bc-ink); }
+.assignment-bar-text .led { width: 7px; height: 7px; margin-right: 8px; vertical-align: 1px; }
+.assignment-bar-text .data-link { margin: 0 0 0 8px; }
+.raw-register-link.data-link { margin: 0; }
 .raw-register-link:disabled { color: var(--bc-ink-4); cursor: default; text-decoration: none; }
-.assignment-actions { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
-.assignment-actions > span { margin-right: auto; }
-.assignment-actions .MuiButton-outlined:enabled { color: var(--bc-ink-3); border-color: var(--bc-line); }
 
 /* ---------- CoE Online ---------- */
 .coe-toolbar { display: flex; align-items: center; gap: 8px; height: 30px; margin-bottom: 12px; }

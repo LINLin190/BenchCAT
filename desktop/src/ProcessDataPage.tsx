@@ -9,7 +9,7 @@ import { CurveDock } from "./CurveDock";
 import { curveStore, eligible, traceFor } from "./curveStore";
 import { EmptyState, RegisterDetailsPanel, searchIcon } from "./pageShared";
 import { jumpView, matchesEntry, pdoId, submitOnEnter, useDataView, type DataNavigation } from "./dataView";
-import { blockedDrive, PdoAssignment, usePdoAssignment, type Assign } from "./PdoAssignment";
+import { blockedDrive, PdoAssignmentBar, PdoAssignmentView, PdoPresets, usePdoAssignment, type Assign } from "./PdoAssignment";
 import { isSlaveStateUnknown } from "./slaveState";
 import type { RequestSlaveState } from "./QuickEepromFlashDialog";
 import { alStatusInfo } from "./alStatus";
@@ -111,7 +111,8 @@ export function ProcessDataPage({ slave, status, run, actionsHost, mappingKey, v
   const inCycle = slaveInCycle(status, position);
   const knownState = slave && !isSlaveStateUnknown(slave) ? slave.state : undefined;
   const canRead = knownState === 2 || knownState === 4 || knownState === 8;
-  const assignment = usePdoAssignment(position, version, canRead, onAssign);
+  // After leaving the page mid-write, wait for the write to end instead of reading a half-written assignment.
+  const assignment = usePdoAssignment(position, version, canRead && mappingState !== "writing", onAssign, navigation);
   const mappingBusy = mappingState === "loading" || mappingState === "writing" || assignment.applying;
   useLayoutEffect(() => {
     setEdit(undefined);
@@ -148,10 +149,11 @@ export function ProcessDataPage({ slave, status, run, actionsHost, mappingKey, v
   const blockedState = knownState === 1 ? "INIT" : knownState === 3 ? "BOOT" : undefined;
   const actions = actionsHost && createPortal(
     <span title={blockedState && `当前为 ${blockedState}，切换到 PREOP 后才能读取映射`}>
-      <Button size="small" variant="outlined" disabled={!canRead || mappingBusy || Boolean(edit?.writing) || bytesWriting} onClick={() => {
+      <Button size="small" variant="outlined" disabled={!canRead || mappingBusy || assignment.reading || Boolean(edit?.writing) || bytesWriting} onClick={() => {
         setEdit(undefined);
+        assignment.reload();
         void load();
-      }}>刷新映射</Button>
+      }}>{assignment.open && assignment.options ? assignment.reading ? "读取中…" : "重新读取" : "刷新映射"}</Button>
     </span>, actionsHost);
   if (!slave) return <>{actions}<EmptyState text="在左侧选择从站后查看过程数据" /></>;
 
@@ -196,10 +198,9 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navi
   const mappingMessage = mappingState === "writing" ? "正在写入 PDO 映射…"
     : mappingState === "loading" ? "正在读取映射…"
     : mappingState === "failed" ? "映射读取失败，请点“刷新映射”" : !mapping ? "尚未读取映射" : undefined;
-  const assigning = assignment.open && (canRead || assignment.applying);
+  const assigning = assignment.open && (canRead || assignment.applying) && Boolean(assignment.options);
   const assignmentHint = !canRead ? `${knownState ? "当前为 " + stateLabel(knownState) : "从站状态未确认"}，切换到 PREOP 后才能读取 PDO 分配`
-    : !mapping ? mappingMessage
-    : !(mapping.rx.length || mapping.tx.length) ? "没有 PDO 映射，无法读取分配" : undefined;
+    : mappingMessage;
   // Some slaves keep the last AL status code after the error is cleared, so only the ERROR flag counts.
   const alError = !inCycle && knownState !== undefined && Boolean((slave.raw_state ?? slave.state) & 0x10);
   const canSwitch = knownState === 1 && !mapping && !alError;
@@ -275,8 +276,8 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navi
   };
 
   const cia402 = isCia402(mapping?.device_type, mapping ? [...mapping.rx, ...mapping.tx] : []);
-  // Pass only the derived status to the memoized panel, never the cyclic image.
-  const drive = assigning && inputImage && mapping ? blockedDrive(mapping.tx, entry => entryRaw(inputImage, entry)) : undefined;
+  // Pass only the derived status to the memoized bar, never the cyclic image.
+  const drive = assignment.changed && inputImage && mapping ? blockedDrive(mapping.tx, entry => entryRaw(inputImage, entry)) : undefined;
   const modes = new Map<number, number>();
   if (cia402) {
     for (const [entries, image] of [[mapping?.rx, outputImage], [mapping?.tx, inputImage]] as const) {
@@ -289,7 +290,7 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navi
   }
 
   const query = view.search.trim().toLowerCase();
-  const details = Boolean(view.selected || assigning);
+  const details = Boolean(view.selected);
   const inputs = view.category === 2 ? [] : pdoRows(mapping?.tx ?? [], query, details);
   const outputs = view.category === 1 ? [] : pdoRows(mapping?.rx ?? [], query, details);
   const visible = [...inputs, ...outputs].flatMap(row => row.entries).filter(entry => entry.index);
@@ -403,14 +404,15 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navi
       <Tabs className="register-view-tabs" value={view.category} onChange={(_, category) => filter(category, view.search)} aria-label="过程数据方向">
         {["全部", "输入", "输出"].map(label => <Tab key={label} label={label} />)}
       </Tabs>
+      {assigning && <PdoPresets assignment={assignment} />}
       <Button className="curve-toggle" size="small" variant="outlined" aria-pressed={curveOpen}
         onClick={() => curveOpen ? curveStore.close() : curveStore.show(trace)}>曲线</Button>
       <span className="assignment-open" title={assignmentHint}>
         <Button size="small" variant="outlined" aria-pressed={assigning} disabled={!!assignmentHint || edit?.writing || bytesWriting}
-          onClick={() => { select(); assignment.setOpen(!assigning); }}>PDO 分配</Button>
+          onClick={() => { select(); assignment.setOpen(!assignment.open); }}>{assignment.open && assignment.reading && !assigning ? "读取中…" : "PDO 分配"}</Button>
       </span>
     </div>
-    {notice && !blank && <div className="process-notice coe-notice" data-warn={alError || (inCycle && inputInvalid)} data-preop={canSwitch || alError}>
+    {notice && !blank && (!assigning || alError) && <div className="process-notice coe-notice" data-warn={alError || (inCycle && inputInvalid)} data-preop={canSwitch || alError}>
       {alError ? <ErrorIcon color="error" /> : inCycle && inputInvalid && <WarningIcon color="warning" />}{notice}
       {alError && <Button size="small" variant="outlined" sx={{ ml: "auto", height: 28, fontSize: 12, flexShrink: 0 }} onClick={onOpenOverview}>打开概览</Button>}
       {canSwitch && <Button size="small" variant="outlined" disabled={busy} sx={{ ml: "auto", height: 28, fontSize: 12, flexShrink: 0 }}
@@ -418,7 +420,8 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navi
     </div>}
     <div className="data-workspace">
       <Card className="data-list" variant="outlined">
-        <div ref={list} className="data-scroll">
+        {assigning && <PdoAssignmentView assignment={assignment} category={view.category} query={query} />}
+        <div ref={list} className="data-scroll" hidden={assigning}>
           {blank ? <div className="pdo-empty">{notice || mappingMessage}
             {alError && <Button size="small" variant="outlined" sx={{ display: "flex", mx: "auto", height: 28, fontSize: 12 }} onClick={onOpenOverview}>打开概览</Button>}
             {canSwitch && <Button size="small" variant="outlined" disabled={busy} sx={{ display: "flex", mx: "auto", height: 28, fontSize: 12 }}
@@ -433,12 +436,15 @@ function ProcessDataPanels({ slave, inCycle, knownState, mappingState, run, navi
             {(mappingMessage || (query && !visible.length)) && <tbody><tr><td colSpan={columns} className="pdo-empty">{mappingMessage ?? "没有匹配的条目"}</td></tr></tbody>}
           </table>}
         </div>
-        <footer className="data-footer"><span>{!blank && `${visible.length} 项`}</span>
-          <span>{inCycle ? `通信周期 ${period ? `${period / 1000} ms` : "—"}` : !running && "周期通信未运行"}</span></footer>
+        {assignment.changed || assignment.failure || assignment.readingError
+          ? <PdoAssignmentBar assignment={assignment} viewing={assigning} state={knownState} alError={alError} busy={busy || !mapping} {...drive}
+            controlShown={selected !== undefined && selected.index === drive?.controlIndex} onControl={onControl} />
+          : assigning ? !assignment.fixed && !assignment.options?.exclusions_known
+            && <footer className="data-footer">没有匹配的 ESI，含有相同变量的只能选一个</footer>
+          : <footer className="data-footer"><span>{!blank && `${visible.length} 项`}</span>
+            <span>{inCycle ? `通信周期 ${period ? `${period / 1000} ms` : "—"}` : !running && "周期通信未运行"}</span></footer>}
       </Card>
-      <RegisterDetailsPanel open={!!selected || assigning} animate={animate}>{assigning
-        ? <PdoAssignment assignment={assignment} state={knownState} alError={alError} busy={busy || !mapping} {...drive} onControl={onControl} />
-        : selected && <ValueEditor key={pdoId(selected)} {...editor(selected)} details={{
+      <RegisterDetailsPanel open={!!selected} animate={animate}>{selected && <ValueEditor key={pdoId(selected)} {...editor(selected)} details={{
         name: selected.name || "—", address: entryIndex(selected), close: () => select(),
         meta: `${selected.data_type || "—"} · ${selected.bit_length} 位 · ${selected.direction === "rx" ? "输出" : "输入"}`,
         watch: trace && <button className="value-action" disabled={full} title={full ? "最多 4 个变量" : undefined}

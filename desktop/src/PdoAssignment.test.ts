@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { assignmentDiff, assignmentOrder, selectionError, togglePdo } from "./PdoAssignment";
+import { assignmentDiff, assignmentOrder, listedPdos, selectionError, togglePdo } from "./PdoAssignment";
 
 vi.mock("./api", () => ({}));
 
@@ -22,14 +22,27 @@ describe("PDO assignment", () => {
     expect(selectionError({ ...direction, max_count: null }, [...next, 0x1600])).toContain("不能同时使用");
   });
 
-  it("preserves device order only when the set is unchanged", () => {
+  it("sorts new assignments but never reorders a slave that uses its own order", () => {
     expect(assignmentOrder(direction, [0x1600, 0x1602])).toEqual(direction.assigned);
-    expect(assignmentOrder(direction, [0x1602, 0x1601])).toEqual([0x1601, 0x1602]);
+    expect(assignmentOrder({ ...direction, assigned: [0x1600, 0x1602] }, [0x1602, 0x1601])).toEqual([0x1601, 0x1602]);
+    expect(assignmentOrder(direction, [0x1602, 0x1601])).toEqual([0x1602, 0x1601]);
+    const extra = { ...pdos[2], index: 0x1500, mandatory: false };
+    expect(assignmentOrder({ ...direction, pdos: [...pdos, extra] }, [0x1500, 0x1601, 0x1602])).toEqual([0x1602, 0x1601, 0x1500]);
+    expect(assignmentOrder(direction, [])).toEqual([]);
   });
 
-  it("compares mapped entries including repeated addresses and ignores unchanged entries", () => {
-    expect(assignmentDiff(direction, [0x1602, 0x1601])).toEqual({ removed: ["Target Position"], added: ["Target Velocity"] });
-    expect(assignmentDiff(direction, [0x1602])).toEqual({ removed: ["Control Word", "Target Position"], added: [] });
+  it("lists changed variables under their PDO and leaves out padding and kept variables", () => {
+    const padded = { ...direction, pdos: pdos.map(pdo => ({ ...pdo, entries: [...pdo.entries, { index: 0, subindex: 0, bit_length: 8, name: "" }] })) };
+    expect(assignmentDiff(padded, [0x1602, 0x1601])).toEqual({ removed: ["0x1600 Target Position"], added: ["0x1601 Target Velocity"] });
+    expect(assignmentDiff(padded, [0x1602])).toEqual({ removed: ["0x1600 Control Word、Target Position"], added: [] });
+    expect(assignmentDiff(padded, [0x1600]).removed).toEqual(["0x1602 Control Word、Torque"]);
+  });
+
+  it("searches PDOs by their variables and shows only the PDOs in use when the direction is fixed", () => {
+    const found = (options: Partial<typeof direction>, query: string) => listedPdos({ ...direction, ...options }, query).map(pdo => pdo.index);
+    expect(found({}, "607b")).toEqual([0x1601]);
+    expect(found({}, "torque")).toEqual([0x1602]);
+    expect(found({ editable: false, assigned: [0x1600] }, "")).toEqual([0x1600]);
   });
 
   it("distinguishes equal variables from a different variable order when changing PDOs", () => {

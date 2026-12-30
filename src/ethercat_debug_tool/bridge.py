@@ -53,7 +53,7 @@ from .backends.rust_bus import (
 from .command_registry import CommandSpec, load_command_registry
 from .esc_profiles.profiles import ProfileRegistry
 from .esi import EsiDevice, EsiDocument, EsiEntry, EsiObjectEntry, EsiParser, EsiPdo
-from .esi.coe_dictionary import dictionary_from_esi
+from .esi.coe_dictionary import coe_data_type_name, dictionary_from_esi
 from .esi.config_editor import EsiConfigSaveError, save_config_data
 from .framing import (
     FrameError,
@@ -171,33 +171,6 @@ def _rust_cycle_fault_message(payload: Any) -> str:
     if isinstance(payload, str):
         return payload
     return RUST_WHOLE_CYCLE_FAULT
-
-
-_COE_TYPE_NAMES: dict[int, str] = {
-    0x0001: "BOOL",
-    0x0002: "SINT",
-    0x0003: "INT",
-    0x0004: "DINT",
-    0x0005: "USINT",
-    0x0006: "UINT",
-    0x0007: "UDINT",
-    0x0008: "REAL",
-    0x0009: "STRING",
-    0x000A: "OCTET_STRING",
-    0x000B: "WSTRING",
-    0x000F: "DOMAIN",
-    0x0010: "INT24",
-    0x0011: "LREAL",
-    0x0015: "LINT",
-    0x0016: "UINT24",
-    0x001B: "ULINT",
-}
-
-
-def _coe_data_type_name(data_type: int) -> str | None:
-    if 0x0030 <= data_type <= 0x0037:
-        return f"BIT{data_type - 0x002F}"
-    return _COE_TYPE_NAMES.get(data_type)
 
 
 def _enrich_pdo_entries(
@@ -1331,7 +1304,7 @@ class BridgeRuntime:
         entry_info: dict[tuple[int, int], tuple[str | None, str | None]] = {}
         for item in descriptions.get("entries", []):
             name = str(item.get("name") or "").strip() or None
-            data_type = _coe_data_type_name(int(item.get("data_type") or 0))
+            data_type = coe_data_type_name(int(item.get("data_type") or 0))
             entry_info[(int(item["index"]), int(item["subindex"]))] = (name, data_type)
         object_names = {
             int(item["index"]): str(item["name"]).strip()

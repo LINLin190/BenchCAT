@@ -1,23 +1,30 @@
-import { Fragment, memo, useEffect, useState } from "react";
-import { Button, Card, IconButton } from "@mui/material";
-import { CloseIcon } from "./lineIcons";
+import { memo, useEffect, useState, type KeyboardEvent } from "react";
+import { Button, MenuItem, Select, Typography } from "@mui/material";
 import { BridgeRequestError, bridgeRequest } from "./api";
 import { assignmentFailure } from "./bridgeHistory";
 import { cia402Description, cia402Index } from "./cia402";
+import { matchesEntry, type useDataView } from "./dataView";
 import { hex, type PdoEntry } from "./types";
 
-type Entry = { index: number; subindex: number; name: string; bit_length: number };
+type Entry = { index: number; subindex: number; name: string; data_type?: string | null; bit_length: number };
 type Pdo = { index: number; name: string; bit_length: number; mandatory: boolean; excludes: number[]; entries: Entry[] };
 type Direction = { assignment: number; editable: boolean; max_count: number | null; assigned: number[]; pdos: Pdo[] };
-type Selection = { rx: number[]; tx: number[] };
-type Options = { rx: Direction; tx: Direction; presets: (Selection & { name: string })[]; exclusions_known: boolean };
-type Draft = Selection & { custom: boolean };
+export type PdoSelection = { rx: number[]; tx: number[] };
+type Options = { rx: Direction; tx: Direction; presets: (PdoSelection & { name: string })[]; exclusions_known: boolean };
 type Failure = { title: string; reason: string; unknown: boolean };
-export type Assign = (changes: Partial<Selection> & { expected_rx: number[]; expected_tx: number[] }) => Promise<void>;
-const directions = ["rx", "tx"] as const;
+export type Assign = (changes: Partial<PdoSelection> & { expected_rx: number[]; expected_tx: number[] }) => Promise<void>;
+type Assignment = ReturnType<typeof usePdoAssignment>;
+const directions = ["tx", "rx"] as const;
 const labels = { rx: "输出", tx: "输入" };
 const same = (a: number[], b: number[]) => a.length === b.length && a.every(value => b.includes(value));
-const matches = (a: Selection, b: Selection) => same(a.rx, b.rx) && same(a.tx, b.tx);
+const matches = (a: PdoSelection, b: PdoSelection) => same(a.rx, b.rx) && same(a.tx, b.tx);
+const assignedOf = (options: Options): PdoSelection => ({ rx: options.rx.assigned, tx: options.tx.assigned });
+/** Keeps only the directions that differ from the slave, so applying never writes back one the user left alone. */
+const pending = (value: Partial<PdoSelection>, { rx, tx }: Options): Partial<PdoSelection> | undefined => {
+  const draft = { ...(value.rx && !same(value.rx, rx.assigned) && { rx: value.rx }), ...(value.tx && !same(value.tx, tx.assigned) && { tx: value.tx }) };
+  return draft.rx || draft.tx ? draft : undefined;
+};
+const indexes = (ids: number[]) => ids.map(index => hex(index)).join("、");
 
 // A mapped status word can exist without a mapped control word on the same axis.
 export function blockedDrive(inputs: PdoEntry[], read: (entry: PdoEntry) => bigint | undefined) {
@@ -31,8 +38,18 @@ export function blockedDrive(inputs: PdoEntry[], read: (entry: PdoEntry) => bigi
   }
 }
 
-export function assignmentOrder(direction: Direction, selected: number[]) {
-  return same(direction.assigned, selected) ? direction.assigned : [...selected].sort((a, b) => a - b);
+export function assignmentOrder({ assigned, pdos }: Direction, selected: number[]) {
+  if (same(assigned, selected)) return assigned;
+  const sorted = [...selected].sort((a, b) => a - b);
+  if (assigned.every((index, i) => !i || assigned[i - 1] < index)) return sorted;
+  // The slave uses its own order: keep it, and put a replacement where the PDO it excludes was.
+  const added = sorted.filter(index => !assigned.includes(index));
+  const order: number[] = [];
+  for (const index of assigned) {
+    if (selected.includes(index)) order.push(index);
+    else order.push(...added.filter(id => !order.includes(id) && pdos.find(pdo => pdo.index === id)?.excludes.includes(index)));
+  }
+  return [...order, ...added.filter(index => !order.includes(index))];
 }
 
 export function selectionError(direction: Direction, selected: number[]) {
@@ -69,68 +86,94 @@ function entryNames(entries: Entry[]) {
   return names;
 }
 
+/** Variables that leave or join the process image, listed under the PDO they belong to. */
 export function assignmentDiff(direction: Direction, selected: number[]) {
-  const entries = (ids: number[]) => ids.flatMap(index => direction.pdos.find(pdo => pdo.index === index)?.entries ?? []);
+  const { assigned, pdos } = direction;
   const next = assignmentOrder(direction, selected);
-  const previous = entries(direction.assigned);
-  const added = entries(next);
-  let reordered = false;
-  const removed = previous.filter(entry => {
-    const i = added.findIndex(item => item.index === entry.index && item.subindex === entry.subindex && item.bit_length === entry.bit_length);
-    if (i < 0) return true;
-    if (i > 0) reordered = true;
-    added.splice(i, 1);
-    return false;
+  const variables = (ids: number[]) => ids.flatMap(id => (pdos.find(pdo => pdo.index === id)?.entries ?? [])
+    .filter(entry => entry.index).map(entry => ({ id, entry, key: [entry.index, entry.subindex, entry.bit_length].join(":") })));
+  const list = (items: ReturnType<typeof variables>) => [...new Set(items.map(item => item.id))]
+    .map(id => `${hex(id)} ${entryNames(items.filter(item => item.id === id).map(item => item.entry)).join("、")}`);
+  const added = variables(next.filter(index => !assigned.includes(index)));
+  const removed = variables(assigned.filter(index => !next.includes(index))).filter(item => {
+    const i = added.findIndex(other => other.key === item.key);
+    if (i >= 0) added.splice(i, 1);
+    return i < 0;
   });
-  if (!removed.length && !added.length && !same(direction.assigned, next)) {
-    const indexes = (ids: number[]) => ids.map(index => hex(index)).join("、") || "—";
-    const summary = `${indexes(direction.assigned)} → ${indexes(next)}，${reordered ? "变量顺序改变" : "变量相同"}`;
+  if (!removed.length && !added.length && !same(assigned, next)) {
+    const keys = (ids: number[]) => variables(ids).map(item => item.key).join();
+    const summary = `${indexes(assigned) || "—"} → ${indexes(next) || "—"}，${keys(assigned) === keys(next) ? "变量相同" : "变量顺序改变"}`;
     return { removed: [], added: [], summary };
   }
-  return { removed: entryNames(removed), added: entryNames(added) };
+  return { removed: list(removed), added: list(added) };
 }
 
-export function usePdoAssignment(position: number | undefined, version: number, canRead: boolean, onAssign: Assign) {
+/** A direction the slave does not let us change lists only the PDOs in use. */
+export function listedPdos(direction: Direction, query: string) {
+  return direction.pdos.filter(pdo => (direction.editable || direction.assigned.includes(pdo.index))
+    && (matchesEntry(pdo.index, 0, pdo.name, "", query)
+      || pdo.entries.some(entry => entry.index && matchesEntry(entry.index, entry.subindex, entry.name, entry.data_type ?? "", query))));
+}
+
+/** The unapplied selection lives in the page's view, so it survives going to another page and back. */
+export function usePdoAssignment(position: number | undefined, version: number, canRead: boolean, onAssign: Assign,
+  { view: { assignment: draft }, setView }: ReturnType<typeof useDataView>) {
   const [open, setOpen] = useState(false);
-  const [options, setOptions] = useState<Options>();
-  const [draft, setDraft] = useState<Draft>();
-  const [readingError, setReadingError] = useState("");
+  const [loaded, setLoaded] = useState<{ key: string; options?: Options; error?: string }>();
+  const [shown, setShown] = useState<number>();
   const [failure, setFailure] = useState<Failure>();
   const [applying, setApplying] = useState(false);
   const [refresh, setRefresh] = useState(0);
+  const key = `${version}:${refresh}`;
+  const wanted = open || Boolean(draft);
+  const reading = wanted && canRead && !applying && position !== undefined && loaded?.key !== key;
   useEffect(() => {
-    if (!open || !canRead || applying || position === undefined) return;
+    // A slave may fall back to its default assignment in INIT.
+    if (!canRead && !applying) setLoaded(undefined);
+  }, [canRead, applying]);
+  useEffect(() => {
+    if (!reading) return;
     let active = true;
-    setOptions(undefined);
-    setReadingError("");
-    void bridgeRequest<Options>("pdo_options", { position }).then(result => {
-      if (active) setOptions(result);
+    void bridgeRequest<Options>("pdo_options", { position }).then(options => {
+      if (!active) return;
+      setLoaded({ key, options });
+      setView(view => view.assignment ? { ...view, assignment: pending(view.assignment, options) } : view);
     }, error => {
-      if (active) setReadingError(error instanceof BridgeRequestError ? error.message : "未能读取 PDO 分配");
+      if (active) setLoaded({ key, error: error instanceof BridgeRequestError ? error.message : "未能读取 PDO 分配" });
     });
     return () => { active = false; };
-  }, [position, version, open, canRead, applying, refresh]);
+  }, [reading, key, position, setView]);
 
   useEffect(() => {
     if (!open) return;
-    const escape = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !event.defaultPrevented) setOpen(false);
+    const escape = (event: globalThis.KeyboardEvent) => {
+      const searching = event.target instanceof HTMLInputElement && event.target.type !== "checkbox";
+      if (event.key === "Escape" && !event.defaultPrevented && !searching) setOpen(false);
     };
     document.addEventListener("keydown", escape);
     return () => document.removeEventListener("keydown", escape);
   }, [open]);
 
-  async function apply(selected: Selection) {
-    if (!options) return;
-    const changes: Partial<Selection> = {};
-    for (const key of directions) {
-      if (!same(options[key].assigned, selected[key])) changes[key] = assignmentOrder(options[key], selected[key]);
+  const options = loaded?.options;
+  const selected = options && { ...assignedOf(options), ...draft };
+  const changed = Boolean(options && draft);
+  const invalid = options && selected && (selectionError(options.rx, selected.rx) || selectionError(options.tx, selected.tx));
+
+  async function apply() {
+    if (!options || !draft) return;
+    const changes: Partial<PdoSelection> = {};
+    for (const dir of directions) {
+      const ids = draft[dir];
+      if (ids) changes[dir] = assignmentOrder(options[dir], ids);
     }
     setApplying(true);
     setFailure(undefined);
     try {
       await onAssign({ ...changes, expected_rx: options.rx.assigned, expected_tx: options.tx.assigned });
-      setDraft(undefined);
+      // Show the applied assignment right away; the new version reads it back in the background.
+      setLoaded({ key, options: { ...options, rx: { ...options.rx, assigned: changes.rx ?? options.rx.assigned },
+        tx: { ...options.tx, assigned: changes.tx ?? options.tx.assigned } } });
+      setView(view => ({ ...view, assignment: undefined }));
     } catch (error) {
       const request = error instanceof BridgeRequestError ? error : undefined;
       setFailure({ ...assignmentFailure(request?.failure), reason: request?.message ?? "操作未完成，请检查连接后重试" });
@@ -138,126 +181,171 @@ export function usePdoAssignment(position: number | undefined, version: number, 
       setApplying(false);
     }
   }
-  function choose(value?: Draft) {
-    setDraft(value);
+  function choose(value?: PdoSelection) {
+    setView(view => ({ ...view, assignment: value && options && pending(value, options) }));
     if (!failure?.unknown) setFailure(undefined);
   }
   function reload() {
     setFailure(undefined);
     setRefresh(value => value + 1);
   }
-  return { open, setOpen, options, draft, choose, apply, applying, failure, readingError, reload };
+  return {
+    open, setOpen, shown, setShown, options, selected, changed, invalid, choose, apply, applying, reading, reload, failure,
+    readingError: wanted && !reading ? loaded?.error : undefined, locked: applying || reading || Boolean(failure?.unknown),
+    fixed: Boolean(options && !options.rx.editable && !options.tx.editable),
+  };
 }
 
-function Names({ items }: { items: string[] }) {
-  return <>{items.map((item, i) => <Fragment key={i}><span className="assignment-name">{item}{i < items.length - 1 && "、"}</span><wbr /></Fragment>)}</>;
-}
-
-function Difference({ direction, selected }: { direction: Direction; selected: number[] }) {
-  const { removed, added, summary } = assignmentDiff(direction, selected);
-  if (!removed.length && !added.length) return <>{summary ?? "不变"}</>;
-  return <>{removed.length > 0 && <>去掉 <Names items={removed} /></>}
-    {removed.length > 0 && added.length > 0 && <br />}
-    {added.length > 0 && <>新增 <Names items={added} /></>}</>;
-}
-
-const inUse = <span className="assignment-used">使用中</span>;
 const size = (bits: number) => bits % 8 ? `${bits} 位` : `${bits / 8} B`;
+const place = (bits: number) => `${Math.floor(bits / 8)}.${bits % 8}`;
 
-export const PdoAssignment = memo(function PdoAssignment({ assignment, state, busy, alError, driveState, controlIndex, onControl }: {
-  assignment: ReturnType<typeof usePdoAssignment>; state?: number; busy: boolean; alError: boolean;
-  driveState?: string; controlIndex?: number; onControl: (index: number) => void;
-}) {
-  const { options, draft, choose, apply, applying, failure, readingError, reload, setOpen } = assignment;
-  const fixed = options && !options.rx.editable && !options.tx.editable;
-  const current = options && { rx: options.rx.assigned, tx: options.tx.assigned };
-  const selected = draft ?? current;
-  const changed = current && selected && !matches(current, selected);
-  const presets = fixed ? [] : options?.presets ?? [];
-  const active = presets.findIndex(preset => current && matches(preset, current));
-  const custom = draft?.custom || !presets.some(preset => selected && matches(preset, selected));
-  const error = (choice: Selection) => options && (selectionError(options.rx, choice.rx) || selectionError(options.tx, choice.tx));
-  const invalid = selected && error(selected);
-  const locked = applying || !!failure?.unknown;
-  const message = failure && <div className="assignment-message" role="alert">
-    <strong><i className="led" data-tone="err" />{failure.title}</strong>{failure.reason}
-    {failure.unknown && <Button size="small" onClick={reload} disabled={busy}>重新读取</Button>}
+function layout(direction: Direction, ids: number[]) {
+  const starts = new Map<number, number>();
+  let bits = 0;
+  for (const id of ids) {
+    starts.set(id, bits);
+    bits += direction.pdos.find(pdo => pdo.index === id)?.bit_length ?? 0;
+  }
+  return { starts, bytes: Math.ceil(bits / 8) };
+}
+
+export function PdoPresets({ assignment }: { assignment: Assignment }) {
+  const { options, selected, fixed, locked, choose, setShown } = assignment;
+  if (fixed) return <span className="assignment-fixed">分配固定，不能修改</span>;
+  if (!options?.presets.length || !selected) return null;
+  const { presets } = options;
+  return <label className="assignment-preset"><span>预设</span>
+    <Select size="small" value={presets.findIndex(preset => matches(preset, selected))} disabled={locked}
+      renderValue={value => value < 0 ? "自定义" : presets[value].name}
+      onChange={event => { setShown(undefined); choose(presets[Number(event.target.value)]); }}>
+      <MenuItem value={-1} disabled sx={{ display: "none" }}>自定义</MenuItem>
+      {presets.map((preset, i) => <MenuItem key={i} value={i} disabled={!!(selectionError(options.rx, preset.rx) || selectionError(options.tx, preset.tx))}>
+        {preset.name}{matches(preset, assignedOf(options)) && <Typography component="span" variant="caption" color="text.secondary" sx={{ ml: "auto", pl: 3 }}>使用中</Typography>}
+      </MenuItem>)}
+    </Select></label>;
+}
+
+function moveRow(event: KeyboardEvent<HTMLTableRowElement>, toggle?: () => void) {
+  const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
+  if (step) {
+    const rows = Array.from(event.currentTarget.closest("table")?.querySelectorAll<HTMLElement>(".assignment-row") ?? []);
+    rows[rows.indexOf(event.currentTarget) + step]?.focus();
+  } else if (event.key !== " " || event.target !== event.currentTarget) return;
+  else if (!event.repeat) toggle?.();
+  event.preventDefault();
+}
+
+function PdoRows({ assignment, dir, pdos, shown }: { assignment: Assignment; dir: "rx" | "tx"; pdos: Pdo[]; shown: number }) {
+  const { options, selected, locked, choose, setShown } = assignment;
+  const direction = options![dir];
+  const chosen = selected![dir];
+  const before = layout(direction, direction.assigned);
+  const after = layout(direction, assignmentOrder(direction, chosen));
+  return <tbody>
+    <tr className="pdo-section"><td colSpan={5}><div className="pdo-section-head">
+      <strong>{dir === "rx" ? "输出 · RxPDO" : "输入 · TxPDO"}</strong><span className="mono process-size">{hex(direction.assignment)}</span>
+      <span className="mono assignment-total">{before.bytes !== after.bytes && <span className="assignment-was">{before.bytes} B → </span>}{after.bytes} B</span>
+    </div></td></tr>
+    {pdos.map(pdo => {
+      const { index } = pdo;
+      const used = direction.assigned.includes(index);
+      const checked = chosen.includes(index);
+      const next = togglePdo(chosen, pdo);
+      const reason = selectionError(direction, next);
+      const toggle = locked || reason ? undefined : () => choose({ ...selected!, [dir]: next });
+      const start = after.starts.get(index);
+      const was = before.starts.get(index);
+      return <tr key={index} className="data-row value-row assignment-row" data-on={checked} data-selected={index === shown} tabIndex={0}
+        onClick={() => setShown(index)} onFocus={() => setShown(index)} onKeyDown={event => moveRow(event, toggle)}>
+        <td className="mono"><div className="assignment-index">
+          {direction.editable && <label title={reason}><input type="checkbox" tabIndex={-1} aria-label={`分配 ${hex(index)}`}
+            checked={checked} disabled={!toggle} onChange={toggle} /></label>}
+          <span>{hex(index)}</span></div></td>
+        <td className="data-name" title={pdo.name}>{pdo.name || "—"}</td>
+        <td>{used !== checked ? <span className="assignment-change">{checked ? "新增" : "去掉"}</span> : direction.editable && used && pdo.mandatory && "必选"}</td>
+        <td className="mono data-number" data-moved={was !== undefined && start !== undefined && was !== start}>
+          {was !== undefined && start !== undefined && was !== start && <span className="assignment-was">{place(was)} → </span>}{start === undefined ? "—" : place(start)}</td>
+        <td className="data-number">{size(pdo.bit_length)}</td>
+      </tr>;
+    })}
+  </tbody>;
+}
+
+function PdoContent({ assignment, index }: { assignment: Assignment; index: number }) {
+  const options = assignment.options!;
+  const dir = options.rx.pdos.some(pdo => pdo.index === index) ? "rx" : "tx";
+  const direction = options[dir];
+  const chosen = assignment.selected![dir];
+  const pdo = direction.pdos.find(item => item.index === index)!;
+  const start = layout(direction, assignmentOrder(direction, chosen)).starts.get(index);
+  const blocked = chosen.includes(index) ? undefined : selectionError(direction, togglePdo(chosen, pdo));
+  const rivals = pdo.excludes.length ? `与 ${indexes(pdo.excludes)} 互斥` : undefined;
+  let bits = 0;
+  return <div className="data-scroll assignment-content"><table className="data-table">
+    <colgroup><col style={{ width: 92 }} /><col /><col style={{ width: 66 }} /><col style={{ width: 48 }} /><col style={{ width: 60 }} /></colgroup>
+    <thead><tr><th scope="col">索引</th><th scope="col">名称</th><th scope="col">类型</th><th scope="col" className="data-number">偏移</th><th scope="col" className="data-number">大小</th></tr></thead>
+    <tbody>
+      <tr className="pdo-section"><td className="mono">{hex(index)}</td><td colSpan={4}><div className="pdo-section-head">
+        <strong title={pdo.name}>{pdo.name || "—"}</strong>
+        <span className="assignment-rivals" title={blocked ?? rivals}>{blocked ?? (pdo.excludes.length > 2 ? `与 ${hex(pdo.excludes[0])} 等 ${pdo.excludes.length} 项互斥` : rivals)}</span>
+        <span className="mono assignment-total">{size(pdo.bit_length)}</span></div></td></tr>
+      {pdo.entries.map((entry, i) => {
+        const at = bits;
+        bits += entry.bit_length;
+        return <tr key={i} className={entry.index ? "data-row" : "data-row pdo-padding"}>
+          <td className="mono pdo-index">{entry.index > 0 && `${hex(entry.index)}:${hex(entry.subindex, 2).slice(2)}`}</td>
+          <td className="data-name" title={entry.name}>{entry.index ? entry.name || "—" : "填充"}</td>
+          <td title={entry.data_type ?? undefined}>{entry.index > 0 && (entry.data_type || "—")}</td>
+          <td className="mono data-number">{start === undefined ? "—" : place(start + at)}</td>
+          <td className="data-number">{entry.bit_length} 位</td></tr>;
+      })}
+    </tbody></table></div>;
+}
+
+/** Left: every PDO with its checkbox. Right: the variables of the PDO picked on the left. */
+export const PdoAssignmentView = memo(function PdoAssignmentView({ assignment, category, query }: { assignment: Assignment; category: number; query: string }) {
+  const { options, selected, fixed } = assignment;
+  if (!options || !selected) return null;
+  const groups = directions.filter(dir => category !== (dir === "tx" ? 2 : 1)).map(dir => ({ dir, pdos: listedPdos(options[dir], query) }));
+  const listed = groups.flatMap(({ dir, pdos }) => pdos.map(pdo => ({ index: pdo.index, on: selected[dir].includes(pdo.index) })));
+  const shown = (listed.find(item => item.index === assignment.shown) ?? listed.find(item => item.on) ?? listed[0])?.index;
+  if (shown === undefined && query) return <div className="data-scroll"><div className="pdo-empty">没有匹配的条目</div></div>;
+  return <div className="assignment-view">
+    <div className="data-scroll"><table className="data-table" data-fixed={fixed}>
+      <colgroup><col style={{ width: 104 }} /><col /><col style={{ width: 44 }} /><col style={{ width: 98 }} /><col style={{ width: 62 }} /></colgroup>
+      <thead><tr><th scope="col">索引</th><th scope="col">名称</th><th scope="col" /><th scope="col" className="data-number">偏移</th><th scope="col" className="data-number">大小</th></tr></thead>
+      {groups.map(({ dir, pdos }) => (pdos.length > 0 || !query) && <PdoRows key={dir} assignment={assignment} dir={dir} pdos={pdos} shown={shown} />)}
+    </table></div>
+    {shown !== undefined && <PdoContent assignment={assignment} index={shown} />}
   </div>;
+});
 
-  return <Card variant="outlined" className="data-details assignment">
-    <div className="assignment-head">
-      <IconButton className="details-close" size="small" aria-label="关闭 PDO 分配" onClick={() => setOpen(false)}><CloseIcon /></IconButton>
-      <h3>PDO 分配</h3>{fixed && <div className="data-meta">该从站的分配固定，不能修改</div>}
+/** Stays below the variable list too, so a drive can be disabled there before applying. */
+export const PdoAssignmentBar = memo(function PdoAssignmentBar({ assignment, viewing, state, busy, alError, driveState, controlIndex, controlShown, onControl }: {
+  assignment: Assignment; viewing: boolean; state?: number; busy: boolean; alError: boolean;
+  driveState?: string; controlIndex?: number; controlShown: boolean; onControl: (index: number) => void;
+}) {
+  const { options, selected, changed, invalid, choose, apply, applying, reading, failure, readingError, reload } = assignment;
+  const problem = failure ?? (readingError ? { title: "未能读取 PDO 分配", reason: readingError, unknown: true } : undefined);
+  const diffs = options && selected ? directions.map(dir => ({
+    label: labels[dir], ...assignmentDiff(options[dir], selected[dir]),
+    before: layout(options[dir], options[dir].assigned).bytes, after: layout(options[dir], selected[dir]).bytes,
+  })) : [];
+  const effect = alError ? "有 AL 错误，不能应用" : state === 8 ? "应用时会短暂退出 OP，输出清零" : state === 4 && "应用时先退到 PREOP";
+  const line = (label: string, text: string) => text && <div key={label}><span>{label}</span><span title={text}>{text}</span></div>;
+  return <div className="assignment-bar">
+    <div className="assignment-bar-text">
+      {problem ? <div role="alert"><strong><i className="led" data-tone="err" />{problem.title}</strong><p>{problem.reason}</p></div>
+        : invalid ? <strong role="alert"><i className="led" data-tone="warn" />{invalid}</strong>
+        : !viewing ? <p><strong>PDO 分配还没应用</strong>{diffs.filter(diff => diff.before !== diff.after).map(diff => `${diff.label} ${diff.before} → ${diff.after} B`).join(" · ")}</p>
+        : <>{line("去掉", diffs.flatMap(diff => diff.removed).join("；"))}{line("新增", diffs.flatMap(diff => diff.added).join("；"))}
+          {diffs.map(diff => diff.summary && line(diff.label, diff.summary))}</>}
+      {!problem && (driveState && controlIndex !== undefined && !applying ? <p><i className="led" data-tone="warn" />驱动处于{driveState}，停用后才能应用{!controlShown && <button className="data-link" onClick={() => onControl(controlIndex)}>打开 Control Word</button>}</p>
+        : effect && <p>{effect}</p>)}
     </div>
-    {!options || !selected ? <div className="assignment-info" role="status">
-      {message}<span>{readingError || "正在读取 PDO 分配…"}</span>
-      {readingError && <Button size="small" onClick={reload}>重试</Button>}
-    </div> : <>
-      <div className="assignment-body">
-        {!options.exclusions_known && <div className="assignment-info">没有匹配的 ESI，含有相同变量的 PDO 只能选一个</div>}
-        {presets.map((preset, i) => {
-          const checked = !custom && matches(preset, selected);
-          const reason = error(preset);
-          return <label className="assignment-preset" key={i} data-on={checked} title={reason}>
-            <input type="radio" name="preset" checked={checked} disabled={locked || !!reason}
-              onChange={() => choose({ ...preset, custom: false })} />
-            <span>
-              <span className="assignment-title">{preset.name}{i === active && inUse}</span>
-              {!custom && directions.map(key => options[key].editable && preset[key].map(index => {
-                const pdo = options[key].pdos.find(item => item.index === index)!;
-                return <span className="assignment-summary" key={index}>
-                  <span>{labels[key]}</span><span className="mono">{hex(index)}</span>
-                  <span className="mono">{size(pdo.bit_length)}</span>
-                  <span><Names items={entryNames(pdo.entries)} /></span>
-                </span>;
-              }))}
-            </span>
-          </label>;
-        })}
-        {presets.length > 0 && <label className="assignment-preset">
-          <input type="radio" name="preset" checked={custom} disabled={locked} onChange={() => choose({ ...selected, custom: true })} />
-          <span className="assignment-title">自定义</span>
-        </label>}
-        {directions.map(key => {
-          const direction = options[key];
-          const { pdos, editable, assigned } = direction;
-          if (!custom && editable) return null;
-          const radio = pdos.length > 1 && pdos.every(pdo => pdos.every(item => item === pdo || pdo.excludes.includes(item.index)));
-          return <Fragment key={key}>
-            <div className="assignment-section">{labels[key]} · {key === "rx" ? "RxPDO" : "TxPDO"}<span className="mono">{hex(direction.assignment)}</span></div>
-            {pdos.map(pdo => {
-              const used = assigned.includes(pdo.index);
-              if (!editable && !used) return null;
-              const checked = selected[key].includes(pdo.index);
-              const next = togglePdo(selected[key], pdo);
-              const reason = selectionError(direction, next);
-              return <label key={pdo.index} className="assignment-item" data-fixed={!editable} data-on={editable && checked} title={editable ? reason : undefined}>
-                {editable && <input type={radio ? "radio" : "checkbox"} name={key} checked={checked} disabled={locked || !!reason}
-                  onChange={() => choose({ ...selected, [key]: next, custom: true })} />}
-                <span className="mono">{hex(pdo.index)}</span><span>{pdo.name}</span>
-                <span className="assignment-size">{editable && used && inUse}<span className="mono">{size(pdo.bit_length)}</span></span>
-                <span className="assignment-entries"><Names items={entryNames(pdo.entries)} /></span>
-              </label>;
-            })}
-          </Fragment>;
-        })}
-      </div>
-      {!fixed && <div className="assignment-foot">
-        {message}
-        {driveState && controlIndex !== undefined && !applying && <div className="assignment-message" role="status">
-          <strong><i className="led" data-tone="warn" />驱动处于{driveState}，不能应用</strong>先停用驱动，再应用。<button className="data-link" onClick={() => onControl(controlIndex)}>打开 Control Word</button>
-        </div>}
-        {invalid && <div role="alert">{invalid}</div>}
-        {changed && <div className="assignment-diff">{directions.map(key => <Fragment key={key}>
-          <span>{labels[key]}</span><span><Difference direction={options[key]} selected={selected[key]} /></span>
-        </Fragment>)}</div>}
-        <div className="assignment-actions">
-          <span>{alError ? "有 AL 错误，不能应用" : state === 8 ? "会短暂退出 OP，输出清零" : state === 4 ? "应用时先退到 PREOP" : ""}</span>
-          <Button size="small" variant="outlined" disabled={locked || !changed} onClick={() => choose()}>还原</Button>
-          <Button size="small" variant="contained" disabled={busy || alError || locked || !changed || !!invalid || !!driveState}
-            onClick={() => void apply(selected)}>{applying ? "应用中…" : "应用"}</Button>
-        </div>
-      </div>}
-    </>}
-  </Card>;
+    {problem?.unknown ? <Button size="small" variant="outlined" disabled={busy || reading} onClick={reload}>重新读取</Button> : <>
+      <Button size="small" variant="outlined" disabled={applying} onClick={() => choose()}>还原</Button>
+      <Button size="small" variant="contained" disabled={busy || alError || applying || reading || !changed || !!invalid || !!driveState}
+        onClick={() => void apply()}>{applying ? "应用中…" : "应用"}</Button></>}
+  </div>;
 });

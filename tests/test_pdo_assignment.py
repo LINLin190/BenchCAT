@@ -7,7 +7,7 @@ from ethercat_debug_tool.backends.mock import MockBackend
 from ethercat_debug_tool.backends.passive_discovery import PassiveMediaDisconnected
 from ethercat_debug_tool.backends.rust_bus import RustCoeInfoUnavailable, RustNotSent, RustSdoAbort
 from ethercat_debug_tool.bridge import BridgeRuntime, _json_value, _structured_error
-from ethercat_debug_tool.esi import EsiParser, EsiPdo
+from ethercat_debug_tool.esi import EsiEntry, EsiParser, EsiPdo
 from ethercat_debug_tool.master_state import StaleMasterSession
 from ethercat_debug_tool.models import EtherCatState
 
@@ -92,7 +92,9 @@ def test_slot_presets_and_live_mappings_without_sdo_info(runtime, servo_esi, mon
     assert rx["pdos"][0]["excludes"] == [0x1601, 0x1602]
     assert rx["pdos"][1]["excludes"] == [0x1600, 0x1602]
     assert rx["pdos"][0]["bit_length"] == 24
-    assert [e["index"] for e in rx["pdos"][0]["entries"]] == [0x6040]
+    assert [(e["index"], e["bit_length"], e["data_type"]) for e in rx["pdos"][0]["entries"]] == [
+        (0x6040, 16, "UINT"), (0, 8, None),
+    ]
     assert "不能同时" in failure(app, rx=[0x1600, 0x1601])["user_message"]
     assert not backend.events
     od[0x1C12, 0] = b"\x02"
@@ -123,10 +125,22 @@ def test_revision_fallback_keeps_names_but_checks_live_pdo_conflicts(runtime, mo
     assert not backend.events
 
 
+def test_esi_name_and_type_come_from_the_first_entry_that_has_them(runtime, monkeypatch):
+    app, backend = runtime
+    monkeypatch.setattr(backend, "read_coe_dictionary", Mock(side_effect=RustCoeInfoUnavailable()))
+    pdos = (EsiPdo(0x1600, "A", 2, (EsiEntry(0x6040, 0, 16, "", None),)),
+            EsiPdo(0x1601, "B", 2, (EsiEntry(0x6040, 0, 16, "Control Word", "UINT"),)))
+    device = Mock(slots=(), objects=(), tx_pdos=(EsiPdo(0x1A00, "C", 3, ()),), rx_pdos=pdos, coe_details=0)
+    monkeypatch.setattr(app, "_matching_esi_device_with_exact", lambda _: (device, True))
+    entry = app.dispatch("pdo_options", {"position": 1})["rx"]["pdos"][0]["entries"][0]
+    assert (entry["index"], entry["name"], entry["data_type"]) == (0x6040, "Control Word", "UINT")
+
+
 def test_op_assign_writes_only_changed_direction_and_refreshes_mapping(runtime):
     app, backend = runtime
     options = app.dispatch("pdo_options", {"position": 1})
     assert options["rx"]["max_count"] == 2 and not options["exclusions_known"]
+    assert [e["data_type"] for e in options["rx"]["pdos"][1]["entries"]] == ["UINT", "DINT"]
     # Without an ESI, PDOs carrying the same variable are alternatives.
     assert [pdo["excludes"] for pdo in options["rx"]["pdos"]] == [[0x1601], [0x1600]]
     result = app.dispatch("pdo_assign", {k: v for k, v in PARAMS.items() if k != "tx"})

@@ -11,11 +11,11 @@ from ethercat_debug_tool.backends.mock import MockBackend
 from ethercat_debug_tool.backends.rust_bus import RustCoeInfoUnavailable, RustCoeUnsupported
 from ethercat_debug_tool.bridge import (
     BridgeRuntime,
-    _coe_data_type_name,
     _enrich_pdo_entries,
     _json_value,
 )
 from ethercat_debug_tool.esi import EsiObjectEntry
+from ethercat_debug_tool.esi.coe_dictionary import coe_data_type_name
 from ethercat_debug_tool.esi.parser import EsiParser
 from ethercat_debug_tool.models import (
     EtherCatState,
@@ -370,9 +370,9 @@ def test_coe_data_type_names_match_frontend_conventions() -> None:
         0x0037: "BIT8",
     }
     for code, name in expected.items():
-        assert _coe_data_type_name(code) == name
-    assert _coe_data_type_name(0x0000) is None
-    assert _coe_data_type_name(0x0800) is None
+        assert coe_data_type_name(code) == name
+    assert coe_data_type_name(0x0000) is None
+    assert coe_data_type_name(0x0800) is None
 
 
 def test_pdo_mapping_priority_exact_esi_then_sdo_info_only_for_missing(

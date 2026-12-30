@@ -1,10 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { CellEdit } from "./ValueEditor";
+import type { PdoSelection } from "./PdoAssignment";
 import type { PdoEntry } from "./types";
 
 type View = {
   category: number; search: string; watchSearch?: string; expanded: Set<number>; collapsed: Set<number>;
-  selected?: string; scrollTop: number; reveal?: boolean;
+  selected?: string; scrollTop: number; reveal?: boolean; assignment?: Partial<PdoSelection>;
 };
 export type ViewMemory = Map<string, View>;
 export type DataNavigation = {
@@ -38,7 +39,7 @@ export function matchesEntry(index: number, subindex: number, name: string, type
 export function jumpView(saved: View | undefined, selected: string, parent?: number): View {
   const expanded = new Set(saved?.expanded);
   if (parent !== undefined) expanded.add(parent);
-  return { category: 0, search: "", watchSearch: saved?.watchSearch, expanded, collapsed: new Set(), selected, scrollTop: 0, reveal: true };
+  return { category: 0, search: "", watchSearch: saved?.watchSearch, assignment: saved?.assignment, expanded, collapsed: new Set(), selected, scrollTop: 0, reveal: true };
 }
 
 export function useDataView(memory: ViewMemory, key: string, ready: boolean) {

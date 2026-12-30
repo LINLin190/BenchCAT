@@ -12,6 +12,33 @@ COE_DATA_TYPES = {
 }
 
 
+COE_TYPE_NAMES: dict[int, str] = {
+    0x0001: "BOOL",
+    0x0002: "SINT",
+    0x0003: "INT",
+    0x0004: "DINT",
+    0x0005: "USINT",
+    0x0006: "UINT",
+    0x0007: "UDINT",
+    0x0008: "REAL",
+    0x0009: "STRING",
+    0x000A: "OCTET_STRING",
+    0x000B: "WSTRING",
+    0x000F: "DOMAIN",
+    0x0010: "INT24",
+    0x0011: "LREAL",
+    0x0015: "LINT",
+    0x0016: "UINT24",
+    0x001B: "ULINT",
+}
+
+
+def coe_data_type_name(data_type: int) -> str | None:
+    if 0x0030 <= data_type <= 0x0037:
+        return f"BIT{data_type - 0x002F}"
+    return COE_TYPE_NAMES.get(data_type)
+
+
 def _state_bits(restrictions: str) -> int:
     if not restrictions:
         return 0x07

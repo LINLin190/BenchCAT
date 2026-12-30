@@ -6,7 +6,8 @@ from typing import Any
 from ..backends.base import CommunicationError, EtherCatBackend, TopologyChangedError
 from ..backends.passive_discovery import PassiveMediaDisconnected
 from ..backends.rust_bus import RustCoeInfoUnavailable, RustNotSent
-from ..esi import EsiDevice
+from ..esi import EsiDevice, EsiEntry, EsiObjectEntry
+from ..esi.coe_dictionary import coe_data_type_name
 from ..master_state import StaleMasterSession
 
 ASSIGNMENT = {"rx": 0x1C12, "tx": 0x1C13}
@@ -99,8 +100,16 @@ def _direction(
     definitions.extend(direct)
     mandatory = set()
     pdo_names = {}
-    entry_names = {}
-    by_object = {}
+    names = {}
+    types = {}
+
+    def remember(entry: EsiEntry | EsiObjectEntry, *keys: tuple[int, ...]) -> None:
+        for key in keys:
+            if entry.name:
+                names.setdefault(key, entry.name)
+            if entry.data_type:
+                types.setdefault(key, entry.data_type)
+
     for pdo in definitions:
         if exact and pdo.index in mappings:
             if pdo.flags & 1:
@@ -112,29 +121,31 @@ def _direction(
         if pdo.name:
             pdo_names.setdefault(pdo.index, pdo.name)
         for entry in pdo.entries:
-            entry_names.setdefault((pdo.index, entry.index, entry.subindex), entry.name)
-            by_object.setdefault((entry.index, entry.subindex), entry.name)
+            remember(entry, (pdo.index, entry.index, entry.subindex), (entry.index, entry.subindex))
     if device:
         for entry in device.objects:
-            by_object.setdefault((entry.index, entry.subindex), entry.name)
+            remember(entry, (entry.index, entry.subindex))
 
-    def name(esi: str, sdo: str) -> str:
+    def prefer(esi: str | None, sdo: str | None) -> str | None:
         return (esi or sdo) if exact else (sdo or esi)
 
     dictionary = objects or {}
-    sdo_names = {(i, e["subindex"]): e.get("name", "") for i, obj in dictionary.items()
-                 for e in obj.get("entries", [])}
+    sdo_entries = {(i, e["subindex"]): e for i, obj in dictionary.items() for e in obj.get("entries", [])}
     pdos = []
     for index, mapping in mappings.items():
         entries = []
         for value in mapping:
             obj, sub = value >> 16, (value >> 8) & 0xFF
+            entry = {"index": obj, "subindex": sub, "bit_length": value & 0xFF, "name": "", "data_type": None}
+            # Index 0 is padding: it has no name, but it moves everything after it.
             if obj:
-                esi = entry_names.get((index, obj, sub)) or by_object.get((obj, sub), "")
-                entries.append({"index": obj, "subindex": sub, "bit_length": value & 0xFF,
-                                "name": name(esi, sdo_names.get((obj, sub), ""))})
+                sdo = sdo_entries.get((obj, sub), {})
+                entry["name"] = prefer(names.get((index, obj, sub)) or names.get((obj, sub)), sdo.get("name")) or ""
+                entry["data_type"] = prefer(types.get((index, obj, sub)) or types.get((obj, sub)),
+                                            coe_data_type_name(sdo.get("data_type", 0)))
+            entries.append(entry)
         pdos.append({
-            "index": index, "name": name(pdo_names.get(index, ""), dictionary.get(index, {}).get("name", "")),
+            "index": index, "name": prefer(pdo_names.get(index), dictionary.get(index, {}).get("name")) or "",
             "bit_length": sum(value & 0xFF for value in mapping), "mandatory": index in mandatory,
             "excludes": sorted(conflicts[index]), "entries": entries,
         })
