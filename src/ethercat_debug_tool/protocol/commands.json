@@ -5,6 +5,8 @@
     "status": { "lane": "control", "timeout_ms": 2000, "mutating": false },
     "cancel": { "lane": "control", "timeout_ms": 2000, "mutating": false },
     "register_cancel": { "lane": "control", "timeout_ms": 2000, "mutating": false },
+    "diagnostic_environment": { "lane": "metadata", "timeout_ms": 3000, "mutating": false },
+    "diagnostic_export": { "lane": "metadata", "timeout_ms": 10000, "mutating": true },
     "shutdown": { "lane": "control", "timeout_ms": 7000, "mutating": false },
     "register_catalog": { "lane": "metadata", "timeout_ms": 3000, "mutating": false },
     "register_definition": { "lane": "metadata", "timeout_ms": 3000, "mutating": false },

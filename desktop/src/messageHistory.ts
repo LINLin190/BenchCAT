@@ -24,6 +24,7 @@ export const resultLabels: Record<MessageResult, string> = { started: "开始", 
 // Intentionally memory-only: a new application process starts with an empty history.
 export function createMessageHistory() {
   let sequence = 0;
+  let connectionStart = 0;
   let readThrough = 0;
   let viewing = false;
   const repeats = new Map<string, number>();
@@ -39,6 +40,8 @@ export function createMessageHistory() {
   return {
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     snapshot: () => snapshot,
+    startConnection() { connectionStart = sequence; repeats.clear(); },
+    connectionEntries: () => snapshot.entries.filter(entry => entry.id > connectionStart),
     append(input: MessageInput, recordSuccess = false) {
       if (!(recordSuccess && input.result === "success") && input.result !== "error" && input.result !== "warning" && input.result !== "unknown" && input.result !== "recovered") {
         if (input.repeatKey && input.result === "success") repeats.delete(input.repeatKey);

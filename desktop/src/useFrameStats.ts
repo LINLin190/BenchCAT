@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { bridgeRequest } from "./api";
+import { diagnosticCache } from "./diagnosticCache";
 import type { FrameStats } from "./types";
 
 export function framesPerSecond(previous: FrameStats | undefined, current: FrameStats) {
@@ -30,6 +31,7 @@ export function useFrameStats(enabled: boolean) {
       try {
         const result = await bridgeRequest<FrameStats>("frame_stats", {}, { history: false });
         if (cancelled || requestRevision !== revision.current) return;
+        diagnosticCache.frames = { at: Date.now(), value: result };
         setSamples(previous => [...previous.slice(-1), result]);
         setError(undefined);
       } catch (error) {

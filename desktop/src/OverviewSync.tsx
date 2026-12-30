@@ -2,8 +2,9 @@ import { useEffect, useState } from "react";
 import { Card, CardContent, Table, TableBody, TableCell, TableHead, TableRow, Typography } from "@mui/material";
 import { bridgeRequest, BridgeRequestError } from "./api";
 import { CardHeading } from "./OverviewDisclosure";
+import { diagnosticCache } from "./diagnosticCache";
 
-interface SyncMapping {
+export interface SyncMapping {
   sms: { index: number; kind: number | null; start: number; expected: number | null; length: number; active: boolean; watchdog: boolean }[];
   fmmus: { index: number; logical: number; physical: number; length: number; access: number }[];
   watchdog_ns: number;
@@ -72,7 +73,10 @@ export function OverviewSync({ position, revision }: { position: number; revisio
   useEffect(() => {
     let active = true;
     void bridgeRequest<SyncMapping>("sync_mapping", { position }, { history: false }).then(result => {
-      if (active) { setData(result); setError(undefined); }
+      if (!active) return;
+      diagnosticCache.sync.set(position, { at: Date.now(), value: result });
+      setData(result);
+      setError(undefined);
     }, cause => {
       if (!active) return;
       setData(undefined);

@@ -879,7 +879,11 @@ main:has(+ .message-history[data-open="true"]) { padding-bottom: 0; transition: 
 .message-filter span { margin-left: 6px; font-weight: 400; font-size: 11px; font-variant-numeric: tabular-nums; }
 .message-filter span[data-tone="error"] { color: var(--bc-err); }
 .message-filter span[data-tone="warning"] { color: var(--bc-warn); }
-.message-clear.MuiButton-root { margin-left: auto; font-size: 12px; font-weight: 400; color: var(--bc-ink-3); }
+.message-export.MuiButton-root { margin-left: auto; font-size: 12px; font-weight: 400; color: var(--bc-ink); }
+.message-clear.MuiButton-root { font-size: 12px; font-weight: 400; color: var(--bc-ink-3); }
+.diagnostic-row { display: grid; grid-template-columns: 112px 1fr; align-items: baseline; padding: 6px 0 5px; border-bottom: 1px solid var(--bc-line-soft); font-size: 13px; line-height: 20px; }
+.diagnostic-row > span:first-child { color: var(--bc-ink-3); font-size: 12px; }
+.diagnostic-privacy { margin-top: 14px; padding: 10px 12px; border-radius: 8px; background: var(--bc-well); color: var(--bc-ink-2); font-size: 12px; line-height: 20px; }
 .message-clear.MuiButton-root:hover { background: var(--bc-err-soft); color: var(--bc-err); }
 .message-new.MuiButton-root { position: absolute; top: 54px; left: 50%; z-index: 1; min-height: 26px; padding-block: 0; transform: translateX(-50%); font-size: 11px; }
 .message-new .MuiSvgIcon-root { font-size: 13px !important; }

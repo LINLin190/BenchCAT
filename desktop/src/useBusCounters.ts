@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { bridgeRequest } from "./api";
+import { diagnosticCache } from "./diagnosticCache";
 import type { BusCounterSlave, BusPortCounters, BusTopologySlave } from "./types";
 
 export function isBranchPort(port: number | null): port is 2 | 3 {
@@ -162,6 +163,8 @@ export function useBusCounters(position: number | "all", enabled: boolean) {
         const time = performance.now();
         if (cancelled || requestRevision !== revision.current) return;
         const sample = { time, slaves: new Map(result.slaves.map(slave => [slave.position, slave])) };
+        const at = Date.now();
+        for (const slave of result.slaves) diagnosticCache.counters.set(slave.position, { at, value: slave });
         update(appendBusCounterSample(samples.current, sample));
         setError(undefined);
       } catch (error) {

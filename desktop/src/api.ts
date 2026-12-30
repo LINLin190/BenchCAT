@@ -5,6 +5,7 @@ import { normalizeBridgeFailure, operationStore } from "./operationStore";
 import { acceptsSessionEvent, acceptsSnapshot } from "./snapshotClock";
 import { reconcileBusSnapshot } from "./busSnapshot";
 import { createHistoryRequest, type HistoryOptions } from "./bridgeHistory";
+import { observeDiagnosticSession } from "./diagnosticCache";
 
 export const isTauri = "__TAURI_INTERNALS__" in window;
 
@@ -83,6 +84,7 @@ function publishSnapshot(snapshot: WorkbenchStatus | undefined, sourceOperationI
   operationStore.setSnapshotClock(snapshot.host_generation, snapshot.session_id, sourceOperationId);
   const next = reconcileBusSnapshot(latestSnapshot, snapshot);
   if (next === latestSnapshot) return;
+  observeDiagnosticSession(latestSnapshot, next);
   latestSnapshot = next;
   snapshotHandlers.forEach((handler) => handler(next));
 }
@@ -198,6 +200,8 @@ function consumeBridgeEvent(handler: Handler, event: BridgeEvent) {
 }
 
 export async function bridgeRequest<T>(method: string, params: Record<string, unknown> = {}, historyOptions: HistoryOptions = {}): Promise<T> {
+  // Local exports must not publish a bus update that could start page reads.
+  const localDiagnostics = method === "diagnostic_export" || method === "diagnostic_environment";
   const operation = operationStore.begin(method, historyOptions.watch, Number(params.position) || undefined);
   const before = latestSnapshot;
   const adapterName = String(params.adapter ?? before?.adapter ?? "");
@@ -220,7 +224,7 @@ export async function bridgeRequest<T>(method: string, params: Record<string, un
       : await browserBridgeRequest<T>(method, params, operation.sessionId);
     // The host owns generation metadata; Python's raw status result has no host clock.
     const result = method === "status" ? statusSnapshot(envelope) : envelope.result;
-    publishSnapshot(envelope.snapshot, operation.id);
+    if (!localDiagnostics) publishSnapshot(envelope.snapshot, operation.id);
     const current = operationStore.get(operation.id);
     if (current?.phase !== "running") throw current?.error ?? new Error("操作上下文已失效");
     operationStore.transition(operation.id, "completed");
@@ -231,7 +235,7 @@ export async function bridgeRequest<T>(method: string, params: Record<string, un
   } catch (error) {
     const responseSnapshot = error && typeof error === "object" && "snapshot" in error
       ? (error as { snapshot?: WorkbenchStatus }).snapshot : undefined;
-    if (error && typeof error === "object" && "snapshot" in error) {
+    if (!localDiagnostics && error && typeof error === "object" && "snapshot" in error) {
       publishSnapshot((error as { snapshot?: WorkbenchStatus }).snapshot, operation.id);
     }
     const failure = normalizeBridgeFailure(error);

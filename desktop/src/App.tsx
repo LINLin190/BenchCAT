@@ -85,6 +85,8 @@ import { curveStore, type CurveBatch } from "./curveStore";
 import { useFrameStats } from "./useFrameStats";
 import { currentAlCode, isSlaveStateHealthy, isSlaveStateUnknown, slaveStateLabel } from "./slaveState";
 import { messageHistory } from "./messageHistory";
+import { diagnosticCache, type Environment } from "./diagnosticCache";
+import { collectDiagnostics, type MappingRead } from "./diagnostics";
 import { MessageHistoryPanel } from "./MessageHistoryPanel";
 import type { DockProgress } from "./MessageDock";
 import { ChipIcon, CloseIcon, lineIcons } from "./lineIcons";
@@ -104,7 +106,7 @@ import type {
   FrameStats,
   WorkbenchStatus,
 } from "./types";
-import { hex, slaveInCycle, stateLabel } from "./types";
+import { hex, shortAdapterName, slaveInCycle, stateLabel } from "./types";
 import { checkForUpdate, type AvailableUpdate } from "./updater";
 import { isUpdateInProgress, UpdateDialog, updateFailureMessage, updatePercent, updateProgressText, type UpdateFailure, type UpdateStage, type UpdateState } from "./UpdateDialog";
 import { WindowControls } from "./WindowControls";
@@ -454,9 +456,6 @@ function CycleStatus({ running, slaves, positions, busy, onStop, onOpenBus }: { 
   </>;
 }
 
-/** "Intel(R) Ethernet Connection I219-LM" fits the sidebar as "Intel Ethernet I219-LM"; the tooltip has the full name. */
-const shortAdapterName = (name: string) => name.replace(/\((R|TM)\)| Connection| Family| Controller/g, "");
-
 function restoreSidebarWidth(sidebar: HTMLElement | null) {
   const width = localStorage.getItem(SIDEBAR_WIDTH_KEY);
   if (width) sidebar?.style.setProperty("--sidebar-width", width);
@@ -517,12 +516,13 @@ export default function App() {
   const preopPositions = useRef(new Set<number>());
   const noMailboxPositions = useRef(new Set<number>());
   const pdoReadAttempts = useRef(new Set<string>());
-  const [pdoMappings, setPdoMappings] = useState<Record<string, { version: number; value?: PdoMappingState; writing?: boolean }>>({});
+  const [pdoMappings, setPdoMappings] = useState<Record<string, MappingRead>>({});
   const storePdoMapping = useCallback((key: string, version: number, value?: PdoMappingState) => {
+    const readAt = typeof value === "object" ? Date.now() : undefined;
     setPdoMappings(current => {
       const entry = current[key];
       if ((entry?.version ?? 0) !== version) return current;
-      return { ...current, [key]: { ...entry, version, value } };
+      return { ...current, [key]: { ...entry, version, value, readAt } };
     });
   }, []);
   const mappingChange = useCallback((key: string, phase: "pending" | "changed" | "failed") => {
@@ -612,6 +612,9 @@ export default function App() {
       if (!latest) return;
       pending.publishedAt = performance.now();
       cycleStore.publish(latest, appliedClockRef.current?.cycleRunId);
+      const reading = { at: Date.now(), value: latest };
+      if (latest.dc_state) diagnosticCache.dc = reading;
+      if (latest === cycleStore.snapshot()) diagnosticCache.cycle = reading;
     };
     // Publish at most every 100 ms, including the last event after a burst.
     const delay = 100 - (performance.now() - pending.publishedAt);
@@ -690,6 +693,7 @@ export default function App() {
           return text ? [`从站 ${slave.position}：${text}`] : [];
         });
         await bridgeRequest("clear_counters", {}, { history: false });
+        diagnosticCache.counters.clear();
         if (details.length) messageHistory.append({ operation: "网卡隔离", result: "success", text: "已清零连接前的错误计数", details, context }, true);
       } catch (error) {
         messageHistory.append({ operation: "网卡隔离", result: "error", text: "清零错误计数失败",
@@ -945,6 +949,9 @@ export default function App() {
         const generation = event.host_generation
           ?? (event.data as { host_generation?: number } | undefined)?.host_generation ?? 0;
         if (!startup.ready(generation)) return;
+        void bridgeRequest<Environment>("diagnostic_environment").then(value => {
+          diagnosticCache.environment = { at: Date.now(), value };
+        }, error => console.error("无法读取诊断环境", error));
         setAdapters([]);
         setAdapter("");
         setBridgeAvailable(true);
@@ -1329,7 +1336,11 @@ export default function App() {
     if (currentTopology) return;
     let cancelled = false;
     bridgeRequest<BusTopology>("bus_topology", {}, { history: false }).then(
-      result => { if (!cancelled) setTopologyRead({ session: busSession, topology: result }); },
+      result => {
+        if (cancelled) return;
+        diagnosticCache.topology = { at: Date.now(), value: result };
+        setTopologyRead({ session: busSession, topology: result });
+      },
       error => { if (!cancelled) setTopologyRead({ session: busSession, error: error instanceof Error ? error.message : String(error) }); },
     );
     return () => { cancelled = true; };
@@ -1342,14 +1353,22 @@ export default function App() {
     const successText = positions === undefined ? "已清零全部从站的错误计数"
       : positions.length === 1 ? `已清零从站 ${positions[0]} 的错误计数` : `已清零 ${positions.length} 个从站的错误计数`;
     return run(
-      () => bridgeRequest<{ cleared: number[] }>("clear_counters", positions === undefined ? {} : { positions }, {
-        successText, ...(positions?.length === 1 ? { position: positions[0] } : {}),
-      }),
+      async () => {
+        const result = await bridgeRequest<{ cleared: number[] }>("clear_counters", positions === undefined ? {} : { positions }, {
+          successText, ...(positions?.length === 1 ? { position: positions[0] } : {}),
+        });
+        for (const position of result.cleared) diagnosticCache.counters.delete(position);
+        return result;
+      },
       successText,
     );
   }, [run]);
   const clearFrameStats = useCallback(() => run(
-    () => bridgeRequest<FrameStats>("clear_frame_stats", {}, { successText: "已清零主站帧统计" }), "已清零主站帧统计",
+    async () => {
+      const value = await bridgeRequest<FrameStats>("clear_frame_stats", {}, { successText: "已清零主站帧统计" });
+      diagnosticCache.frames = { at: Date.now(), value };
+      return value;
+    }, "已清零主站帧统计",
   ), [run]);
   const openBusSlave = useCallback((position: number) => {
     setSelectedPosition(position);
@@ -1573,7 +1592,8 @@ export default function App() {
         {!bridgeStarting && !bridgeAvailable && <Alert severity="error">{bridgeExit ? "通信服务已停止" : "通信服务不可用"}，请重启软件</Alert>}
       </Box>
       <Box component="main" sx={{ flex: 1, minWidth: 0, minHeight: 0, overflow: fillPage ? "hidden" : "auto", scrollbarGutter: "stable", p: "4px 6px 16px 16px" }}><Box sx={{ width: "100%", maxWidth: 1840, mx: "auto", ...(fillPage ? { height: "100%", minHeight: 0, display: "flex", flexDirection: "column" } : {}) }}>{showScanState ? scanState : content}</Box></Box>
-      <MessageHistoryPanel triggerHost={messageTriggerHost} messages={messages} onMessagesConsumed={consumeMessages} progress={!updateDialogOpen && updating ? {
+      <MessageHistoryPanel onExported={showExported} collect={() => collectDiagnostics(currentBusSnapshot() ?? status, adapters, pdoMappings)}
+        triggerHost={messageTriggerHost} messages={messages} onMessagesConsumed={consumeMessages} progress={!updateDialogOpen && updating ? {
         key: "online-update", title: `正在更新到 v${availableUpdate?.version}`, severity: "info", running: true,
         detail: updateProgressText(updateState, updateProgress), percent: updatePercent(updateState, updateProgress),
         actionLabel: "查看", onAction: () => setUpdateDialogOpen(true),

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import dataclasses
+import errno
 import hashlib
 import itertools
 import json
@@ -21,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from .al_status import al_status_info
+from .infrastructure.diagnostics import diagnostic_environment, export_diagnostics
 from .backends.base import DEFAULT_STATE_TRANSITION_TIMEOUT_US, CommunicationError, EnvironmentError
 from .backends.ethercat_backend import (
     AlControlWriteError,
@@ -511,6 +513,14 @@ def _state_read_message(slaves: list[SlaveInfo]) -> str:
 
 # Describe missing XML sources explicitly while preserving other operation errors.
 def _user_error_message(exc: BaseException, code: str, method: str, mutating: bool) -> str:
+    if method == "diagnostic_export":
+        if isinstance(exc, PermissionError):
+            return "没有写入权限，请选择其他文件夹"
+        if isinstance(exc, FileNotFoundError):
+            return "找不到保存位置，请重新选择文件夹"
+        if isinstance(exc, OSError) and exc.errno == errno.ENOSPC:
+            return "磁盘空间不足，请选择其他保存位置"
+        return "导出失败，请检查保存位置和磁盘空间"
     if code == "EEPROM_WRITE_INTERRUPTED":
         return "写入中断，EEPROM 可能只写入了一部分，请检查连接后重新烧录"
     if code == "EEPROM_READBACK_FAILED":
@@ -1820,6 +1830,10 @@ class BridgeRuntime:
         self._session_changed()
 
     def _dispatch_serial(self, method: str, params: dict[str, Any]) -> Any:
+        if method == "diagnostic_environment":
+            return diagnostic_environment()
+        if method == "diagnostic_export":
+            return export_diagnostics(Path(params["directory"]), params["summary"], params["detail"])
         if method == "enumerate_adapters":
             return self._submit("enumerate_adapters")
         if method == "auto_scan":

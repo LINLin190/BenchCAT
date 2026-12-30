@@ -7,6 +7,9 @@ export interface AdapterInfo {
   volatile?: boolean;
 }
 
+/** "Intel(R) Ethernet Connection I219-LM" fits the sidebar as "Intel Ethernet I219-LM"; the tooltip has the full name. */
+export const shortAdapterName = (name: string) => name.replace(/\((R|TM)\)| Connection| Family| Controller/g, "");
+
 export interface SlaveIdentity {
   vendor_id: number;
   product_code: number;

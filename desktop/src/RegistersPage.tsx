@@ -14,6 +14,7 @@ import {
 } from "./lineIcons";
 import { BridgeRequestError, bridgeRequest } from "./api";
 import { escResetText } from "./bridgeHistory";
+import { rememberRegister } from "./diagnosticCache";
 import { registerProfiles } from "./escHardware";
 import { messageHistory, type MessageInput } from "./messageHistory";
 import type { ManualTarget } from "./PdfManualViewer";
@@ -721,6 +722,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
       const value = ranges.get(`${definition.address}:${registerWidth(definition)}`);
       if (!value) continue;
       const key = definitionKey(definition), previous = next[key];
+      rememberRegister(sessionContext, registerDisplayName(definition), value);
       if (previous && previous.data !== value.data) nextChanges[key] = { previous: previous.data, timestamp: value.timestamp };
       next[key] = value; keys.push(key);
     }
@@ -1055,6 +1057,7 @@ export const RegistersPage = memo(function RegistersPage({ slave, actionsHost, r
         if (result.wkc === 1) {
           setRawResult(result);
           if (rawDefinition && registerWidth(rawDefinition) === rawSize) acceptValues([rawDefinition], [result], requestedContext);
+          else rememberRegister(sessionContext, "原始读取", result);
         } else setRawError("读取寄存器失败，请检查连接后重试");
       }
     } catch (error) { if (contextRef.current === requestedContext) { setRawReadWkc(null); setRawError(failureText(error)); } }

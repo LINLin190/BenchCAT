@@ -3,12 +3,14 @@ import { createPortal } from "react-dom";
 import { Button, Collapse, IconButton, Tooltip, Typography } from "@mui/material";
 import { copyMessage, messageHistory, messageTime, resultLabels, type HistoryMessage } from "./messageHistory";
 import { MessageDock, type DockMessage, type DockProgress } from "./MessageDock";
+import { DiagnosticExport } from "./DiagnosticExport";
+import type { collectDiagnostics } from "./diagnostics";
 import { ArrowUpIcon, CheckIcon, ChevronDownIcon, CloseIcon, CopyIcon, ErrorIcon, lineIcons, SuccessIcon, WarningIcon } from "./lineIcons";
 
 const filters = [["all", "全部"], ["error", "错误"], ["warning", "警告"], ["success", "成功"]] as const;
 
 /** Docked below the page: opening it shortens the page instead of covering it, and it stays open until closed. */
-export const MessageHistoryPanel = memo(function MessageHistoryPanel({ messages, onMessagesConsumed, progress, triggerHost }: { triggerHost: HTMLElement | null; messages: readonly DockMessage[]; onMessagesConsumed?: (throughId: number) => void; progress?: DockProgress }) {
+export const MessageHistoryPanel = memo(function MessageHistoryPanel({ messages, onMessagesConsumed, progress, triggerHost, collect, onExported }: { onExported: (title: string, path: string) => void; triggerHost: HTMLElement | null; messages: readonly DockMessage[]; onMessagesConsumed?: (throughId: number) => void; progress?: DockProgress; collect: () => ReturnType<typeof collectDiagnostics> }) {
   const { entries, unread, unreadErrors } = useSyncExternalStore(messageHistory.subscribe, messageHistory.snapshot);
   const [open, setOpen] = useState(false);
   const [result, setResult] = useState("all");
@@ -138,6 +140,7 @@ export const MessageHistoryPanel = memo(function MessageHistoryPanel({ messages,
           <div className="message-filter" role="group" aria-label="消息类型">
             {filters.map(([key, label]) => <Button key={key} aria-pressed={result === key} onClick={() => setResult(key)}>{label}<span data-tone={counts[key] ? key : undefined}>{counts[key]}</span></Button>)}
           </div>
+          <DiagnosticExport collect={collect} onSaved={path => onExported("已导出诊断信息", path)} />
           <Button className="message-clear" size="small" variant="text" aria-label="清空消息" disabled={!entries.length} onClick={() => { messageHistory.clear(); setCopyResult(undefined); showLatest(); }}>清空</Button>
           <Tooltip title="关闭"><IconButton aria-label="关闭消息" onClick={close} className="close-end" size="small"><CloseIcon fontSize="small" /></IconButton></Tooltip>
         </div>
