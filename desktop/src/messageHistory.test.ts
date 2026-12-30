@@ -111,12 +111,7 @@ describe("operation faults", () => {
     expect(retry()).toBe(true);
   });
 
-  it("keeps successful ESC changes with their consequences and BOOT notice", () => {
-    const notice = "从站原为 BOOT，本次重新配置使用标准邮箱，已停在 PREOP";
-    createHistoryRequest("reconfig", { position: 1 }, status([slave(1)]), { profileChange: { from: "ET1100", to: "LAN9252" } })
-      ?.finish({ succeeded: true, notice }, undefined, status([slave(1, { state: 2, raw_state: 2 })]));
-    expect(messageHistory.snapshot().entries[0]).toMatchObject({ result: "success", text: "ESC 型号已切换为 LAN9252", context: "从站 1", reason: expect.stringContaining(notice) });
-    expect(messageHistory.snapshot().entries).toHaveLength(1);
+  it("records an ESC reset with its consequence and without an unread mark", () => {
     createHistoryRequest("register_reset", { position: 2 })?.finish({});
     expect(messageHistory.snapshot().entries[0]).toMatchObject({ result: "success", text: "ESC 已复位", context: "从站 2", reason: "从站程序的 ESC 设置已清除，进不了 OP 时请重启从站" });
     expect(messageHistory.snapshot().unread).toBe(0);
@@ -156,10 +151,8 @@ describe("operation faults", () => {
       ?.finish({ success: true, result: { sii_valid: true, rediscovered: true, reload_verified: false } });
     expect(messageHistory.snapshot().entries[0]).toMatchObject({ result: "warning", text: "烧录完成，但复位后未确认生效，请重新读取" });
   });
-  it("does not record normal scans, unchanged profiles, or confirmed EEPROM writes as warnings", () => {
+  it("does not record normal scans or confirmed EEPROM writes as warnings", () => {
     createHistoryRequest("scan", {})?.finish([slave(1)]);
-    createHistoryRequest("reconfig", { position: 1 }, status([slave(1)]), { profileChange: { from: "LAN9252", to: "LAN9252" } })
-      ?.finish({ succeeded: true }, undefined, status([slave(1)]));
     createHistoryRequest("eeprom_flash", { position: 1, auto_reset: true })?.finish({ success: true, result: { sii_valid: true, reload_verified: true } });
     expect(messageHistory.snapshot().entries).toEqual([]);
   });

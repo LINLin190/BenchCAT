@@ -59,7 +59,7 @@ interface OperationActivity {
 const busyTexts: Record<string, string> = {
   connect: "正在连接…", disconnect: "正在断开…", stop_cycle: "正在停止…", read_states: "正在刷新状态…", clear_error: "正在清除错误…",
   clear_counters: "正在清零…", clear_frame_stats: "正在清零…", bus_topology: "正在刷新拓扑…", register_reset: "正在复位 ESC…",
-  reconfig: "正在切换型号…", pdo_assign: "正在应用分配…",
+  pdo_assign: "正在应用分配…",
 };
 let activity: OperationActivity = { stateRequestBusy: false, hardwareBusy: false, scanning: false, connecting: false, configSaveBusy: false, disconnectHardwareBusy: false, busyText: "" };
 
@@ -110,7 +110,7 @@ export const operationStore = {
         op.id !== sourceOperationId
         && op.sessionId !== undefined
         && op.sessionId !== value
-        && !["connect", "disconnect", "scan", "auto_scan", "reconfig", "register_reset", "eeprom_flash", "eeprom_restore"].includes(op.method),
+        && !["connect", "disconnect", "scan", "auto_scan", "register_reset", "eeprom_flash", "eeprom_restore"].includes(op.method),
       );
     }
   },

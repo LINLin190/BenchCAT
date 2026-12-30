@@ -12,7 +12,7 @@ const DISPLAY_FIELD_NAMES: Record<string, string> = {
 };
 
 /** ESC identification from the scanned 0x0000–0x0009 and 0x0E00–0x0E07 snapshot. */
-export function EscHardwareCard({ slave, profile, modelControl, modelNote, identity }: { slave: SlaveInfo; profile: string; modelControl?: ReactNode; modelNote?: ReactNode; identity?: ReactNode }) {
+export function EscHardwareCard({ slave, profile, modelControl, identity }: { slave: SlaveInfo; profile: string; modelControl?: ReactNode; identity?: ReactNode }) {
   const disclosure = useDisclosure("详情", "esc-hardware-details");
   const decoded = slave.esc_hardware ? decodeEscHardware(profile, slave.esc_hardware) : undefined;
   const info = decodeEscInfo(slave.esc_info);
@@ -54,7 +54,6 @@ export function EscHardwareCard({ slave, profile, modelControl, modelNote, ident
           </>}
         </>}
       </Box>
-      {modelNote}
       {!decoded ? <Alert severity={slave.esc_hardware_error ? "warning" : "info"} sx={{ mt: 1 }}>
           {slave.esc_hardware_error ? "无法读取硬件信息，可重新扫描" : "无硬件信息"}
         </Alert> : null}

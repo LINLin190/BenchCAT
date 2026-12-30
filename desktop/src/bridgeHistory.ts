@@ -22,7 +22,6 @@ export interface HistoryOptions {
   size?: number;
   data?: string;
   registerDirect?: boolean;
-  profileChange?: { from: string; to: string };
   adapterLabel?: string;
   operationId?: string;
 }
@@ -30,7 +29,7 @@ export interface HistoryOptions {
 export const escResetText = "ESC 已复位；从站程序的 ESC 设置已清除，进不了 OP 时请重启从站";
 const operations: Record<string, string> = {
   auto_scan: "扫描从站", scan: "扫描从站", enumerate_adapters: "重新加载网卡", connect: "连接网卡", disconnect: "断开连接",
-  read_states: "刷新状态", request_state: "状态请求", clear_error: "清除错误", reconfig: "重新配置",
+  read_states: "刷新状态", request_state: "状态请求", clear_error: "清除错误",
   esi_load: "打开 XML", eeprom_bin_load: "打开 BIN", esi_config_save: "保存 XML", sii_generate: "准备烧录目标",
   eeprom_flash: "烧录 EEPROM", eeprom_restore: "恢复 EEPROM", eeprom_read: "读取 EEPROM", eeprom_backup: "导出 BIN",
   export_curve: "导出 CSV",
@@ -116,7 +115,6 @@ export function createHistoryRequest(method: string, params: Data, before?: Work
   const baseDetails = [selected?.name ? `从站：${selected.name}` : undefined,
     path ? `文件路径：${path}` : undefined, options.device ? `设备型号：${options.device}` : undefined,
     options.size !== undefined || params.size !== undefined ? `长度：${options.size ?? params.size} B` : undefined,
-    options.profileChange ? `ESC 型号：${options.profileChange.from} → ${options.profileChange.to}` : undefined,
   ].filter((item): item is string => Boolean(item));
   const repeatKey = options.automatic ? `${before?.host_generation}:${before?.session_id}:${method}:${position}:${path}:${params.ordinal}` : undefined;
   // Several variables on the same station share one visible message context.
@@ -128,7 +126,7 @@ export function createHistoryRequest(method: string, params: Data, before?: Work
     reason: finalContext && input.reason?.startsWith(`${finalContext} · `) ? input.reason.slice(finalContext.length + 3) : input.reason,
     details: [...new Set([...baseDetails, ...(input.reason && input.reason.length > 60 ? [input.reason] : []), ...(input.details ?? [])])]
       .filter(detail => detail !== input.reason || detail.length > 60),
-  }, Boolean(options.successText) || method === "register_reset" || Boolean(options.profileChange));
+  }, Boolean(options.successText) || method === "register_reset");
   let finished = false;
   return {
     finish(result?: unknown, error?: HistoryError, after?: WorkbenchStatus) {
@@ -219,7 +217,7 @@ export function createHistoryRequest(method: string, params: Data, before?: Work
             details: [`错误码：${error.code}`, error.failure.message] }, "");
           return;
         }
-        const stateDetails = ["read_states", "clear_error", "reconfig"].includes(method)
+        const stateDetails = ["read_states", "clear_error"].includes(method)
           ? finalSlaves.filter(slave => (position === 0 || slave.position === position) && !isSlaveStateHealthy(slave)).flatMap(slave => [stateText(slave), ...alReadings(slave)]) : [];
         const text = `${subject}${error.failure?.operation_result === "unknown" ? "结果未确认" : "失败"}`;
         record({ result: error.failure?.operation_result === "unknown" ? "warning" : "error", historyOnly: method === "pdo_options",
@@ -357,18 +355,13 @@ export function createHistoryRequest(method: string, params: Data, before?: Work
       } else if (method === "register_reset") {
         record({ result: "success", text: escResetText });
         return;
-      } else if (["reconfig", "clear_error"].includes(method)) {
+      } else if (method === "clear_error") {
         if (!observed || !isSlaveStateHealthy(observed)) {
           record({ result: "warning", text: `${subject}后状态${!observed || isSlaveStateUnknown(observed) ? "未确认" : "异常"}`,
             reason: observed ? stateText(observed) : "无法读取从站状态", details: observed ? alReadings(observed) : [] });
           return;
         }
         if (observed.al_status) baseDetails.push(...alReadings(observed));
-        if (method === "reconfig" && options.profileChange && options.profileChange.from !== options.profileChange.to) {
-          record({ result: "success", text: `ESC 型号已切换为 ${options.profileChange.to}`,
-            reason: [`已完成重新配置 · 原型号 ${options.profileChange.from}`, textOf(value.notice)].filter(Boolean).join(" · ") });
-          return;
-        }
       }
       if (repeatKey) messageHistory.endRepeat(repeatKey);
       if (options.successText) record({ result: "success", text: options.successText });

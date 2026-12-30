@@ -15,7 +15,6 @@ from ethercat_debug_tool.backends.base import CommunicationError
 from ethercat_debug_tool.backends.ethercat_backend import (
     AlControlWriteError,
     EthercatBackend,
-    ReconfigResult,
     StateReadFailure,
     StateRegisterReadError,
     StateRequestFailure,
@@ -897,55 +896,6 @@ def test_blank_eeprom_raw_read_and_bound_flash_do_not_require_init(tmp_path, wor
         assert runtime.slaves[0].state is EtherCatState.PRE_OP
         with pytest.raises(RuntimeError, match="已变化"):
             runtime.dispatch("eeprom_flash", {"position": 1, "target_id": target["target_id"]})
-    finally:
-        runtime.shutdown()
-
-
-@pytest.mark.parametrize(("raw", "success"), [(2, False), (0x14, False), (0x64, True)])
-def test_reconfig_bridge_requires_safe_op_without_error_indication(monkeypatch, raw, success):
-    runtime = BridgeRuntime(RecordingWriter(), backend_factory=MockBackend)
-    try:
-        runtime.dispatch("auto_scan", {"preferred_adapter": "demo0"})
-        submit = runtime._submit
-
-        def submit_with_state(operation, *args, **kwargs):
-            result = submit(operation, *args, **kwargs)
-            if operation == "read_states":
-                return [replace(slave, raw_state=raw, state=EtherCatState(raw & 0x0F), al_status=0x1234)
-                        for slave in result]
-            return result
-
-        monkeypatch.setattr(runtime, "_submit", submit_with_state)
-        if success:
-            runtime.dispatch("reconfig", {"position": 1})
-            assert runtime.slaves[0].al_status == 0x1234
-        else:
-            with pytest.raises(RuntimeError, match="状态复核未通过"):
-                runtime.dispatch("reconfig", {"position": 1})
-    finally:
-        runtime.shutdown()
-
-
-@pytest.mark.parametrize("raw", [0x02, 0x12, 0x04])
-def test_reconfig_bridge_checks_raw_target_and_returns_notice(monkeypatch, raw):
-    runtime = BridgeRuntime(RecordingWriter(), backend_factory=MockBackend)
-    try:
-        runtime.dispatch("auto_scan", {"preferred_adapter": "demo0"})
-        notice = "恢复 OP 需要全总线 PDO 映射，已停在 PREOP"
-        slave = replace(runtime.slaves[0], raw_state=raw, state=EtherCatState(raw & 0x0F))
-
-        def submit(operation, *args, **kwargs):
-            if operation == "reconfig_with_result":
-                return ReconfigResult(True, EtherCatState.PRE_OP, notice)
-            assert operation == "read_states"
-            return [slave, *runtime.slaves[1:]]
-
-        monkeypatch.setattr(runtime, "_submit", submit)
-        if raw == 0x02:
-            assert runtime.dispatch("reconfig", {"position": 1})["notice"] == notice
-        else:
-            with pytest.raises(RuntimeError, match="状态复核未通过"):
-                runtime.dispatch("reconfig", {"position": 1})
     finally:
         runtime.shutdown()
 
@@ -2061,7 +2011,6 @@ def test_rust_bridge_per_station_gates_and_rescan_gate(monkeypatch) -> None:
     try:
         assert runtime.cycle_running
         gates = [
-            ("reconfig", {"position": 2}, "请先将该从站切换到 SAFEOP，再切换 ESC 型号。"),
             ("eeprom_read", {"position": 2}, "请先将该从站切换到 SAFEOP"),
             ("eeprom_header", {"position": 2}, "请先将该从站切换到 SAFEOP"),
             ("eeprom_capacity", {"position": 2}, "请先将该从站切换到 SAFEOP"),
@@ -2087,35 +2036,6 @@ def test_rust_bridge_per_station_gates_and_rescan_gate(monkeypatch) -> None:
         monkeypatch.setattr(runtime, "_submit", fake_submit)
         runtime.dispatch("clear_error", {"position": 2})
         assert calls == [("clear_error", (2, 9_000_000))]
-    finally:
-        runtime.shutdown()
-
-
-def test_rust_bridge_repairs_other_station_while_cycle_member_runs(monkeypatch) -> None:
-    writer = RecordingWriter()
-    runtime = _rust_test_runtime(
-        monkeypatch, writer, _rust_test_slaves(2, state=EtherCatState.SAFE_OP),
-    )
-    runtime._apply_worker_events([
-        WorkerEvent("cycle_members", {"period_ms": 10, "positions": [2]}, runtime.session_id),
-    ])
-    calls: list[tuple[str, tuple[Any, ...]]] = []
-
-    def fake_submit(operation, *args, **kwargs):
-        calls.append((operation, args))
-        if operation == "read_states":
-            return list(runtime.slaves)
-        if operation == "reconfig_with_result":
-            return ReconfigResult(True, EtherCatState.SAFE_OP)
-        return True
-
-    monkeypatch.setattr(runtime, "_submit", fake_submit)
-    try:
-        reconfigured = runtime.dispatch("reconfig", {"position": 1})
-        assert reconfigured["succeeded"] is True
-        assert [call[0] for call in calls if call[0] != "read_states"] == ["reconfig_with_result"]
-        assert runtime._cycle_positions == {2}
-        assert runtime.cycle_running
     finally:
         runtime.shutdown()
 

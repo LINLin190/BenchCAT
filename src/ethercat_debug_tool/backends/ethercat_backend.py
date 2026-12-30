@@ -55,11 +55,6 @@ logger = logging.getLogger(__name__)
 
 class AlControlWriteError(CommunicationError):
     """The master could not confirm the AL Control write."""
-@dataclass(frozen=True, slots=True)
-class ReconfigResult:
-    succeeded: bool
-    target: EtherCatState
-    notice: str | None = None
 
 
 class StateTransitionTimeoutError(CommunicationError):
@@ -841,47 +836,6 @@ class EthercatBackend:
             control = int(state) if esc_config & 1 else int(state) | 0x10
             self._write_al_control(position, control, state, deadline, esc_config)
         return self.read_states()
-
-    def reconfig(self, position: int, timeout_us: int) -> bool:
-        return self.reconfig_with_result(position, timeout_us).succeeded
-
-    def reconfig_with_result(self, position: int, timeout_us: int) -> ReconfigResult:
-        if not any(info.position == position for info in self._slaves) or self._passive is None:
-            raise CommunicationError(f"从站 {position} 不可用，请重新扫描")
-        deadline = time.monotonic() + timeout_us / 1_000_000
-        config = self._read_passive_register(position, 0x0141, 1, deadline=deadline)
-        raw, _ = self._read_al(position, deadline=deadline)
-        original = EtherCatState(raw & 0x0F)
-        target = min(original, EtherCatState.PRE_OP)
-        notice = None
-        restore_safe_op = original in (EtherCatState.SAFE_OP, EtherCatState.OP)
-        if restore_safe_op:
-            target = EtherCatState.SAFE_OP
-        elif original is EtherCatState.BOOT:
-            notice = "从站原为 BOOT，本次重新配置使用标准邮箱，已停在 PREOP"
-
-        self._invalidate_mapping()
-        if raw & 0x10 and not config & 1:
-            self._write_al_control(position, int(original) | 0x10, original, deadline, config)
-        self._write_al_control(
-            position, int(EtherCatState.INIT), EtherCatState.INIT, deadline, config, always_write=True,
-        )
-        if target in (EtherCatState.PRE_OP, EtherCatState.SAFE_OP):
-            self._configure_passive_mailbox(position, deadline)
-            self._write_al_control(position, int(EtherCatState.PRE_OP), EtherCatState.PRE_OP, deadline, config)
-        if restore_safe_op:
-            channel = self._passive
-            assert isinstance(channel, RustBusTransport)
-            try:
-                result = channel.request_state(
-                    position, int(EtherCatState.SAFE_OP), 10, _remaining_timeout_us(deadline),
-                )
-            except RustNotSent:
-                raise
-            except (PassiveDiscoveryError, ValueError) as exc:
-                raise self._normalize_error(exc, "重新配置") from exc
-            self._apply_rust_state_result(position, result, None)
-        return ReconfigResult(True, target, notice)
 
     @staticmethod
     def _normalize_error(exc: Exception, operation: str) -> Exception:

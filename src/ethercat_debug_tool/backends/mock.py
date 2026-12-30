@@ -18,7 +18,6 @@ from ..models import (
 )
 from ..sii.parser import inspect_sii_header
 from .base import CommunicationError, EepromReadback
-from .ethercat_backend import ReconfigResult
 
 
 def _demo_eeprom(identity: SlaveIdentity, size: int = 2048) -> bytearray:
@@ -216,13 +215,6 @@ class MockBackend:
             self._registers[idx][0x130:0x132] = int(slave.state).to_bytes(2, "little")
             self._registers[idx][0x134:0x136] = bytes(2)
         return list(self._slaves)
-
-    def reconfig(self, position: int, timeout_us: int) -> bool:
-        return self.reconfig_with_result(position, timeout_us).succeeded
-
-    def reconfig_with_result(self, position: int, timeout_us: int) -> ReconfigResult:
-        self._check(position)
-        return ReconfigResult(True, EtherCatState.SAFE_OP)
 
     def sdo_read(self, position: int, index: int, subindex: int, size: int = 0) -> bytes:
         self._check(position)

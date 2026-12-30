@@ -229,7 +229,6 @@ body:has(.MuiDialog-root:not(.MuiModal-hidden)) .window-drag { display: block; }
 .ov-section-title { font-size: 12px !important; font-weight: 600 !important; color: var(--bc-ink-2); margin: 2px 0 6px !important; }
 .ov-section-title + * { margin-top: 0 !important; }
 .ov-strong { font-weight: 400; color: var(--bc-ink); }
-.ov-state-flow { display: block; margin-top: 6px; line-height: 1.45; }
 .ov-runtime-actions .overview-clear-error { height: 30px; }
 
 /* Key/value rows share one label column and hairline separators. */

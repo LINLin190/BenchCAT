@@ -300,35 +300,3 @@ def test_state_request_recomputes_single_frame_budget(state_clock):
     assert transport.writes == [2]
     assert budgets[0] == 2_000_000
     assert all(0 < later < earlier for earlier, later in zip(budgets, budgets[1:]))
-
-
-@pytest.mark.parametrize(("initial", "expected"), [
-    (1, EtherCatState.INIT), (2, EtherCatState.PRE_OP),
-])
-def test_raw_reconfig_is_targeted_and_caps_state_at_preop(monkeypatch, initial, expected):
-    device, transport = backend(0, initial)
-    mailbox = bytes.fromhex("00108000260001008010800022000100")
-    frames = []
-    apwr = transport.apwr
-
-    def write(position, address, data, timeout_us=None):
-        assert position == 1
-        frames.append((address, data))
-        if address == 0x0120:
-            apwr(position, address, data, timeout_us)
-
-    def read_mailbox(position, deadline):
-        assert position == 1 and transport.state == 1
-        return mailbox
-
-    monkeypatch.setattr(transport, "apwr", write)
-    monkeypatch.setattr(transport, "read_mailbox_sm_config", read_mailbox, raising=False)
-    result = device.reconfig_with_result(1, 2_000_000)
-    expected_frames = [(0x0120, b"\x18\0")] if initial & 0x10 else []
-    expected_frames.append((0x0120, b"\x01\0"))
-    if expected is EtherCatState.PRE_OP:
-        expected_frames.extend([(0x0806, b"\0"), (0x080E, b"\0"), (0x0800, mailbox),
-                                (0x0500, b"\x01"), (0x0120, b"\x02\0")])
-    assert frames == expected_frames
-    assert result.succeeded and result.target is expected and transport.state == int(expected)
-    assert result.notice is None

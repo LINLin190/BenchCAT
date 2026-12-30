@@ -282,22 +282,7 @@ const OverviewPage = memo(function OverviewPage({ slave, status, busy, stateRequ
   const cards = useRef<HTMLDivElement>(null);
   const [confirmReset, setConfirmReset] = useState(false);
   const warning = slave && eepromDiagnostics(slave, registerProfile).warning;
-  const [switchingProfile, setSwitchingProfile] = useState<string>();
-  const changeEscModel = async (profile: string) => {
-    if (!slave || profile === registerProfile || switchingProfile) return;
-    setSwitchingProfile(profile);
-    try {
-      const result = await run(
-        () => bridgeRequest<{ succeeded: boolean; slaves: SlaveInfo[] }>("reconfig", { position: slave.position }, { profileChange: { from: registerProfile, to: profile } }),
-        `ESC 型号已切换为 ${profile}`,
-      );
-      if (result) onRegisterProfileChange(profile);
-    } finally {
-      if (cards.current) setSwitchingProfile(undefined);
-    }
-  };
   const alCode = slave ? currentAlCode(slave) : undefined;
-  const stationInCycle = slaveInCycle(status, slave?.position);
   const resetBlocked = busy || stateRequestBusy || status.cycle_running || !status.connected;
   const clearErrorBlocked = !status.cycle_positions && status.cycle_running;
   const alInfo = alStatusInfo(alCode ?? 0, alLanguage);
@@ -355,14 +340,12 @@ const OverviewPage = memo(function OverviewPage({ slave, status, busy, stateRequ
               </Box>
                 <Divider sx={{ my: 1.5 }} />
               </>}
-              modelControl={<Tooltip title={stationInCycle ? (status.cycle_positions ? "请先将该从站切换到 SAFEOP，再切换 ESC 型号" : "请先切换到 SAFEOP，再切换 ESC 型号（停止周期通信会影响整条总线）") : ""}><FormControl size="small" sx={{ width: 140, maxWidth: "100%" }}>
-                <Select inputProps={{ "aria-label": "ESC 型号" }} value={registerProfile} onChange={(event) => void changeEscModel(String(event.target.value))} disabled={busy || stationInCycle || Boolean(switchingProfile)}>
+              // The model only selects how registers are read; the slave itself is left alone.
+              modelControl={<FormControl size="small" sx={{ width: 140, maxWidth: "100%" }}>
+                <Select inputProps={{ "aria-label": "ESC 型号" }} value={registerProfile} onChange={(event) => onRegisterProfileChange(event.target.value)}>
                   {registerProfiles.map((profile) => <MenuItem key={profile} value={profile}>{escModelLabel(slave.chip_model, profile)}</MenuItem>)}
                 </Select>
-              </FormControl></Tooltip>}
-              modelNote={switchingProfile && <Typography variant="caption" color="text.secondary" className="ov-state-flow">
-                {`正在切换为 ${switchingProfile} 并重新配置…`}
-              </Typography>}
+              </FormControl>}
             />
             <OverviewEeprom key={`eeprom-${slave.position}`} slave={slave} profile={registerProfile}
               disabled={resetBlocked} onFlash={openEeprom} onReset={() => setConfirmReset(true)} />

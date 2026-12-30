@@ -569,13 +569,6 @@ def test_rust_session_routes_allowed_write_commands_through_raw_channel(monkeypa
         assert int(states[0].state) == 2
         assert apwr_calls[-1][:3] == (1, 0x0120, b"\x12\x00")
 
-        channel.al_state = 2
-        before_mailbox = calls.count("read_mailbox_sm_config")
-        reconfigured = runtime.dispatch("reconfig", {"position": 1})
-        assert reconfigured["succeeded"] is True
-        assert calls.count("read_mailbox_sm_config") == before_mailbox + 1
-        assert (1, 0x0800, mailbox) in [call[:3] for call in apwr_calls]
-
         init_states = runtime.dispatch("request_state", {"position": 1, "state": 1})
         assert int(init_states[0].state) == 1
         with pytest.raises(CommunicationError, match="^从站 1 处于 INIT，请先将它切换到 PREOP$"):
@@ -1237,57 +1230,6 @@ def test_rust_pdo_layout_output_and_process_data_routes():
     assert snapshot.inputs == (b"\xaa\xbb",)
     assert snapshot.outputs == (b"\xcc\xdd",)
     assert (snapshot.actual_wkc, snapshot.expected_wkc, snapshot.cycle_count) == (3, 3, 8)
-
-
-def test_rust_reconfig_restores_safe_op():
-    class FakeRust(FakeRustBus):
-        def __init__(self):
-            super().__init__("adapter")
-            self.state = EtherCatState.SAFE_OP
-            self.writes: list[tuple[int, bytes]] = []
-            self.requests: list[tuple[int, int, int]] = []
-
-        def open(self):
-            pass
-
-        def close(self):
-            pass
-
-        def aprd(self, position, address, length, timeout_us=None):
-            if address == 0x0130:
-                value = int(self.state)
-            elif address == 0x0141:
-                value = 1
-            else:
-                value = 0
-            return value.to_bytes(length, "little"), 1
-
-        def apwr(self, position, address, data, timeout_us=None):
-            self.writes.append((address, bytes(data)))
-            if address == 0x0120:
-                self.state = EtherCatState(int.from_bytes(data, "little") & 0x0F)
-
-        def read_mailbox_sm_config(self, position, deadline):
-            return b""
-
-        def request_state(self, position, state, period_ms, timeout_us):
-            self.requests.append((position, state, period_ms))
-            self.state = EtherCatState(state)
-            return {"al_status": state, "al_code": 0}
-
-    channel = FakeRust()
-    device = ethercat_backend.EthercatBackend()
-    device._passive = channel
-    device._connected = True
-    device._slaves = [
-        SlaveInfo(1, "One", SlaveIdentity(1, 2, 3, 4), EtherCatState.SAFE_OP, 0, 2, 2),
-    ]
-    result = device.reconfig_with_result(1, 2_000_000)
-    assert result.succeeded and result.target is EtherCatState.SAFE_OP
-    assert result.notice is None
-    assert channel.requests == [(1, 4, 10)]
-    assert (0x0120, b"\x01\x00") in channel.writes
-    assert (0x0120, b"\x02\x00") in channel.writes
 
 
 def test_rust_request_state_maps_transition_and_al_errors():
