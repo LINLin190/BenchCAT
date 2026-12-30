@@ -41,12 +41,13 @@ The interface is in Chinese. The Chinese labels are given below where you need t
 | **Overview** (概览) | Switches slave states and selects SM or DC synchronization; shows the AL status code, ports and links, sync and mapping, EEPROM diagnosis, and ESC hardware information |
 | **Registers** (寄存器) | Shows register values and the meaning of each bit, edits single bits, keeps favorites and reads them continuously, and opens the matching page of the reference manual; also reads and writes by address |
 | **EEPROM** | Reads, exports to BIN, compares with an XML file, edits ConfigData, and programs XML or BIN files |
-| **Process data** (过程数据) | Shows the online value of each variable, changes outputs, and changes the PDO assignment; decodes the CiA402 status word, control word, and operation mode |
+| **Process data** (过程数据) | Shows the online value of each variable, plots curves, changes outputs, and changes the PDO assignment; decodes the CiA402 status word, control word, and operation mode |
 | **CoE** | Searches, reads, and writes the object dictionary, and reads favorite objects continuously |
 
 - **Cyclic communication** starts when a slave is switched to OP. The cycle can be 2, 4, 10, 20, or 50 ms.
 - **Quick programming**: right-click a slave, right-click an XML file in Windows, or drop an XML/BIN file onto the window.
 - **Network isolation** turns off Windows protocols such as IPv4 and IPv6 on the adapter while connected, which reduces interference, and restores them on disconnect.
+- **Diagnostic information**: export a ZIP or copy a summary from the message panel (消息) and attach it when you report a problem.
 - **Works without a slave**: register descriptions and reference manuals can be read offline.
 
 <table>
