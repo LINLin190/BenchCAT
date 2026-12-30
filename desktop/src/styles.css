@@ -773,7 +773,7 @@ main:has(.curve-dock[data-open="true"]) + .message-history .message-empty { padd
 .coe-toolbar .register-search { width: 280px; flex-shrink: 0; }
 .coe-tools { display: flex; align-items: center; gap: 8px; margin-left: auto; white-space: nowrap; }
 .coe-tools .MuiButton-root, .coe-tools .MuiInputBase-root { height: 30px; }
-/* As wide outlined as filled, so starting and pausing the watch does not move the toolbar. */
+/* As wide outlined as filled, so starting and stopping a continuous read does not move the toolbar. */
 .coe-tools .MuiButton-root { min-width: 72px; }
 .coe-notice { margin-bottom: 12px; overflow-wrap: anywhere; }
 .coe-notice > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -1007,5 +1007,7 @@ body:has(.curve-dock[data-open="true"]) .message-dock.MuiPaper-root[data-raised=
 .about-links { margin-top: 12px; }
 .about-links .MuiButton-root .MuiButton-endIcon > svg:first-child { font-size: 13px; }
 .about-foot { display: flex; justify-content: space-between; margin-top: auto; padding: 0 16px; color: var(--bc-ink-3); font-size: 12px; }
+.register-side-effects { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 14px; margin-top: 12px; font-size: 12.5px; }
+.register-side-effects small { display: block; margin-top: 2px; font-size: 12px; color: var(--bc-ink-3); }
 .ov-mapping-grid .data-number { text-align: right; }
 .ov-mapping-grid .data-number + td:not(.data-number), .ov-mapping-grid .data-number + th:not(.data-number) { padding-left: 28px; }

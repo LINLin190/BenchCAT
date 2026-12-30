@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decodeRegisterFields, definitionKey, editRegisterField, encodeRegisterInput, formatRegisterValue, requiresManualRead, matchesRegisterSearch, parseRegisterAddress, registerAccessLabel, registerAccessDescription, registerDisplayName, registerMeaning, registerManuals } from "./registerValues";
+import { decodeRegisterFields, definitionKey, editRegisterField, encodeRegisterInput, formatRegisterValue, requiresManualRead, matchesRegisterSearch, parseRegisterAddress, registerAccessLabel, registerAccessShort, counterPort, registerAccessDescription, registerDisplayName, registerMeaning, registerManuals } from "./registerValues";
 import type { RegisterDefinition } from "./types";
 
 const status: RegisterDefinition = { address: 0x0130, address_space: "esc_core", width: 2, name: "AL status", group: "AL State Machine", access: "RO", description: "", fields: [
@@ -149,5 +149,14 @@ describe("register search", () => {
     expect(matchesRegisterSearch(status, "AL 状态")).toBe(true);
     expect(matchesRegisterSearch({ ...status, aliases: ["Application Layer Status"] }, "application layer")).toBe(true);
     expect(matchesRegisterSearch(status, "链路")).toBe(false);
+  });
+
+  it("shortens list permissions to what the master can do", () => {
+    for (const [access, short] of [["RO", "RO"], ["RO_WITH_ACK_SEMANTIC", "RO"], ["RW_CONDITIONAL", "RW"], ["WAC", "RW"], ["W1C", "RW"], ["WO", "WO"],
+      ["NO_ACCESS", "—"], [undefined, "—"]] as const) expect(registerAccessShort(access)).toBe(short);
+  });
+
+  it("maps each error counter to its port", () => {
+    expect([0x0300, 0x0303, 0x0306, 0x030D, 0x0310, 0x0313, 0x0314].map(counterPort)).toEqual([0, 1, 3, undefined, 0, 3, undefined]);
   });
 });

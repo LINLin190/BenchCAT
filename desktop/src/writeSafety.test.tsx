@@ -12,17 +12,17 @@ import { bitDraft, booleanWriteValue, ValueEditor } from "./ValueEditor";
 
 vi.mock("./api", () => ({}));
 
-it("starts register monitoring only when asked and stops it on every catalog tab", () => {
-  const monitor = registerView({ view: "all", watch: "off" }, "monitor");
-  expect(monitor).toEqual({ view: "all", watch: "idle" });
-  expect(registerView(monitor, "pause")).toEqual(monitor);
-  const active = registerView(monitor, "start");
+it("starts continuous register reading only when asked and stops it on every catalog tab", () => {
+  const favorites = registerView({ view: "all", watch: "off" }, "favorites");
+  expect(favorites).toEqual({ view: "all", watch: "idle" });
+  expect(registerView(favorites, "pause")).toEqual(favorites);
+  const active = registerView(favorites, "start");
   expect(active.watch).toBe("running");
   expect(registerView(active, "pause").watch).toBe("paused");
-  for (const view of ["common", "all", "favorites"] as const) {
+  for (const view of ["common", "all"] as const) {
     const catalog = registerView(active, view);
     expect(catalog).toEqual({ view, watch: "off" });
-    expect(registerView(catalog, "monitor")).toEqual({ view, watch: "idle" });
+    expect(registerView(catalog, "favorites")).toEqual({ view, watch: "idle" });
   }
 });
 

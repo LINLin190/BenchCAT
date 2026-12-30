@@ -328,7 +328,7 @@ export function CoePage({ slave, busy, requestState, onRefreshStates, scanning, 
   const saveWatch = (next: typeof watch) => {
     setWatch(next);
     try { localStorage.setItem(watchKey, JSON.stringify(next)); }
-    catch { notify({ text: "监视设置保存失败", severity: "error", record: false }); }
+    catch { notify({ text: "收藏保存失败", severity: "error", record: false }); }
   };
 
   // Read the latest controls without restarting the timer on every cache or busy update.
@@ -599,7 +599,7 @@ export function CoePage({ slave, busy, requestState, onRefreshStates, scanning, 
       const readable = entry && bit !== undefined && !domain && Boolean(entry.access & (1 << bit));
       const pinned = watchIds.has(id);
       const full = !pinned && watched.length >= batchSize;
-      const watchLabel = pinned ? "移出监视" : full ? "最多监视 32 项" : "加入监视";
+      const watchLabel = pinned ? "取消收藏" : full ? "最多收藏 32 项" : "收藏";
       details = <ValueEditor key={id} {...props} details={{
         name, address: addressText(address), close: () => select(),
         meta: [spec?.data_type, spec?.bit_length && `${spec.bit_length} 位`, access.flag !== "—" && access.flag].filter(Boolean).join(" · "),
@@ -609,7 +609,7 @@ export function CoePage({ slave, busy, requestState, onRefreshStates, scanning, 
           disabled={!access.read || domain || full || edit?.writing} onClick={() => {
             saveWatch({ ...watch, ids: pinned ? watch.ids.filter(key => key !== id) : [...watch.ids, id] });
             if (monitor) select();
-          }}>{pinned ? "移出监视" : "加入监视"}</button>,
+          }}>{pinned ? "取消收藏" : "收藏"}</button>,
         children: <>
           {target && <>
             <h4>{encoded ? "映射到" : "指定 PDO"}</h4>
@@ -706,26 +706,26 @@ export function CoePage({ slave, busy, requestState, onRefreshStates, scanning, 
         if (!edit?.writing) { setEdit(undefined); setView({ ...view, category, selected: undefined }); }
       }} aria-label="CoE 对象分类">
         {categories.map((item, i) => <Tab key={item.label} value={i} label={item.label} title={`${hex(item.from)}–${hex(item.to)}`} />)}
-        <Tab label={watched.length ? `监视 ${watched.length}` : "监视"} />
+        <Tab label={watched.length ? `收藏 ${watched.length}` : "收藏"} />
       </Tabs>
       <div className="coe-tools">
-        {monitor && <>
+        {monitor && watched.length > 0 && <>
           <Button size="small" variant={watching ? "outlined" : "contained"} disabled={!watching && (!canWatch || !watchBatch.length)}
-            onClick={() => { setWatchError(""); setWatching(!watching); }}>{watching ? "暂停监视" : "开始监视"}</Button>
-          <FormControl size="small" sx={{ width: 84 }}><Select inputProps={{ "aria-label": "刷新周期" }}
+            onClick={() => { setWatchError(""); setWatching(!watching); }}>{watching ? "停止读取" : "连续读取"}</Button>
+          <FormControl size="small" sx={{ width: 84 }}><Select inputProps={{ "aria-label": "读取间隔" }}
             value={watch.intervalMs} onChange={event => saveWatch({ ...watch, intervalMs: Number(event.target.value) })} sx={{ fontSize: 12 }}>
             {watchIntervals.map(ms => <MenuItem key={ms} value={ms}>{ms / 1000} 秒</MenuItem>)}
           </Select></FormControl>
-          <Button size="small" variant="outlined" sx={{ "&&": { minWidth: 56 } }} disabled={edit?.writing || !watched.length} onClick={() => {
+          <Button size="small" variant="outlined" sx={{ "&&": { minWidth: 56 } }} disabled={edit?.writing} onClick={() => {
             setWatching(false); setWatchError(""); select();
             saveWatch({ ...watch, ids: watch.ids.filter(id => !watchIds.has(id)) });
           }}>清空</Button>
         </>}
-        <Button size="small" variant="outlined" disabled={!visibleObjects.length} onClick={copyTable}>复制表格</Button>
+        {(!monitor || watched.length > 0) && <Button size="small" variant="outlined" disabled={!visibleObjects.length} onClick={copyTable}>复制表格</Button>}
       </div>
     </div>
     {monitor && watchError && <div className="process-notice coe-notice" data-warn role="alert" title={watchError}>
-      <WarningIcon color="warning" /><span>监视已暂停：{watchError}</span>，请点“开始监视”
+      <WarningIcon color="warning" /><span>连续读取已停止：{watchError}</span>，请点“连续读取”
     </div>}
     {cache?.readError && <div className="process-notice coe-notice" data-warn role="alert" title={cache.readError}>
       <WarningIcon color="warning" /><span>读取未完成：{cache.readError}</span>，请点“刷新值”
@@ -744,7 +744,7 @@ export function CoePage({ slave, busy, requestState, onRefreshStates, scanning, 
             {canSwitch && <Button size="small" variant="outlined" disabled={busy} sx={{ display: "flex", mx: "auto", height: 28, fontSize: 12 }}
               onClick={() => { setStateError(""); void requestState(2, setStateError, slave); }}>切换到 PREOP</Button>}
             {bit !== undefined && cache?.dictionaryError && <Button size="small" variant="outlined" sx={{ display: "flex", mx: "auto" }} onClick={loadDictionary}>重试</Button>}
-          </div> : <table className="data-table coe-table" data-details={Boolean(view.selected)}>
+          </div> : monitor && !watched.length ? <div className="pdo-empty">打开对象详情，点“收藏”</div> : <table className="data-table coe-table" data-details={Boolean(view.selected)}>
             <colgroup><col style={{ width: monitor || view.selected ? 98 : 106 }} /><col /><col style={{ width: monitor && view.selected ? 248 : 276 }} />
               {!view.selected && <><col style={{ width: 80 }} /><col style={{ width: 116 }} /></>}</colgroup>
             <thead><tr>
@@ -756,17 +756,17 @@ export function CoePage({ slave, busy, requestState, onRefreshStates, scanning, 
               {!view.selected && <><th scope="col">权限</th><th scope="col">类型</th></>}
             </tr></thead>
             <tbody>{rows.length ? rows : <tr><td className="pdo-empty" colSpan={view.selected ? 3 : 5}>
-              {monitor && !watched.length ? "在对象详情中加入监视" : "没有匹配的对象"}
+              没有匹配的对象
             </td></tr>}</tbody>
           </table>}
         </div>
         <footer className="data-footer" aria-live="polite">
           {progress ? <span><CircularProgress size={12} color="inherit" /> 正在读取值 {progress.done} / {progress.total}</span>
-            : <span>{monitor && query && !empty ? `显示 ${count} / 监视 ${watched.length}` : `${count} 项`}
+            : <span>{monitor && query && !empty ? `${count} / ${watched.length} 项` : `${count} 项`}
               {failedCount > 0 && <> · <span className="failed-text">{failedCount} 项读取失败</span></>}
               {!monitor && !empty && dictionary && (dictionary.source === "esi" ? " · 目录来自 ESI，值从从站读取" : " · 来自从站 SDO 信息")}</span>}
-          {!empty && <span>{monitor ? watching ? `监视中 · ${readTime(cache?.watchedAt)}`
-            : cache?.watchedAt && `监视已暂停 · ${readTime(cache.watchedAt)}` : readTime(cache?.readAt)}</span>}
+          {!empty && <span>{monitor ? watching ? `连续读取中 · ${readTime(cache?.watchedAt)}`
+            : cache?.watchedAt && `已停止 · ${readTime(cache.watchedAt)}` : readTime(cache?.readAt)}</span>}
         </footer>
       </Card>
       <RegisterDetailsPanel open={!empty && Boolean(details)} animate={animate}>{details}</RegisterDetailsPanel>

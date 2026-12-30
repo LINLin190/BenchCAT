@@ -36,7 +36,6 @@ export const RefreshIcon = icon("Refresh", <path d="M21 12a9 9 0 1 1-9-9c2.5 0 4
 export const ReplayIcon = icon("Replay", <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8M3 3v5h5" />);
 export const HistoryIcon = icon("History", <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8M3 3v5h5M12 7v5l4 2" />);
 export const ListIcon = icon("List", <path d="M3 5h.01M3 12h.01M3 19h.01M8 5h13M8 12h13M8 19h13" />);
-export const ListRemoveIcon = icon("ListRemove", <path d="M16 5H3M11 12H3M16 19H3M21 12h-6" />);
 export const StarIcon = icon("Star", star);
 export const StarFilledIcon = icon("StarFilled", star, "currentColor");
 export const TrashIcon = icon("Trash", <path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M10 11v6M14 11v6" />);

@@ -237,6 +237,15 @@ export function registerAccessLabel(access?: string): string {
   return labels[access] ?? access;
 }
 
+/** The list only says whether the master can read or write; conditions stay in the tooltip and details. */
+export function registerAccessShort(access?: string): string {
+  const label = registerAccessLabel(access);
+  if (/^(?:N\/A|NO_ACCESS|未注明|INDIRECT)$/.test(label)) return "—";
+  if (/^RO|^VOLATILE$/.test(label)) return "RO";
+  if (/^WO$|^SELF_CLEARING$/.test(label)) return "WO";
+  return label === "按位" && !/W/.test(access!.slice(6)) ? "RO" : "RW";
+}
+
 /** Explain access codes on hover, including acknowledgements and conditional access. */
 export function registerAccessDescription(access?: string): string {
   const descriptions: Record<string, string> = {
@@ -278,11 +287,16 @@ export function registerManuals(definition: RegisterDefinition): RegisterManualR
 }
 
 /** The common view follows the selected diagnostic registers and byte ranges. */
+/** Port whose error counter this is: 0x0300–0x0307 hold two bytes per port, 0x0310–0x0313 one. */
+export function counterPort(address: number): number | undefined {
+  if (address >= 0x0300 && address <= 0x0307) return (address - 0x0300) >> 1;
+  if (address >= 0x0310 && address <= 0x0313) return address - 0x0310;
+}
+
 export function isCommonRegister(definition: RegisterDefinition): boolean {
   if (definition.address_space !== "esc_core") return false;
   const address = definition.address;
-  return (address >= 0x0004 && address <= 0x0006)
-    || (address >= 0x0110 && address <= 0x0111)
+  return (address >= 0x0110 && address <= 0x0111)
     || (address >= 0x0120 && address <= 0x0121)
     || (address >= 0x0130 && address <= 0x0131)
     || (address >= 0x0134 && address <= 0x0135)
