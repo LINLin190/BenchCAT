@@ -21,14 +21,12 @@ describe("sync mapping", () => {
     const partial = renderToStaticMarkup(<SyncMappingCard data={{ ...data, sms: [{ ...sm, expected: sm.length }, { ...sm, index: 3, expected: null }] }} />);
     expect(partial).toContain("一致");
     expect(partial).not.toContain("长度一致");
-    const inactive = (expected: number | null) => renderToStaticMarkup(<SyncMappingCard data={{ ...data,
-      sms: [{ ...sm, expected: sm.length }, { ...sm, index: 3, active: false, start: 0, length: 0, expected }] }} />);
-    expect(inactive(6)).not.toContain("SM 长度一致");
-    expect(inactive(null)).toContain("SM 长度一致");
+    const consistent = renderToStaticMarkup(<SyncMappingCard data={{ ...data, sms: [{ ...sm, expected: sm.length }] }} />);
+    expect(consistent).toContain("一致");
+    expect(consistent).not.toMatch(/长度(不)?一致/);
   });
   it("decodes DC activation and the owner of each output", () => {
     const html = renderToStaticMarkup(<SyncMappingCard data={{ ...data, sms: [{ ...sm, expected: 6 }], dc_control: 3, dc_activation: 7 }} />);
-    expect(html).toContain("SM 长度一致");
     expect(html).toContain("SYNC0（PDI） · SYNC1（ECAT）");
   });
 });

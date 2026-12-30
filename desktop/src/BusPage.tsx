@@ -153,16 +153,16 @@ const gap = 40;
 const columnWidth = nodeWidth + gap;
 const rowHeight = nodeHeight + 32;
 
-function TopologyCycleStatus({ running }: { running: boolean }) {
+function TopologyCycleStatus({ running, stations }: { running: boolean; stations?: string }) {
   const periodUs = useSyncExternalStore(cycleStore.subscribe, () => cycleStore.snapshot()?.period_us);
-  return <span>{running ? periodUs ? `周期通信 · ${periodUs / 1000} ms` : "周期通信运行中" : "周期通信未运行"}</span>;
+  return <span>{running ? stations ? `周期通信 · ${stations}` : periodUs ? `周期通信 · ${periodUs / 1000} ms` : "周期通信运行中" : "周期通信未运行"}</span>;
 }
 
 type SlaveMenuHandler = (event: MouseEvent, position: number) => void;
 
-function TopologyGraph({ topology, slaves, connections, links, readings, adapterName, running, selectedPosition, menuPosition, onSelect, onOpenOverview, onSlaveMenu }: {
+function TopologyGraph({ topology, slaves, connections, links, readings, adapterName, running, stations, selectedPosition, menuPosition, onSelect, onOpenOverview, onSlaveMenu }: {
   topology: BusTopology; slaves: SlaveInfo[]; connections: Connections; links: SuspiciousLinks;
-  readings: ReturnType<typeof useBusCounters>["readings"]; adapterName: string; running: boolean;
+  readings: ReturnType<typeof useBusCounters>["readings"]; adapterName: string; running: boolean; stations?: string;
   selectedPosition?: number; menuPosition?: number; onSelect: (position: number) => void; onOpenOverview: (position: number) => void; onSlaveMenu: SlaveMenuHandler;
 }) {
   const container = useRef<HTMLDivElement>(null);
@@ -277,7 +277,7 @@ function TopologyGraph({ topology, slaves, connections, links, readings, adapter
       </svg>
       <div className="bus-topology-node bus-topology-master" style={{ width: nodeWidth, height: nodeHeight }} title={adapterName}>
         <span>主站</span>
-        <TopologyCycleStatus running={running} />
+        <TopologyCycleStatus running={running} stations={stations} />
       </div>
       {nodes.slice(1).map(({ position, column, row }) => {
         const slave = slavesByPosition.get(position);
@@ -286,7 +286,10 @@ function TopologyGraph({ topology, slaves, connections, links, readings, adapter
         const { shortState, stateTone, alCode } = busSlaveStatus(slave);
         return <button key={position} type="button" className="bus-topology-node" aria-pressed={selectedPosition === position} data-menu-target={menuPosition === position || undefined}
           style={{ left: column * columnWidth, top: row * rowHeight, width: nodeWidth, height: nodeHeight }} title={name}
-          onClick={() => onSelect(position)} onDoubleClick={() => onOpenOverview(position)} onContextMenu={event => onSlaveMenu(event, position)}
+          onClick={event => {
+            onSelect(position);
+            event.currentTarget.closest("main")?.querySelector(`.bus-slave-row[data-position="${position}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+          }} onDoubleClick={() => onOpenOverview(position)} onContextMenu={event => onSlaveMenu(event, position)}
           onKeyDown={event => {
             if (event.key === "Enter") { event.preventDefault(); onOpenOverview(position); }
           }}>
@@ -303,8 +306,8 @@ function TopologyGraph({ topology, slaves, connections, links, readings, adapter
 
 interface MasterRow { label: string; value?: number | string; error?: boolean; title?: string }
 
-function MasterStatsCard({ enabled, busy, running, onClear }: {
-  enabled: boolean; busy: boolean; running: boolean;
+function MasterStatsCard({ enabled, busy, running, stations, onClear }: {
+  enabled: boolean; busy: boolean; running: boolean; stations?: string;
   onClear: () => Promise<FrameStats | undefined>;
 }) {
   const { stats, rates, error, reset } = useFrameStats(enabled);
@@ -326,7 +329,7 @@ function MasterStatsCard({ enabled, busy, running, onClear }: {
     {
       title: "周期通信",
       state: running ? <span className="bus-cycle-status"><PortLed tone="ok" />
-        <span>运行中{cycle?.period_us ? <> · <span className="mono">{cycle.period_us / 1000} ms</span></> : null}</span>
+        <span>运行中{stations && ` · ${stations}`}{cycle?.period_us ? <> · <span className="mono">{cycle.period_us / 1000} ms</span></> : null}</span>
       </span> : <span data-tone="muted">未运行</span>,
       rows: [
         { label: "周期计数", value: cycle?.cycle_count },
@@ -360,11 +363,11 @@ function MasterStatsCard({ enabled, busy, running, onClear }: {
 /** Opened rows and scroll position, kept while another page is shown. */
 export interface BusView { session?: string; expanded: Set<number>; scrollTop: number }
 
-export function BusPage({ view, session, slaves, topology, topologyError, connections, levels, enabled, adapterName, running, selectedPosition, menuPosition, alLanguage,
+export function BusPage({ view, session, slaves, topology, topologyError, connections, levels, enabled, adapterName, running, stations, selectedPosition, menuPosition, alLanguage,
   onSelect, onOpenOverview, onSlaveMenu, onBatchFlash, onClear, onClearFrameStats, onRefresh, actionsHost, busy }: {
   view: BusView; session?: string;
   slaves: SlaveInfo[]; topology?: BusTopology; topologyError?: string; connections: Connections; levels: ReadonlyMap<number, number>;
-  enabled: boolean; adapterName: string; running: boolean; selectedPosition?: number; menuPosition?: number; alLanguage: AlStatusLanguage;
+  enabled: boolean; adapterName: string; running: boolean; stations?: string; selectedPosition?: number; menuPosition?: number; alLanguage: AlStatusLanguage;
   onSelect: (position: number) => void; onOpenOverview: (position: number) => void; onSlaveMenu: SlaveMenuHandler; onClear: ClearCounters;
   onClearFrameStats: () => Promise<FrameStats | undefined>;
   onBatchFlash: () => void;
@@ -419,10 +422,10 @@ export function BusPage({ view, session, slaves, topology, topologyError, connec
         {topologyError !== undefined || !topology
           ? <div className="bus-topology-empty">{topologyError ?? "正在读取拓扑…"}</div>
           : <TopologyGraph topology={topology} slaves={slaves} connections={connections} links={links} readings={readings}
-            adapterName={adapterName} running={running} selectedPosition={selectedPosition} menuPosition={menuPosition}
+            adapterName={adapterName} running={running} stations={stations} selectedPosition={selectedPosition} menuPosition={menuPosition}
             onSelect={onSelect} onOpenOverview={onOpenOverview} onSlaveMenu={onSlaveMenu} />}
       </Card>
-      <MasterStatsCard enabled={enabled} busy={busy} running={running} onClear={onClearFrameStats} />
+      <MasterStatsCard enabled={enabled} busy={busy} running={running} stations={stations} onClear={onClearFrameStats} />
       <Card className="bus-card bus-slaves-card">
         <div className="panel-head"><Typography className="panel-head-title">从站</Typography>
           <div className="bus-slave-actions">
@@ -455,7 +458,7 @@ export function BusPage({ view, session, slaves, topology, topologyError, connec
               const nameIndent = Math.min(levels.get(slave.position) ?? 0, 3) * 16;
               const isExpanded = expanded.has(slave.position);
               return <Fragment key={slave.position}>
-                <tr className="data-row bus-slave-row" data-selected={selectedPosition === slave.position} data-open={Boolean(node && isExpanded)}
+                <tr className="data-row bus-slave-row" data-position={slave.position} data-selected={selectedPosition === slave.position} data-open={Boolean(node && isExpanded)}
                 tabIndex={0} onClick={() => onSelect(slave.position)} onDoubleClick={() => onOpenOverview(slave.position)} onContextMenu={event => onSlaveMenu(event, slave.position)}
                 onKeyDown={event => {
                   if (event.target !== event.currentTarget) return;
@@ -546,11 +549,11 @@ export function SlavePortsCard({ position, node, topologyError, connections, ena
       </div>
     </div>
     <table className="data-table slave-ports-table">
-      <colgroup>{[56, 80, 112, 144, 96, 96, 96, 96].map((width, index) => <col key={index} style={{ width }} />)}<col /></colgroup>
+      <colgroup>{[56, 88, 150, undefined, 96, 96, 96, 96].map((width, index) => <col key={index} style={{ width }} />)}</colgroup>
       <thead><tr><th>端口</th><th>类型</th><th>链路</th><th>连接到</th>
-        {counterLabels.map(label => <th className="data-number" key={label}>{label}</th>)}<th />
+        {counterLabels.map(label => <th className="data-number" key={label}>{label}</th>)}
       </tr></thead>
-      <tbody>{emptyText !== undefined ? <tr><td className="pdo-empty" colSpan={9}>{emptyText}</td></tr>
+      <tbody>{emptyText !== undefined ? <tr><td className="pdo-empty" colSpan={8}>{emptyText}</td></tr>
         : node?.ports.map((port, index) => {
           if (port.type === "none") return null;
           const tone = portTone(port, index, counts?.dl_status);
@@ -561,7 +564,7 @@ export function SlavePortsCard({ position, node, topologyError, connections, ena
             {counterFields.map(field => {
               const value = counts?.ports[index]?.[field];
               return <td key={field} className="mono data-number bus-counter" data-tone={chipTone(value, delta?.ports[index]?.[field])}>{counterText(value)}</td>;
-            })}<td />
+            })}
           </tr>;
         })}
       </tbody>

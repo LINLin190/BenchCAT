@@ -141,7 +141,7 @@ export const MessageHistoryPanel = memo(function MessageHistoryPanel({ messages,
             {filters.map(([key, label]) => <Button key={key} aria-pressed={result === key} onClick={() => setResult(key)}>{label}<span data-tone={counts[key] ? key : undefined}>{counts[key]}</span></Button>)}
           </div>
           <DiagnosticExport collect={collect} onSaved={path => onExported("已导出诊断信息", path)} />
-          <Button className="message-clear" size="small" variant="text" aria-label="清空消息" disabled={!entries.length} onClick={() => { messageHistory.clear(); setCopyResult(undefined); showLatest(); }}>清空</Button>
+          <Button className="message-clear" size="small" variant="outlined" aria-label="清空消息" disabled={!entries.length} onClick={() => { messageHistory.clear(); setCopyResult(undefined); showLatest(); }}>清空</Button>
           <Tooltip title="关闭"><IconButton aria-label="关闭消息" onClick={close} className="close-end" size="small"><CloseIcon fontSize="small" /></IconButton></Tooltip>
         </div>
         {!atLatest && newestEvent > seenEvent && <Button className="message-new" size="small" variant="contained" startIcon={<ArrowUpIcon />} onClick={showLatest}>有新消息</Button>}
@@ -151,7 +151,7 @@ export const MessageHistoryPanel = memo(function MessageHistoryPanel({ messages,
           setAtLatest(latest);
           if (latest) setSeenEvent(newestEvent);
         }}>
-          {!filtered.length && <div className="message-empty"><strong>{entries.length ? "没有匹配的记录" : "暂无消息"}</strong>{entries.length ? "可切换消息类型查看" : "写入记录、错误、警告与恢复记录会显示在这里"}</div>}
+          {!filtered.length && <div className="message-empty"><strong>{entries.length ? "没有匹配的记录" : "暂无消息"}</strong>{entries.length > 0 && "可切换消息类型查看"}</div>}
           {filtered.slice(0, visible).map(row)}
           {filtered.length > visible && <Button fullWidth size="small" onClick={() => setVisible(value => value + 100)}>显示更多记录</Button>}
         </div>

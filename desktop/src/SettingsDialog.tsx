@@ -102,7 +102,7 @@ export function SettingsDialog({ onClose, alLanguage, onLanguageChange, opCycleP
             <div>
               <b>版本 {packageInfo.version}</b>
               {updateText ? <span className="status-text" data-tone={updateTone} role="status"><i className="led" data-tone={updateTone} /><span>{updateText}</span></span>
-                : <small>{updateState === "checking" ? "正在检查更新" : "点“检查更新”看看有没有新版本"}</small>}
+                : updateState === "checking" && <small>正在检查更新</small>}
             </div>
             {availableVersion ? <Button variant={updateTone === "new" ? "contained" : "outlined"} onClick={onShowUpdate}>{updating ? "查看进度" : "查看更新"}</Button>
               : <Button variant="outlined" disabled={updateState === "checking"} onClick={() => void checkUpdate()}>{updateState === "checking" ? "检查中…" : "检查更新"}</Button>}

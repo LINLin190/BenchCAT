@@ -115,7 +115,7 @@ export function ScanEmptyState({ status, adapter, adapters, attempts, scanning, 
       <Button variant="contained" size="small" disabled={disabled} onClick={() => onConnect(item.adapter)}>连接</Button>
     </div>) : <>
       <strong>{!scanned ? "网卡未连接" : rescan ? "需要重新扫描" : noLink ? "网卡没有链路" : "未扫描到从站"}</strong>
-      {!scanned ? <span>选择网卡后点“连接”，会自动扫描从站</span> : rescan ? <span>从站列表已清空，重新扫描后继续操作</span> : <ul>
+      {!scanned ? <span>{label(adapter)}</span> : rescan ? <span>从站列表已清空，重新扫描后继续操作</span> : <ul>
         {noLink && <li>网线是否插好</li>}
         <li>从站是否上电</li>
         {!noLink && <>

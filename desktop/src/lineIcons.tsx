@@ -27,7 +27,6 @@ const star = <path d="M11.5 2.3a.5.5 0 0 1 1 0l2.3 4.7a2.1 2.1 0 0 0 1.6 1.1l5.1
 export const CloseIcon = icon("Close", <path d="M18 6 6 18M6 6l12 12" />);
 export const CheckIcon = icon("Check", <path d="M20 6 9 17l-5-5" />);
 export const SearchIcon = icon("Search", <><circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" /></>);
-export const MoreIcon = icon("More", <path strokeWidth="3" d="M5 12h.01M12 12h.01M19 12h.01" />);
 export const ChevronDownIcon = icon("ChevronDown", <path d="m6 9 6 6 6-6" />);
 export const ChevronRightIcon = icon("ChevronRight", <path d="m9 18 6-6-6-6" />);
 export const ChevronLeftIcon = icon("ChevronLeft", <path d="m15 18-6-6 6-6" />);
@@ -37,7 +36,6 @@ export const RefreshIcon = icon("Refresh", <path d="M21 12a9 9 0 1 1-9-9c2.5 0 4
 export const ReplayIcon = icon("Replay", <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8M3 3v5h5" />);
 export const HistoryIcon = icon("History", <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8M3 3v5h5M12 7v5l4 2" />);
 export const ListIcon = icon("List", <path d="M3 5h.01M3 12h.01M3 19h.01M8 5h13M8 12h13M8 19h13" />);
-export const ListAddIcon = icon("ListAdd", <path d="M16 5H3M11 12H3M16 19H3M18 9v6M21 12h-6" />);
 export const ListRemoveIcon = icon("ListRemove", <path d="M16 5H3M11 12H3M16 19H3M21 12h-6" />);
 export const StarIcon = icon("Star", star);
 export const StarFilledIcon = icon("StarFilled", star, "currentColor");

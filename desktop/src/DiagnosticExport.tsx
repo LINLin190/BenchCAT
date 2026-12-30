@@ -4,7 +4,7 @@ import { BridgeRequestError, bridgeRequest, pickDirectory } from "./api";
 import type { collectDiagnostics } from "./diagnostics";
 
 const rows = [
-  ["从站", "状态、AL 状态码、身份、SM 与映射、EEPROM 诊断"],
+  ["从站", "型号、状态、AL 状态码、身份、SM 与映射、EEPROM 诊断"],
   ["总线", "拓扑、端口、错误计数、WKC、丢帧、周期和抖动"],
   ["记录", "本次连接的消息、已读过的寄存器"],
   ["环境", "软件、Windows 和 Npcap 版本，网卡型号"],
@@ -47,12 +47,11 @@ export function DiagnosticExport({ collect, onSaved }: { collect: () => ReturnTy
   };
 
   return <>
-    <Button className="message-export" size="small" variant="text" onClick={() => { setError(""); setCopied(false); setOpen(true); }}>导出诊断信息</Button>
+    <Button className="message-export" size="small" variant="outlined" onClick={() => { setError(""); setCopied(false); setOpen(true); }}>导出诊断信息</Button>
     <Dialog open={open} onClose={() => { if (!busy) setOpen(false); }} slotProps={{ paper: { sx: { width: 560 } } }}>
       <DialogTitle>导出诊断信息</DialogTitle>
       <DialogContent sx={{ pb: "18px" }}>
         {rows.map(([title, content]) => <div className="diagnostic-row" key={title}><span>{title}</span><span>{content}</span></div>)}
-        <div className="diagnostic-privacy">不包含序列号、MAC 地址、用户名、文件路径、EEPROM 内容和过程数据的值</div>
         {error && <Alert severity="error" sx={{ mt: 1 }}>{error}</Alert>}
       </DialogContent>
       <DialogActions>

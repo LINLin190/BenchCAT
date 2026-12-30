@@ -97,7 +97,7 @@ export const theme = createTheme({
         containedPrimary: { background: t.action, "&:hover": { background: t.actionHover }, "&:active": { background: t.actionPressed } },
         // Neutral secondary buttons; colour is kept for actions that carry a warning or error meaning.
         outlined: { background: t.surface, boxShadow: "0 1px 1px rgba(26,27,30,.04)", "&.Mui-disabled": { boxShadow: "none", borderColor: t.line, color: "#A9ACB1" } },
-        outlinedPrimary: { color: t.ink, borderColor: t.lineStrong, '&[aria-pressed="true"]': { background: t.selected, borderColor: t.action }, "&:hover": { background: t.hover, borderColor: "#BDBDB7" }, "&:active": { background: t.pressed } },
+        outlinedPrimary: { color: t.ink, borderColor: t.lineStrong, "&:hover": { background: t.hover, borderColor: "#BDBDB7" }, '&[aria-pressed="true"], &[aria-pressed="true"]:hover': { background: t.selected, borderColor: t.action }, "&:active": { background: t.pressed } },
         outlinedWarning: { borderColor: "#E0C49A", "&:hover": { background: "#FFF7EA", borderColor: t.warn } },
         text: { "&:hover": { background: t.hover } },
         textPrimary: { color: t.ink2 },
@@ -106,7 +106,8 @@ export const theme = createTheme({
     MuiIconButton: {
       styleOverrides: {
         root: { borderRadius: 8, color: t.ink3, "&:hover": { background: t.hover, color: t.ink } },
-        sizeSmall: { padding: 5 },
+        // A small button needs a tighter corner than the 30 px controls.
+        sizeSmall: { padding: 5, borderRadius: 6 },
       },
     },
     MuiPaper: { styleOverrides: { root: { backgroundImage: "none" }, outlined: { borderColor: t.line } } },
@@ -136,7 +137,7 @@ export const theme = createTheme({
         head: { color: t.ink3, fontWeight: 400, fontSize: 12, background: t.surface, borderBottom: `1px solid ${t.line}`, whiteSpace: "nowrap" },
       },
     },
-    MuiTableRow: { styleOverrides: { root: { "&.MuiTableRow-hover:hover": { background: t.well } } } },
+    MuiTableRow: { styleOverrides: { root: { "&.MuiTableRow-hover:hover": { background: t.well }, "&.Mui-selected.MuiTableRow-hover:hover": { background: t.selected } } } },
     MuiChip: {
       styleOverrides: {
         root: { height: 22, borderRadius: 6, fontWeight: 600, fontSize: "0.71875rem" },

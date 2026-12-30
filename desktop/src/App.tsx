@@ -253,15 +253,15 @@ function SyncSettingsRow({ slave, periodMs, disabled, onInvalid }: { slave: Slav
   }, [invalid, onInvalid]);
   const modes = [["sm", "SM 同步"], ["dc", "DC 同步"]] as const;
   const selectedIndex = modes.findIndex(([mode]) => mode === settings.mode);
-  return <Box className="ov-sync">
-    <Typography className="section-label">同步方式</Typography>
+  return <>
+    <Typography className="section-label ov-sync-label">同步方式</Typography>
     <Tooltip title={locked && !disabled ? "请先将该从站切换到 PREOP，再修改同步设置" : ""}>
       <Box role="group" aria-label="同步方式" className="state-selector state-selector-two">
         <Box aria-hidden="true" className="state-selector-thumb" sx={{ transform: `translateX(${selectedIndex * 100}%)` }} />
         {modes.map(([mode, label]) => <Button key={mode} size="small" disableRipple aria-pressed={settings.mode === mode} disabled={locked} onClick={() => update({ mode })}>{label}</Button>)}
       </Box>
     </Tooltip>
-    {settings.mode === "dc" && <>
+    {settings.mode === "dc" && <Box className="ov-sync-dc">
       <Box className="ov-sync-field"><Typography className="section-label">SYNC0 周期</Typography><Typography className="mono ov-strong">{periodMs} ms</Typography></Box>
       <Box className="ov-sync-field"><Typography className="section-label">移相</Typography>
         <TextField size="small" type="number" value={settings.shift_us} disabled={locked} onChange={(event) => update({ shift_us: Math.trunc(Number(event.target.value) || 0) })} slotProps={{ htmlInput: { "aria-label": "SYNC0 移相", className: "mono", step: 10 }, input: { endAdornment: <InputAdornment position="end">µs</InputAdornment> } }} sx={{ width: 112 }} />
@@ -274,8 +274,8 @@ function SyncSettingsRow({ slave, periodMs, disabled, onInvalid }: { slave: Slav
       </Box>
       {invalid ? <span className="status-text ov-sync-state"><span className="led" data-tone="err" />{/^(0x)?[0-9a-f]+$/i.test(activateText.trim()) ? "最多 4 位" : "请输入十六进制数"}</span>
         : <DcStatusChip position={slave.position} />}
-    </>}
-  </Box>;
+    </Box>}
+  </>;
 }
 
 const OverviewPage = memo(function OverviewPage({ slave, status, busy, stateRequestBusy, run, requestState, mappingRevision, openEeprom, registerProfile, onRegisterProfileChange, alLanguage, opCyclePeriodMs, portsCard, syncInvalid, onSyncInvalid }: { syncInvalid: boolean; onSyncInvalid: (invalid: boolean) => void; slave?: SlaveInfo; status: WorkbenchStatus; busy: boolean; stateRequestBusy: boolean; run: Run; requestState: (state: number) => Promise<unknown>; mappingRevision: number; openEeprom: () => void; registerProfile: string; onRegisterProfileChange: (profile: string) => void; alLanguage: AlStatusLanguage; opCyclePeriodMs: number; portsCard?: ReactNode }) {
@@ -297,8 +297,6 @@ const OverviewPage = memo(function OverviewPage({ slave, status, busy, stateRequ
             <Card sx={cardSx} className="ov-runtime"><CardContent className="ov-card-body">
               <CardHeading title={`从站 ${slave.position} 状态`} />
               <Box className="ov-runtime-facts">
-                <Typography className="section-label">当前状态</Typography>
-                {isSlaveStateUnknown(slave) ? <UnknownStateChip /> : <StateChip state={slave.state} error={Boolean((slave.raw_state ?? slave.state) & 0x10)} />}
                 <Typography className="section-label">AL 状态码</Typography>
                 <Typography className="ov-strong">{alCode === undefined ? "—" : <><span className="mono">{hex(alCode)}</span> · {alError && !alCode ? "从站未说明原因" : alInfo.name}{!alError && !!alCode && slave.raw_state != null && "（非当前错误）"}</>}</Typography>
                 <Typography className="ov-pdo-label"><span>过程数据</span>输入<b className="mono">{slave.input_size == null ? "—" : `${slave.input_size} B`}</b><i>·</i>输出<b className="mono">{slave.output_size == null ? "—" : `${slave.output_size} B`}</b></Typography>
@@ -315,10 +313,10 @@ const OverviewPage = memo(function OverviewPage({ slave, status, busy, stateRequ
                 <Typography className="section-label">状态请求</Typography>
                 <StateSelector key={`${status.session_id}:${slaveIdentityKey(slave)}`} state={isSlaveStateUnknown(slave) ? undefined : slave.state} disabled={busy || stateRequestBusy} syncInvalid={syncInvalid} onRequest={requestState} label="从站状态请求" className="overview-state-buttons" />
                 <Tooltip title={clearErrorBlocked ? "请先切换到 SAFEOP，再清除错误" : "清除当前从站的状态错误，保持当前状态"}>
-                  <span><Button className="overview-clear-error" size="small" variant="outlined" disabled={busy || clearErrorBlocked} onClick={() => run(() => bridgeRequest<SlaveInfo[]>("clear_error", { position: slave.position }, { successText: "已清除状态错误" }), result => result.some(item => item.position === slave.position && isSlaveStateHealthy(item)) ? "已清除状态错误" : undefined)}>清除错误</Button></span>
+                  <span><Button className="overview-clear-error" size="small" variant={alError ? "contained" : "outlined"} disabled={busy || clearErrorBlocked} onClick={() => run(() => bridgeRequest<SlaveInfo[]>("clear_error", { position: slave.position }, { successText: "已清除状态错误" }), result => result.some(item => item.position === slave.position && isSlaveStateHealthy(item)) ? "已清除状态错误" : undefined)}>清除错误</Button></span>
                 </Tooltip>
-              </Box>
               <SyncSettingsRow key={`${status.session_id}:${slaveIdentityKey(slave)}:${slave.position}`} slave={slave} periodMs={opCyclePeriodMs} disabled={busy || stateRequestBusy} onInvalid={onSyncInvalid} />
+              </Box>
             </CardContent></Card>
 
             {portsCard}
@@ -353,7 +351,7 @@ const OverviewPage = memo(function OverviewPage({ slave, status, busy, stateRequ
             {isSlaveStateUnknown(slave) || !status.connected ? <SyncMappingCard error="从站状态未确认" />
               : <OverviewSync position={slave.position} revision={`${mappingRevision}:${slave.state}:${slave.eeprom_written}`} />}
             <Dialog open={confirmReset} onClose={() => setConfirmReset(false)}>
-              <DialogTitle>复位 ESC</DialogTitle>
+              <DialogTitle>复位 ESC · 从站 {slave.position}</DialogTitle>
               <DialogContent><Alert severity="warning">复位会中断该从站及其后从站的通信，完成后自动重新扫描。从站程序的 ESC 设置会被清除，之后进不了 OP 时请重启从站</Alert></DialogContent>
               <DialogActions>
                 <Button onClick={() => setConfirmReset(false)}>取消</Button>
@@ -1377,8 +1375,9 @@ export default function App() {
       run,
     };
     const countersKey = busMonitoring ? busSession : undefined;
+    const inCycle = status.cycle_positions?.length ?? status.slaves.length;
     if (page === "bus") return <BusPage key={countersKey} view={busView.current} session={countersKey} slaves={status.slaves} topology={topology} topologyError={topologyError} connections={portConnections} levels={branchLevels}
-      enabled={busMonitoring} adapterName={adapterName} running={status.cycle_running} selectedPosition={selectedPosition} menuPosition={slaveMenuOpen ? slaveContextMenu?.position : undefined} alLanguage={alLanguage}
+      enabled={busMonitoring} adapterName={adapterName} running={status.cycle_running} stations={inCycle < status.slaves.length ? `${inCycle} / ${status.slaves.length} 站` : undefined} selectedPosition={selectedPosition} menuPosition={slaveMenuOpen ? slaveContextMenu?.position : undefined} alLanguage={alLanguage}
       onSelect={setSelectedPosition} onOpenOverview={openBusSlave} onSlaveMenu={openSlaveContextMenu} onClear={clearBusCounters} onClearFrameStats={clearFrameStats} onRefresh={refreshTopology}
       onBatchFlash={() => { setBatchMode(true); setQuickFlashOpen(true); }}
       actionsHost={actionsHost} busy={busy || stateRequestBusy} />;
@@ -1553,7 +1552,7 @@ export default function App() {
         <Typography component="h1" className="page-header-title">{pageTitles[page]}</Typography>
         {page !== "bus" && slave && <>
           <Typography noWrap className="page-header-slave" onContextMenu={(event) => openSlaveContextMenu(event, slave.position)} title={slaveDisplayName(slave)}><EsiIcon icon={slaveIcon(slave)} /><span className="sidebar-item-name">从站 {slave.position} · {slaveDisplayName(slave)}</span></Typography>
-          {page !== "overview" && (isSlaveStateUnknown(slave) ? <UnknownStateChip /> : page === "registers" && slave.state === 1 ? null : <StateChip state={slave.state} error={Boolean((slave.raw_state ?? slave.state) & 0x10)} />)}
+          {isSlaveStateUnknown(slave) ? <UnknownStateChip /> : <StateChip state={slave.state} error={Boolean((slave.raw_state ?? slave.state) & 0x10)} />}
         </>}
         {page === "registers" && !slave && <Typography className="page-header-slave">未连接从站 · 只能查看说明</Typography>}
         {(hasSlaves || page === "registers") && <Box className="page-header-actions">
@@ -1592,7 +1591,7 @@ export default function App() {
       onClose={() => setSlaveMenuOpen(false)}
       anchorReference="anchorPosition"
       anchorPosition={slaveContextMenu ? { top: slaveContextMenu.mouseY, left: slaveContextMenu.mouseX } : undefined}
-      slotProps={{ paper: { sx: { minWidth: 210 } } }}
+      slotProps={{ paper: { sx: { "& .MuiListItemIcon-root": { minWidth: 26 }, "& .MuiListItemText-primary": { fontSize: 13 }, "& .MuiMenuItem-root": { minHeight: 32, pr: 2 } } } }}
     >
       <MenuItem onClick={openSlaveEeprom}>
         <ListItemIcon>{lineIcons.eeprom}</ListItemIcon>

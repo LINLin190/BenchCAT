@@ -26,7 +26,7 @@
   --bc-err: #B23A2E;
   --bc-err-led: #D94F43;
   --bc-err-soft: #FDF0EE;
-  --message-history-h: min(317px, 50vh);
+  --message-history-h: 232px;
   --bc-mono: "BenchCAT Mono", "Cascadia Mono", Consolas, "Microsoft YaHei UI", monospace;
 }
 
@@ -96,11 +96,11 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .link-line > span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .link-line .led { width: 7px; height: 7px; margin-right: 8px; vertical-align: 1px; }
 .link-line .MuiButton-root { height: 28px; min-width: 0; margin-right: -8px; padding: 0 8px; font-size: 12px; color: var(--rail-ink-2); }
-.link-line .MuiButton-root:hover { background: var(--bc-err-soft); color: var(--bc-err); }
+.link-line .MuiButton-root:hover { background: var(--bc-hover); color: var(--bc-ink); }
 .link-line .MuiButton-root.Mui-disabled { color: #A9ACB1; }
 .link-note { padding: 0 0 4px 15px; color: var(--rail-ink-3); font-size: 12px; line-height: 18px; }
-.link-card .MuiInputBase-root { height: 32px; margin: 4px 0 8px; }
-.link-card .MuiButton-fullWidth { height: 32px; margin-bottom: 2px; }
+.link-card .MuiInputBase-root { height: 30px; margin: 4px 0 8px; }
+.link-card .MuiButton-fullWidth { height: 30px; min-height: 30px; margin-bottom: 2px; }
 /* The adapter line, divided from the cycle above it. */
 .link-line ~ .link-line { height: 33px; margin-top: 8px; padding-top: 8px; border-top: 1px solid #E7E6E4; }
 /* One row with equal gaps at every sidebar width; very long values wrap. */
@@ -181,19 +181,23 @@ body:has(.MuiDialog-root:not(.MuiModal-hidden)) .window-drag { display: block; }
 .esi-icon { width: 16px; height: 14px; flex-shrink: 0; display: inline-block; image-rendering: pixelated; vertical-align: middle; }
 .esi-icon-empty { display: inline-grid; place-items: center; color: #8A8E95; }
 .esi-icon-empty .line-icon { width: 14px; height: 14px; }
-.empty-state { min-height: 180px; display: grid; place-items: center; text-align: center; color: var(--bc-ink-3); border: 1px dashed var(--bc-line-strong); border-radius: 12px; background: var(--bc-surface); }
+/* Without content the message sits in the middle of the page. */
+.empty-state { min-height: calc(100vh - 72px); display: grid; place-items: center; text-align: center; color: var(--bc-ink-3); }
+main:has(+ .message-history[data-open="true"]) .empty-state { min-height: calc(100vh - 72px - var(--message-history-h)); }
 .empty-state .MuiSvgIcon-root { font-size: 28px; color: #B8B8B3; }
 .scan-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 28px; gap: 8px; font-size: 13px; overflow-wrap: anywhere; }
 .scan-empty strong { color: var(--bc-ink); font-size: 14px; font-weight: 600; }
 .scan-empty ul { margin: 0; padding-left: 18px; text-align: left; line-height: 1.8; }
 .scan-empty .MuiButton-root { height: 30px; min-height: 30px; margin-top: 8px; padding-block: 0; }
 .scan-found { display: flex; flex-direction: column; align-items: center; gap: 8px; }
-.scan-found-row { display: flex; align-items: center; gap: 16px; margin-top: 8px; }
+.scan-found-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; width: 460px; max-width: 100%; margin-top: 8px; text-align: left; }
 .scan-found-row .MuiButton-root { margin-top: 0; flex-shrink: 0; }
 .scan-checked { margin-top: 8px; font-size: 12px; }
 
 /* ---------- Overview ---------- */
 .overview-cards .MuiCardContent-root { padding: 16px; min-width: 0; }
+.overview-cards .panel-head { margin-bottom: 4px; }
+.overview-cards .slave-ports-card .panel-head { margin-bottom: 0; }
 .overview-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 12px; align-items: stretch; }
 .overview-grid > .MuiCard-root { min-width: 0; }
 /* Details open below and span both columns; the raw bytes and disclosure buttons of the two cards share one line. */
@@ -209,10 +213,8 @@ body:has(.MuiDialog-root:not(.MuiModal-hidden)) .window-drag { display: block; }
 .ov-details .MuiCollapse-wrapperInner { padding-top: 12px; }
 .ov-card-summary { min-width: 0; display: flex; flex-direction: column; }
 .ov-runtime { grid-column: 1 / -1; }
-.ov-runtime-facts { display: grid; grid-template-columns: max-content max-content max-content minmax(0, 1fr) max-content; align-items: baseline; gap: 8px 14px; padding-block: 4px; }
-.ov-runtime-facts > .state-tag { align-items: baseline; }
-.ov-runtime-facts > .state-tag .led { align-self: center; }
-.ov-runtime-facts > :nth-child(3), .ov-runtime-facts > :nth-child(5) { border-left: 1px solid var(--bc-line-soft); padding-left: 18px; }
+.ov-runtime-facts { display: grid; grid-template-columns: 48px minmax(0, 1fr) max-content; align-items: baseline; gap: 8px 14px; padding-block: 4px; }
+.ov-runtime-facts > :nth-child(3) { border-left: 1px solid var(--bc-line-soft); padding-left: 18px; }
 .ov-runtime-facts > .MuiTypography-root { line-height: 20px; }
 .ov-runtime-facts .ov-strong { font-size: 13px; }
 .ov-runtime-facts .ov-strong .mono { font-size: 13.5px; }
@@ -220,9 +222,13 @@ body:has(.MuiDialog-root:not(.MuiModal-hidden)) .window-drag { display: block; }
 .ov-pdo-label span { margin-right: 12px; }
 .ov-pdo-label b { margin-left: 6px; font-size: 13.5px; font-weight: 600; color: var(--bc-ink); }
 .ov-pdo-label i { margin: 0 8px; font-style: normal; }
-.ov-runtime-actions, .ov-sync { display: flex; align-items: center; gap: 14px; min-height: 44px; border-top: 1px solid var(--bc-line-soft); padding-top: 12px; margin-top: 12px; }
-.ov-runtime-actions .overview-state-buttons { width: 320px; }
+.ov-runtime-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; min-height: 44px; border-top: 1px solid var(--bc-line-soft); padding-top: 12px; margin-top: 12px; }
+.ov-runtime-actions .overview-state-buttons { width: 300px; }
+.ov-sync-label.section-label { margin-left: 4px; padding-left: 18px; border-left: 1px solid var(--bc-line-soft); }
+/* The DC settings take a line of their own. */
+.ov-sync-dc { flex: 1 0 100%; display: flex; align-items: center; gap: 14px; min-height: 28px; }
 .ov-sync-field { display: flex; align-items: center; gap: 8px; padding-left: 12px; border-left: 1px solid var(--bc-line-soft); }
+.ov-sync-field:first-child { padding-left: 0; border-left: 0; }
 .ov-sync-field .MuiInputBase-root { height: 28px; }
 .ov-sync-field .MuiInputBase-input { padding-top: 0; padding-bottom: 0; font-size: 12.5px; }
 .ov-sync-state { margin-left: auto; }
@@ -241,7 +247,7 @@ body:has(.MuiDialog-root:not(.MuiModal-hidden)) .window-drag { display: block; }
 .kv-compact > :nth-child(even) { padding-left: 16px; }
 .kv-compact > :nth-last-child(-n+2) { border-bottom: 0; }
 .kv-compact .ov-esc-model-label { color: var(--bc-ink-3); }
-.kv-compact .ov-model-control .MuiInputBase-root { height: 26px; font-size: 12.5px; }
+.kv-compact .ov-model-control .MuiInputBase-root { height: 28px; font-size: 12.5px; }
 .kv-compact .ov-model-control .MuiSelect-select { padding-top: 3px; padding-bottom: 3px; }
 
 /* Register tables: fixed narrow bit/value tracks so digits always line up. */
@@ -801,7 +807,8 @@ main:has(.curve-dock[data-open="true"]) + .message-history .message-empty { padd
 .bus-master-card [data-tone="muted"] { color: var(--bc-ink-4); }
 .bus-master-card [data-tone="err"] { color: var(--bc-err); }
 .bus-topology-card .panel-head-title { flex-shrink: 0; }
-.bus-topology-scroll { padding: 16px; }
+.bus-topology-scroll { padding: 4px 16px 18px; }
+.bus-slave-row { scroll-margin: 16px 0; }
 .bus-topology-empty { padding: 28px 16px; color: var(--bc-ink-3); text-align: center; font-size: 13px; }
 .bus-topology-graph { position: relative; }
 .bus-topology-lines { position: absolute; inset: 0; overflow: visible; }
@@ -875,6 +882,7 @@ button.bus-topology-node:focus-visible { outline: 2px solid var(--bc-accent); ou
 .bus-table td.bus-muted, .bus-muted, .wkc-popover td.bus-muted { color: var(--bc-ink-4); }
 .slave-ports-card { grid-column: 1 / -1; }
 .slave-ports-table { min-width: 776px; }
+.slave-ports-table .data-number:last-child { padding-right: 16px; }
 .slave-ports-table td.pdo-empty { padding: 28px 16px; text-align: center; white-space: normal; }
 
 /* ---------- Messages ---------- */
@@ -894,17 +902,14 @@ main { transition: padding 0s 160ms; }
 main:has(+ .message-history[data-open="true"]) { padding-bottom: 0; transition: none; }
 .message-history-card { position: relative; display: flex; flex-direction: column; height: 100%; overflow: hidden; border: 1px solid var(--bc-line); border-radius: 12px; background: var(--bc-surface); opacity: 0; transform: translateY(24px); transition: opacity 160ms ease, transform 160ms ease; }
 .message-history[data-open="true"] .message-history-card { opacity: 1; transform: none; transition: opacity 220ms ease, transform 220ms ease; }
-.message-history-head { display: flex; align-items: center; gap: 12px; height: 46px; flex-shrink: 0; padding: 0 16px; border-bottom: 1px solid var(--bc-line); }
-.message-filter { display: flex; }
+.message-history-head { border-bottom: 1px solid var(--bc-line); }
+.message-filter { display: flex; margin-left: 4px; }
 .message-filter span { margin-left: 6px; font-weight: 400; font-size: 11px; font-variant-numeric: tabular-nums; }
 .message-filter span[data-tone="error"] { color: var(--bc-err); }
 .message-filter span[data-tone="warning"] { color: var(--bc-warn); }
-.message-export.MuiButton-root { margin-left: auto; font-size: 12px; font-weight: 400; color: var(--bc-ink); }
-.message-clear.MuiButton-root { font-size: 12px; font-weight: 400; color: var(--bc-ink-3); }
+.message-export.MuiButton-root { margin-left: auto; }
 .diagnostic-row { display: grid; grid-template-columns: 112px 1fr; align-items: baseline; padding: 6px 0 5px; border-bottom: 1px solid var(--bc-line-soft); font-size: 13px; line-height: 20px; }
 .diagnostic-row > span:first-child { color: var(--bc-ink-3); font-size: 12px; }
-.diagnostic-privacy { margin-top: 14px; padding: 10px 12px; border-radius: 8px; background: var(--bc-well); color: var(--bc-ink-2); font-size: 12px; line-height: 20px; }
-.message-clear.MuiButton-root:hover { background: var(--bc-err-soft); color: var(--bc-err); }
 .message-new.MuiButton-root { position: absolute; top: 54px; left: 50%; z-index: 1; min-height: 26px; padding-block: 0; transform: translateX(-50%); font-size: 11px; }
 .message-new .MuiSvgIcon-root { font-size: 13px !important; }
 .message-list { flex: 1; min-height: 0; overflow-y: auto; overflow-anchor: none; scrollbar-width: thin; }
