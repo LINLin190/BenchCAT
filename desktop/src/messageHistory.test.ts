@@ -149,7 +149,7 @@ describe("operation faults", () => {
   it("warns when the reset after programming did not load the new configuration", () => {
     createHistoryRequest("eeprom_flash", { position: 1, auto_reset: true }, undefined, { successText: "EEPROM 烧录完成" })
       ?.finish({ success: true, result: { sii_valid: true, rediscovered: true, reload_verified: false } });
-    expect(messageHistory.snapshot().entries[0]).toMatchObject({ result: "warning", text: "烧录完成，但复位后未确认生效，请重新读取" });
+    expect(messageHistory.snapshot().entries[0]).toMatchObject({ result: "warning", text: "烧录完成，但复位后没有核对成功，请重新读取" });
   });
   it("does not record normal scans or confirmed EEPROM writes as warnings", () => {
     createHistoryRequest("scan", {})?.finish([slave(1)]);

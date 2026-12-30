@@ -72,7 +72,7 @@ function resetDescription(result: EepromFlashDetails) {
   if (!result.reset_sequence) return "没有复位";
   if (!result.reset_sequence.every(Boolean)) return "复位未完成";
   if (result.rediscovered === false) return "已复位，但没有找到从站";
-  return result.reload_verified ? "已复位，配置已生效" : "已复位，但没有确认配置生效";
+  return result.reload_verified ? "已复位，之后读取的内容和文件一致" : "已复位，但之后没有核对成功";
 }
 
 function comparisonDescription(comparison: EepromComparisonResult) {
@@ -195,6 +195,7 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
   const flashTarget = bin ?? target;
   const [generationError, setGenerationError] = useState(savedSource.current?.generationError ?? "");
   const backupPath = operationResult?.backup?.binary_path;
+  const readOnly = Boolean(operationResult && operationResult.severity === "success" && !operationResult.flash && !operationResult.backup);
   const details = operationResult ? operationDetails(operationResult) : [];
   const [readLength, setReadLength] = useState("");
   const [readRange, setReadRange] = useState<"device" | "target" | "custom">();
@@ -286,14 +287,14 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
     }
   }, [generate]);
 
-  const loadXml = useCallback(async (path: string, preferredOrdinal?: number, overrideConfig?: string, record = true) => {
+  const loadXml = useCallback(async (path: string, preferredOrdinal?: number) => {
     const loadId = ++loadRequestRef.current;
     const context = contextKey;
     generationRequestRef.current += 1;
     generatedConfigRef.current = "";
     setTarget(undefined); setEsi(undefined); setBin(undefined); setGenerationError("");
     cancelConfigEdit(); setOperationResult(undefined);
-    const document = await run(() => bridgeRequest<EsiResult>("esi_load", { path }, { history: record, position: slave?.position }));
+    const document = await run(() => bridgeRequest<EsiResult>("esi_load", { path }, { position: slave?.position }));
     if (document && loadRequestRef.current === loadId && contextRef.current === context) {
       setRecentEsi(writeRecentEsi([document.path, ...loadRecentEsi()]));
       const matches = slave && slave.identity_valid !== false ? document.devices.map((device, index) =>
@@ -301,14 +302,14 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
       ).filter((index) => index >= 0) : [];
       const selectedOrdinal = preferredOrdinal !== undefined && document.devices[preferredOrdinal] ? preferredOrdinal : matches.length === 1 ? matches[0] : document.devices.length === 1 ? 0 : -1;
       const original = deviceConfigData(document.devices[selectedOrdinal]);
-      const effective = normalizeConfigData(overrideConfig ?? original).formatted ?? original;
+      const effective = normalizeConfigData(original).formatted ?? original;
       setEsi(document); setOrdinal(selectedOrdinal); setConfigData(effective);
-      if (selectedOrdinal >= 0) await generate(document, selectedOrdinal, effective, !record);
+      if (selectedOrdinal >= 0) await generate(document, selectedOrdinal, effective);
     }
   }, [cancelConfigEdit, contextKey, generate, run, slaveIdentityKey(slave)]);
   // Load BIN bytes into a frozen target; XML follows the existing Device workflow.
-  const loadFile = useCallback(async (path: string, preferredOrdinal?: number, overrideConfig?: string, record = true) => {
-    if (!isBinFile(path)) return loadXml(path, preferredOrdinal, overrideConfig, record);
+  const loadFile = useCallback(async (path: string, preferredOrdinal?: number) => {
+    if (!isBinFile(path)) return loadXml(path, preferredOrdinal);
     const loadId = ++loadRequestRef.current;
     const context = contextKey;
     generationRequestRef.current += 1;
@@ -317,7 +318,7 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
     setConfigData(""); setGenerationError(""); setOperationResult(undefined);
     cancelConfigEdit();
     const value = await run(async () => {
-      try { return await bridgeRequest<EepromBinTarget>("eeprom_bin_load", { path, position: slave?.position }, { history: record }); }
+      try { return await bridgeRequest<EepromBinTarget>("eeprom_bin_load", { path, position: slave?.position }); }
       catch (error) {
         if (loadRequestRef.current === loadId && contextRef.current === context) setGenerationError(error instanceof BridgeRequestError ? error.message : "无法打开所选 BIN，请检查文件");
         throw error;
@@ -333,8 +334,16 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
   useEffect(() => {
     if (!initialSelection) return;
     onInitialSelectionConsumed();
-    void loadFile(initialSelection.path, initialSelection.ordinal, initialSelection.configData, false);
-  }, [initialSelection, loadFile, onInitialSelectionConsumed]);
+    const { bin: openedBin, esi: document, ordinal: selectedOrdinal, configData: config } = initialSelection;
+    loadRequestRef.current += 1;
+    generationRequestRef.current += 1;
+    generatedConfigRef.current = "";
+    setTarget(undefined); setGenerationError(""); setOperationResult(undefined);
+    cancelConfigEdit();
+    setBin(openedBin); setEsi(document); setOrdinal(selectedOrdinal); setConfigData(normalizeConfigData(config).formatted ?? config);
+    targetContextRef.current = contextKey;
+    if (document) void generate(document, selectedOrdinal, config, true);
+  }, [initialSelection, onInitialSelectionConsumed, cancelConfigEdit, contextKey, generate]);
   // XML and BIN use one picker and one programming button.
   const selectFile = useCallback(async () => {
     const path = await pickFile(["xml", "bin"]); if (path) await loadFile(path);
@@ -494,8 +503,8 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
           <EepromSummaryColumn title="当前从站" tag={!flashing && <EepromTag slave={slave} />}
             config={flashing ? "" : actualConfig} configLabel="ConfigData · 前 14 B" placeholder={flashing ? "烧录完成后显示" : configurationChanged ? "写入后请重新读取从站配置" : "无从站配置数据"}
             rows={[
-              { label: "从站", value: <Typography variant="body2" fontWeight={600} noWrap title={slaveDisplayName(slave)}>从站 {slave.position} · {slaveDisplayName(slave)}</Typography> },
               { label: "类型", value: slave.product_type || "—" },
+              { label: "设备型号", value: <Typography variant="body2" noWrap title={slaveDisplayName(slave)}>{slaveDisplayName(slave)}</Typography> },
               { label: "Vendor ID", value: identityKnown && currentIdentity ? hex(currentIdentity.vendor_id, 8) : "—" },
               { label: "Product Code", value: identityKnown && currentIdentity ? hex(currentIdentity.product_code, 8) : "—" },
               { label: "Revision", value: identityKnown && currentIdentity ? hex(currentIdentity.revision, 8) : "—" },
@@ -504,8 +513,8 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
             footer={<>
               <Stack direction="row" alignItems="center" gap={1}>
                 {effectiveRange !== "custom" && <Typography className="section-label">读取范围</Typography>}
-                <FormControl size="small" sx={{ width: 140, flexShrink: 0, "& .MuiOutlinedInput-root": { height: 28 } }}><Select inputProps={{ "aria-label": "读取范围" }} MenuProps={{ slotProps: { paper: { sx: { "& .MuiMenuItem-root": { minHeight: 30, fontSize: 12 } } } } }} value={effectiveRange} disabled={operationInProgress || deviceOperationsBlocked} onChange={(event) => setReadRange(event.target.value as "device" | "target" | "custom")}><MenuItem value="device">声明容量</MenuItem><MenuItem value="target">目标镜像长度</MenuItem><MenuItem value="custom">自定义长度</MenuItem></Select></FormControl>
-                {effectiveRange === "custom" && <TextField placeholder="字节数" size="small" sx={{ width: 96, flexShrink: 0, "& .MuiOutlinedInput-root": { height: 28 } }} value={readLength} disabled={operationInProgress || deviceOperationsBlocked} error={invalidReadLength} onChange={(event) => setReadLength(event.target.value)} inputProps={{ inputMode: "numeric", "aria-label": "字节数（偶数）" }} />}
+                <FormControl size="small" sx={{ width: effectiveRange === "custom" ? 108 : 140, flexShrink: 0, "& .MuiOutlinedInput-root": { height: 28 } }}><Select inputProps={{ "aria-label": "读取范围" }} MenuProps={{ slotProps: { paper: { sx: { "& .MuiMenuItem-root": { minHeight: 30, fontSize: 12 } } } } }} value={effectiveRange} disabled={operationInProgress || deviceOperationsBlocked} onChange={(event) => setReadRange(event.target.value as "device" | "target" | "custom")}><MenuItem value="device">声明容量</MenuItem><MenuItem value="target">目标镜像长度</MenuItem><MenuItem value="custom">自定义长度</MenuItem></Select></FormControl>
+                {effectiveRange === "custom" && <TextField placeholder="字节数" size="small" InputProps={{ endAdornment: invalidReadLength && <span className="field-error" title={readLengthHint}>{capacity! % 2 ? "需偶数" : "超范围"}</span> }} sx={{ width: 128, flexShrink: 0, "& .MuiOutlinedInput-root": { height: 28 } }} value={readLength} disabled={operationInProgress || deviceOperationsBlocked} error={invalidReadLength} onChange={(event) => setReadLength(event.target.value)} inputProps={{ inputMode: "numeric", "aria-label": "字节数（偶数）" }} />}
               </Stack>
               <Stack direction="row" alignItems="center" gap={1}>
                 <Tooltip title={readBlocker}><span><Button variant="outlined" size="small" disableRipple={false} disabled={readDisabled} onClick={() => void readFull()}>读取</Button></span></Tooltip>
@@ -554,13 +563,14 @@ export const EepromPage = memo(function EepromPage({ slave, status, progress, se
 
       {operationInProgress && progress ? <EepromProgress progress={progress} size={flashTarget?.size} autoReset={autoResetEsc}
         onCancel={() => void run(() => bridgeRequest("cancel"))} />
-        : operationResult && <Stack spacing={1} sx={{ flexShrink: 0 }}>
+        : operationResult && !readOnly && <Stack spacing={1} sx={{ flexShrink: 0 }}>
           {backupPath && <Button size="small" sx={{ alignSelf: "flex-start" }} title={backupPath} onClick={() => void run(() => revealPath(backupPath))}>打开导出位置</Button>}
           <Alert severity={operationResult.severity} sx={{ py: 0 }} action={details.length > 0
             ? <Button size="small" color="inherit" onClick={() => setDetailsOpen(true)}>详情</Button> : undefined}>{operationResult.title}</Alert>
         </Stack>}
       <EepromDataView configEditing={configEditing} read={readResult} targetId={flashTarget?.target_id} fullRead={fullSiiRead}
         readBlocker={flashing ? "烧录完成后再读取" : switchToSafeOp ? "切换到 SAFEOP 后才能读取" : readBlocker}
+        onDetails={readOnly && details.length > 0 ? () => setDetailsOpen(true) : undefined}
         safeOpButton={!sourcePath && safeOpButton} stateError={stateError} />
       </Box>
     </>}

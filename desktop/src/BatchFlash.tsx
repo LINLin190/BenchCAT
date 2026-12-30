@@ -226,6 +226,7 @@ export function useBatchFlash({ open, active, status, slave, progress, setProgre
   const alias = focused?.identity ? (focused.identity.preserved ? focused.identity.station_alias : undefined)
     : station && originalAlias(station);
   const comparison = station && device ? {
+    station: `从站 ${station.position} · ${slaveDisplayName(station)}`,
     current: normalizeConfigData(station.eeprom_prefix?.trim().split(/\s+/, 14).join(" ") ?? ""),
     xml: normalizeConfigData(device.config_data ?? ""), alias,
   } : undefined;

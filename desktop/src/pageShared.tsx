@@ -18,7 +18,7 @@ export function EepromFileText({ path, showPath, byteSize, device, productCode, 
     {showPath && <div title={path}>{path}</div>}
     <div>{isBinFile(path) ? `BIN${byteSize ? ` · ${byteSize} B` : ""} · 原始数据`
       : device === undefined ? "XML · 加载后选择设备型号" : <>{device} · <span className="mono">{hex(productCode, 8)}</span></>}</div>
-    {!isBinFile(path) && device !== undefined && <div>{decoded ? `${hexByte(decoded.pdiCode)} · ${decoded.pdiLabel}` : "ConfigData 未解析"}</div>}
+    {!isBinFile(path) && device !== undefined && <div className="eeprom-file-pdi">{decoded ? `${hexByte(decoded.pdiCode)} · ${decoded.pdiLabel}` : "ConfigData 未解析"}</div>}
     {children}
   </div>;
 }

@@ -92,8 +92,10 @@ export interface FlashPayload {
   result: { image_verification: string; reload_verified?: boolean; reload_error?: string; words_written: number; sii_valid?: boolean; rediscovered?: boolean | null };
 }
 
+/** The file as it was opened here, so the EEPROM page shows the same content even if it changed on disk since. */
 export interface EepromDetailSelection {
-  path: string;
+  bin?: EepromBinTarget;
+  esi?: EsiResult;
   ordinal: number;
   configData: string;
 }
@@ -177,9 +179,9 @@ export function writtenConfigData(draft: number[], original: number[]) {
 }
 
 // The byte rows show each source as it is; the table compares the values that would be written.
-export function ConfigDataComparison({ current, xml, written = [], notice, unsaved, children, alias }: {
+export function ConfigDataComparison({ current, xml, written = [], notice, unsaved, children, alias, station }: {
   current: ReturnType<typeof normalizeConfigData>; xml?: ReturnType<typeof normalizeConfigData>; written?: number[];
-  notice?: string; unsaved?: boolean; children?: ReactNode; alias?: number;
+  notice?: string; unsaved?: boolean; children?: ReactNode; alias?: number; station?: string;
 }) {
   if (alias !== undefined) {
     written = [...written];
@@ -206,7 +208,7 @@ export function ConfigDataComparison({ current, xml, written = [], notice, unsav
   const differences = comparable.filter(([, , value, target]) => value !== target).length;
 
   return <Card className="eeprom-summary" variant="outlined">
-    <div className="eeprom-summary-head">ConfigData 对照
+    <div className="eeprom-summary-head"><div className="config-station">ConfigData 对照{station && <span title={station}>{station}</span>}</div>
       {comparable.length > 0 && <span>{differences ? `${differences} 项不同` : "一致"}</span>}
     </div>
     <Box sx={{ py: 0.75 }}>
@@ -507,6 +509,8 @@ export function QuickEepromFlashDialog({ open, batchMode, onBatchMode, slave, on
   const historySearch = useMemo(() => visibleHistory.map(item => ({ item, text: `${item.path} ${item.deviceName} ${hex(item.productCode, 8)} ${item.effectiveConfigData}`.toLowerCase() })), [visibleHistory]);
   const filteredHistory = useMemo(() => historySearch.filter(entry => entry.text.includes(search)).map(entry => entry.item), [historySearch, search]);
   const fixedEntries = useMemo(() => fixedEsiEntries(fixedState, library.entries).filter(item => !batchMode || /\.xml$/i.test(item.path)), [fixedState, library.entries, batchMode]);
+  // Without a history the favourites are the useful list, as on the EEPROM page.
+  useEffect(() => { if (!visibleHistory.length && fixedEntries.length) setTab(1); }, [visibleHistory.length, fixedEntries.length]);
   const libraryIcons = useMemo(() => new Map(library.entries.map(entry => [fixedEsiKey(entry), entry.icon])), [library.entries]);
   const librarySearch = useMemo(() => fixedEntries.map(item => ({ item, text: `${item.path} ${item.type_name} ${item.device_name} ${hex(item.product_code, 8)} ${item.config_data}`.toLowerCase() })), [fixedEntries]);
   const filteredLibrary = useMemo(() => librarySearch.filter(entry => entry.text.includes(search)).map(entry => entry.item), [librarySearch, search]);
@@ -706,13 +710,13 @@ export function QuickEepromFlashDialog({ open, batchMode, onBatchMode, slave, on
           <List dense sx={{ px: 1, pb: 2.5, overflow: "auto", flex: 1, maskImage: "linear-gradient(to bottom, #000 calc(100% - 20px), transparent)" }}>
             {sourceRows}
             {tab === 1 && filteredLibrary.length > visibleCount && <Button fullWidth size="small" onClick={() => setVisibleCount(count => count + 50)}>显示更多（{visibleCount} / {filteredLibrary.length}）</Button>}
-            {tab === 0 && filteredHistory.length === 0 && <Box sx={{ py: 7, px: 2, textAlign: "center", color: "text.secondary" }}><HistoryIcon sx={{ opacity: 0.3, fontSize: 38 }} /><Typography fontWeight={600}>{search && visibleHistory.length ? "没有匹配的文件" : "暂无最近烧录"}</Typography><Typography variant="caption">成功烧录后保留最近 {FLASH_HISTORY_LIMIT} 个文件，同一路径只显示最新记录</Typography></Box>}
+            {tab === 0 && filteredHistory.length === 0 && <Box sx={{ py: 7, px: 2, textAlign: "center", color: "text.secondary" }}><HistoryIcon sx={{ opacity: 0.3, fontSize: 38 }} /><Typography fontWeight={600}>{search && visibleHistory.length ? "没有匹配的文件" : "暂无最近烧录"}</Typography></Box>}
             {tab === 1 && filteredLibrary.length === 0 && <Box sx={{ py: 7, px: 2, textAlign: "center", color: "text.secondary" }}><StarIcon sx={{ opacity: 0.3, fontSize: 38 }} /><Typography fontWeight={600}>{search && fixedEntries.length ? "没有匹配的文件" : "收藏列表为空"}</Typography><Typography variant="caption">{library.directory || "未找到收藏目录"}</Typography></Box>}
           </List>
           {library.errors.length > 0 && tab === 1 && <Alert severity="warning" sx={{ m: 1, mt: 0 }}>{library.errors.length} 个文件无法加载</Alert>}
           <Box sx={{ p: 1 }}>
             <Stack direction="row" gap={0.5}><Button fullWidth size="small" variant="outlined" disableRipple={false} startIcon={<FolderOpenIcon />} disabled={sourceLocked} onClick={chooseFile}>{batchMode ? "选择 XML" : "选择 XML/BIN"}</Button><Tooltip title="刷新收藏列表"><span><IconButton size="small" sx={{ width: 30, height: 30, border: "1px solid var(--bc-line-strong)", bgcolor: "background.paper" }} aria-label="刷新收藏列表" disabled={sourceLocked} onClick={() => void refreshLibrary()}><RefreshIcon sx={{ fontSize: 17 }} /></IconButton></span></Tooltip></Stack>
-            <Typography variant="caption" color={dragOver ? "var(--bc-action)" : "text.secondary"} display="block" textAlign="center" aria-live="polite" sx={{ mt: 0.5 }}>{sourceLocked ? "操作进行中，不可切换文件" : dragOver ? (batchMode ? "松开以加载 XML" : "松开以加载 XML/BIN") : batchMode ? "也可将 XML 拖入此窗口" : "也可将 XML/BIN 拖入此窗口"}</Typography>
+            <Typography variant="caption" color={dragOver ? "var(--bc-action)" : "text.secondary"} display="block" textAlign="center" aria-live="polite" sx={{ mt: 0.5 }}>{sourceLocked ? "操作进行中，不可切换文件" : dragOver ? (batchMode ? "松开以加载 XML" : "松开以加载 XML/BIN") : batchMode ? "也可将 XML 拖入此窗口" : ""}</Typography>
           </Box>
         </Box>
 
@@ -761,9 +765,8 @@ export function QuickEepromFlashDialog({ open, batchMode, onBatchMode, slave, on
                 <SummaryRow label="Product Code">{currentDevice ? <TargetIdentity value={currentDevice.product_code} current={identity?.product_code} /> : "—"}</SummaryRow>
                 <SummaryRow label="Revision">{currentDevice ? <TargetIdentity value={Number(currentDevice.revision ?? currentDevice.revision_number ?? 0)} current={identity?.revision} /> : "—"}</SummaryRow>
               </> : <Stack alignItems="center" justifyContent="center" gap={1} aria-live="polite" sx={{ gridRow: "span 5", px: 2, textAlign: "center", color: "text.secondary" }}>
-                <Button size="small" variant="outlined" startIcon={<FolderOpenIcon />} disabled={operationInProgress || configSaving} onClick={chooseFile}>选择 XML/BIN</Button>
-                <Typography fontWeight={600} color={dragOver ? "var(--bc-action)" : undefined}>{dragOver ? "松开以加载 XML/BIN" : sourcePath ? fileName(sourcePath) : "选择文件，或将 XML/BIN 拖入此窗口"}</Typography>
-                <Typography variant="body2">{!slave ? "请先连接网卡并扫描从站" : sourcePath && loading ? "正在加载烧录文件…" : "XML 可临时修改 ConfigData；BIN 按原始内容写入"}</Typography>
+                <Typography fontWeight={600} color={dragOver ? "var(--bc-action)" : undefined}>{dragOver ? "松开以加载 XML/BIN" : sourcePath ? fileName(sourcePath) : "在左侧选择文件"}</Typography>
+                <Typography variant="body2">{!slave ? "请先连接网卡并扫描从站" : sourcePath && loading ? "正在加载烧录文件…" : "也可将 XML/BIN 拖入此窗口"}</Typography>
                 {(loading || initialSource) && <CircularProgress size={22} />}
               </Stack>}
             </Card>
@@ -799,7 +802,7 @@ export function QuickEepromFlashDialog({ open, batchMode, onBatchMode, slave, on
     <Divider />
     {batchMode ? batch.actions : <DialogActions sx={{ px: 2, py: 1, justifyContent: "space-between" }}>
       <Tooltip title={!bin && !esi && !loading ? "请先选择 XML/BIN 文件" : ""}><span>
-        <Button className="text-action-start" disabled={(!bin && (!esi || ordinal < 0 || (Boolean(parsedConfig.error) && configData !== originalConfigData))) || operationInProgress || loading || configSaving} onClick={() => onOpenDetails({ path: bin?.path ?? esi!.path, ordinal: bin ? -1 : ordinal, configData: bin ? "" : configData })}>进入 EEPROM 详情</Button>
+        <Button className="text-action-start" disabled={(!bin && (!esi || ordinal < 0 || (Boolean(parsedConfig.error) && configData !== originalConfigData))) || operationInProgress || loading || configSaving} onClick={() => onOpenDetails({ bin, esi, ordinal, configData })}>进入 EEPROM 详情</Button>
       </span></Tooltip>
       <Stack direction="row" gap={1} alignItems="center">
         <Typography variant="caption" color="text.secondary" className={stateError && "failed-text"} role={stateError ? "alert" : undefined} sx={{ maxWidth: 420, textAlign: "right" }}>{stateError || footerHint}</Typography>

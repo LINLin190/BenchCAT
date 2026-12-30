@@ -9,7 +9,7 @@ export const flashDoneText = (autoReset: boolean) => autoReset ? "烧录完成" 
 /** What still needs attention after the written bytes were read back correctly. */
 export function flashProblem(result: { rediscovered?: boolean | null; reload_verified?: boolean | null; sii_valid?: boolean }) {
   return result.rediscovered === false ? "烧录完成，但复位后没有找到从站，请给从站断电重启"
-    : result.reload_verified === false ? "烧录完成，但复位后未确认生效，请重新读取"
+    : result.reload_verified === false ? "烧录完成，但复位后没有核对成功，请重新读取"
     : result.sii_valid === false ? "烧录完成，但这个 BIN 不是有效的 EEPROM 内容，请检查是否选错文件" : "";
 }
 
